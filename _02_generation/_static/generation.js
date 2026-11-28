@@ -8,12 +8,11 @@ import {initLab} from './lab.js';
 export function initGeneration({api,toast,browse,configureWorkers}) {
   const root=document.getElementById('generationView');
   root.innerHTML=`
-  <header class="section-heading generation-heading"><h1>Generation</h1></header>
-  <div id="genWorkspaceTabs" class="generation-tabs generation-workspace-tabs">
-    <button id="genSetupTab" type="button">New batch</button>
-    <button id="genQueueTab" type="button">Production queue</button>
-    <button id="genLabTab" type="button">Quick lab</button>
-    <button id="genExperimentsTab" type="button">Experiments</button>
+  <header class="section-heading generation-heading"><h1>Generation</h1><button id="genExperimentsTab" type="button">Experiment results</button></header>
+  <div id="genWorkspaceControls" class="generation-tabs generation-workspace-tabs">
+    <button id="genSetupControl" type="button">New batch</button>
+    <button id="genQueueControl" type="button">Production queue</button>
+    <button id="genLabControl" type="button">Quick lab</button>
   </div>
   <section id="genSetupPanel" class="generation-builder">
     <div class="gen-workerbar"><label>Run on<select id="genWorker"><option value="auto">All available workers · shared queue</option></select></label><div class="generation-inline"><button id="genWorkerSettings" type="button">Worker settings</button><button id="genRefreshWorkers" type="button">Refresh availability</button></div><p id="genConnectionStatus" class="subtle small" role="status"></p></div>
@@ -65,17 +64,20 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   <section id="genExperimentsPanel" hidden></section>
   <section id="genLabPanel" hidden></section>`;
   const $=id=>document.getElementById(id);
-  let activePanel = 'setup';
+  let activePanel = 'setup',nextQueueStatus=null;
   const showPanel = bindTabs({
-    list: $('genWorkspaceTabs'), label: 'Generation workspace', initial: activePanel,
+    list: $('genWorkspaceControls'), label: 'Generation workspace', initial: activePanel,
     entries: [
-      {name: 'setup', button: $('genSetupTab'), panel: $('genSetupPanel')},
-      {name: 'queue', button: $('genQueueTab'), panel: $('genQueuePanel')},
-      {name: 'lab', button: $('genLabTab'), panel: $('genLabPanel')},
+      {name: 'setup', button: $('genSetupControl'), panel: $('genSetupPanel')},
+      {name: 'queue', button: $('genQueueControl'), panel: $('genQueuePanel')},
+      {name: 'lab', button: $('genLabControl'), panel: $('genLabPanel')},
       {name: 'experiments', button: $('genExperimentsTab'), panel: $('genExperimentsPanel')},
     ],
     onSelect(name) {
       activePanel = name;
+      $('genExperimentsTab').removeAttribute('aria-selected');$('genExperimentsTab').setAttribute('aria-pressed',String(name==='experiments'));$('genExperimentsTab').tabIndex=0;
+      root.dataset.generationSection=name==='queue'?(dashboard.status()==='queued'?'queue':dashboard.status()):name;
+      root.dispatchEvent(new CustomEvent('workspace-section-change',{bubbles:true}));
       if(name !== 'lab') lab.close();
       if (name === 'setup') return;
       if(name === 'lab') return lab.open().catch(error=>toast(error.message));
@@ -83,11 +85,21 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       (experiment ? $('genExperimentsPanel') : $('genQueuePanel')).append($('genQueueWorkspace'));
       $('genQueueTitle').textContent = experiment ? 'Experiment runs' : 'Production runs';
       dashboard.setPurpose(experiment ? 'experiment' : 'production');
+      // Set the filter before refreshing. Both paths share the same pending
+      // request, avoiding a fetch of the previous tab before the requested one.
+      if(!experiment&&nextQueueStatus){dashboard.showStatus(nextQueueStatus);nextQueueStatus=null;}
       return jobs().catch(error => toast(error.message));
     },
   });
   const state={paths:null,rows:[],selected:new Set(),catalogueRoot:null,scanSequence:0,workers:[],resolved:null,token:null,preview:null,loaded:false,poll:null,busy:false,revision:0,logCursors:JSON.parse(sessionStorage.getItem('gbr-generation-log-cursors')||'{}'),tasks:[]};
   const lab=initLab({root:$('genLabPanel'),api,toast,context:()=>({inputRoot:$('genRoot').value,workers:state.workers}),openExperiments:()=>showPanel('experiments')});
+  $('genExperimentsTab').removeAttribute('role');$('genExperimentsTab').removeAttribute('aria-selected');$('genExperimentsTab').tabIndex=0;
+  $('genExperimentsTab').addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key))event.stopImmediatePropagation();},true);
+  root.addEventListener('queue-status-change',event=>{
+    if(activePanel!=='queue')return;
+    root.dataset.generationSection=event.detail.status==='queued'?'queue':event.detail.status;
+    root.dispatchEvent(new CustomEvent('workspace-section-change',{bubbles:true}));
+  });
   const guarded=fn=>(...args)=>Promise.resolve(fn(...args)).catch(error=>toast(error.message));
   const numericFields=[['encoder_cfg','genEncoderCfg','Encoder CFG',1.5,'genEncodingControls'],['top_k','genTopK','Top-k',50,'genEncodingControls'],['duration','genDuration','Maximum seconds',360,'genEncodingControls'],['encoder_seed','genEncoderSeed','Encoder seed','auto','genEncodingControls'],['sampler_steps','genSteps','Steps',30,'genDiffusionControls'],['sampler_cfg','genCfg','Diffusion CFG',1.7,'genDiffusionControls'],['sampler_seed','genSamplerSeed','Diffusion seed','auto','genDiffusionControls']];
   for(const [key,id,label,value,container] of numericFields){
@@ -457,6 +469,12 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     )
       element.addEventListener("input", invalidate);
   return {
+    section:()=>root.dataset.generationSection||activePanel,
+    async showSection(name){
+      const status={queue:'queued',completed:'completed',failed:'failed',cancelled:'cancelled',attention:'attention'}[name];
+      if(status){nextQueueStatus=status;await showPanel('queue');}
+      else if(['setup','lab','experiments'].includes(name))await showPanel(name);
+    },
     remix:loadRemix,
     reloadWorkers,
     close() {

@@ -443,7 +443,7 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 }
 
 const sources = new Set(['review', 'selection', 'library']);
-const stages = {listen:'Listen', writing:'Writing', yaml:'YAML editor', generation:'Generation', preparation:'Preparation', publishing:'Publish'};
+const stages = {listen:'Library', writing:'Writing', yaml:'YAML editor', generation:'Generation', preparation:'Preparation', publishing:'Publish'};
 const tools = {};
 const imports = new Map();
 const styles = new Map();
@@ -606,6 +606,7 @@ function showView(view, source) {
   }
   $('queueView').hidden = source !== 'review';
   $('jumpQueue').hidden = source !== 'review';
+  syncWorkspaceNavigation();
   if (reviewVisible()) updateWavePosition();
   return true;
 }
@@ -613,7 +614,28 @@ function showView(view, source) {
 function workspaceRoute() {
   const [view, source] = location.hash.slice(1).split('/');
   return view === 'listen' && sources.has(source) ? [view, source] :
-    Object.hasOwn(stages, view) && view !== 'listen' ? [view, state.source] : ['listen','review'];
+    Object.hasOwn(stages, view) && view !== 'listen' ? [view, state.source, validSection(view,source)?source:null] : ['listen','review'];
+}
+
+function validSection(view,name){
+  return (view==='writing'?['lyrics','captions','assistant']:view==='generation'?['setup','queue','completed','failed','lab','experiments','cancelled','attention']:[]).includes(name);
+}
+function currentSection(view){
+  return view==='writing'?(tools.writing?.section()||'lyrics'):view==='generation'?(tools.generation?.section()||'setup'):null;
+}
+function syncWorkspaceNavigation(){
+  const group=state.view==='yaml'?'writing':state.view,section=currentSection(state.view);
+  for(const nav of document.querySelectorAll('[data-workspace-group]'))nav.hidden=nav.dataset.workspaceGroup!==group;
+  $('writingTab').classList.toggle('active',group==='writing');
+  if(group==='writing')$('writingTab').setAttribute('aria-current','page');else $('writingTab').removeAttribute('aria-current');
+  for(const button of document.querySelectorAll('[data-workspace-section]')){
+    const actual=state.view==='generation'&&['experiments','cancelled','attention'].includes(section)?(section==='experiments'?'lab':'queue'):section==='assistant'?'lyrics':section;
+    const selected=button.dataset.workspaceView===state.view&&button.dataset.workspaceSection===actual;
+    button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;
+    if(selected){const panel=$(button.getAttribute('aria-controls'));panel?.setAttribute('aria-labelledby',button.id);}
+  }
+  $('yamlTab').setAttribute('aria-selected',String(state.view==='yaml'));$('yamlTab').tabIndex=state.view==='yaml'?0:-1;
+  for(const source of sources){const button=$(source+'Tab'),selected=state.view==='listen'&&state.source===source;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;}
 }
 
 function setStageMenu(open, focus = false) {
@@ -634,17 +656,17 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('workspaceMenu').getAttribute('aria-expanded') === 'true') setStageMenu(false, true);
 });
 
-function routeHash(view, source) {
-  return view === 'listen' ? `#listen/${source}` : `#${view}`;
+function routeHash(view, source, section=null) {
+  return view === 'listen' ? `#listen/${source}` : `#${view}`+(section?'/'+section:'');
 }
 
-async function navigate(view, source = state.source, {replace = false} = {}) {
+async function navigate(view, source = state.source, {replace = false,section=null} = {}) {
   if (!state.reviewer) return;
   if (view !== 'listen' && !state.canConfigure) view = 'listen';
   if (source === 'library' && $('libraryTab').hidden) source = 'review';
   const changed = showView(view, source);
   if (!replace) setStageMenu(false);
-  const hash = routeHash(view, source);
+  const hash = routeHash(view, source,validSection(view,section)?section:currentSection(view));
   if (hash !== location.hash) history[replace ? 'replaceState' : 'pushState'](null, '', hash);
   if (changed) window.scrollTo(0, 0);
   const sequence = ++navigationSequence;
@@ -662,6 +684,7 @@ async function navigate(view, source = state.source, {replace = false} = {}) {
         await openTool(name);
         delete $('workspaceMain').dataset.failedStage;
       }
+      if(sequence===navigationSequence&&activeTool()===name&&validSection(view,section))await tools[name].showSection?.(section);
     } catch (error) {
       if (sequence === navigationSequence) {
         $('workspaceMain').dataset.failedStage = name;
@@ -683,21 +706,34 @@ async function navigate(view, source = state.source, {replace = false} = {}) {
   } else if (!selectionList || selectionDirty) {
     await loadCandidates();
   }
+  if(sequence===navigationSequence)syncWorkspaceNavigation();
 }
 
 const showListen = source => navigate('listen', source);
 for (const name of Object.keys(stages)) $(name+'Tab').onclick = guarded(() => navigate(name));
 for (const source of sources) $(source+'Tab').onclick = guarded(() => showListen(source));
+for(const button of document.querySelectorAll('[data-workspace-section]'))button.onclick=guarded(()=>navigate(button.dataset.workspaceView,state.source,{section:button.dataset.workspaceSection}));
+for(const list of document.querySelectorAll('[data-workspace-group]'))list.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  const buttons=[...list.querySelectorAll('[role=tab]')].filter(button=>!button.hidden),index=buttons.indexOf(event.target);
+  if(index<0)return;event.preventDefault();
+  const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:buttons.length-1))%buttons.length;
+  buttons[next].focus();buttons[next].click();
+});
+document.addEventListener('workspace-section-change',()=>{
+  syncWorkspaceNavigation();const section=currentSection(state.view);
+  if(section&&state.reviewer)history.replaceState(null,'',routeHash(state.view,state.source,section));
+});
 document.querySelector('.wordmark').onclick = guarded(event => {
   event.preventDefault();
   return showListen('review');
 });
 window.addEventListener('popstate', guarded(async () => {
-  const [view, source] = workspaceRoute();
+  const [view, source,section] = workspaceRoute();
   try {
-    await navigate(view, source, {replace: true});
+    await navigate(view, source, {replace: true,section});
   } catch (error) {
-    history.replaceState(null, '', routeHash(state.view, state.source));
+    history.replaceState(null, '', routeHash(state.view, state.source,currentSection(state.view)));
     throw error;
   }
 }));
@@ -1299,8 +1335,8 @@ async function boot(){
   state.durations=b.durations;
   if(b.queue){state.queue={song:'',genre:'',directory:'',order:b.queue.order_by,direction:b.queue.direction,...JSON.parse(b.queue.filters_json)};}
   $('nowPlaying').hidden=false;
-  const [view,source] = workspaceRoute();
-  await navigate(view,source,{replace:true});
+  const [view,source,section] = workspaceRoute();
+  await navigate(view,source,{replace:true,section});
   if('serviceWorker' in navigator&&isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
 function newSubmissionId(){return globalThis.crypto?.randomUUID?.()||Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)),value=>value.toString(16)).join('-');}

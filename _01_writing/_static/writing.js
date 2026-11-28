@@ -102,7 +102,7 @@ export function initWriting({api,toast,onPublished}) {
   $('writeCancel').onclick=guard(async()=>{paint(await api('/writing/tasks/'+state.current.id+'/action',{action:'cancel'}));await refresh();});
   window.addEventListener('beforeunload',event=>{if(state.dirty){event.preventDefault();event.returnValue='';}});
   const authoring=initAuthoring({root,api,toast,onPublished,refreshDrafts:refresh});
-  return {openSettings,close:()=>clearInterval(state.timer),async open(){
+  return {openSettings,showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),async open(){
     await authoring.open();
     await scan();state.templates=(await api('/generation/templates')).templates;templatePicker.load(state.templates.map(t=>({value:t.id,label:t.cluster+' / '+t.style+' · '+(t.version||t.id)})));styleChoices('writeCluster','writeStyle');styleChoices('writeDraftCluster','writeDraftStyle');state.loaded=true;
     await refresh();mode();clearInterval(state.timer);state.timer=setInterval(()=>{if(root.hidden){clearInterval(state.timer);return;}refresh().catch(error=>toast(error.message));},2500);

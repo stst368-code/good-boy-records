@@ -85,12 +85,12 @@ def main():
             page.locator('#generationTab').click()
             page.wait_for_selector('.generation-file')
 
-            workspace=page.get_by_role('tablist',name='Generation workspace')
-            workspace.get_by_role('tab',name='New batch').focus()
+            workspace=page.get_by_role('tablist',name='Generation sections')
+            workspace.get_by_role('tab',name='Setup',exact=True).focus()
             page.keyboard.press('ArrowRight')
             page.keyboard.press('Enter')
-            assert workspace.get_by_role('tab',name='Production queue').get_attribute('aria-selected')=='true'
-            queue=page.get_by_role('tabpanel',name='Production queue')
+            assert workspace.get_by_role('tab',name='Running',exact=True).get_attribute('aria-selected')=='true'
+            queue=page.locator('#genQueuePanel')
             active=queue.locator(f'tr[data-run="{run["id"]}"]')
             active.wait_for()
             assert queue.locator('tr[data-phase=running]').count()==1
@@ -108,8 +108,8 @@ def main():
             page.wait_for_function("()=>document.querySelector('tr[data-phase=running]').textContent.includes('Decoding audio')")
             assert active.get_by_role('progressbar').count()==0
             assert queued.get_by_role('checkbox').evaluate('el=>document.activeElement===el')
-            statuses=queue.get_by_role('tablist',name='Run status')
-            statuses.get_by_role('tab',name='Queue').focus()
+            statuses=workspace
+            statuses.get_by_role('tab',name='Running',exact=True).focus()
             page.keyboard.press('ArrowRight')
             page.keyboard.press('Enter')
             completed=queue.get_by_role('tabpanel',name='Completed')
@@ -118,20 +118,20 @@ def main():
             assert finished.get_attribute('datetime')==started
             statuses.get_by_role('tab',name='Failed').click()
             queue.get_by_role('tabpanel',name='Failed').locator('tr[data-phase=failed]').wait_for()
-            statuses.get_by_role('tab',name='Queue').click()
+            statuses.get_by_role('tab',name='Running',exact=True).click()
             selected=queue.locator(f'tr[data-run="{waiting["id"]}"]')
             selected.get_by_role('checkbox').check()
             page.once('dialog',lambda dialog:dialog.accept())
             queue.get_by_role('button',name='Cancel selected (1)').click()
-            statuses.get_by_role('tab',name='Cancelled').click()
+            queue.get_by_role('button',name='Cancelled').click()
             queue.get_by_role('tabpanel',name='Cancelled').locator('tr[data-phase=cancelled] time').wait_for()
 
-            statuses.get_by_role('tab',name='Queue').click()
+            statuses.get_by_role('tab',name='Running',exact=True).click()
             active.wait_for()
             assert not any(url.endswith('/generation/jobs?purpose=production') for url in requests)
             page.set_viewport_size({'width':390,'height':844})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            attention=statuses.get_by_role('tab',name='Needs attention')
+            attention=queue.get_by_role('button',name='Needs attention')
             assert attention.evaluate('el=>el.getBoundingClientRect().right<=innerWidth')
             if args.screenshots:
                 page.screenshot(path=str(args.screenshots/'generation-queue-mobile.png'),full_page=True)
@@ -172,7 +172,7 @@ def main():
                 batch_id=added.value.json()['batch_id']
                 expected+=count
                 page.wait_for_function('(count)=>document.querySelector("#genRunTab-queued .generation-tab-count").textContent===String(count)',arg=expected)
-                assert statuses.get_by_role('tab',name='Queue').get_attribute('aria-selected')=='true'
+                assert statuses.get_by_role('tab',name='Running',exact=True).get_attribute('aria-selected')=='true'
                 assert page.get_by_role('searchbox',name='Find generation runs').input_value()==''
                 assert page.locator('.queue-range').inner_text()==f'1–50 of {expected}'
                 assert page.locator('.queue-job-filter').count()==0

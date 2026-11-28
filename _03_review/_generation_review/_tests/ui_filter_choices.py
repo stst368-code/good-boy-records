@@ -79,14 +79,14 @@ def main():
             assert page.locator('#genRatingCluster option[value=Rock]').count()==1
             assert page.locator('#genRatingStyle option[value=Jazz]').count()==1
             assert page.locator('#genRatingStyle option[value=Punk]').count()==0
-            page.locator('#writingTab').click();page.get_by_role('tab',name='Model assistant').click()
+            page.locator('#writingTab').click();page.get_by_role('button',name='Model assistant',exact=True).click()
             page.wait_for_selector('#writeCluster option[value=Rock]',state='attached')
             page.locator('#writeCluster').select_option('Rock');page.locator('#writeStyle').select_option('Punk')
             assert page.locator('#writeLanguage').input_value()=='en'
-            assert page.locator('#writeLanguage option').count()>180
+            assert page.locator('#writingLanguageSuggestions option').count()>180
             page.locator('summary',has_text='Reference context').click();page.locator('#writeTemplateIds .choice-toggle').click()
             assert page.locator('#writeTemplateIds .choice-toggle[aria-pressed=true]').count()==1
-            page.locator('#yamlTab').click();page.wait_for_selector('#ye-filter-key option[value=cluster]',state='attached')
+            page.locator('#writingTab').click();page.locator('#yamlTab').click();page.wait_for_selector('#ye-filter-key option[value=cluster]',state='attached')
             page.locator('#ye-filter-key').select_option('cluster');page.locator('#ye-track').select_option('gbr-local-smoke')
             operation=page.locator('.ye-operation').first;operation.locator('[data-role=key]').select_option('explicit')
             operation.locator('[data-role=known_value]').select_option('no')

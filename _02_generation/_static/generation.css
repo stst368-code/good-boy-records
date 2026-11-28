@@ -438,6 +438,13 @@
   .queue-footer { border-top: 1px solid var(--line); }
 }
 .lab-layout {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.75fr);gap:20px;align-items:start}
+#generationView>.generation-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:0}
+#generationView>.generation-heading h1{margin:0}
+#genExperimentsTab{min-height:34px;font-size:12px;padding:6px 12px;background:transparent;color:var(--muted)}
+#genExperimentsTab[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+.generation-queue-tabs[role=group]{border-bottom:0;padding:6px 10px;gap:10px}
+.generation-queue-tabs[role=group]>button{min-height:32px;padding:4px 8px;font-size:12px;background:transparent;border-color:transparent}
+.generation-queue-tabs[role=group]>button[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
 .lab-text {display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .lab-text textarea {min-height:240px;resize:vertical;font:14px/1.55 ui-monospace,monospace}
 .lab-decks {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}

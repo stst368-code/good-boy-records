@@ -4,11 +4,24 @@
 to inspect another part of the song. The readable word strip below the lanes
 shows full words even when their timing blocks are only a few pixels wide.
 
+The studio uses the full window width with navigation along the top. Writing
+contains Lyrics, Captions and YAML editor; Generation contains Setup, Running,
+Completed, Failed and Quick lab; Library contains Review, Reviewed and Published.
+
+## Navigate and listen
+
+- Drag the ruler, waveform or empty timeline space left/right to pan. Panning
+  switches Follow off so playback does not immediately move the view back.
+- Roll the mouse wheel to zoom in/out around the time under the cursor.
+- Shift-drag selects a time range; in the lyric lane it also selects its words.
+- Speed includes **0.25×** for precise correction, as well as 0.5×, 0.75× and 1×.
+
 ## Direct editing
 
 - Double-click a word: its end moves to the next timed word's start, and an
-  inline text box opens. Type the replacement, then Enter to save or Escape to
-  close the text box. The timing change can be undone separately.
+  inline text box opens. Type the replacement, then Enter or click elsewhere to
+  commit and close it. Escape discards text changes. The timing change can be
+  undone separately.
 - Double-click empty space in the lyric lane to insert words there. You can
   paste a phrase; its words share the available interval. **Words at playhead**
   and Enter on the focused timeline also open the text editor.
@@ -33,6 +46,13 @@ With the timeline focused:
 The selection inspector has **Lay selected end to end** and a shared length
 control. Resizing one selected word's edge gives every selected word the same
 length. Group moves stop at the source audio boundaries.
+
+The supplied lyric order stays fixed. Moving or extending a word into its next
+neighbour pushes that neighbour right by exactly the overlap, cascading only
+when another word is contacted. Moving a word left similarly pushes earlier
+words left. Following words stay where they are unless selected or contacted.
+Pushed neighbours keep their lengths; moves and group lengths stop at the audio
+boundaries. Undo restores the whole edit, including pushed neighbours.
 
 Moving or resizing words checks their timings. **Checked by me** makes those
 timings fixed anchors during alignment/refinement. Uncheck them if a new pass

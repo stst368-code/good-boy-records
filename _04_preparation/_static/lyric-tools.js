@@ -11,27 +11,80 @@ export function sourceTime(project,time){
 }
 export function selectedWords(project,ids){return project.words.filter(w=>ids.has(w.id)&&!w.omitted&&w.start!=null&&w.end!=null);}
 export function checked(word){word.confirmed=true;word.estimated=false;word.edited=true;}
+const timed=word=>!word.omitted&&word.start!=null&&word.end!=null;
+function ripple(original,edit){
+ const words=structuredClone(original),before=new Map(original.map(w=>[w.id,w]));
+ edit(words);const ordered=words.filter(timed),left=new Set(),right=new Set();
+ for(const word of ordered){
+  const old=before.get(word.id);
+  if(word.start<old.start-1e-9)left.add(word.id);
+  if(word.end>old.end+1e-9)right.add(word.id);
+ }
+ // Word-array order is the supplied lyric order. Only collisions propagate:
+ // moving a word left never pulls its following neighbour along.
+ for(let i=ordered.length-1;i>0;i--){
+  const word=ordered[i],previous=ordered[i-1],overlap=previous.end-word.start;
+  if(left.has(word.id)&&overlap>1e-9){previous.start-=overlap;previous.end-=overlap;left.add(previous.id);}
+ }
+ for(let i=1;i<ordered.length;i++){
+  const previous=ordered[i-1],word=ordered[i],overlap=previous.end-word.start;
+  if(right.has(previous.id)&&overlap>1e-9){word.start+=overlap;word.end+=overlap;right.add(word.id);}
+ }
+ return words;
+}
+function fits(words,total){return words.filter(timed).every(w=>w.start>=-1e-8&&w.end<=total+1e-8&&w.end>w.start);}
+function commitTiming(project,original,result,total){
+ const before=new Map(original.map(w=>[w.id,w]));let moved=false;
+ for(const word of result){
+  const old=before.get(word.id);
+  if(word.start!==old.start||word.end!==old.end){word.start=Math.max(0,word.start);word.end=Math.min(total,word.end);checked(word);moved=true;}
+ }
+ if(!moved)return;
+ project.words=result;project.approved=false;
+}
 export function nudgeWords(project,ids,delta,total){
  const items=selectedWords(project,ids);if(!items.length)return;
- delta=bound(delta,-Math.min(...items.map(w=>w.start)),total-Math.max(...items.map(w=>w.end)));
- for(const word of items){word.start+=delta;word.end+=delta;checked(word);}
- project.approved=false;
+ if(!Number.isFinite(delta)||!delta)return;
+ const original=project.words,selected=new Set(items.map(w=>w.id));
+ const trial=fraction=>ripple(original,words=>{for(const word of words)if(selected.has(word.id)){word.start+=delta*fraction;word.end+=delta*fraction;}});
+ let result=trial(1);
+ if(!fits(result,total)){
+  const active=result.filter(timed),overflow=delta>0?Math.max(...active.map(w=>w.end))-total:-Math.min(...active.map(w=>w.start));
+  const permitted=delta>0?Math.max(0,delta-overflow):Math.min(0,delta+overflow);
+  result=trial(permitted/delta);
+ }
+ if(!fits(result,total)){
+  let low=0,high=1;result=structuredClone(original);
+  for(let i=0;i<28;i++){const middle=(low+high)/2,candidate=trial(middle);if(fits(candidate,total)){low=middle;result=candidate;}else high=middle;}
+  if(low<1e-8)return;
+ }
+ commitTiming(project,original,result,total);
 }
 export function resizeWords(project,ids,length,total,activeId=null,newStart=null){
  const items=selectedWords(project,ids);if(!items.length)return;
  if(!Number.isFinite(length)||length<=0)throw Error('Enter a positive word length.');
- const maximum=Math.min(...items.map(w=>total-(w.id===activeId&&newStart!=null?newStart:w.start)));
- if(maximum<=0)throw Error('These words must start before the end of the audio.');
- length=bound(length,Math.min(.02,maximum),maximum);
- for(const word of items){if(word.id===activeId&&newStart!=null)word.start=newStart;word.end=word.start+length;checked(word);}
- project.approved=false;
+ const original=project.words,selected=new Set(items.map(w=>w.id)),minimum=Math.min(.02,...items.map(w=>w.end-w.start));
+ length=Math.max(minimum,length);
+ const trial=size=>ripple(original,words=>{for(const word of words)if(selected.has(word.id)){if(word.id===activeId&&newStart!=null)word.start=word.end-size;word.end=word.start+size;}});
+ let result=trial(length);
+ if(!fits(result,total)){
+  let low=minimum,high=length;result=trial(low);
+  if(!fits(result,total))throw Error('There is no room for this word length before the audio boundary.');
+  for(let i=0;i<28;i++){const middle=(low+high)/2,candidate=trial(middle);if(fits(candidate,total)){low=middle;result=candidate;}else high=middle;}
+ }
+ commitTiming(project,original,result,total);
 }
 export function packWords(project,ids,total){
- const items=selectedWords(project,ids).sort((a,b)=>a.start-b.start),lengths=items.map(w=>w.end-w.start);
+ const items=selectedWords(project,ids),lengths=items.map(w=>w.end-w.start),ordered=project.words.filter(timed);
  if(!items.length)return;
+ const first=ordered.findIndex(w=>w.id===items[0].id),last=ordered.findIndex(w=>w.id===items.at(-1).id);
+ if(last-first+1!==items.length)throw Error('Select consecutive words to lay them end to end. Shift-click the first and last word.');
  let at=items[0].start;
  if(at+lengths.reduce((a,b)=>a+b,0)>total+.00001)throw Error('These words will not fit before the end of the audio. Shorten them first.');
- items.forEach((word,i)=>{word.start=at;word.end=at+lengths[i];at=word.end;checked(word);});project.approved=false;
+ const original=project.words,targets=new Map(items.map((w,i)=>{const start=at;at+=lengths[i];return [w.id,{start,end:at}];}));
+ const result=ripple(original,words=>{for(const word of words)if(targets.has(word.id))Object.assign(word,targets.get(word.id));});
+ if(!fits(result,total))throw Error('There is no room to lay out these words without passing the audio boundary.');
+ commitTiming(project,original,result,total);
 }
 export function pauseWord(items,time){
  const current=items.findIndex(w=>time>=w.start&&time<w.end);
@@ -63,7 +116,8 @@ export function insertWords(project,text,start,end,reference=null,language='en',
  if(replaceId){
   const index=project.words.findIndex(w=>w.id===replaceId),original=project.words[index];
   if(index<0)throw Error('This lyric word is no longer present.');
-  made[0]={...original,...made[0],id:original.id,source_text:original.source_text,manual:original.manual||false,parts:null};
+  made[0]={...original,...made[0],id:original.id,source_text:original.source_text,manual:original.manual||false,
+   parts:tokens.length===1&&tokens[0].text===original.text?original.parts:null};
   project.words.splice(index,1,...made);
  }else{
   let index=project.words.findIndex(w=>w.start!=null&&w.start>=start);

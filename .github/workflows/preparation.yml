@@ -54,4 +54,5 @@ jobs:
           python _04_preparation/_tests/ui_song_studio.py --browser "$GBR_TEST_BROWSER" --width 1440
           python _04_preparation/_tests/ui_lyric_editing.py --browser "$GBR_TEST_BROWSER" --width 1440
           python _04_preparation/_tests/ui_lyric_editing.py --browser "$GBR_TEST_BROWSER" --width 390
+          python _03_review/_generation_review/_tests/ui_workspace_navigation.py --browser "$GBR_TEST_BROWSER"
           python _96_website/_tests/ui_lyric_parts.py --browser "$GBR_TEST_BROWSER"

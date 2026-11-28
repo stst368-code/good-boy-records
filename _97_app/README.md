@@ -1,7 +1,7 @@
 # GBR platform launcher
 
-The unified application provides Writing, YAML editor, Generation, Review, Selection,
-Preparation and Publish tabs, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
+The unified application provides Writing, Generation, Library, Preparation and
+Publish workspaces, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
 reusable worker and editing tools belong in `_99_tools`.
 
 Generation has separate **Production queue** and **Experiments** views. Choose
@@ -390,12 +390,16 @@ because they no longer describe that edited element. No matching recording is va
 The lookup scans the 2000 highest/recently rated candidate generation rows and does not
 generate audio or add reviews. No database migration or new audio copies are required.
 
-The workflow tabs are Writing → YAML editor → Generation → Review → Selection → Preparation → Publish → Library.
-The desktop workspace is fluid up to 1920 px; the preparation page uses that width too.
+The horizontal top navigation is Writing → Generation → Library → Preparation →
+Publish, followed by Settings. The workspace uses the full window width, including
+wide desktop displays. Writing's tabs are Lyrics, Captions and YAML editor;
+Generation's are Setup, Running, Completed, Failed and Quick lab; Library's are
+Review, Reviewed and Published. Section links support browser Back/Forward and
+reloads. The compact Stages menu remains available on narrow screens.
 The public GBR site now lives in `_96_website`; startup migrates local website files from
 `_04_website` and `_05_website`, including untracked media, without rewriting their bytes.
 
-Writing opens on **Base**. Enter a song name and lyrics, with optional writing/author,
+Writing opens on **Lyrics**. Enter a song name and lyrics, with optional writing/author,
 inspiration artist/song and album/position. Save lowercases these entries, removes blank
 lyric lines and hyphenates the title. It creates a template-based YAML under `_built/_yaml`,
 appends `track_list.csv` and registers the song and base variant in the existing shared
@@ -442,10 +446,11 @@ requests, reference hashes, revisions, model/token/timing data and publication s
 reuses `worker_sessions`; unavailable GPU/VRAM measurements remain null. No legacy-data
 re-import or second database is required. Text quality still needs evaluation with your model.
 
-Generation has separate New batch and Queue views. The queue groups each batch once
-under Active, Completed or Failed/cancelled. Expand Tracks & configurations for
-individual runs, their selected controls, worker and live stage; caption and lyric
-drawers load only when opened. Technical logs remain available in a separate drawer.
+Generation has Setup, Running, Completed and Failed tabs alongside Quick lab.
+Running shows the shared queue as individual runs across all batches. Cancelled
+and Needs attention remain available as history filters. Job controls and diagnostics
+can be expanded for batch details, selected controls, worker and live stage; caption
+and lyric drawers load only when opened. Technical logs remain available in a separate drawer.
 Queued configurations cancel immediately. An active native local run stops only its
 own child process. New ComfyUI servers use the atomic ID-specific cancel API; old
 servers can remove an owned queued prompt, or finish an active generation before

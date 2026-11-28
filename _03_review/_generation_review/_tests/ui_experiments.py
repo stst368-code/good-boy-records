@@ -110,7 +110,7 @@ def main():
             page.wait_for_function('()=>document.getElementById("genPlanSummary").textContent.includes("100 generations")')
             page.locator('#genStart').click()
             page.wait_for_function('()=>document.getElementById("genJobs").textContent.includes("Steps 1–100")')
-            assert page.locator('#genExperimentsTab').get_attribute('aria-selected') == 'true'
+            assert page.locator('#genExperimentsTab').get_attribute('aria-pressed') == 'true'
             assert f.source.read_bytes() == f.original
             assert not errors, errors
             browser.close()

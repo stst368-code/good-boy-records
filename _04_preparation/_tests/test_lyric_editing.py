@@ -27,6 +27,69 @@ def test_group_nudge_resize_and_pack_keep_unselected_words_and_source_order():
     assert result['packed'][2]==words[2]
     assert all(w['confirmed'] for w in result['packed'][:2])
 
+def phrase():
+    return [{'id':text,'text':text,'start':i+1,'end':i+1.5} for i,text in enumerate('scared of the water fall'.split())]
+
+
+@pytest.mark.parametrize('selected,delta,expected',[
+    (['scared'],.75,[(1.75,2.25),(2.25,2.75),(3,3.5),(4,4.5),(5,5.5)]),
+    (['scared'],2,[(3,3.5),(3.5,4),(4,4.5),(4.5,5),(5,5.5)]),
+    (['water'],-1.75,[(.75,1.25),(1.25,1.75),(1.75,2.25),(2.25,2.75),(5,5.5)]),
+    (['water'],-3,[(0,.5),(.5,1),(1,1.5),(1.5,2),(5,5.5)]),
+    (['water','fall'],-.75,[(1,1.5),(2,2.5),(2.75,3.25),(3.25,3.75),(4.25,4.75)]),
+    (['scared'],20,[(3.5,4),(4,4.5),(4.5,5),(5,5.5),(5.5,6)]),
+])
+def test_moves_push_only_contacted_neighbours_in_the_supplied_order(selected,delta,expected):
+    result=javascript("const p={words:input.words,approved:true};m.nudgeWords(p,new Set(input.ids),input.delta,6);console.log(JSON.stringify(p));",
+                      {'words':phrase(),'ids':selected,'delta':delta})
+    assert [w['id'] for w in result['words']]==[w['id'] for w in phrase()]
+    for word,timing in zip(result['words'],expected):
+        assert [word['start'],word['end']]==pytest.approx(timing)
+    assert not result['approved']
+    for before,after in zip(phrase(),result['words']):
+        if before['start']!=after['start']:assert after['confirmed'] and after['edited']
+        else:assert before==after
+
+
+def test_resizing_both_edges_pushes_neighbours_without_reordering_or_changing_their_lengths():
+    result=javascript("const right={words:input},left={words:structuredClone(input)};m.resizeWords(right,new Set(['of']),2,8);m.resizeWords(left,new Set(['water']),2,8,'water',2.5);console.log(JSON.stringify({right:right.words,left:left.words}));",phrase())
+    assert [(w['start'],w['end']) for w in result['right']]==[(1,1.5),(2,4),(4,4.5),(4.5,5),(5,5.5)]
+    assert [(w['start'],w['end']) for w in result['left']]==[(1,1.5),(1.5,2),(2,2.5),(2.5,4.5),(5,5.5)]
+
+
+def test_group_length_is_clamped_as_one_length_when_the_pushed_tail_reaches_the_audio_end():
+    result=javascript("const p={words:input};m.resizeWords(p,new Set(['scared','of','the','water','fall']),2,6);console.log(JSON.stringify(p.words));",phrase())
+    lengths=[w['end']-w['start'] for w in result]
+    assert lengths==pytest.approx([1]*5,abs=1e-6)
+    assert result[-1]['end']==pytest.approx(6,abs=1e-6)
+
+
+def test_sparse_pack_cannot_skip_intervening_supplied_lyrics():
+    result=javascript("const p={words:input};let error;try{m.packWords(p,new Set(['scared','the']),8)}catch(e){error=e.message}console.log(JSON.stringify({words:p.words,error}));",phrase())
+    assert result['words']==phrase() and 'consecutive words' in result['error']
+
+
+def test_repeated_moves_and_resizes_never_cross_words_or_audio_boundaries():
+    result=javascript("""
+let seed=271828;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32;};
+const p={words:Array.from({length:30},(_,i)=>({id:String(i),start:1+i*2,end:1.3+i*2}))};
+for(let i=0;i<1200;i++){
+ const ids=new Set(p.words.filter(()=>random()<.2).map(w=>w.id));if(!ids.size)ids.add(String(i%30));
+ if(i%3)m.nudgeWords(p,ids,(random()-.5)*20,65);
+ else m.resizeWords(p,ids,.05+random()*3,65);
+ for(let j=0;j<p.words.length;j++){
+  const w=p.words[j];
+  if(w.id!==String(j)||w.start<0||w.end>65||w.start>=w.end||(j&&p.words[j-1].end>w.start+1e-6))throw Error('Invalid order at edit '+i);
+ }
+}
+console.log(JSON.stringify(true));
+""")
+    assert result
+
+def test_a_blocked_boundary_move_preserves_lyric_approval_and_checks():
+    result=javascript("const p={words:[{id:'a',start:0,end:1}],approved:true};m.nudgeWords(p,new Set(['a']),-1,2);console.log(JSON.stringify(p));")
+    assert result=={'words':[{'id':'a','start':0,'end':1}],'approved':True}
+
 
 @pytest.mark.parametrize('time,selected',[(.3,'a'),(1.8,'a'),(2.1,'a'),(2.21,'b'),(3.1,'b'),(4.5,'b')])
 def test_space_uses_the_confirmed_twenty_percent_reaction_rule(time,selected):
@@ -44,6 +107,10 @@ def test_parts_hold_the_middle_of_a_word_without_changing_its_spelling():
     assert ''.join(p['text'] for p in result)=='built'
     assert [p['start'] for p in result]==pytest.approx([0,.1,.9])
     assert [p['end'] for p in result]==pytest.approx([.1,.9,1])
+
+def test_committing_an_unchanged_inline_word_preserves_its_highlight_parts():
+    result=javascript("const parts=m.wordParts('built','b|uil|t',[1,8,1]);const p={words:[{id:'a',text:'built',start:1,end:2,parts}]};m.insertWords(p,'built',1,2,p.words[0],'en','a');console.log(JSON.stringify(p.words[0]));")
+    assert result['parts'][1]['end']==pytest.approx(.9)
 
 
 def test_language_markers_are_metadata_never_generation_tokens():

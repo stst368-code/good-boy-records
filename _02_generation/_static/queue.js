@@ -235,12 +235,30 @@ export function initQueue({api, toast}) {
   const selectTab = bindTabs({
     list, entries, label: 'Run status', initial: tab,
     onSelect(name) {
-      if (name === tab) return;
+      if (name === tab) {syncStatusControls();return;}
       tab = name;
+      syncStatusControls();
+      element.dispatchEvent(new CustomEvent('queue-status-change',{bubbles:true,detail:{status:tab}}));
       entries.find(entry => entry.name === tab).panel.append(content);
       return changePage(0)?.catch(error => toast(error.message));
     },
   });
+  const integrated=Boolean(document.getElementById('workspaceSubnav'));
+  function syncStatusControls(){
+    if(!document.getElementById('workspaceSubnav'))return;
+    for(const entry of entries){
+      entry.button.hidden=['queued','completed','failed'].includes(entry.name);
+      if(!entry.button.hidden){entry.button.tabIndex=0;entry.button.removeAttribute('aria-selected');entry.button.setAttribute('aria-pressed',String(entry.name===tab));}
+    }
+  }
+  if(integrated){
+    list.setAttribute('role','group');list.setAttribute('aria-label','Additional run histories');
+    for(const entry of entries)if(['cancelled','attention'].includes(entry.name)){
+      entry.button.setAttribute('role','button');
+      entry.button.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key))event.stopImmediatePropagation();},true);
+    }
+    syncStatusControls();
+  }
 
   search.oninput = () => {
     clearTimeout(searchTimer);
@@ -422,6 +440,8 @@ export function initQueue({api, toast}) {
   return {
     element,
     refresh,
+    status:()=>tab,
+    showStatus(name){if(!tabs.some(([value])=>value===name))throw Error('Unknown generation status');return selectTab(name);},
     showQueue() {
       sequence++;
       pending = null;

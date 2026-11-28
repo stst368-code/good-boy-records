@@ -10,18 +10,36 @@
 </head>
 <body>
 <header class="topbar" id="workspaceHeader">
-  <a class="wordmark" href="#listen/review" aria-label="Good Boy Records Listen"><span class="logo">GBR</span><span>Good Boy Records<small>Studio</small></span></a>
-  <span id="workspaceTitle">Listen</span>
+  <a class="wordmark" href="#listen/review" aria-label="Good Boy Records Library"><span class="logo">GBR</span><span>Good Boy Records<small>Studio</small></span></a>
+  <span id="workspaceTitle">Library</span>
   <button id="workspaceMenu" type="button" class="quiet-button" aria-controls="workspaceNav" aria-expanded="false">Stages</button>
   <nav id="workspaceNav" aria-label="Studio stages">
-    <button id="listenTab" class="tab active" aria-current="page">Listen</button>
     <button id="writingTab" class="tab" hidden>Writing</button>
-    <button id="yamlTab" class="tab" hidden>YAML editor</button>
     <button id="generationTab" class="tab" hidden>Generation</button>
+    <button id="listenTab" class="tab active" aria-current="page">Library</button>
     <button id="preparationTab" class="tab" hidden>Preparation</button>
     <button id="publishingTab" class="tab" hidden>Publish</button>
   </nav>
   <button id="settingsButton" class="quiet-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span> <span class="settings-label">Settings</span></button>
+  <div id="workspaceSubnav">
+    <nav data-workspace-group="writing" role="tablist" aria-label="Writing sections" hidden>
+      <button id="writingMode0" type="button" role="tab" aria-controls="writingBase" data-workspace-view="writing" data-workspace-section="lyrics">Lyrics</button>
+      <button id="writingMode1" type="button" role="tab" aria-controls="writingCaptions" data-workspace-view="writing" data-workspace-section="captions">Captions</button>
+      <button id="yamlTab" class="tab" type="button" role="tab" aria-controls="yamlView" hidden>YAML editor</button>
+    </nav>
+    <nav id="genWorkspaceTabs" data-workspace-group="generation" role="tablist" aria-label="Generation sections" hidden>
+      <button id="genSetupTab" type="button" role="tab" aria-controls="genSetupPanel" data-workspace-view="generation" data-workspace-section="setup">Setup</button>
+      <button id="genQueueTab" type="button" role="tab" aria-controls="genQueuePanel" data-workspace-view="generation" data-workspace-section="queue">Running</button>
+      <button id="genCompletedTab" type="button" role="tab" aria-controls="genQueuePanel" data-workspace-view="generation" data-workspace-section="completed">Completed</button>
+      <button id="genFailedTab" type="button" role="tab" aria-controls="genQueuePanel" data-workspace-view="generation" data-workspace-section="failed">Failed</button>
+      <button id="genLabTab" type="button" role="tab" aria-controls="genLabPanel" data-workspace-view="generation" data-workspace-section="lab">Quick lab</button>
+    </nav>
+    <nav data-workspace-group="listen" role="tablist" aria-label="Library sections">
+      <button id="reviewTab" type="button" role="tab" aria-controls="reviewView queueView" aria-current="true">Review</button>
+      <button id="selectionTab" type="button" role="tab" aria-controls="selectionView">Reviewed</button>
+      <button id="libraryTab" type="button" role="tab" aria-controls="libraryView" hidden>Published</button>
+    </nav>
+  </div>
 </header>
 <main id="workspaceMain">
   <p id="workspaceLoading" role="status" hidden></p>
@@ -29,11 +47,6 @@
   <section id="publishingView" hidden aria-label="Publishing"></section>
   <section id="listenView" aria-label="Listen">
     <header class="listen-heading">
-      <nav class="listen-sources" aria-label="Listening collections">
-        <button id="reviewTab" type="button" aria-controls="reviewView queueView" aria-current="true">Review</button>
-        <button id="selectionTab" type="button" aria-controls="selectionView">Selection</button>
-        <button id="libraryTab" type="button" aria-controls="libraryView" hidden>Library</button>
-      </nav>
       <button id="jumpQueue" class="quiet-button" type="button" aria-controls="queueView" aria-expanded="false">Queue</button>
       <div id="reviewerBar" class="reviewer-bar" hidden><button id="changeUser" class="quiet-button" title="Change reviewer" aria-label="Change reviewer"><strong id="reviewerName"></strong><span aria-hidden="true">⌄</span></button></div>
     </header>

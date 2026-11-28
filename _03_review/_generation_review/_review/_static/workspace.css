@@ -101,7 +101,7 @@ body {
 #workspaceMain {
   width: 100%;
   min-width: 0;
-  max-width: 1720px;
+  max-width: none;
   margin: 0 auto;
   padding: 18px clamp(14px, 2vw, 32px) 20px;
 }
@@ -328,71 +328,37 @@ body {
   font-size: 13px;
 }
 
+#workspaceSubnav{flex:1 0 100%;width:100%;min-width:0;border-top:1px solid var(--line);margin-top:5px}
+#workspaceSubnav>nav{display:flex;align-items:center;gap:3px;overflow-x:auto;scrollbar-width:thin;min-height:37px}
+#workspaceSubnav>nav[hidden]{display:none}
+#workspaceSubnav:has(>nav:not([hidden])){display:block}
+#workspaceSubnav:not(:has(>nav:not([hidden]))){display:none}
+#workspaceSubnav button{flex:none;position:relative;min-height:37px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:12px;padding:7px 15px;white-space:nowrap}
+#workspaceSubnav button[aria-selected=true]{color:var(--gold);background:#30271d}
+#workspaceSubnav button[aria-selected=true]::after{content:"";position:absolute;bottom:0;height:2px;left:12px;right:12px;background:var(--gold)}
+#workspaceSubnav button::before{display:none}
+#writingControls,#genWorkspaceControls{display:none}
 @media (min-width: 1080px) {
-  body {
-    display: grid;
-    grid-template-columns: 176px minmax(0, 1fr);
-    align-items: start;
-  }
-
-  #workspaceHeader {
-    position: sticky;
-    top: 0;
-    grid-column: 1;
-    grid-row: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    height: calc(100dvh - var(--player-height));
-    padding: 17px 11px 10px;
-    border-right: 1px solid var(--line);
-  }
-
-  #workspaceHeader .wordmark {
-    padding-inline: 4px;
-  }
-
-  #workspaceMain {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  #workspaceNav {
-    display: grid;
-    width: 100%;
-    align-content: start;
-    margin: 12px 0 0;
-    overflow-y: auto;
-    min-height: 0;
-  }
-
-  #workspaceNav .tab:first-child {
-    margin-bottom: 7px;
-  }
-
-  #workspaceTitle,
-  #workspaceHeader #workspaceMenu {
-    display: none;
-  }
-
-  #settingsButton {
-    display: flex;
-    margin-top: auto;
-    padding-inline: 14px;
-  }
+  body{display:block}
+  #workspaceHeader{position:sticky;z-index:7;top:0;display:flex;flex-flow:row wrap;align-items:center;justify-content:flex-start;height:auto;padding:7px 16px 0;border-right:0;border-bottom:1px solid var(--line)}
+  #workspaceHeader .wordmark{padding:0 16px 0 0;min-width:175px}
+  #workspaceMain{margin:0;width:100%;max-width:none;padding:14px 18px 20px}
+  #workspaceNav{display:flex;align-items:center;gap:4px;margin:0;min-width:0;overflow:visible}
+  #workspaceNav .tab{width:auto;min-height:38px;text-align:center;padding:7px 15px;border-radius:5px}
+  #workspaceNav .tab:first-child{margin-bottom:0}
+  #workspaceTitle,#workspaceHeader #workspaceMenu{display:none}
+  #settingsButton{display:flex;margin:0 0 0 auto;padding:6px 12px}
 }
 
 @media (max-width: 1079px) {
-  html { scroll-padding-top: 62px; }
+  html { scroll-padding-top: 108px; }
 
   #workspaceHeader {
     z-index: 7;
     position: sticky;
     top: 0;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-start;
     min-height: 55px;

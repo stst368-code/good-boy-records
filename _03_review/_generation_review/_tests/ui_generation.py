@@ -62,6 +62,7 @@ def main():
         service, generation = app.state.service, app.state.generation
         generation.root = root
         app.state.yaml_editor.repo = root
+        app.state.writing.root = root
         app.state.yaml_editor.default_order_template = template
         app.state.yaml_editor.backups = root / '_97_app/_runtime/yaml_edits'
         boundary = ExecutionTests()
@@ -100,7 +101,7 @@ def main():
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto('http://127.0.0.1:18771')
                 page.locator('#knownReviewers button', has_text='Simon').click()
-                page.locator('#yamlTab').click()
+                page.locator('#writingTab').click();page.locator('#yamlTab').click()
                 page.wait_for_selector('.ye-file')
                 page.get_by_label('Select _yaml/gbr-local-smoke.yaml', exact=True).check()
                 page.locator('[data-role=kind]').select_option('add_template')
@@ -120,13 +121,13 @@ def main():
                     page.locator('#ye-save').click()
                 assert source.read_bytes() == original
                 page.locator('#generationTab').click()
-                page.wait_for_selector('.generation-file')
+                page.wait_for_selector('#genFiles .generation-file')
                 assert page.locator('#genRoot').input_value() == str(built)
                 # A repository/container path loads the standard catalogue and
                 # replaces the visible path with the root actually loaded.
                 page.locator('#genRoot').fill(str(root))
-                assert page.locator('.generation-file').count() == 0
-                page.locator('#genScan').click();page.wait_for_selector('.generation-file')
+                assert page.locator('#genFiles .generation-file').count() == 0
+                page.locator('#genScan').click();page.wait_for_selector('#genFiles .generation-file')
                 assert page.locator('#genRoot').input_value() == str(built)
                 page.locator('#genSelectVisible').click()
                 assert page.locator('#genSelected').inner_text().startswith('1 selected')
@@ -137,9 +138,9 @@ def main():
                 with page.expect_response('**/api/generation/catalogue?*') as failed:
                     page.locator('#genScan').click()
                 assert failed.value.status == 400
-                assert page.locator('.generation-file').count() == 0 and not boundary.calls
+                assert page.locator('#genFiles .generation-file').count() == 0 and not boundary.calls
                 page.locator('#genRoot').fill('')
-                page.locator('#genScan').click();page.wait_for_selector('.generation-file')
+                page.locator('#genScan').click();page.wait_for_selector('#genFiles .generation-file')
                 assert page.locator('#genRoot').input_value() == str(built)
                 page.locator('#genSelectVisible').click()
                 page.locator('.generation-advanced > summary').click()
@@ -154,7 +155,7 @@ def main():
                 page.locator('#genPreview').click()
                 page.wait_for_selector('#genPlan:not([hidden])')
                 assert '24 generations' in page.locator('#genPlanSummary').inner_text()
-                page.reload();page.locator('#generationTab').click();page.wait_for_selector('.generation-file')
+                page.reload();page.locator('#generationTab').click();page.wait_for_selector('#genFiles .generation-file')
                 assert page.locator('#genCfgMode').input_value()=='range'
                 assert page.locator('#genStepsMode').input_value()=='list'
                 assert page.locator('#genStepsList').input_value()=='20,30'
@@ -176,7 +177,7 @@ def main():
                 with page.expect_response('**/api/generation/start') as submitted:
                     page.locator('#genStart').click()
                 batch_id = submitted.value.json()['batch_id']
-                page.locator('#genRunTab-queued[aria-selected=true]').wait_for()
+                page.locator('#genQueueTab[aria-selected=true]').wait_for()
                 assert page.locator('.queue-job-filter').count()==0
                 assert page.get_by_role('searchbox',name='Find generation runs').input_value()==''
                 page.get_by_role('tab',name='Completed',exact=False).click()

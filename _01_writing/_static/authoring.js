@@ -26,10 +26,19 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     <p id="captionLibraryStatus" role="status"></p>`;
   caption.prepend(library);
   root.insertBefore(nav,assistant);root.insertBefore(base,assistant);root.insertBefore(caption,assistant);
-  const panels=[base,caption,assistant];const names=['Base','Captions','Model assistant'];
-  panels.forEach((panel,index)=>{panel.setAttribute('role','tabpanel');const button=document.createElement('button');button.type='button';button.textContent=names[index];button.id='writingMode'+index;button.setAttribute('role','tab');button.setAttribute('aria-controls',panel.id);button.setAttribute('aria-selected',String(index===0));panel.setAttribute('aria-labelledby',button.id);
-    button.onclick=()=>{panels.forEach((p,i)=>{p.hidden=i!==index;nav.children[i].setAttribute('aria-selected',String(i===index));});};
-    button.onkeydown=event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3;nav.children[next].click();nav.children[next].focus();}};nav.append(button);});
+  const panels=[base,caption,assistant],buttons=[];nav.id='writingControls';nav.hidden=true;
+  function showSection(name){
+    const index={lyrics:0,captions:1,assistant:2}[name]??0;
+    panels.forEach((panel,i)=>{panel.hidden=i!==index;buttons[i].setAttribute(i===2?'aria-pressed':'aria-selected',String(i===index));});
+    root.dataset.writingSection=['lyrics','captions','assistant'][index];
+    root.dispatchEvent(new CustomEvent('workspace-section-change',{bubbles:true}));
+  }
+  panels.forEach((panel,index)=>{
+    const button=document.createElement('button');button.type='button';button.textContent=['Lyrics','Captions','Model assistant'][index];
+    button.id=index===2?'writingMode2':'writingControl'+index;button.onclick=()=>showSection(['lyrics','captions','assistant'][index]);buttons.push(button);
+    panel.setAttribute('role',index===2?'region':'tabpanel');panel.setAttribute('aria-labelledby',index===2?button.id:'writingMode'+index);
+    if(index===2){button.className='quiet-button';root.querySelector('.section-heading').append(button);}else nav.append(button);
+  });
   const $=id=>document.getElementById(id);
   let options=null,source=null,baseRequest=null,captionRequest=null;
   const changed=()=>{baseRequest=null;};
@@ -149,5 +158,5 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     const result=await api('/writing/captions',request);if(library.open)await loadLibrary();else libraryRows=null;options=await api('/writing/authoring');buildOptions();await refreshDrafts();onPublished?.('template');
     $('captionStatus').textContent='Saved custom caption: '+result.id+(request.song_id?' · linked to song #'+request.song_id:' · unlinked pool');toast('Custom caption saved.');
   });
-  return {async open(){options=await api('/writing/authoring');buildOptions();sections();}};
+  return {showSection,section:()=>root.dataset.writingSection||'lyrics',async open(){options=await api('/writing/authoring');buildOptions();sections();}};
 }

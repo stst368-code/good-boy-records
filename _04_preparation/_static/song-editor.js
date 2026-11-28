@@ -10,7 +10,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  const host=globalThis.document.createElement('section');host.className='song-editor prep-card';host.setAttribute('aria-label','Song timeline editor');
  host.innerHTML=`
  <header class="song-heading"><div><span class="song-eyebrow">SONG STUDIO</span><h2 id="songTitle">Your song, one timeline</h2></div><div class="song-save"><span id="songSaveState" role="status">Loading…</span><button id="songUndo" class="secondary" title="Undo · Ctrl Z">↶</button><button id="songRedo" class="secondary" title="Redo · Ctrl Shift Z">↷</button><button id="songSave">Save version</button></div></header>
- <div class="song-transport"><button id="songPlay" class="song-play" aria-label="Play song">▶ Play</button><button id="songBack" class="secondary" aria-label="Back two seconds">−2s</button><output id="songClock">0:00 / 0:00</output><label>Listen to<select id="songListen"><option value="draft">Arrangement · edits + clips</option><option value="processed" disabled>Processed preview</option></select></label><label class="prep-checkbox"><input id="songLoop" type="checkbox">Loop range</label><label>Speed<select id="songSpeed"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option></select></label><div class="song-zoom"><button id="songZoomOut" class="secondary" aria-label="Zoom out">−</button><output id="songZoomLabel">Fit</output><button id="songZoomIn" class="secondary" aria-label="Zoom in">+</button><button id="songFit" class="secondary">Fit</button></div></div>
+ <div class="song-transport"><button id="songPlay" class="song-play" aria-label="Play song">▶ Play</button><button id="songBack" class="secondary" aria-label="Back two seconds">−2s</button><output id="songClock">0:00 / 0:00</output><label>Listen to<select id="songListen"><option value="draft">Arrangement · edits + clips</option><option value="processed" disabled>Processed preview</option></select></label><label class="prep-checkbox"><input id="songLoop" type="checkbox">Loop range</label><label>Speed<select id="songSpeed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option></select></label><div class="song-zoom"><button id="songZoomOut" class="secondary" aria-label="Zoom out">−</button><output id="songZoomLabel">Fit</output><button id="songZoomIn" class="secondary" aria-label="Zoom in">+</button><button id="songFit" class="secondary">Fit</button></div></div>
  <div class="song-tools" role="toolbar" aria-label="Song editing tools"><button id="songSplit" class="secondary">Split at playhead</button><button id="songBreak" class="secondary">＋ Silence</button><button id="songNeedle" class="secondary">Needle break</button><label>Selected range<select id="songGesture"><option value="">Record gesture…</option><option value="scratch">Vinyl scratch</option><option value="stop">Record stop</option><option value="start">Record start</option><option value="stutter">Stutter / repeat</option><option value="reverse">Reverse</option><option value="mute">Mute music</option><option value="normal">Normal playback</option></select></label><button id="songAddLight" class="secondary">＋ Light cue</button></div>
  <div class="song-canvas-wrap"><canvas id="songTimeline" height="390" tabindex="0" role="application" aria-label="Song timeline. Drag words or edges to adjust timing. Ctrl-click adds words; Shift-click selects a range. Double-click a word to extend and edit it; double-click empty lyric space to add words."></canvas><textarea id="songInlineWords" rows="2" hidden spellcheck="false" aria-label="Edit timeline lyrics" placeholder="Type lyrics · Enter to save · Escape to cancel"></textarea></div>
  <div class="song-word-ribbon" id="songWordRibbon" role="group" aria-label="Readable timeline lyrics"></div>
@@ -184,7 +184,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(!occurrence)return;
   const id=occurrence.source_id;
   if(event.shiftKey&&wordAnchor){
-   const ordered=[...new Set(lyricProjection.map(w=>w.source_id))],a=ordered.indexOf(wordAnchor),b=ordered.indexOf(id);
+   const ordered=document.words.filter(w=>!w.omitted&&w.start!=null).map(w=>w.id),a=ordered.indexOf(wordAnchor),b=ordered.indexOf(id);
    if(a>=0&&b>=0)wordSelection=new Set(ordered.slice(Math.min(a,b),Math.max(a,b)+1));
    else wordSelection.add(id);
   }else if(event.ctrlKey||event.metaKey){
@@ -385,9 +385,10 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  canvas.onpointerdown=event=>{
   if(event.button!==0||!document)return;canvas.focus();const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*390/rect.height;
   const hit=y<30?null:[...hits].reverse().find(h=>x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h);
+  const mode=event.shiftKey?'range':hit?.kind==='word'?'word':hit?.kind==='sound'?'sound':'pan';
   if(hit?.kind==='word')selectWord(wordOccurrence(hit.id),event);
-  else{selected=hit?{kind:hit.kind,id:hit.id}:null;wordSelection.clear();wordAnchor=null;inspect();}
-  drag={x:event.clientX,time:T(x),hit,before:snapshot(),moved:false,original:null,edge:null,modifier:hit?.kind==='word'&&(event.ctrlKey||event.metaKey||event.shiftKey)};
+  else if(mode==='sound'){selected={kind:hit.kind,id:hit.id};wordSelection.clear();wordAnchor=null;inspect();}
+  drag={x:event.clientX,time:T(x),y,viewStart,mode,hit,before:snapshot(),moved:false,original:null,edge:null,modifier:hit?.kind==='word'&&(event.ctrlKey||event.metaKey)};
   if(hit?.kind==='sound')drag.original=clone(sounds(document).find(s=>s.id===hit.id));
   if(hit?.kind==='word'){
    const occurrence=lyricProjection.find(w=>w.id===hit.id);drag.wordSegment=spans(document).find(s=>s.id===occurrence.segment_id);drag.original=clone(document.words.find(w=>w.id===occurrence.source_id));
@@ -399,34 +400,37 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(!drag){
    const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*390/rect.height;
    const hit=[...hits].reverse().find(h=>h.kind==='word'&&x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h),word=hit&&wordOccurrence(hit.id);
-   canvas.title=word?word.text+' · '+stamp(word.start)+' → '+stamp(word.end):'Double-click empty lyric space to add words';return;
+   canvas.title=word?word.text+' · '+stamp(word.start)+' → '+stamp(word.end):'Drag to pan · Wheel to zoom · Shift-drag to select · Double-click the lyric lane to add words';return;
   }
   if(drag.modifier)return;const delta=(event.clientX-drag.x)/(canvas.clientWidth-100)*viewSpan;
   if(Math.abs(event.clientX-drag.x)>4)drag.moved=true;if(!drag.moved)return;
-  if(drag.hit?.kind==='sound'){
+  if(drag.mode==='pan'){
+   viewStart=clamp(drag.viewStart-delta,0,Math.max(0,duration(document)-viewSpan));follow.setAttribute('aria-pressed','false');canvas.style.cursor='grabbing';rangeInputs();
+  }else if(drag.mode==='range'){
+   range={start:Math.min(drag.time,clamp(drag.time+delta,0,duration(document))),end:Math.max(drag.time,clamp(drag.time+delta,0,duration(document)))};rangeInputs();
+  }else if(drag.mode==='sound'){
    const object=document.sounds.find(s=>s.id===drag.hit.id),at=clamp(drag.original.position+delta,0,duration(document));object.segment_id?anchorAt(object,at):object.at=at;
-  }else if(drag.hit?.kind==='word'&&drag.wordSegment?.mode==='normal'){
+  }else if(drag.mode==='word'&&drag.wordSegment?.mode==='normal'){
    document.words=clone(drag.before.words);
    if(drag.edge==='move')nudgeWords(document,wordIds(),delta,data.source_duration);
    else{const timing=shiftWordTiming(drag.original,drag.edge,delta,data.source_duration);resizeWords(document,wordIds(),timing.end-timing.start,data.source_duration,drag.original.id,drag.edge==='start'?timing.start:null);}
    lyricProjection=words(document);
-  }else if(!drag.hit||event.shiftKey){
-   range={start:Math.min(drag.time,clamp(drag.time+delta,0,duration(document))),end:Math.max(drag.time,clamp(drag.time+delta,0,duration(document)))};rangeInputs();
-  }else if(drag.hit.kind==='music')q('songHint').textContent='Release over another music section to move this section there.';draw();
+  }draw();
  };
  canvas.onpointerup=event=>{
   if(!drag)return;const current=drag;drag=null;if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId);
-  if(current.moved&&current.hit?.kind==='music'&&!event.shiftKey){
-   const at=T(event.clientX-canvas.getBoundingClientRect().left),target=spans(document).find(s=>at>=s.at&&at<s.until);
-   if(target&&target.id!==current.hit.id){
-    const from=document.segments.findIndex(s=>s.id===current.hit.id),object=document.segments.splice(from,1)[0],to=document.segments.findIndex(s=>s.id===target.id);document.segments.splice(to+(at>(target.at+target.until)/2?1:0),0,object);document.approved=false;
-   }
+  canvas.style.cursor='';
+  if(!current.moved&&current.mode==='pan'){
+   selected=current.hit?{kind:current.hit.kind,id:current.hit.id}:null;wordSelection.clear();wordAnchor=null;
+   player.seek(current.time);range={start:current.time,end:current.time};rangeInputs();
   }
-  if(!current.moved&&!current.hit){player.seek(current.time);range={start:current.time,end:current.time};rangeInputs();}
-  else if(!current.moved&&current.hit?.kind==='music')player.seek(current.time);
+  if(current.moved&&current.mode==='range'&&current.y>=220&&current.y<=288){
+   const inside=lyricProjection.filter(w=>w.end>range.start&&w.start<range.end);wordSelection=new Set(inside.map(w=>w.source_id));
+   if(inside.length){selected={kind:'word',id:inside[0].id};wordAnchor=inside[0].source_id;}
+  }
   changed(current.before);refreshPlaybackLoop();inspect();draw();
  };
- canvas.onpointercancel=()=>{if(drag){document=drag.before;drag=null;lyricProjection=words(document);draw();}};
+ canvas.onpointercancel=()=>{if(drag){document=drag.before;viewStart=drag.viewStart;drag=null;canvas.style.cursor='';lyricProjection=words(document);rangeInputs();draw();}};
  canvas.onkeydown=guard(async event=>{
   if(event.key==='Enter'){event.preventDefault();openWordEntry(selected?.kind==='word'?wordOccurrence(selected.id):null,player.time());return;}
   if(['ArrowLeft','ArrowRight'].includes(event.key)){
@@ -456,6 +460,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(range.start>range.end)[range.start,range.end]=[range.end,range.start];rangeInputs();refreshPlaybackLoop();draw();
  };
  function zoom(factor){const center=player.active()?player.time():viewStart+viewSpan/2;viewSpan=clamp(viewSpan*factor,.25,duration(document));viewStart=clamp(center-viewSpan/2,0,duration(document)-viewSpan);rangeInputs();draw();}
+ canvas.addEventListener('wheel',event=>{
+  if(!document||!event.deltaY)return;event.preventDefault();
+  const rect=canvas.getBoundingClientRect(),fraction=clamp((event.clientX-rect.left-90)/(canvas.clientWidth-100),0,1),anchor=viewStart+fraction*viewSpan;
+  const unit=event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1;
+  viewSpan=clamp(viewSpan*Math.exp(clamp(event.deltaY*unit*.002,-1,1)),.25,duration(document));
+  viewStart=clamp(anchor-fraction*viewSpan,0,Math.max(0,duration(document)-viewSpan));rangeInputs();draw();cache();
+ },{passive:false});
  q('songZoomIn').onclick=()=>zoom(.5);q('songZoomOut').onclick=()=>zoom(2);q('songFit').onclick=()=>{viewStart=0;viewSpan=duration(document);rangeInputs();draw();};
  q('songSelection').onclick=guard(async()=>{if(range.end<=range.start)throw Error('Select a range first');player.pause();player.seek(range.start);player.setStop(q('songLoop').checked?null:range.end);refreshPlaybackLoop();await player.play();});
  q('songSplit').onclick=()=>mutate(()=>{const id=split(document,player.time());if(id)selected={kind:'music',id};});
@@ -502,19 +513,35 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   input.style.left=clamp(X(at),5,Math.max(5,canvas.clientWidth-280))+'px';input.style.top=(222/390*canvas.clientHeight)+'px';
   input.focus();input.select();
  }
- function closeWordEntry(){q('songInlineWords').hidden=true;inlineEdit=null;canvas.focus();}
+ function closeWordEntry(focus=true){inlineEdit=null;q('songInlineWords').hidden=true;if(focus)canvas.focus();}
+ function commitWordEntry(focus=true){
+  if(!inlineEdit)return;
+  const before=snapshot(),value=q('songInlineWords').value;
+  if(!value.trim()){closeWordEntry(focus);return;}
+  try{
+   const made=insertWords(document,value,inlineEdit.start,inlineEdit.end,inlineEdit.reference,document.language,inlineEdit.id);
+   q('songLanguage').value=document.language;wordSelection=new Set(made.map(w=>w.id));wordAnchor=made[0].id;selected={kind:'word',id:'source_'+made[0].id};
+   closeWordEntry(focus);changed(before);
+  }catch(error){document=before;toast(error.message);if(!focus)closeWordEntry(false);}
+ }
+ globalThis.document.addEventListener('pointerdown',event=>{
+  if(!inlineEdit||q('songInlineWords').contains(event.target))return;
+  const target=event.target.closest('[data-source-word],[data-ribbon-word]');
+  commitWordEntry(false);
+  // Committing refreshes the word strips. Preserve the click that dismissed
+  // the editor even if its original button was replaced in that refresh.
+  if(target&&!target.isConnected){
+   event.preventDefault();
+   const occurrence=target.dataset.sourceWord?wordOccurrence('source_'+target.dataset.sourceWord):wordOccurrence(target.dataset.ribbonWord);
+   selectTextWord(event,occurrence);canvas.focus();
+  }
+ },true);
+ q('songInlineWords').onblur=()=>{if(inlineEdit)commitWordEntry(false);};
  q('songInlineWords').onkeydown=event=>{
   event.stopPropagation();
   if(event.key==='Escape'){event.preventDefault();closeWordEntry();return;}
   if(event.key==='Enter'&&!event.shiftKey){
-   event.preventDefault();if(!inlineEdit)return;
-   const before=snapshot();
-   try{
-    const made=insertWords(document,event.target.value,inlineEdit.start,inlineEdit.end,inlineEdit.reference,document.language,inlineEdit.id);
-    q('songLanguage').value=document.language;
-    wordSelection=new Set(made.map(w=>w.id));wordAnchor=made[0].id;selected={kind:'word',id:'source_'+made[0].id};
-    closeWordEntry();changed(before);
-   }catch(error){document=before;toast(error.message);}
+   event.preventDefault();commitWordEntry();
   }
  };
  canvas.ondblclick=event=>{
