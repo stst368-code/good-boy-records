@@ -42,14 +42,14 @@ def main():
             page=browser.new_page(viewport={'width':args.width,'height':1050});page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(f'http://127.0.0.1:{port}');page.locator('#knownReviewers button',has_text='Simon').click()
             def open_tab():
-                if args.width<1080:page.locator('#workspaceMenu').click()
+                if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click();page.wait_for_selector('#workspaceLoading',state='hidden')
             open_tab()
             def draft():
                 return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
-            def point(seconds,y=233):
+            def point(seconds,y=244):
                 stage=page.locator('#songTimeline');stage.scroll_into_view_if_needed();rect=stage.bounding_box()
                 return {'x':rect['x']+90+(rect['width']-100)*seconds/8,'y':rect['y']+y*rect['height']/390}
             def word(text):return page.locator('#songLyricText [data-source-word]',has_text=text).filter(has_text=text)
@@ -79,6 +79,12 @@ def main():
             first=clock();page.wait_for_timeout(1000);elapsed=clock()-first;page.locator('#songPlay').click()
             assert .15<elapsed<.4,elapsed
             page.locator('#songSpeed').select_option('1')
+            before_trim=prep.song_projects.get(gid)['project']['words'];start=point(.75)
+            page.keyboard.down('Control');page.mouse.move(**start);page.mouse.down()
+            page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.45/8,start['y'],steps=8)
+            page.mouse.up();page.keyboard.up('Control')
+            trimmed=draft()['words'];assert abs(trimmed[1]['start']-1.45)<.001 and trimmed[1]['end']==1.6 and trimmed[2:]==before_trim[2:]
+            page.locator('#songUndo').click();assert draft()['words']==before_trim
             page.mouse.dblclick(**point(.75))
             page.locator('#songInlineWords').wait_for(state='visible');assert page.locator('#songInlineWords').input_value()=='built'
             assert abs(draft()['words'][0]['end']-1.3)<.001

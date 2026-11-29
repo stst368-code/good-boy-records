@@ -1,0 +1,111 @@
+/* Shared Studio controls, with the same stages and sections at every width. */
+.studio-access { margin-block: 20px; padding-block: 14px; border-block: 1px solid var(--line); }
+.studio-access h3 { margin: 0 0 10px; }
+.studio-access p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+#studioPairCode { display: block; font: 28px/1.8 ui-monospace, monospace; letter-spacing: .22em; color: var(--gold); }
+#studioCode { max-width: 230px; font: 22px ui-monospace, monospace; letter-spacing: .16em; }
+.song-touch-tools, #songToolsToggle { display: none; }
+@media (max-width: 1079px) {
+  html { scroll-padding-block: 160px calc(var(--player-height, 96px) + 20px); }
+  body { padding-bottom: calc(var(--player-height, 96px) + env(safe-area-inset-bottom) + 18px); }
+  #workspaceHeader { display: grid; grid-template-columns: auto 1fr auto; gap: 0 10px; padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); }
+  #workspaceHeader .wordmark { grid-column: 1; grid-row: 1; margin-block: 7px; }
+  #workspaceHeader #workspaceTitle { grid-column: 2; grid-row: 1; margin: 0; font-size: 16px; }
+  #workspaceHeader #workspaceMenu { display: none; }
+  #workspaceHeader #workspaceNav { position: static; display: flex; grid-column: 1 / -1; width: auto; max-width: 100%; max-height: none; padding: 3px 0; border: 0; border-top: 1px solid var(--line); background: none; box-shadow: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; border-radius: 0; gap: 3px; }
+  #workspaceHeader #workspaceNav .tab { flex: 0 0 auto; width: auto; min-height: 44px; padding: 9px 13px; text-align: center; font-size: 13px; }
+  #workspaceNav [aria-current="page"]::before { inset: auto 12px 1px; width: auto; height: 2px; }
+  #workspaceHeader #settingsButton { grid-column: 3; grid-row: 1; min-width: 44px; min-height: 44px; margin: 0; justify-content: center; }
+  #workspaceSubnav { grid-column: 1 / -1; width: 100%; min-width: 0; }
+  #workspaceSubnav nav { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  #workspaceSubnav button { flex: none; min-height: 44px; font-size: 13px; white-space: nowrap; }
+  #workspaceMain { padding: 12px max(10px, env(safe-area-inset-right)) 16px max(10px, env(safe-area-inset-left)); }
+  #workspaceMain :is(section, article, fieldset, label) { min-width: 0; }
+  #workspaceMain :is(button, .song-import, .video-file-button), dialog :is(button, summary), #nowPlaying button { min-height: 44px !important; }
+  #workspaceMain button, dialog button { touch-action: manipulation; }
+  #workspaceMain :is(input, select, textarea), dialog :is(input, select, textarea) { max-width: 100%; font-size: 16px !important; }
+  #workspaceMain :is(input, select):not([type=checkbox], [type=radio], [type=range]), dialog :is(input, select):not([type=checkbox], [type=radio], [type=range]) { min-height: 44px; }
+  :is(input[type=checkbox], input[type=radio]) { width: 22px; height: 22px; flex: 0 0 22px; }
+  input[type=range] { min-height: 40px; touch-action: pan-y; }
+  :is(.generation-panel, .prep-card, .writing-base, .caption-field) { min-width: 0; }
+  .generation-monitor { position: static; max-height: none; }
+  :is(.generation-file, .choice-row, .queue-row) { min-height: 48px; }
+  :is(.generation-inline, .prep-actions, .settings-actions, .export-links) { flex-wrap: wrap; }
+  :is(.generation-files, #genPlanRows, .runpod-table-wrap, .job-table-wrap, .queue-table-wrap) { overscroll-behavior: contain; }
+  dialog { width: min(700px, calc(100% - 20px)); max-width: calc(100% - 20px); max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px); margin: auto; padding: 18px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px; }
+  dialog .dialog-heading { gap: 10px; }
+  dialog h2 { font-size: 20px; }
+  dialog .close { flex: 0 0 44px; min-width: 44px; }
+  #toast { max-width: calc(100vw - 24px); overflow-wrap: anywhere; bottom: calc(var(--player-height, 96px) + env(safe-area-inset-bottom) + 12px); }
+  #nowPlaying { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  #preparationView.timeline-workbench .song-heading { flex-wrap: wrap; padding: 8px; }
+  #preparationView.timeline-workbench .prep-project-bar { flex: 1 1 calc(100% - 60px); flex-wrap: wrap; }
+  #preparationView.timeline-workbench .prep-project-bar > label:first-child { flex: 1 1 160px; min-width: 0; }
+  #preparationView.timeline-workbench #prepFlagFilter { flex: 1 1 100%; max-width: none; font-size: 12px; }
+  #preparationView.timeline-workbench .song-save { flex: 1 1 100%; flex-wrap: wrap; margin: 0; }
+  #preparationView.timeline-workbench #songSaveState { flex: 1 1 100%; max-width: none; }
+  #preparationView.timeline-workbench .song-save button { font-size: 13px; padding-inline: 12px; }
+  #preparationView.timeline-workbench .song-transport { gap: 8px; padding: 8px; }
+  #preparationView.timeline-workbench .song-transport label { font-size: 12px; }
+  #preparationView.timeline-workbench .song-transport select { max-width: 100%; }
+  #preparationView.timeline-workbench #songListen { max-width: 100%; }
+  #preparationView.timeline-workbench .song-zoom { flex-wrap: wrap; }
+  #preparationView.timeline-workbench #songToolsToggle { display: inline-flex; align-items: center; }
+  #preparationView.timeline-workbench .song-tools { display: none; padding: 8px; }
+  #preparationView.timeline-workbench .song-editor[data-tools-open=true] .song-tools { display: flex; }
+  .workbench-gestures { border: 0; padding: 0; margin: 0; flex-wrap: wrap; }
+  #preparationView.timeline-workbench .song-tools button { font-size: 13px; }
+  .song-touch-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px; border-block: 1px solid var(--line); background: #131e26; }
+  .song-touch-tools label { flex-direction: row; display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 0; }
+  .song-touch-tools select { width: auto; }
+  .song-touch-tools button { padding: 8px 10px; font-size: 13px; }
+  .song-touch-tools p { margin: 0; width: 100%; font-size: 12px; color: var(--muted); }
+  #preparationView.timeline-workbench #songTimeline { height: 280px; }
+  #preparationView .song-word-ribbon { max-height: 100px; }
+  #preparationView .song-word-ribbon button { min-width: 44px; }
+  #preparationView.timeline-workbench .song-view { flex-wrap: wrap; padding: 8px; }
+  #preparationView.timeline-workbench #songScroll { flex: 1 1 100%; max-width: none; }
+  #preparationView.timeline-workbench .song-view label { font-size: 12px; }
+  #preparationView.timeline-workbench #songAlignmentStatus { font-size: 12px; }
+  #preparationView.timeline-workbench .workbench-tabs { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  #preparationView.timeline-workbench .workbench-tabs button { font-size: 13px; padding-inline: 14px; flex: none; }
+  #preparationView.timeline-workbench .workbench-body { display: block; height: auto; max-height: none; overflow: visible; }
+  #preparationView.timeline-workbench :is(.workbench-dock, .workbench-content) { max-height: none; overflow: visible; }
+  #preparationView.timeline-workbench .workbench-inspector { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  #preparationView.timeline-workbench .song-render { flex-wrap: wrap; padding: 10px; }
+  #preparationView.timeline-workbench .song-render button { font-size: 13px; }
+  #preparationView.timeline-workbench #songMasterChoice { width: 100%; }
+  #preparationView.timeline-workbench #songRenderState { flex: 1 1 100%; max-width: 100%; }
+  #preparationView.timeline-workbench #prepComplete { margin-left: 0; }
+  .video-layout { grid-template-columns: minmax(0, 1fr); }
+  .video-stage-column { grid-row: 1; }
+  .video-layout aside.video-zones { grid-row: 2; max-height: none; }
+  .video-zones #videoZoneList { display: flex; gap: 8px; overflow-x: auto; }
+  .video-zone { flex: 0 0 170px; min-width: 0; }
+  .video-layout aside.video-inspector { grid-column: 1; max-height: none; overflow: visible; }
+  .video-inspector #videoZoneFields { display: block; }
+  .video-inspector :is(button, .video-file-button) { font-size: 13px !important; padding: 10px !important; }
+  .video-stage #videoCropCanvas { max-height: min(55dvh, 500px); }
+  .video-caption-settings label { max-width: 100%; }
+  .timeline-workbench[data-prep-pane=video] .song-touch-tools { display: none; }
+}
+@media (max-width: 520px) {
+  .form-grid, .caption-meta, .writing-metadata { grid-template-columns: minmax(0, 1fr); }
+  .generation-panel { padding: 12px; }
+  .generation-submit { flex-wrap: wrap; }
+  .generation-submit button { flex: 1 1 100%; }
+  #preparationView.timeline-workbench .prep-header-actions { margin-left: 0; }
+  #preparationView.timeline-workbench .song-transport > label:first-of-type { flex: 1 1 100%; }
+  #preparationView.timeline-workbench #songListen { flex: 1; }
+  #preparationView.timeline-workbench .workbench-queue { margin-left: 0; }
+  #preparationView.timeline-workbench #prepQueueStatus { max-width: none; }
+  #preparationView.timeline-workbench .song-render > button { flex: 1 1 45%; }
+  #preparationView.timeline-workbench #prepComplete { flex-basis: 100%; }
+  .video-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .video-job { grid-template-columns: minmax(0, 1fr); }
+  .studio-point { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 520px) and (max-width: 1079px) {
+  #workspaceHeader { position: relative; }
+  dialog { max-height: calc(100dvh - 12px); }
+}

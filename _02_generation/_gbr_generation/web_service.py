@@ -15,6 +15,7 @@ from .catalogue import Catalogue, Issue, Styles
 from .planner import json_text, preflight, prepare_batch, verify_plan
 from .connections import connection_key, execution, key_candidates, normalize
 from .review_selection import select_by_rating
+from .caption_selection import BANDS, caption_statistics, eligible, sample_captions
 from .yaml_document import YamlDocument
 from _gbr_lyrics import model_lyrics
 from .experiments import expand, MAX_RUNS
@@ -250,13 +251,16 @@ class GenerationService:
         caption_count = data.get('caption_count', 1)
         if type(caption_count) is not int or not 1 <= caption_count <= 1000:
             raise ValueError('Choose 1 to 1000 caption templates per track')
+        caption_groups=data.get('caption_groups')
+        if caption_groups is not None and (type(caption_groups) is not int or not 1<=caption_groups<=1000):raise ValueError('Choose 1 to 1000 caption groups per track')
+        set_band=data.get('caption_rating','any');group_band=data.get('caption_group_rating','any')
+        if set_band not in BANDS or group_band not in BANDS:raise ValueError('Unknown caption rating filter')
+        statistics=caption_statistics(self.review.db,styles,reference_root) if set_band!='any' or group_band!='any' else None
         caption_mode = data.get('caption_mode')
         if caption_mode not in {None, 'random', 'mix', 'yaml', 'catalogue'}:
             raise ValueError('Unknown caption selection mode')
         if data.get('template_id') and caption_count != 1 or caption_mode in {'yaml', 'catalogue', None} and caption_count != 1:
             raise ValueError('Several captions require random caption selection')
-        if len(selected) * len(combinations) * caption_count > MAX_RUNS:
-            raise ValueError('Batch exceeds 10000 generations; select fewer tracks, captions or combinations')
         spec['experiments'] = experiment
         if connection['backend']=='comfyui':
             sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_99_tools/_workers_comfyui'))
@@ -274,7 +278,7 @@ class GenerationService:
                 'model_revision':None if entry['connection']['backend']=='comfyui' else data.get('model_revision') or SMOKE_MODEL_REVISION}
             if data.get('parameter_priority')=='form':candidate_spec['batch']=dict(candidate_spec['defaults'])
             worker_contexts.append((entry,candidate_data,candidate_spec))
-        checked = []
+        checked = [];planned_total=0;data['_caption_skipped']=[]
         for item in selected:
             planned = []
             random_ids = None
@@ -283,6 +287,7 @@ class GenerationService:
                 caption_style = data.get('caption_style') or (rating_filter or {}).get('style')
                 caption_pool = [key for key, row in styles.by_id.items()
                         if (allowed_templates is None or key in allowed_templates)
+                        and (statistics is None or eligible(key,statistics,styles.by_id,set_band,group_band))
                         and (not row.get('song_id') or str(row['song_id'])==str(item.song_id))
                         and (not caption_cluster or row['cluster'].casefold() == caption_cluster.strip().casefold())
                         and (not caption_style or row['style_primary'].casefold() == caption_style.strip().casefold())]
@@ -294,14 +299,14 @@ class GenerationService:
                         sets.setdefault((row['cluster'].casefold(), style), []).append(key)
                     partners = {key: [other for other in group if other != key]
                                 for group in sets.values() if len(group) >= 2 for key in group}
-                    caption_pool = list(partners)
-                    if not caption_pool:
-                        raise ValueError('Select at least two eligible captions of the same style to mix')
-                if caption_count > len(caption_pool):
-                    raise ValueError(f'Caption pool has {len(caption_pool)} templates; choose fewer captions or broaden the filters')
-                random_ids = rng.sample(caption_pool, caption_count)
+                if not caption_pool:
+                    data['_caption_skipped'].append(str(item.path))
+                    continue
+                random_ids = sample_captions(caption_pool,styles.by_id,caption_count,caption_groups,rng)
                 if caption_mode == 'mix':
-                    random_ids = [(key, rng.choice(partners[key])) for key in random_ids]
+                    random_ids = [(key, rng.choice(partners[key])) if key in partners else key for key in random_ids]
+            planned_total+=len(random_ids or [None])*len(combinations)
+            if planned_total>MAX_RUNS:raise ValueError('Batch exceeds 10000 generations; select fewer tracks, captions or combinations')
             for caption_index, chosen_template in enumerate(random_ids or [data.get('template_id')]):
                 for overrides, combination_index, repeat_index in combinations:
                     if not pool:
@@ -432,11 +437,11 @@ class GenerationService:
                 'launcher': (data.get('_worker') or {}).get('launcher'),
                 'workers':data.get('_pool'),
                 'root': catalogue.root, 'layout': data.get('layout', 'single'),
-                'selection': {key: data.get(key) for key in ('purpose','experiment_label','worker_id','files', 'all_inputs', 'songs', 'albums', 'order', 'rating_filter', 'parameter_priority', 'template_id', 'catalogue_captions', 'caption_mode', 'caption_count', 'caption_cluster', 'caption_style','caption_templates', 'experiments','remix','lab')}}
+                'selection': {key: data.get(key) for key in ('purpose','experiment_label','worker_id','files', 'all_inputs', 'songs', 'albums', 'order', 'rating_filter', 'parameter_priority', 'template_id', 'catalogue_captions', 'caption_mode', 'caption_count', 'caption_groups', 'caption_rating', 'caption_group_rating', '_caption_skipped', 'caption_cluster', 'caption_style','caption_templates', 'experiments','remix','lab')}}
             self.previews[token]['selection']['resolved_worker_id']=(data.get('_worker') or {}).get('id',connection_key(connection))
             if rating_evidence is not None:
                 self.previews[token]['selection']['review_filter'] = rating_evidence
-        return {'token': token, 'inputs': [record.summary() for record in checked], 'ready': sum(record.ready for record in checked),
+        return {'token': token, 'caption_skipped':data.get('_caption_skipped',[]), 'inputs': [record.summary() for record in checked], 'ready': sum(record.ready for record in checked),
                 'invalid': sum(not record.ready for record in checked),
                 'purpose': spec['purpose'], 'experiment_label': spec['experiment_label'],
                 'output_root': str(self.experimental if spec['purpose'] == 'experiment' else self.generated),

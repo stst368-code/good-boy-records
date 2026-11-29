@@ -616,7 +616,7 @@ export function initPreparation({api,toast}){
   catch(error){if(!root.hidden)toast(error.message);}
   finally{polling=false;}
  }
- function startPolling(){clearInterval(timer);timer=setInterval(pollProcessing,2000);}
+ function startPolling(){clearInterval(timer);timer=setInterval(pollProcessing,matchMedia('(pointer:coarse)').matches?4000:2000);}
  return {
   canLeave:()=>timeline.canSwitch(),
   async open(options={}){

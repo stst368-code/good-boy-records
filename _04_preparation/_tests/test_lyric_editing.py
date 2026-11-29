@@ -214,3 +214,34 @@ def test_known_text_refinement_reports_unsupported_languages_without_losing_anch
     result,measurements=module.refine(words,None,3,Missing,SimpleNamespace(),'cpu',lambda *a,**k:None)
     assert result==words and measurements['refined_words']==0
     assert measurements['warnings'] and 'xx' in measurements['warnings'][0]
+
+
+def test_ctrl_drag_trims_neighbours_without_pushing_or_crossing():
+    result=javascript("const right={words:input},left={words:structuredClone(input)};m.nudgeWords(right,new Set(['scared']),.75,8,'trim');m.nudgeWords(left,new Set(['water']),-.75,8,'trim');console.log(JSON.stringify({right:right.words,left:left.words}));",phrase())
+    assert [(w['start'],w['end']) for w in result['right']]==[(1.75,2.25),(2.25,2.5),(3,3.5),(4,4.5),(5,5.5)]
+    assert [(w['start'],w['end']) for w in result['left']]==[(1,1.5),(2,2.5),(3,3.25),(3.25,3.75),(5,5.5)]
+    bounded=javascript("const p={words:input};m.nudgeWords(p,new Set(['scared']),20,8,'trim');console.log(JSON.stringify(p.words));",phrase())
+    assert bounded[1]['end']==2.5 and bounded[1]['end']-bounded[1]['start']==pytest.approx(.02,abs=1e-7)
+    assert bounded[2:]==phrase()[2:]
+
+
+def test_display_line_and_backing_markers_survive_validation_and_projection():
+    from _gbr_preparation.project_model import presentation_lines,projected_words
+    original=position_lyrics(lyric_words('[intro]\ngangster of fluff\n(gangster of fluff)'),8)
+    assert all(w['backing'] for w in original[3:]) and not any(w['backing'] for w in original[:3])
+    result=javascript("const p={words:input,approved:true};m.editLyricBlocks(p,new Set([input[2].id]),'isolate');p.words[1].backing=true;console.log(JSON.stringify(p));",original)
+    clean=validate_lyrics(result,original,8)
+    assert [[w['text'] for w in line] for line in presentation_lines(clean)]==[['gangster','of'],['fluff'],['(gangster','of','fluff)']]
+    assert clean[1]['backing'] and [w['line'] for w in clean]==[w['line'] for w in original]
+    project={'segments':[{'id':'music','kind':'audio','start':0,'end':8,'mode':'normal'}],'words':clean}
+    projected=projected_words(project)
+    assert len(presentation_lines(projected))==3 and projected[1]['backing']
+    joined=javascript("const p={words:input};m.editLyricBlocks(p,new Set([input[2].id]),'join');console.log(JSON.stringify(m.lyricBlocks(p.words).map(line=>line.map(w=>w.text))));",clean)
+    assert joined[0]==['gangster','of','fluff']
+
+
+def test_trim_collision_keeps_unrelated_existing_alignment_overlaps_editable():
+    words=phrase();words[4]['start']=4.4
+    result=javascript("const p={words:input};m.nudgeWords(p,new Set(['scared']),.75,8,'trim');console.log(JSON.stringify(p.words));",words)
+    assert result[0]['start']==1.75 and result[1]['start']==2.25
+    assert result[3:]==words[3:]

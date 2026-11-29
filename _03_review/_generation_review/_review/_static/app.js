@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id);
 const reviewTags=new ReviewTags($("tagGroups"),$("clearTags"));
 const audio=$('audio'), canvas=$('waveform');
 const DIMENSIONS=['audio_quality','composition','consistency','realism'];
-const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
+const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
 let toastTimer, loadSequence=0, prefetchTimer, heartbeatTimer, reviewerChanging=false;
 let reviewAudio = null;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500);}
@@ -590,6 +590,7 @@ function showView(view, source) {
   tools[previous]?.close?.();
   state.view = view;
   state.source = source;
+  window.scrollTo({top:0,behavior:'instant'});
   $('workspaceTitle').textContent = stages[view];
   for (const name of Object.keys(stages)) {
     const active = view === name;
@@ -607,6 +608,7 @@ function showView(view, source) {
   $('queueView').hidden = source !== 'review';
   $('jumpQueue').hidden = source !== 'review';
   syncWorkspaceNavigation();
+  if(matchMedia('(max-width:1079px)').matches){const nav=$('workspaceNav'),tab=nav.querySelector('[aria-current]');if(tab)nav.scrollLeft=Math.max(0,tab.offsetLeft-nav.offsetLeft-(nav.clientWidth-tab.offsetWidth)/2);}
   if (reviewVisible()) updateWavePosition();
   return true;
 }
@@ -634,6 +636,7 @@ function syncWorkspaceNavigation(){
     button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;
     if(selected){const panel=$(button.getAttribute('aria-controls'));panel?.setAttribute('aria-labelledby',button.id);}
   }
+  if(matchMedia('(max-width:1079px)').matches)for(const nav of document.querySelectorAll('[data-workspace-group]:not([hidden])')){const active=nav.querySelector('[aria-selected=true]');if(active){const n=nav.getBoundingClientRect(),b=active.getBoundingClientRect();nav.scrollLeft+=b.left-n.left-(nav.clientWidth-b.width)/2;}}
   $('yamlTab').setAttribute('aria-selected',String(state.view==='yaml'));$('yamlTab').tabIndex=state.view==='yaml'?0:-1;
   for(const source of sources){const button=$(source+'Tab'),selected=state.view==='listen'&&state.source===source;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;}
 }
@@ -674,13 +677,16 @@ async function navigate(view, source = state.source, {replace = false,section=nu
   loading.hidden = true;
   const name = activeTool();
   if (name) {
+    const surface = $(view+'View');
+    const needsOpen = changed || !tools[name] || openings.has(name) || $('workspaceMain').dataset.failedStage === name;
+    if (needsOpen) { surface.inert = true; surface.dataset.openingNavigation = String(sequence); }
     const timer = setTimeout(() => {
       if (sequence !== navigationSequence) return;
       loading.textContent = `Opening ${name === 'library' ? 'Library' : stages[view]}…`;
       loading.hidden = false;
     }, 150);
     try {
-      if (changed || !tools[name] || openings.has(name) || $('workspaceMain').dataset.failedStage === name) {
+      if (needsOpen) {
         await openTool(name);
         delete $('workspaceMain').dataset.failedStage;
       }
@@ -692,6 +698,10 @@ async function navigate(view, source = state.source, {replace = false,section=nu
       }
     } finally {
       clearTimeout(timer);
+      if (surface.dataset.openingNavigation === String(sequence)) {
+        surface.inert = false;
+        delete surface.dataset.openingNavigation;
+      }
       if (sequence === navigationSequence) loading.hidden = true;
     }
   } else if (source === 'review') {
@@ -795,16 +805,36 @@ $('returnSkipped').onclick = guarded(() => changeReview(async () => {
 async function status(){const result=await api('/status');$('systemStatus').textContent=`Background: ${result.worker}. Analysis waiting: ${result.analysis_pending}. File issues: ${result.scan_errors}. Archive retries needed: ${result.archive_failures}.`;if(result.archive_failures&&!state.saveError&&!state.submitting)$('reviewMessage').textContent='Review saved. An archive move needs attention in Settings.';}
 $('settingsButton').onclick=guarded(async()=>{
   setStageMenu(false);
-  $('hostSettings').hidden=!state.canConfigure;$('remoteSettings').hidden=state.canConfigure;$('reconcile').hidden=!state.canConfigure;$('retune').hidden=!state.canConfigure;$('diagnostics').hidden=!state.canConfigure;$('cacheManagement').hidden=!state.canConfigure;$('settingsError').textContent='';$('saveSettings').disabled=true;$('settingsDialog').showModal();
-  if (state.canConfigure) {
-    loadTool('publishing').catch(error=>toast(error.message));
+  $('studioSettings').hidden=!state.canConfigure;
+  $('studioPairHost').hidden=!state.canManageHost;
+  $('studioPairForm').hidden=state.canManageHost||state.canConfigure;
+  $('studioPaired').hidden=state.canManageHost||!state.canConfigure;
+  $('studioPairStatus').textContent='';
+  $('hostSettings').hidden=!state.canManageHost;$('remoteSettings').hidden=state.canManageHost;$('reconcile').hidden=!state.canManageHost;$('retune').hidden=!state.canManageHost;$('diagnostics').hidden=!state.canManageHost;$('cacheManagement').hidden=!state.canManageHost;$('settingsError').textContent='';$('saveSettings').disabled=true;$('settingsDialog').showModal();
+  if (state.canConfigure) loadTool('publishing').catch(error=>toast(error.message));
+  if (state.canManageHost) {
     refreshDiagnostics();
     refreshCacheSummary();
   }
-  if(state.canConfigure){try{const setting=await api('/settings');$('inputFolders').value=setting.input_directories.join('\n');$('archiveFolder').value=setting.archive_directory;$('archiveFolder').readOnly=setting.archive_locked;$('browseArchive').disabled=setting.archive_locked;$('archiveLockNote').hidden=!setting.archive_locked;for(const [id,key] of [['quickSeconds','quick_seconds'],['standardSeconds','standard_seconds'],['scanInterval','scan_interval_seconds'],['fadeMs','fade_ms'],['fastSeconds','fast_seconds'],['transitionSensitivity','transition_sensitivity'],['queueAhead','reservation_queue_ahead'],['reservationSeconds','reservation_seconds']])$(id).value=setting[key];$('saveSettings').disabled=false;}catch(error){$('settingsError').textContent=error.message;}}
+  if(state.canManageHost){try{const setting=await api('/settings');$('inputFolders').value=setting.input_directories.join('\n');$('archiveFolder').value=setting.archive_directory;$('archiveFolder').readOnly=setting.archive_locked;$('browseArchive').disabled=setting.archive_locked;$('archiveLockNote').hidden=!setting.archive_locked;for(const [id,key] of [['quickSeconds','quick_seconds'],['standardSeconds','standard_seconds'],['scanInterval','scan_interval_seconds'],['fadeMs','fade_ms'],['fastSeconds','fast_seconds'],['transitionSensitivity','transition_sensitivity'],['queueAhead','reservation_queue_ahead'],['reservationSeconds','reservation_seconds']])$(id).value=setting[key];$('saveSettings').disabled=false;}catch(error){$('settingsError').textContent=error.message;}}
   status().catch(error=>{$('systemStatus').textContent=error.message;});
-  if(state.canConfigure)api('/mobile').then(m=>{$('mobileAccess').hidden=false;$('phoneLinks').replaceChildren();$('phoneInstructions').textContent=m.enabled?'Open a link below on the same network.':'Use Start-Mobile-Windows.bat on the host. No certificate is required.';for(const url of m.urls){const link=document.createElement('a');link.href=url;link.textContent=url;link.target='_blank';link.rel='noopener';$('phoneLinks').append(link,document.createElement('br'));}$('phoneCode').textContent=m.access_code?`Access code: ${m.access_code}`:m.enabled?'Use your existing password.':'';}).catch(()=>{});
+  if(state.canManageHost)api('/mobile').then(m=>{$('mobileAccess').hidden=false;$('phoneLinks').replaceChildren();$('phoneInstructions').textContent=m.enabled?'Open a link below on the same network.':'Use Start-Mobile-Windows.bat on the host. No certificate is required.';for(const url of m.urls){const link=document.createElement('a');link.href=url;link.textContent=url;link.target='_blank';link.rel='noopener';$('phoneLinks').append(link,document.createElement('br'));}$('phoneCode').textContent=m.access_code?`Access code: ${m.access_code}`:m.enabled?'Use your existing password.':'';}).catch(()=>{});
 });
+$('studioCreateCode').onclick=guarded(async()=>{
+  const result=await api('/studio-access/code',{});
+  $('studioPairCode').textContent=result.code;
+  $('studioPairStatus').textContent='Enter this code in Settings on your signed-in phone within ten minutes.';
+});
+$('studioPairForm').onsubmit=async event=>{
+  event.preventDefault();const button=event.submitter;button.disabled=true;
+  try{await api('/studio-access/pair',{code:$('studioCode').value.trim()});$('settingsDialog').close();await boot();toast('Studio enabled on this device.');}
+  catch(error){$('studioPairStatus').textContent=error.message;}finally{button.disabled=false;}
+};
+$('studioRevoke').onclick=guarded(async()=>{
+  await api('/studio-access/revoke',{});$('studioPairCode').textContent='';
+  $('studioPairStatus').textContent='All paired Studio devices disconnected. Listening access is unchanged.';
+});
+$('studioForget').onclick=guarded(async()=>{await api('/studio-access/forget',{});location.reload();});
 function refreshDiagnostics() {
   if (!$('diagnostics').open) return;
   api('/diagnostics').then(d=>$('diagnosticText').textContent=JSON.stringify(d,null,2))
@@ -1322,9 +1352,10 @@ async function boot(){
   const b=await api('/bootstrap?include_directories=false');if(!b.authenticated){if(!$('loginDialog').open)$('loginDialog').showModal();return;}
   reviewTags.configure(b.review_tags||[]);
   state.canConfigure=b.can_configure;
+  state.canManageHost=b.can_manage_host;
   $('workspaceMenu').hidden=!state.canConfigure;
   $('libraryTab').hidden=!b.library_available;
-  $('reviewImportLabel').hidden=!state.canConfigure;
+  $('reviewImportLabel').hidden=!state.canManageHost;
   for(const name of Object.keys(stages)) $(name+'Tab').hidden=name!=='listen'&&!state.canConfigure;
   state.reviewer=b.reviewer;
   if(!b.reviewer){state.reviewerId='';localStorage.removeItem('gbr-reviewer-id');await showReviewerDialog(b.reviewers);return;}

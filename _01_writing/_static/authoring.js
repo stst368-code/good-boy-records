@@ -40,6 +40,27 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     if(index===2){button.className='quiet-button';root.querySelector('.section-heading').append(button);}else nav.append(button);
   });
   const $=id=>document.getElementById(id);
+  for(const [id,languageId] of [['baseLyrics','baseLanguage'],['writeLyrics','writeDraftLanguage']]){
+    const input=$(id),field=input.closest('label'),wrapper=document.createElement('div');wrapper.className='writing-lyric-editor';
+    field.before(wrapper);const rail=document.createElement('details');rail.className='writing-shortcuts';rail.open=!matchMedia('(max-width:650px)').matches;
+    const summary=document.createElement('summary');summary.textContent='Insert tags';rail.append(summary);
+    const insert=(tag,section=false,language=null)=>{
+      const start=input.selectionStart,end=input.selectionEnd,before=input.value.slice(0,start),after=input.value.slice(end);
+      const value=section?`${before&&!before.endsWith('\n')?'\n':''}${tag}\n`:tag;
+      input.setRangeText(value,start,end,'end');input.focus();input.dispatchEvent(new Event('input',{bubbles:true}));
+      if(language&&$(languageId)){
+        const codes=$(languageId).value.split(/[,\s]+/).filter(Boolean);if(!codes.includes(language))codes.push(language);$(languageId).value=codes.join(', ');$(languageId).dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    };
+    const addGroup=(title,rows,section=false)=>{
+      const heading=document.createElement('strong');heading.textContent=title;rail.append(heading);const group=document.createElement('div');group.className='writing-tag-buttons';
+      for(const [label,tag,language] of rows){const button=document.createElement('button');button.type='button';button.textContent=label;button.title='Insert '+tag;button.onpointerdown=event=>event.preventDefault();button.onclick=()=>insert(tag,section,language);group.append(button);}rail.append(group);
+    };
+    addGroup('Structure',['intro','verse','pre-chorus','chorus','bridge','instrumental','outro'].map(tag=>[tag,'['+tag+']']),true);
+    addGroup('Language',[['English','en'],['Spanish','es'],['French','fr'],['German','de'],['Italian','it'],['Portuguese','pt'],['Russian','ru'],['Romanian','ro'],['Japanese','ja'],['Chinese','zh']].map(([label,code])=>[label,'{'+code+'}',code]));
+    const backing=document.createElement('button');backing.type='button';backing.textContent='(backing vocals)';backing.onpointerdown=event=>event.preventDefault();backing.onclick=()=>{const start=input.selectionStart,end=input.selectionEnd;input.setRangeText('('+input.value.slice(start,end)+')',start,end,'select');input.focus();input.setSelectionRange(start+1,end+1);input.dispatchEvent(new Event('input',{bubbles:true}));};rail.append(backing);
+    wrapper.append(rail,field);
+  }
   let options=null,source=null,baseRequest=null,captionRequest=null;
   const changed=()=>{baseRequest=null;};
   const captionChanged=()=>{captionRequest=null;};

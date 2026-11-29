@@ -18,7 +18,8 @@ def main():
         browser=p.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox'])
         page=browser.new_page()
         page.set_content('<style>:root{--accent-rgb:220,170,80}.lyrics{font:30px sans-serif;width:360px}'+style+'</style><div class="lyrics" id="lyric"></div>')
-        page.add_script_tag(content="const ui={lyric:document.getElementById('lyric')},audio={currentTime:0};let lyricState={line:-1,word:-2};let lyricLines="+json.dumps(data)+";"+functions)
+        page.add_script_tag(path=str(ROOT/'lyric-presentation.js'))
+        page.add_script_tag(content="const tracks=[],index=0;const ui={lyric:document.getElementById('lyric')},audio={currentTime:0};let lyricState={line:-1,word:-2};let lyricLines="+json.dumps(data)+";let lyricTimeline=GBRLyrics.timeline(lyricLines);"+functions)
         for seconds,expected in [(1.05,[50,0,0]),(1.5,[100,50,0]),(1.95,[100,100,50])]:
             page.evaluate('t=>{audio.currentTime=t;updateLyrics()}',seconds)
             values=page.locator('.word-part').evaluate_all("parts=>parts.map(p=>parseFloat(p.style.getPropertyValue('--part-progress')))")
@@ -26,6 +27,14 @@ def main():
             assert page.locator('.word').inner_text()=='built'
         assert page.locator('.word-part').first.evaluate("p=>getComputedStyle(p).backgroundImage").startswith('linear-gradient')
         assert page.locator('.word-part').first.evaluate("p=>getComputedStyle(p).color")=='rgba(0, 0, 0, 0)'
+        page.evaluate("""()=>{audio.duration=12;lyricLines=[{text:'gangster of',start:1,end:3,words:[{text:'gangster',start:1,end:2},{text:'of',start:2.5,end:3}]},{text:'(fluff)',start:10,end:11,words:[{text:'(fluff)',start:10,end:11}]}];lyricTimeline=GBRLyrics.timeline(lyricLines);lyricState={line:-1,word:-2};}""")
+        for seconds,opacity in [(.5,0),(1.5,1),(2.25,1-.25/.49),(2.49,0),(2.5,1),(6.15,.5),(9.3,0),(9.9,0),(10,1),(11.4,0)]:
+            page.evaluate('t=>{audio.currentTime=t;updateLyrics()}',seconds)
+            actual=page.locator('.karaoke-current').evaluate('e=>Number(e.style.opacity)')
+            assert abs(actual-opacity)<.0001,(seconds,actual,opacity)
+            if seconds in (2.25,2.49,9.3,9.9):assert page.locator('.word.current').count()==0
+        assert page.locator('.word').inner_text()=='(fluff)'
+        assert page.locator('.word').evaluate('e=>getComputedStyle(e).fontStyle')=='italic'
         browser.close()
     print(json.dumps({'passed':True,'checks':['public player word parts','slow middle highlight','original spelling','rendered CSS']}))
 

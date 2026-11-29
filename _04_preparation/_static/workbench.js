@@ -92,6 +92,7 @@ export function initWorkbench(root,timeline){
    const active=tab.dataset.pane===name;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
    panelNodes.get(tab.dataset.pane).hidden=!active;if(active&&focus)tab.focus();
   }
+  if(matchMedia('(max-width:1079px)').matches){const tab=[...tabs.children].find(t=>t.dataset.pane===name);if(tab){const n=tabs.getBoundingClientRect(),b=tab.getBoundingClientRect();tabs.scrollLeft+=b.left-n.left-(tabs.clientWidth-b.width)/2;}}
   try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
   root.dispatchEvent(new CustomEvent('preppanechange',{detail:name}));
  };

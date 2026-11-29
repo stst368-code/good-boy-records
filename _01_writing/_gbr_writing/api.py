@@ -71,7 +71,7 @@ def router(root, review, local, reviewer_id):
     service = WritingService(root,review)
     authoring = Authoring(service)
     def host_only(request: Request):
-        if not local(request):raise HTTPException(403,'Open Writing on the host computer to edit recipes or send model requests')
+        if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes = APIRouter(prefix='/api/writing',dependencies=[Depends(host_only)])
 
     @routes.get('/authoring')

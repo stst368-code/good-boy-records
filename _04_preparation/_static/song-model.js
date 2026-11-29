@@ -13,7 +13,8 @@ export function warp(segment){
 }
 export function sounds(project){const offsets=new Map(spans(project).map(s=>[s.id,s.at]));return project.sounds.map(s=>({...s,position:s.segment_id?(offsets.get(s.segment_id)||0)+s.offset:s.at}));}
 export function words(project){
- const result=[],groups=new Map();let group=0,previousEnd=null;
+ const result=[],groups=new Map(),displayLines=new Map();let group=0,previousEnd=null,line=0,previous=null;
+ for(const word of project.words){const key=String(word.section)+'|'+String(word.line);if(word.break_before??(previous!==null&&key!==previous))line++;displayLines.set(word.id,line);previous=key;}
  for(const segment of spans(project)){
   if(segment.kind==='gap')continue;
   const normal=segment.mode==='normal';
@@ -31,11 +32,13 @@ export function words(project){
     const a=at+(low-left)/(right-left)*(end-at),b=at+(high-left)/(right-left)*(end-at);
     const key=normal?`${group}:${word.id}`:`${segment.id}:${occurrence}:${word.id}`;
     if(groups.has(key)){const current=groups.get(key);current.start=Math.min(current.start,segment.at+Math.min(a,b));current.end=Math.max(current.end,segment.at+Math.max(a,b));}
-    else {const current={...word,id:key,source_id:word.id,segment_id:segment.id,start:segment.at+Math.min(a,b),end:segment.at+Math.max(a,b)};groups.set(key,current);result.push(current);}
+    else {const current={...word,line:(normal?group:segment.id+':'+occurrence)+':'+displayLines.get(word.id),source_line:word.line,id:key,source_id:word.id,segment_id:segment.id,start:segment.at+Math.min(a,b),end:segment.at+Math.max(a,b)};groups.set(key,current);result.push(current);}
    }
   }
  }
- return result.sort((a,b)=>a.start-b.start||a.end-b.end);
+ result.sort((a,b)=>a.start-b.start||a.end-b.end);
+ result.forEach((word,index)=>word.break_before=!!index&&result[index-1].line!==word.line);
+ return result;
 }
 export function split(project,time){
  const index=spans(project).findIndex(s=>time>s.at+.009&&time<s.until-.009);

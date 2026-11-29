@@ -48,7 +48,7 @@ def main():
             page.on('response',lambda response:print('HTTP failure',response.status,response.url,response.text(),flush=True) if response.status>=400 and '/video' in response.url else None)
             page.goto(f'http://127.0.0.1:{port}');page.locator('#knownReviewers button',has_text='Simon').click();print('Opened GBR',flush=True)
             def preparation():
-                if args.width<1080:page.locator('#workspaceMenu').click()
+                if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Video studio test'")
             preparation();page.locator('#workbenchTab-video').click();page.locator('#videoWorkspace').wait_for(state='visible');print('Opened Video',flush=True)

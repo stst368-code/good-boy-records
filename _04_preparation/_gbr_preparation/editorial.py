@@ -11,14 +11,18 @@ def number(value, low, high, name):
 
 def lyric_words(lyrics, language='en'):
     from _gbr_lyrics import MARKER,language_codes
-    words=[];section='';line=0;current=language_codes(language,lyrics)[0]
+    words=[];section='';line=0;current=language_codes(language,lyrics)[0];backing_depth=0
     for text in str(lyrics or '').splitlines():
         if re.fullmatch(r'\s*\[[^\]]+\]\s*',text):section=text.strip()[1:-1];continue
         position=0
         for marker in [*MARKER.finditer(text),None]:
             chunk=text[position:marker.start() if marker else len(text)]
             for token in chunk.split():
+                backing=backing_depth>0 or '(' in token
+                backing_depth=max(0,backing_depth+token.count('(')-token.count(')'))
                 words.append({'id':f'w{len(words):05d}','text':token,'source_text':token,'section':section,'line':line,
+                              'break_before':bool(words and (words[-1]['line']!=line or words[-1]['section']!=section)),
+                              'backing':backing,
                               'language':current,'start':None,'end':None,'confidence':None,'confirmed':False,'omitted':False})
             if marker:current=marker[1].lower();position=marker.end()
         line+=1
@@ -79,7 +83,7 @@ def validate_lyrics(data, baseline, duration):
         if start is not None:
             start=number(start,0,duration,'word start');end=number(end,start,duration,'word end')
             if end<=start:raise ValueError('Word end must follow its start')
-        if any(type(word.get(key,original.get(key,False))) is not bool for key in ('confirmed','omitted','estimated')):raise ValueError('Invalid lyric confirmation')
+        if any(type(word.get(key,original.get(key,False))) is not bool for key in ('confirmed','omitted','estimated','break_before','backing')):raise ValueError('Invalid lyric confirmation or marker')
         edited=original.get('edited',False) or text!=original['text'] or start!=original['start'] or end!=original['end']
         from _gbr_lyrics import language_codes
         language=language_codes(word.get('language') or original.get('language') or 'en')
@@ -87,6 +91,8 @@ def validate_lyrics(data, baseline, duration):
         current={**original,'edited':edited,'text':text,'start':start,'end':end,'language':language[0],
                  'confirmed':word.get('confirmed',False),'omitted':word.get('omitted',False),
                  'estimated':word.get('estimated',original.get('estimated',False))}
+        for key in ('break_before','backing'):
+            if key in word or key in original:current[key]=word.get(key,original.get(key,False))
         parts=word.get('parts',original.get('parts'))
         if parts is not None:
             if not isinstance(parts,list) or not 1<=len(parts)<=100:raise ValueError('Use 1 to 100 highlight parts')

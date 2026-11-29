@@ -109,7 +109,12 @@ class Showcase:
                     old,new=source/item['relative'],destination/item['relative']
                     if new.is_symlink() or not new.resolve().is_relative_to(destination.resolve()) or not new.is_file() or digest(new)!=item['sha256']:raise ValueError('Showcase file verification failed; sources retained')
                     if old.exists():
-                        if old.is_symlink() or digest(old)!=item['sha256']:raise ValueError('Source changed after completion; retained it')
+                        # References already point to the verified destination.
+                        # New/changed legacy sources are retained as cleanup
+                        # work; they must not block a room or metadata update.
+                        if old.is_symlink() or digest(old)!=item['sha256']:
+                            pending.append(str(old))
+                            continue
                         try:old.unlink()
                         except OSError:pending.append(str(old))
                 if source.exists():

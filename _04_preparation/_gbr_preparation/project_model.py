@@ -162,6 +162,7 @@ def sound_positions(project):
 def projected_words(project):
     """Project original words through cuts, gaps, repeats and record gestures."""
     result=[];groups={};group=0;previous_end=None
+    display_lines={word['id']:index for index,line in enumerate(presentation_lines(project['words'])) for word in line}
     for segment in spans(project):
         if segment['kind']=='gap':continue
         if segment.get('mode')!='normal' or previous_end is None or abs(segment['start']-previous_end)>.00001:
@@ -189,13 +190,25 @@ def projected_words(project):
                 else:
                     current={**deepcopy(word),'id':str(word['id'])+'-'+str(len(result)),
                              'source_id':word['id'],'segment_id':segment['id'],
-                             'start':a,'end':b,'line':f'{group}:{word["line"]}' if normal else f'{segment["id"]}:{occurrence}:{word["line"]}'}
+                             'start':a,'end':b,'line':f'{group}:{display_lines[word["id"]]}' if normal else f'{segment["id"]}:{occurrence}:{display_lines[word["id"]]}'}
                     groups[key]=current;result.append(current)
-    return sorted(result,key=lambda word:(word['start'],word['end']))
+    result.sort(key=lambda word:(word['start'],word['end']))
+    for index,word in enumerate(result):
+        word['break_before']=bool(index and result[index-1]['line']!=word['line'])
+    return result
+
+
+def presentation_lines(words):
+    """Display boundaries are annotations; original source line IDs stay intact."""
+    lines=[];previous=None
+    for word in words:
+        key=(word.get('section'),word.get('line'))
+        boundary=word.get('break_before',previous is not None and key!=previous)
+        if not lines or boundary:lines.append([])
+        if not word.get('omitted'):lines[-1].append(word)
+        previous=key
+    return [line for line in lines if line]
 
 
 def raw_lyrics(words):
-    lines={}
-    for word in words:
-        if not word.get('omitted'):lines.setdefault(word['line'],[]).append(word['text'])
-    return '\n'.join(' '.join(line) for line in lines.values())
+    return '\n'.join(' '.join(word['text'] for word in line) for line in presentation_lines(words))

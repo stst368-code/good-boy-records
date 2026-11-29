@@ -105,6 +105,6 @@ export function initWriting({api,toast,onPublished}) {
   return {openSettings,showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),async open(){
     await authoring.open();
     await scan();state.templates=(await api('/generation/templates')).templates;templatePicker.load(state.templates.map(t=>({value:t.id,label:t.cluster+' / '+t.style+' · '+(t.version||t.id)})));styleChoices('writeCluster','writeStyle');styleChoices('writeDraftCluster','writeDraftStyle');state.loaded=true;
-    await refresh();mode();clearInterval(state.timer);state.timer=setInterval(()=>{if(root.hidden){clearInterval(state.timer);return;}refresh().catch(error=>toast(error.message));},2500);
+    await refresh();mode();clearInterval(state.timer);state.timer=setInterval(()=>{if(root.hidden){clearInterval(state.timer);return;}if(document.hidden)return;refresh().catch(error=>toast(error.message));},2500);
   }};
 }

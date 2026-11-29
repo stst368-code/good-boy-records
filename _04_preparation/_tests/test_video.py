@@ -194,3 +194,31 @@ def test_comfy_upload_frozen_graph_history_download_and_resume_without_resubmit(
         assert prep.video.resume(gid)['resumed']==[identifier];wait(prep,identifier)
         assert len(prompts)==1
     finally:server.shutdown();server.server_close()
+
+
+def test_caption_fades_keep_edited_lines_and_backing_vocals_in_video(tmp_path):
+    from _gbr_preparation.video_render import lyric_fade_end,caption_groups
+    assert lyric_fade_end(2,2.5)==pytest.approx(2.49)
+    assert lyric_fade_end(3,10)==pytest.approx(9.3)
+    doc=validate({},100,100,12)
+    words=[dict(text='gangster',start=1,end=2,line=0,break_before=False),dict(text='of',start=2.5,end=3,line=0,break_before=False),dict(text='(fluff)',start=10,end=11,line=0,break_before=True,backing=True)]
+    assert len(caption_groups(words,6))==2
+    for mode in ['word','sweep']:
+        doc['captions']['mode']=mode
+        text=subtitles(words,doc['captions'],tmp_path,12).read_text()
+        assert r'\i1' in text and r'\alpha&HFF&' in text
+        assert '6300' in text or '8300' in text  # Fade ends 9.3 s, relative to a 3 s / 1 s event.
+
+
+def test_burned_caption_pixels_are_blank_at_gap_deadlines_in_both_modes(tmp_path):
+    import io
+    from PIL import Image
+    doc=validate({},100,100,12);doc['captions'].update(size=64,x=50,y=50,background=False)
+    words=[dict(text='gangster',start=1,end=2,line=0),dict(text='of',start=2.5,end=3,line=0),dict(text='fluff',start=10,end=11,line=1,backing=True)]
+    for mode in ['word','sweep']:
+        doc['captions']['mode']=mode;path=subtitles(words,doc['captions'],tmp_path,12)
+        for time,visible in [(1.5,True),(2.49,False),(2.5,True),(9.3,False),(10.1,True)]:
+            raw=subprocess.check_output(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=1920x1080:r=100',
+                '-vf',f'setpts=PTS+{time}/TB,ass={path}','-frames:v','1','-c:v','png','-f','image2pipe','-'])
+            with Image.open(io.BytesIO(raw)) as image:present=image.convert('L').getbbox() is not None
+            assert present==visible,(mode,time,present)

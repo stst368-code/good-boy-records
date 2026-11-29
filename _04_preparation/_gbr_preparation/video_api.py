@@ -36,7 +36,7 @@ class Render(BaseModel):
 def router(preparation, generation, local):
     studio=preparation.video;studio.generation=generation
     def host(request:Request):
-        if not local(request):raise HTTPException(403,'Open Video on the GBR host computer')
+        if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes=APIRouter(prefix='/api/preparation/projects/{gid}/video',dependencies=[Depends(host)])
 
     @routes.get('')

@@ -44,7 +44,7 @@ def router(repo_root, local):
 
     def host_only(request: Request):
         if not local(request):
-            raise HTTPException(403, 'Open the YAML editor on the host computer, as with folder settings')
+            raise HTTPException(403, 'Pair this device in Settings for Studio access')
 
     routes = APIRouter(prefix='/api/yaml-editor', dependencies=[Depends(host_only)])
 

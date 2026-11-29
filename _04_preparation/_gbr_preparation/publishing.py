@@ -528,11 +528,12 @@ class Publisher:
             lyrics_url=None
             if options.get('timed_lyrics'):
                 if not editorial['approved']:raise ValueError('Approve lyrics for this exact working audio in Preparation first')
+                from .project_model import presentation_lines
                 lines={}
-                for word in editorial['words']:
-                    if word.get('omitted'):continue
-                    if word.get('start') is None or word.get('end') is None:continue
-                    lines.setdefault(word['line'],[]).append({k:word[k] for k in ('text','start','end','parts','language') if k in word})
+                for index,block in enumerate(presentation_lines(editorial['words'])):
+                    for word in block:
+                        if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
+                        lines.setdefault(index,[]).append({k:word[k] for k in ('text','start','end','parts','language','backing') if k in word})
                 payload={'format':'gbr-lyrics-public-v1','language':editorial['language'],'lines':[
                     {'text':' '.join(w['text'] for w in words),'start':min(w['start'] for w in words),'end':max(w['end'] for w in words),'words':words}
                     for words in lines.values()]}
@@ -692,7 +693,7 @@ class Publisher:
                 prepared=self.db.one('SELECT * FROM processing_tasks WHERE id=?',(pid,))
                 recipe=json.loads(prepared['recipe_json']);recipe['showcase']=moved
                 self.db.execute('UPDATE processing_tasks SET recipe_json=? WHERE id=?',(canonical(recipe),pid))
-            elif self.db.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind='showcase_move' AND status<>'cancelled'",(gid,)):
+            elif self.db.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind='showcase_move' AND (status NOT IN ('cancelled','done') OR (status='done' AND json_array_length(json_extract(telemetry_json,'$.cleanup_pending'))>0))",(gid,)):
                 moved=self.showcase.move(gid,pid)
                 recipe['showcase']=moved
                 self.db.execute('UPDATE processing_tasks SET recipe_json=? WHERE id=?',(canonical(recipe),pid))

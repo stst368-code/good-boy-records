@@ -130,6 +130,9 @@ class Preview(Body):
     catalogue_captions: StrictBool = True
     caption_mode: Literal['random', 'mix', 'yaml', 'catalogue'] | None = None
     caption_count: int = Field(default=1, ge=1, le=1000, strict=True)
+    caption_groups: int | None = Field(default=None, ge=1, le=1000, strict=True)
+    caption_rating: Literal['any','unused','low','average','high'] = 'any'
+    caption_group_rating: Literal['any','unused','low','average','high'] = 'any'
     caption_cluster: str | None = Field(default=None, max_length=1000)
     caption_style: str | None = Field(default=None, max_length=1000)
     caption_templates: list[str] | None = Field(default=None,max_length=10000)
@@ -169,7 +172,7 @@ def router(root, review_service, local):
 
     def host_only(request: Request):
         if not local(request):
-            raise HTTPException(403, 'Open Generation on the host computer to configure workers and send jobs')
+            raise HTTPException(403, 'Pair this device in Settings for Studio access')
 
     routes = APIRouter(prefix='/api/generation', dependencies=[Depends(host_only)])
 
@@ -202,7 +205,11 @@ def router(root, review_service, local):
             rows.append({'id':row['ID'],'cluster':row['cluster'],'style':row['style_primary'],
                          'source':row.get('template_source'),'version':row.get('version') or row.get('template_version'),
                          'song_id':row.get('song_id') or None})
-        return {'templates':rows}
+        from .caption_selection import caption_statistics
+        stats=caption_statistics(review_service.db,catalogue,root)
+        for row in rows:
+            row['stats']=stats['sets'][row['id']];row['group_stats']=stats['groups'][row['cluster']]
+        return {'templates':rows,'rating_basis':'Latest review per recording; percentile among reviewed recordings. Ties share a rank.'}
 
     @routes.get('/workers')
     def workers(refresh: bool = False):

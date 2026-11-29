@@ -278,3 +278,19 @@ def test_closing_a_waiting_publication_interrupts_it_without_moving_files(public
     assert source.is_file() and source.with_suffix('.yaml').read_bytes()==raw
     assert not store.objects
     review.db.execute("UPDATE processing_tasks SET status='done' WHERE id=?",(alignment,))
+
+
+def test_room_change_recovers_committed_legacy_move_and_retains_changed_source(publication):
+    review,prep,publisher,store,gid,old_source,_=publication
+    pid,recipe=published(publication)
+    canonical=prep.source(gid)[1];original=canonical.read_bytes()
+    old_source.parent.mkdir(parents=True,exist_ok=True);changed=original+b'new legacy source';old_source.write_bytes(changed)
+    move=review.db.one("SELECT id FROM processing_tasks WHERE kind='showcase_move' AND generation_id=?",(gid,))
+    review.db.execute("UPDATE processing_tasks SET status='failed',error='Source changed after completion; retained it' WHERE id=?",(move['id'],))
+    hidden=wait(review.db,publisher.start_publish(pid,'easter')['id']);assert hidden['status']=='done',hidden['error']
+    public=wait(review.db,publisher.start_publish(pid,'public')['id']);assert public['status']=='done',public['error']
+    assert old_source.read_bytes()==changed and canonical.read_bytes()==original
+    assert json.loads(store.objects[POINTER])['tracks'][0]['id']==recipe['track']['id']
+    assert publisher.library.record(gid)['visibility']=='public'
+    journal=review.db.one('SELECT status,telemetry_json FROM processing_tasks WHERE id=?',(move['id'],))
+    assert journal['status']=='done' and str(old_source) in json.loads(journal['telemetry_json'])['cleanup_pending']

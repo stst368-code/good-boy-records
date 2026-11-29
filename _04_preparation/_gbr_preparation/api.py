@@ -61,7 +61,7 @@ class SoundDetails(BaseModel):
 def router(root,review,local):
     service=Preparation(root,review)
     def host(request: Request):
-        if not local(request):raise HTTPException(403,'Open Preparation on the host computer to process tracks')
+        if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes=APIRouter(prefix='/api/preparation',dependencies=[Depends(host)])
 
     @routes.get('/projects')

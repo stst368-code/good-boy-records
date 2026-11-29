@@ -87,12 +87,18 @@ def safe_text(value):
     return str(value).replace('\\','＼').replace('{','｛').replace('}','｝').replace('\n',' ').replace('\r',' ')
 
 
+def lyric_fade_end(end, following):
+    gap=following-end
+    reserve=.02 if gap<=1 else .1 if gap>=2 else .02+(gap-1)*.08
+    return end+gap*(1-reserve)
+
+
 def caption_groups(words, count):
     groups=[];current=[];line=None
     for word in words:
         if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
         key=(word.get('section'),word.get('line'))
-        if current and (line!=key or len(current)>=count or word['start']-current[-1]['end']>1.5):
+        if current and (word.get('break_before',line!=key) or len(current)>=count or word['start']-current[-1]['end']>1.5):
             groups.append(current);current=[]
         current.append(word);line=key
     if current:groups.append(current)
@@ -108,24 +114,41 @@ def subtitles(words, settings, folder, duration, offset=0, limit=None):
             f'Style: GBR,{font},{settings["size"]},{accent},{normal},{outline},&H80171615,-1,0,0,0,100,100,0,0,{border},2,1,5,48,48,40,1',
             '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text']
     groups=caption_groups(words,settings['words']);x=round(settings['x']*19.2);y=round(settings['y']*10.8)
+    gaps=[]
+    def fade_tags(origin):
+        alpha=0;transforms=[]
+        for end,following in gaps:
+            fade_end=lyric_fade_end(end,following)
+            if end<=origin<following:
+                alpha=round(255*min(1,(origin-end)/max(.001,fade_end-end)))
+            if fade_end>origin:
+                left=max(0,round((end-origin)*1000));right=max(left+1,round((fade_end-origin)*1000))
+                transforms.append(f'\\t({left},{right},\\alpha&HFF&)')
+            if following>origin:
+                at=round((following-origin)*1000)
+                transforms.append(f'\\t({at},{at},\\alpha&H00&)')
+        return '{\\alpha&H'+f'{alpha:02X}'+ '&'+''.join(transforms)+'}'
     def event(start,end,text):
         left=max(start,offset);right=min(end,duration,offset+limit if limit else duration)
         if right>left:
-            output.append(f'Dialogue: 0,{ass_time(left-offset)},{ass_time(right-offset)},GBR,,0,0,0,,{{\\pos({x},{y})}}'+text)
+            output.append(f'Dialogue: 0,{ass_time(left-offset)},{ass_time(right-offset)},GBR,,0,0,0,,{{\\pos({x},{y})}}'+fade_tags(left)+text)
     for index,group in enumerate(groups):
-        start=max(0,group[0]['start']-.12)
-        until=min(duration,group[-1]['end']+.35,groups[index+1][0]['start']-.12 if index+1<len(groups) else duration)
+        start=max(0,group[0]['start'])
+        until=min(duration,groups[index+1][0]['start'] if index+1<len(groups) else group[-1]['end']+.35)
+        gaps=[(left['end'],right['start']) for left,right in zip(group,group[1:]) if right['start']>left['end']]
+        if until>group[-1]['end']:gaps.append((group[-1]['end'],until))
         units=[]
         for wi,word in enumerate(group):
             span=word['end']-word['start']
             for part in word.get('parts') or [{'text':word['text'],'start':0,'end':1}]:
-                units.append(dict(text=part['text'],start=word['start']+span*part['start'],end=word['start']+span*part['end'],space=wi>0 and part==(word.get('parts') or [part])[0]))
+                units.append(dict(text=part['text'],start=word['start']+span*part['start'],end=word['start']+span*part['end'],space=wi>0 and part==(word.get('parts') or [part])[0],backing=word.get('backing',False)))
         if settings['mode']=='sweep':
             text='';clock=start
             for part in units:
                 gap=max(0,round((part['start']-clock)*100))
                 if gap:text+=f'{{\\k{gap}}}'+'\u200b'
                 if part['space']:text+=' '
+                text+=r'{\i1}' if part['backing'] else r'{\i0}'
                 text+=f'{{\\kf{max(1,round((part["end"]-part["start"])*100))}}}'+safe_text(part['text']);clock=part['end']
             # ASS karaoke clocks must keep their original start in previews.
             event(start,until,('{\\kt'+str(max(0,round((offset-start)*100)))+'}' if offset>start else '')+text)
@@ -136,7 +159,7 @@ def subtitles(words, settings, folder, duration, offset=0, limit=None):
                 for part in units:
                     if part['space']:text+=' '
                     active=part['start']<=middle<part['end']
-                    text+='{\\c'+(accent if active else normal)+'}'+safe_text(part['text'])
+                    text+=(r'{\i1}' if part['backing'] else r'{\i0}')+'{\\c'+(accent if active else normal)+'}'+safe_text(part['text'])
                 event(left,right,text)
     target=folder/'lyrics.ass';target.write_text('\n'.join(output)+'\n',encoding='utf-8');return target
 

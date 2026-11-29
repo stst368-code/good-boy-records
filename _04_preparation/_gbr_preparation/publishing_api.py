@@ -65,7 +65,7 @@ class LegacyApply(BaseModel):
 def router(root,review,preparation,local):
     service=Publisher(root,review,preparation)
     def host(request:Request):
-        if not local(request):raise HTTPException(403,'Open Publishing on the host computer')
+        if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes=APIRouter(prefix='/api/releases',dependencies=[Depends(host)])
     @routes.get('/settings')
     def settings():return service.configuration()

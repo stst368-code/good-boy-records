@@ -73,7 +73,7 @@ def stage(root, target):
         shutil.copyfile(root / '_data' / name, target / name)
     shutil.copyfile(root / 'easter-egg.js', target / 'easter-egg.js')
     shutil.copyfile(root / 'rooms.js', target / 'rooms.js')
-    for name in ('display.css', 'display.js'):
+    for name in ('display.css', 'display.js', 'lyric-presentation.js'):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         shutil.copyfile(root / '_templates/landscape.html', target / name)

@@ -33,7 +33,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     </section>
 
       <div class="generation-modules">
-    <section id="genCaptionTemplates" class="generation-module"><h2>Captions</h2><div class="generation-fields"><label>Caption source<select id="genCaptionMode"><option value="random">Random templates</option><option value="mix">Mix selected captions</option><option value="yaml">YAML caption</option><option value="catalogue">Catalogue style</option></select></label><label>Captions per track<input id="genCaptionCount" type="number" min="1" max="1000" value="1"></label></div><div id="genCaptionPool"><h3 class="caption-pool-title">Template clusters</h3><div id="genCaptionClusters"></div></div></section>
+    <section id="genCaptionTemplates" class="generation-module"><h2>Captions</h2><div class="generation-fields"><label>Caption source<select id="genCaptionMode"><option value="random">Random templates</option><option value="mix">Mix selected captions</option><option value="yaml">YAML caption</option><option value="catalogue">Catalogue style</option></select></label><label>Caption groups per track<input id="genCaptionGroups" type="number" min="1" max="1000" value="1"></label><label>Caption sets per group<input id="genCaptionCount" type="number" min="1" max="1000" value="1"></label></div><div id="genCaptionPool"><h3 class="caption-pool-title">Caption root groups</h3><div id="genCaptionClusters"></div></div></section>
     <section class="generation-module"><h2>Output</h2><div class="generation-fields"><label>Generations per combination<input id="genRepetitions" type="number" min="1" max="10000" value="1"></label><label>Output grouping<select id="genLayout"><option value="single">Single inbox</option><option value="track">By track</option><option value="album">By album</option></select></label></div><p id="genOutput" class="subtle small"></p></section>
         <details class="generation-advanced">
           <summary>Advanced model and sampling settings</summary>
@@ -140,7 +140,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   }
   for(const id of ['genRatingCluster','genRatingStyle'])$(id).addEventListener('change',guarded(ratingOptions));
   const captionPicker=initCaptions({root:$('genCaptionClusters'),onChange:invalidate});
-  const rememberedFields=['genRepetitions','genStrategy','genSamples','genSeedPolicy','genCache','genCaptionMode','genCaptionCount','genOrder'];
+  const rememberedFields=['genRepetitions','genStrategy','genSamples','genSeedPolicy','genCache','genCaptionMode','genCaptionCount','genCaptionGroups','genOrder'];
   function controlSettings(){return {version:1,caption_pool:captionPicker.snapshot(),numeric:Object.fromEntries(numericFields.map(([key,id])=>[key,{mode:$(id+'Mode').value,value:$(id).value,list:$(id+'List').value,range:[...$(id+'Range').querySelectorAll('input')].map(e=>e.value)}])),pairs:Object.fromEntries(pairs.map(g=>[g.name,{mode:$(g.mode).value,rows:[...$(g.container).children].map(row=>Object.fromEntries([...row.querySelectorAll('select')].map(e=>[e.dataset.field,e.value])))}])),fields:Object.fromEntries(rememberedFields.map(id=>[id,$(id).value]))};}
   function restoreControls(saved){
     if(saved?.version!==1)return;
@@ -161,6 +161,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     $('genPreview').textContent = state.remix ? 'Check remix' : 'Check selected tracks';
     $('genStart').textContent = state.remix ? 'Queue remix' : 'Generate checked tracks';
     $('genCaptionPool').hidden = !['random','mix'].includes($('genCaptionMode').value);
+    $('genCaptionGroups').disabled = !['random','mix'].includes($('genCaptionMode').value);
     $('genCaptionCount').disabled = !['random','mix'].includes($('genCaptionMode').value);
     for (const group of pairs) $(group.container).hidden = $(group.mode).value !== 'pairs';
     try {
@@ -172,9 +173,9 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
           : value.split(',').length;
       }
       if (experiment.strategy === 'sample') combinations = experiment.samples;
-      const captions = state.remix || !['random','mix'].includes($('genCaptionMode').value) ? 1 : Number($('genCaptionCount').value);
+      const captions = state.remix || !['random','mix'].includes($('genCaptionMode').value) ? 1 : captionPicker.count(Number($('genCaptionGroups').value),Number($('genCaptionCount').value));
       const tracks = state.remix ? 1 : state.selected.size;
-      $('genEstimate').textContent = `Estimated ${tracks*captions*combinations*experiment.repetitions} generations · ${tracks} tracks × ${captions} captions × ${combinations} combinations × ${experiment.repetitions} repeats.`;
+      $('genEstimate').textContent = `Estimated ${tracks*captions*combinations*experiment.repetitions} generations · ${tracks} tracks × up to ${captions} captions (${Number($('genCaptionGroups').value)} groups × ${Number($('genCaptionCount').value)} sets, limited by the available pool) × ${combinations} combinations × ${experiment.repetitions} repeats.`;
     } catch {
       $('genEstimate').textContent = 'Complete the selected ranges and combinations to estimate the batch.';
     }
@@ -321,8 +322,9 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     $("genPlan").hidden = !plan;
     if (!plan) return;
     $("genPlanSummary").textContent =
-      `${plan.purpose==='experiment'?'Experiment · ':'Production · '}${plan.ready} ready · ${plan.generation_count ?? plan.ready} generations · ${plan.invalid} errored · ${plan.workers?.length || 1} worker(s). Seeds and source copies will be frozen before dispatch.`;
+      `${plan.purpose==='experiment'?'Experiment · ':'Production · '}${plan.ready} ready · ${plan.generation_count ?? plan.ready} generations · ${plan.invalid} errored${plan.caption_skipped?.length?' · '+plan.caption_skipped.length+' skipped (no eligible captions)':''} · ${plan.workers?.length || 1} worker(s). Seeds and source copies will be frozen before dispatch.`;
     $("genPlanRows").replaceChildren();
+    for(const path of plan.caption_skipped||[]){const note=document.createElement('p');note.className='subtle small';note.textContent='Skipped · '+path.split(/[\\/]/).pop()+' · No caption sets match this track and the history filters.';$('genPlanRows').append(note);}
     for (const row of plan.inputs) {
       const details = document.createElement("details");
       const summary = document.createElement("summary");
@@ -366,6 +368,9 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       parameter_sources:sources(),
       caption_templates: ['random','mix'].includes($('genCaptionMode').value) ? captionPicker.ids() : null,
       caption_mode: $("genCaptionMode").value,
+      caption_groups: ['random','mix'].includes($('genCaptionMode').value)?Number($('genCaptionGroups').value):null,
+      caption_rating: captionPicker.filters().sets,
+      caption_group_rating: captionPicker.filters().groups,
       caption_count: !['random','mix'].includes($('genCaptionMode').value) ? 1 : Number($("genCaptionCount").value),
       experiments: experiments(),
       encoding_cache: $("genCache").value,

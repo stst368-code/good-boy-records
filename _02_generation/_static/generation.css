@@ -458,3 +458,5 @@
 .lab-result button {min-height:36px;margin:3px}
 @media(max-width:1000px){.lab-layout{grid-template-columns:1fr}.lab-text{grid-template-columns:1fr}}
 @media(max-width:520px){.lab-decks{grid-template-columns:1fr}.lab-result{align-items:flex-start;flex-direction:column}}
+
+.caption-set-detail{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.caption-set-detail small,.caption-group-history{font-size:11px;line-height:1.5;color:var(--muted)}.caption-group-history{display:block;padding:0 12px 8px}.caption-versions .generation-check{align-items:flex-start}

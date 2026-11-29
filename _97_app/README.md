@@ -1,8 +1,12 @@
 # GBR platform launcher
 
 The unified application provides Writing, Generation, Library, Preparation and
-Publish workspaces, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
+Publish workspaces on desktop, phones and tablets, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
 reusable worker and editing tools belong in `_99_tools`.
+
+See the [mobile Studio and editing guide](STUDIO_EDITING.md) for trusted device
+pairing, display-line/backing-vocal markers, Ctrl-drag collision trimming, and
+caption group/set sampling with review-history filters.
 
 **Preparation → Video** animates selected cover-art zones with the fast Wan 2.2
 workflow, reviews each clip, and composites repeated/trimmed/reversed animations

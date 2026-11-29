@@ -115,6 +115,10 @@ class LoginBody(StrictBody):
     password: str = Field(max_length=256)
 
 
+class StudioPairBody(StrictBody):
+    code: str = Field(pattern=r'^\d{6}$')
+
+
 class PublishingBody(StrictBody):
     status: Literal["not_selected", "selected", "published", "passed", "withdrawn", "rejected"]
     external_reference: str | None = Field(default=None, max_length=2000)
@@ -143,6 +147,8 @@ def create_app(config_path, start_worker=True, database_path=None):
         except OSError:
             pass
     secret = secret_path.read_text(encoding="utf-8").encode()
+    from .mobile import StudioDevices
+    studio_devices = StudioDevices(config, secret)
     attempts = {}
 
     @asynccontextmanager
@@ -202,6 +208,9 @@ def create_app(config_path, start_worker=True, database_path=None):
             except ValueError:
                 return False
         return False
+
+    def studio_access(request):
+        return authenticated(request) and (local(request) or studio_devices.valid(request.cookies.get('gbr_studio', '')))
 
     @app.middleware("http")
     async def security(request, call_next):
@@ -271,9 +280,10 @@ def create_app(config_path, start_worker=True, database_path=None):
                             queue_directories.add(str(folder))
                             folder = folder.parent
         queue_directories = sorted(queue_directories)
-        return {"authenticated": signed_in, "can_configure": local(request), "queue": session,
+        return {"authenticated": signed_in, "can_configure": studio_access(request),
+                "can_manage_host": signed_in and local(request), "queue": session,
                 "reviewer": reviewer, "reviewers": service.queues.names() if signed_in else [],
-                "library_available": local(request) and app.state.preparation.enabled,
+                "library_available": studio_access(request) and app.state.preparation.enabled,
                 "heartbeat_seconds": min(10, config.values["reservation_seconds"] // 3),
                 "input_directories": directories,
                 "queue_directories": queue_directories,
@@ -315,6 +325,7 @@ def create_app(config_path, start_worker=True, database_path=None):
     def logout():
         response = JSONResponse({"signed_out": True})
         response.delete_cookie("gbr_session")
+        response.delete_cookie('gbr_studio')
         return response
 
     @app.get("/api/queue/next")
@@ -617,6 +628,31 @@ def create_app(config_path, start_worker=True, database_path=None):
         from .mobile import connection_info
         return connection_info(config)
 
+    @app.post('/api/studio-access/code')
+    def studio_pair_code(request: Request):
+        require_host(request)
+        return studio_devices.issue()
+
+    @app.post('/api/studio-access/pair')
+    def pair_studio(body: StudioPairBody, request: Request):
+        token = studio_devices.pair(body.code, request.client.host)
+        response = JSONResponse({'paired': True})
+        response.set_cookie('gbr_studio', token, max_age=studio_devices.lifetime, httponly=True,
+                            secure=request.url.scheme == 'https', samesite='strict')
+        return response
+
+    @app.post('/api/studio-access/revoke')
+    def revoke_studio(request: Request):
+        require_host(request)
+        studio_devices.revoke()
+        return {'revoked': True}
+
+    @app.post('/api/studio-access/forget')
+    def forget_studio():
+        response = JSONResponse({'paired': False})
+        response.delete_cookie('gbr_studio')
+        return response
+
     @app.get("/api/status")
     def status():
         return {"worker": service.worker_state, "scan_errors": service.db.one("SELECT COUNT(*) AS n FROM scan_errors")["n"],
@@ -693,14 +729,14 @@ def create_app(config_path, start_worker=True, database_path=None):
     tool_root = repo_root / "_99_tools" / "_yaml_editor"
     sys.path.insert(0, str(tool_root))
     from _gbr_yaml_editor.api import router as yaml_editor_router
-    editor_routes, editor = yaml_editor_router(repo_root, local)
+    editor_routes, editor = yaml_editor_router(repo_root, studio_access)
     app.include_router(editor_routes)
     app.state.yaml_editor = editor
     app.mount("/tools/yaml-editor", StaticFiles(directory=tool_root / "_static"), name="yaml-editor")
     generation_root = repo_root / '_02_generation'
     sys.path.insert(0, str(generation_root))
     from _gbr_generation.web_api import router as generation_router
-    generation_routes, generation = generation_router(repo_root, service, local)
+    generation_routes, generation = generation_router(repo_root, service, studio_access)
     app.include_router(generation_routes)
     app.state.generation = generation
     service.song_catalogue_root = generation.catalogue_root
@@ -708,7 +744,7 @@ def create_app(config_path, start_worker=True, database_path=None):
     writing_root = repo_root / '_01_writing'
     sys.path.insert(0, str(writing_root))
     from _gbr_writing.api import router as writing_router
-    writing_routes, writing = writing_router(repo_root, service, local, reviewer_id)
+    writing_routes, writing = writing_router(repo_root, service, studio_access, reviewer_id)
     app.include_router(writing_routes)
     app.state.writing = writing
     service.writing = writing
@@ -716,15 +752,15 @@ def create_app(config_path, start_worker=True, database_path=None):
     preparation_root = repo_root / '_04_preparation'
     sys.path.insert(0, str(preparation_root))
     from _gbr_preparation.api import router as preparation_router
-    preparation_routes, preparation = preparation_router(repo_root, service, local)
+    preparation_routes, preparation = preparation_router(repo_root, service, studio_access)
     app.include_router(preparation_routes)
     from _gbr_preparation.worker_api import worker_router
     app.include_router(worker_router(preparation))
     app.state.preparation = preparation
     from _gbr_preparation.video_api import router as video_router
-    app.include_router(video_router(preparation,generation,local))
+    app.include_router(video_router(preparation,generation,studio_access))
     from _gbr_preparation.publishing_api import router as publishing_router
-    release_routes,publisher=publishing_router(repo_root,service,preparation,local)
+    release_routes,publisher=publishing_router(repo_root,service,preparation,studio_access)
     app.include_router(release_routes)
     app.state.publisher=publisher
     from _gbr_generation.experiment_publishing import ExperimentPublisher

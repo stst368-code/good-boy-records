@@ -42,20 +42,33 @@ function commitTiming(project,original,result,total){
  if(!moved)return;
  project.words=result;project.approved=false;
 }
-export function nudgeWords(project,ids,delta,total){
+export function nudgeWords(project,ids,delta,total,collision='push'){
  const items=selectedWords(project,ids);if(!items.length)return;
  if(!Number.isFinite(delta)||!delta)return;
- const original=project.words,selected=new Set(items.map(w=>w.id));
- const trial=fraction=>ripple(original,words=>{for(const word of words)if(selected.has(word.id)){word.start+=delta*fraction;word.end+=delta*fraction;}});
+ const original=project.words,selected=new Set(items.map(w=>w.id)),minimums=new Map(original.filter(timed).map(w=>[w.id,Math.min(.02,w.end-w.start)]));
+ const existingOverlaps=new Map(original.filter(timed).map((w,i,a)=>[w.id,i?Math.max(0,a[i-1].end-w.start):0]));
+ const trial=fraction=>{
+  const edit=words=>{for(const word of words)if(selected.has(word.id)){word.start+=delta*fraction;word.end+=delta*fraction;}};
+  if(collision!=='trim')return ripple(original,edit);
+  const result=structuredClone(original);edit(result);const ordered=result.filter(timed);
+  for(let i=1;i<ordered.length;i++){
+   const previous=ordered[i-1],word=ordered[i];
+   if(previous.end<=word.start+1e-9)continue;
+   if(delta>0&&selected.has(previous.id)&&!selected.has(word.id))word.start=previous.end;
+   else if(delta<0&&selected.has(word.id)&&!selected.has(previous.id))previous.end=word.start;
+  }
+  return result;
+ };
+ const valid=result=>fits(result,total)&&(collision!=='trim'||result.filter(timed).every((w,i,a)=>w.end-w.start>=minimums.get(w.id)-1e-8&&(!i||a[i-1].end-w.start<=existingOverlaps.get(w.id)+1e-8)));
  let result=trial(1);
- if(!fits(result,total)){
+ if(collision!=='trim'&&!fits(result,total)){
   const active=result.filter(timed),overflow=delta>0?Math.max(...active.map(w=>w.end))-total:-Math.min(...active.map(w=>w.start));
   const permitted=delta>0?Math.max(0,delta-overflow):Math.min(0,delta+overflow);
   result=trial(permitted/delta);
  }
- if(!fits(result,total)){
+ if(!valid(result)){
   let low=0,high=1;result=structuredClone(original);
-  for(let i=0;i<28;i++){const middle=(low+high)/2,candidate=trial(middle);if(fits(candidate,total)){low=middle;result=candidate;}else high=middle;}
+  for(let i=0;i<28;i++){const middle=(low+high)/2,candidate=trial(middle);if(valid(candidate)){low=middle;result=candidate;}else high=middle;}
   if(low<1e-8)return;
  }
  commitTiming(project,original,result,total);
@@ -130,4 +143,31 @@ export function followStart(time,start,span,total){
  if(span>=total-.01)return 0;
  if(time<start+span*.08||time>start+span*.88)return bound(time-span*.18,0,Math.max(0,total-span));
  return start;
+}
+
+export function lyricBlocks(items){
+ const blocks=[];let previous=null;
+ for(const word of items){
+  const key=String(word.section)+'|'+String(word.line);
+  if(!blocks.length||(word.break_before??(previous!==null&&key!==previous)))blocks.push([]);
+  if(!word.omitted)blocks.at(-1).push(word);
+  previous=key;
+ }
+ return blocks.filter(block=>block.length);
+}
+
+export function editLyricBlocks(project,ids,action){
+ const items=project.words.filter(w=>ids.has(w.id)&&!w.omitted);if(!items.length)throw Error('Select lyric words first.');
+ // Materialise inferred boundaries before changing any, so joining a source
+ // line does not change unrelated boundaries in older projects.
+ let previous=null;
+ for(const word of project.words){const key=String(word.section)+'|'+String(word.line);word.break_before??=previous!==null&&key!==previous;previous=key;}
+ if(action==='split')items[0].break_before=true;
+ if(action==='join')items[0].break_before=false;
+ if(action==='isolate'){
+  const first=project.words.indexOf(items[0]),last=project.words.indexOf(items.at(-1));
+  if(project.words.slice(first,last+1).some(w=>!w.omitted&&!ids.has(w.id)))throw Error('Select consecutive words to make one display line.');
+  items.forEach((w,i)=>w.break_before=i===0);if(project.words[last+1])project.words[last+1].break_before=true;
+ }
+ project.approved=false;
 }
