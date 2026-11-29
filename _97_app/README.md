@@ -4,6 +4,10 @@ The unified application provides Writing, Generation, Library, Preparation and
 Publish workspaces, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
 reusable worker and editing tools belong in `_99_tools`.
 
+**Preparation → Video** animates selected cover-art zones with the fast Wan 2.2
+workflow, reviews each clip, and composites repeated/trimmed/reversed animations
+with highlighted lyrics into local 1080p MP4s. See the [video studio guide](../_04_preparation/VIDEO.md).
+
 Generation has separate **Production queue** and **Experiments** views. Choose
 Experiment under New batch for encoding trials and parameter sweeps: outputs go
 to `_02_generation/_experiments/<batch-id>` and stay outside review and quality

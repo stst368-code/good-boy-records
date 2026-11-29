@@ -217,6 +217,10 @@ def create_app(config_path, start_worker=True, database_path=None):
                     limit = 8 * 1024 * 1024
                 elif request.url.path == '/api/preparation/sounds/import':
                     limit = 32 * 1024 * 1024
+                elif request.url.path.startswith('/api/preparation/projects/') and '/video/zones/' in request.url.path and request.url.path.endswith('/import'):
+                    limit = 128 * 1024 * 1024
+                elif request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith('/video'):
+                    limit = 8 * 1024 * 1024
                 elif request.url.path.startswith('/api/processing-worker/tasks/') and request.url.path.endswith('/result'):
                     limit = 1024 ** 3
                 if int(request.headers.get("content-length", "0")) > limit:
@@ -717,6 +721,8 @@ def create_app(config_path, start_worker=True, database_path=None):
     from _gbr_preparation.worker_api import worker_router
     app.include_router(worker_router(preparation))
     app.state.preparation = preparation
+    from _gbr_preparation.video_api import router as video_router
+    app.include_router(video_router(preparation,generation,local))
     from _gbr_preparation.publishing_api import router as publishing_router
     release_routes,publisher=publishing_router(repo_root,service,preparation,local)
     app.include_router(release_routes)

@@ -92,6 +92,8 @@ class Preparation:
         from .song_projects import SongProjects
         self.sounds=SoundLibrary(self)
         self.song_projects=SongProjects(self)
+        from .video import VideoStudio
+        self.video=VideoStudio(self)
         self.review.archiver.on_preparation_ready=self.auto_align
 
     def metadata_row(self,gid):
@@ -106,6 +108,7 @@ class Preparation:
 
     def close(self):
         self.closed=True
+        self.video.close()
         self.processing.close()
         self.pool.shutdown(wait=False,cancel_futures=True)
         for identifier in self.submitted:
@@ -249,7 +252,7 @@ class Preparation:
         return row,source
 
     def tasks(self,gid):
-        rows=self.db.all('SELECT * FROM processing_tasks WHERE generation_id=? ORDER BY created_at DESC,id DESC LIMIT 100',(gid,))
+        rows=self.db.all("SELECT * FROM processing_tasks WHERE generation_id=? AND kind NOT LIKE 'video_%' ORDER BY created_at DESC,id DESC LIMIT 100",(gid,))
         for row in rows:
             row['recipe']=json.loads(row.pop('recipe_json'));row['telemetry']=json.loads(row.pop('telemetry_json'))
             if row['kind']=='preparation_yaml':
@@ -259,6 +262,10 @@ class Preparation:
                 row['recipe'].update(sections=len(document.get('segments',[])),sounds=len(document.get('sounds',[])))
             row['recipe'].pop('song_project',None)
             row['recipe'].pop('clips',None)
+            if row['kind'].startswith('video_'):
+                row['recipe'].pop('project',None)
+                row['recipe'].pop('words',None)
+                row['telemetry'].pop('workflow',None)
             row['artifacts']=self.db.all("SELECT id,kind,size_bytes,uri FROM generation_artifacts WHERE json_extract(metadata_json,'$.processing_task_id')=?",(row['id'],))
             for artifact in row['artifacts']:
                 artifact['available']=Path(artifact.pop('uri')).is_file()

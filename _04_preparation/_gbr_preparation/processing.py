@@ -66,6 +66,10 @@ class ProcessingQueue:
             if address.startswith(('http://127.0.0.1','http://localhost','https://127.0.0.1','https://localhost')):
                 keys.add('gbr-controller:comfyui:'+address.rstrip('/'))
             if row['execution_mode']=='local':keys.add('gbr-controller:local:')
+        for row in self.db.all("SELECT json_extract(recipe_json,'$.address') address FROM processing_tasks WHERE kind='video_clip' AND status='running'"):
+            address=row['address'] or ''
+            if address.startswith(('http://127.0.0.1','http://localhost','https://127.0.0.1','https://localhost')):
+                keys.add('gbr-controller:comfyui:'+address.rstrip('/'))
         for key in keys:
             try:
                 with gpu_lock(key):pass

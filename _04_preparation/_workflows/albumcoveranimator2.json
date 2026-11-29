@@ -1,0 +1,352 @@
+{
+  "108": {
+    "inputs": {
+      "filename_prefix": "video/Wan2.2_i2v",
+      "format": "webm",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "203:166",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.49"
+    }
+  },
+  "214:210": {
+    "inputs": {
+      "image": [
+        "214:209",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "album_size"
+    }
+  },
+  "214:209": {
+    "inputs": {
+      "images": [
+        "214:204",
+        0
+      ]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "album_cover"
+    }
+  },
+  "214:213": {
+    "inputs": {
+      "source": [
+        "214:204",
+        1
+      ]
+    },
+    "class_type": "PreviewAny",
+    "_meta": {
+      "title": "Preview as Text"
+    }
+  },
+  "214:204": {
+    "inputs": {
+      "folder": "albums/jtf-1"
+    },
+    "class_type": "LoadImageTextDataSetFromFolder",
+    "_meta": {
+      "title": "Load Image-Text (from Folder)"
+    }
+  },
+  "198:12": {
+    "inputs": {
+      "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "text_encoder"
+    }
+  },
+  "198:10": {
+    "inputs": {
+      "text": "Camera movement, zoom, panning, scene transitions, cuts, changing composition, distorted text, animated lettering, misspelled title, additional refrigerators, simultaneous refrigerator opening, morphing objects, warped architecture, deformed animals, exaggerated movement, visible monster, explicit gore, cartoon effects, excessive flashing, daylight, changing art style, temporal inconsistency, low detail, blurry image.",
+      "clip": [
+        "198:12",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "condition_neg",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "198:11": {
+    "inputs": {
+      "text": [
+        "214:213",
+        0
+      ],
+      "clip": [
+        "198:12",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "condition_pos",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:200:216": {
+    "inputs": {
+      "unet_name": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:200:217": {
+    "inputs": {
+      "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+      "strength_model": 1.0000000000000002,
+      "model": [
+        "203:200:216",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.49"
+    }
+  },
+  "203:200:218": {
+    "inputs": {
+      "shift": 5.000000000000001,
+      "model": [
+        "203:200:217",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "ModelSamplingSD3",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:200:219": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 977563737067860,
+      "steps": 4,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 2,
+      "end_at_step": 4,
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "203:200:218",
+        0
+      ],
+      "positive": [
+        "203:202",
+        0
+      ],
+      "negative": [
+        "203:202",
+        1
+      ],
+      "latent_image": [
+        "203:201:181",
+        0
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:166": {
+    "inputs": {
+      "fps": 16,
+      "bit_depth": 10,
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "h264",
+      "images": [
+        "203:170",
+        0
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Create Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:201:167": {
+    "inputs": {
+      "shift": 5.000000000000001,
+      "model": [
+        "203:201:180",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "ModelSamplingSD3",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:201:176": {
+    "inputs": {
+      "unet_name": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:201:180": {
+    "inputs": {
+      "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+      "strength_model": 1.0000000000000002,
+      "model": [
+        "203:201:176",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.49"
+    }
+  },
+  "203:201:181": {
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 977563737067860,
+      "steps": 4,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": 2,
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "203:201:167",
+        0
+      ],
+      "positive": [
+        "203:202",
+        0
+      ],
+      "negative": [
+        "203:202",
+        1
+      ],
+      "latent_image": [
+        "203:202",
+        2
+      ]
+    },
+    "class_type": "KSamplerAdvanced",
+    "_meta": {
+      "title": "KSampler (Advanced)",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:170": {
+    "inputs": {
+      "samples": [
+        "203:200:219",
+        0
+      ],
+      "vae": [
+        "203:173",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:202": {
+    "inputs": {
+      "width": [
+        "214:210",
+        0
+      ],
+      "height": [
+        "214:210",
+        1
+      ],
+      "length": 160,
+      "batch_size": [
+        "214:210",
+        2
+      ],
+      "positive": [
+        "198:11",
+        0
+      ],
+      "negative": [
+        "198:10",
+        0
+      ],
+      "vae": [
+        "203:173",
+        0
+      ],
+      "start_image": [
+        "214:209",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideo",
+    "_meta": {
+      "title": "WanImageToVideo",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  },
+  "203:173": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.3.45"
+    }
+  }
+}

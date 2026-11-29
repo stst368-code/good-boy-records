@@ -1,6 +1,7 @@
 import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
 import {initWorkbench} from './workbench.js';
+import {initVideoStudio} from './video-studio.js';
 export function initPreparation({api,toast}){
  const root=document.getElementById('preparationView');
  root.innerHTML=`
@@ -141,6 +142,7 @@ export function initPreparation({api,toast}){
  try{for(const [id,draft] of JSON.parse(localStorage.getItem('gbr-mix-drafts-v2')||'[]'))drafts.set(id,draft);}catch{}
  historyButtons();
  q('prepHistoryHeading').before(q('prepComplete').closest('section'));
+ const video=initVideoStudio({root,api,toast,getArtwork:()=>q('prepReleaseArtwork').value,getAudio:()=>timeline.artifact(),pauseSong:()=>timeline.pause()});
  const workbench=initWorkbench(root,timeline);
  const project=()=>projects.find(p=>p.generation_id===selected);
  timeline.onSourceChange(async artifact => {
@@ -469,6 +471,7 @@ export function initPreparation({api,toast}){
    q('prepRaw').src='/api/preparation/audio/'+encodeURIComponent(selected)+(source?'?'+new URLSearchParams({artifact:source}):'');
   }
   history();
+  video.update(p);
   let songError=p?.yaml_error||'';
   if(p?.ready&&!songError){
    try{
@@ -649,7 +652,7 @@ export function initPreparation({api,toast}){
   },
   close(){
    ++openSequence;++refreshSequence;++yamlSequence;
-   timeline.close();studio.close();clearInterval(timer);q('prepRaw').pause();q('prepProcessed').pause();
+   timeline.close();studio.close();video.close();clearInterval(timer);q('prepRaw').pause();q('prepProcessed').pause();
   },
  };
 }

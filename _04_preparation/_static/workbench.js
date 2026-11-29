@@ -1,5 +1,5 @@
 const panels=[
- ['sounds','Sounds'],['effects','Effects'],['lyrics','Lyrics'],['release','Artwork & release'],
+ ['sounds','Sounds'],['effects','Effects'],['lyrics','Lyrics'],['release','Artwork & release'],['video','Video'],
  ['queue','Processing'],['versions','Versions'],['details','Track details'],
 ];
 
@@ -25,7 +25,7 @@ export function initWorkbench(root,timeline){
  };
  const sources={
   sounds:find('.song-library'),effects:find('[aria-labelledby="prepMasteringHeading"]'),
-  lyrics:flatten(find('.song-lyrics')),release:find('.prep-artwork'),
+  lyrics:flatten(find('.song-lyrics')),release:find('.prep-artwork'),video:find('.video-studio'),
   queue:flatten(find('#prepQueue')),versions:flatten(find('.song-versions')),
   details:flatten(find('#prepYamlDetails')),
  };
@@ -93,6 +93,7 @@ export function initWorkbench(root,timeline){
    panelNodes.get(tab.dataset.pane).hidden=!active;if(active&&focus)tab.focus();
   }
   try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
+  root.dispatchEvent(new CustomEvent('preppanechange',{detail:name}));
  };
  tabs.onclick=event=>{const tab=event.target.closest('[role=tab]');if(tab)setPane(tab.dataset.pane);};
  tabs.onkeydown=event=>{
