@@ -26,7 +26,8 @@ def lyric_words(lyrics, language='en'):
                               'language':current,'start':None,'end':None,'confidence':None,'confirmed':False,'omitted':False})
             if marker:current=marker[1].lower();position=marker.end()
         line+=1
-    return words
+    from _gbr_vocals import annotate
+    return annotate(words)
 
 
 def position_lyrics(words,duration):
@@ -93,6 +94,12 @@ def validate_lyrics(data, baseline, duration):
                  'estimated':word.get('estimated',original.get('estimated',False))}
         for key in ('break_before','backing'):
             if key in word or key in original:current[key]=word.get(key,original.get(key,False))
+        if 'vocal_override' in word:
+            if type(word['vocal_override']) is not bool:raise ValueError('Invalid vocal lane override')
+            current['vocal_override']=word['vocal_override']
+        override=word.get('censor_override',original.get('censor_override','auto'))
+        if override not in {'auto','always','never'}:raise ValueError('Choose automatic, censor or allow for this word')
+        current['censor_override']=override
         parts=word.get('parts',original.get('parts'))
         if parts is not None:
             if not isinstance(parts,list) or not 1<=len(parts)<=100:raise ValueError('Use 1 to 100 highlight parts')
@@ -110,7 +117,8 @@ def validate_lyrics(data, baseline, duration):
         result.append(current)
     if supplied!=[word['id'] for word in baseline]:
         raise ValueError('Keep every supplied lyric token in order; mark a missing word omitted instead of deleting it')
-    return result
+    from _gbr_vocals import annotate
+    return annotate(result)
 
 
 def lighting(data, features):

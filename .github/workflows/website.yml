@@ -1,10 +1,10 @@
 name: GBR website
 on:
   pull_request:
-    paths: ['_96_website/**', '.github/workflows/website.yml', '_03_review/_generation_review/_review/db.py', '_03_review/_generation_review/_review/*migration.py', '_03_review/_generation_review/_review/tags.py', '_98_database/_gbr_database/schema.sql']
+    paths: ['_96_website/**', '_gbr_censor_words.json', '.github/workflows/website.yml', '_03_review/_generation_review/_review/db.py', '_03_review/_generation_review/_review/*migration.py', '_03_review/_generation_review/_review/tags.py', '_98_database/_gbr_database/schema.sql']
   push:
     branches: [main, codex/shared-platform-database-foundation]
-    paths: ['_96_website/**', '.github/workflows/website.yml', '_03_review/_generation_review/_review/db.py', '_03_review/_generation_review/_review/*migration.py', '_03_review/_generation_review/_review/tags.py', '_98_database/_gbr_database/schema.sql']
+    paths: ['_96_website/**', '_gbr_censor_words.json', '.github/workflows/website.yml', '_03_review/_generation_review/_review/db.py', '_03_review/_generation_review/_review/*migration.py', '_03_review/_generation_review/_review/tags.py', '_98_database/_gbr_database/schema.sql']
   workflow_dispatch:
     inputs:
       deploy:
@@ -29,6 +29,9 @@ jobs:
       - run: node --check _96_website/_analytics/analytics.js && node --check _96_website/_analytics/platform.js
       - run: node --check _96_website/releases.js && node --check _96_website/easter-egg.js && node --check _96_website/display.js && node --check _96_website/_how_its_made/making.js
       - run: node --check _96_website/rooms.js
+      - run: node --check _96_website/vocal-censor.js
+      - run: node --check _96_website/censor-words.js
+      - run: node --check _96_website/lyric-presentation.js
       - run: python _96_website/build.py
       - uses: actions/upload-artifact@v4
         with:

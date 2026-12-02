@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "description": "Exact words after Unicode case/punctuation normalisation. Add inflections explicitly to avoid innocent substring matches. Preparation can override any word.",
+  "words": [
+    "fuck", "fucks", "fucked", "fucking", "fucker", "fuckers", "fuckin", "fucken",
+    "motherfuck", "motherfucker", "motherfuckers", "motherfucking", "motherfuckin",
+    "shit", "shits", "shitty", "shitting", "bullshit", "bullshitting", "horseshit",
+    "bitch", "bitches", "bitching", "bitchin", "sonofabitch",
+    "cunt", "cunts", "cunting", "cock", "cocks", "cocksucker", "cocksuckers",
+    "dick", "dicks", "dickhead", "dickheads", "prick", "pricks",
+    "asshole", "assholes", "arsehole", "arseholes", "arse", "bastard", "bastards",
+    "wank", "wanker", "wankers", "wanking", "twat", "twats", "bollocks",
+    "piss", "pissed", "pissing", "pussy", "pussies", "slut", "sluts", "whore", "whores",
+    "nigger", "niggers", "nigga", "niggas", "faggot", "faggots", "retard", "retarded"
+  ]
+}

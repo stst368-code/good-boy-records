@@ -69,32 +69,36 @@ def main():
             page.goto('http://127.0.0.1:18786')
             page.locator('#knownReviewers button',has_text='Simon').click()
             page.locator('#generationTab').click()
+            page.locator('#genFiles .catalogue-parent').first.wait_for()
+            page.locator('#genFiles').get_by_role('button',name='Expand page',exact=True).click()
+            # Keep the six-row selection fixture visible; catalogue paging and
+            # overflow are covered by the Studio layout checks.
+            page.locator('#genFiles .catalogue-scroll').evaluate("e=>e.style.maxHeight='1000px'")
             files = page.locator('.generation-file')
             page.wait_for_function("()=>document.querySelectorAll('.generation-file').length===6")
             drag(page,files.nth(0),files.nth(3))
-            assert page.locator('#genFiles input:checked').count()==4
+            assert page.locator('#genFiles .catalogue-leaf input:checked').count()==4
             files.nth(5).click(modifiers=['Shift'])
-            assert page.locator('#genFiles input:checked').count()==6
+            assert page.locator('#genFiles .catalogue-leaf input:checked').count()==6
             page.locator('#genClear').click()
             files.nth(1).get_by_role('checkbox').click()
             files.nth(3).get_by_role('checkbox').click(modifiers=['Shift'])
-            assert page.locator('#genFiles input:checked').count()==3
+            assert page.locator('#genFiles .catalogue-leaf input:checked').count()==3
             files.nth(4).get_by_role('checkbox').focus()
             page.keyboard.press('Shift+Space')
-            assert page.locator('#genFiles input:checked').count()==4
+            assert page.locator('#genFiles .catalogue-leaf input:checked').count()==4
             drag(page,files.nth(1),files.nth(4))
-            assert page.locator('#genFiles input:checked').count()==0
+            assert page.locator('#genFiles .catalogue-leaf input:checked').count()==0
             page.locator('#listenTab').click()
             page.locator('#remixTrack').click()
             page.locator('#genRemix:not([hidden])').wait_for()
-            assert page.locator('#genSamplerSeed').input_value()=='18446744073709551614'
+            assert page.locator('#genSamplerSeedExpression').input_value()=='18446744073709551614'
             assert '[chorus]' in page.locator('#genRemixLyrics').input_value()
             lyrics = '[verse]\nA brand new lyric version\n'
             caption = 'A warm, intimate recording with tape colour and a live room.'
             page.locator('#genRemixLyrics').fill(lyrics)
             page.locator('#genRemixCaption').fill(caption)
-            page.locator('#genStepsMode').select_option('list')
-            page.locator('#genStepsList').fill('30,35')
+            page.locator('#genStepsExpression').fill('30,35')
             page.locator('#genPreview').click()
             page.locator('#genPlan:not([hidden])').wait_for()
             assert '2 generations' in page.locator('#genPlanSummary').inner_text()
@@ -120,7 +124,7 @@ def main():
             page.wait_for_function("()=>document.getElementById('genStepsMode').value==='fixed'")
             assert page.locator('#genRemixLyrics').input_value()==lyrics
             assert page.locator('#genRemixCaption').input_value()==caption
-            assert page.locator('#genSamplerSeed').input_value()=='18446744073709551614'
+            assert page.locator('#genSamplerSeedExpression').input_value()=='18446744073709551614'
             page.set_viewport_size({'width':390,'height':844})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if args.screenshots:

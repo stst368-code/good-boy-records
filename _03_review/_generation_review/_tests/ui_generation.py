@@ -121,13 +121,14 @@ def main():
                     page.locator('#ye-save').click()
                 assert source.read_bytes() == original
                 page.locator('#generationTab').click()
-                page.wait_for_selector('#genFiles .generation-file')
+                page.wait_for_selector('#genFiles .catalogue-parent')
                 assert page.locator('#genRoot').input_value() == str(built)
+                page.locator('.catalogue-location summary').click()
                 # A repository/container path loads the standard catalogue and
                 # replaces the visible path with the root actually loaded.
                 page.locator('#genRoot').fill(str(root))
                 assert page.locator('#genFiles .generation-file').count() == 0
-                page.locator('#genScan').click();page.wait_for_selector('#genFiles .generation-file')
+                page.locator('#genScan').click();page.wait_for_selector('#genFiles .catalogue-parent')
                 assert page.locator('#genRoot').input_value() == str(built)
                 page.locator('#genSelectVisible').click()
                 assert page.locator('#genSelected').inner_text().startswith('1 selected')
@@ -140,32 +141,30 @@ def main():
                 assert failed.value.status == 400
                 assert page.locator('#genFiles .generation-file').count() == 0 and not boundary.calls
                 page.locator('#genRoot').fill('')
-                page.locator('#genScan').click();page.wait_for_selector('#genFiles .generation-file')
+                page.locator('#genScan').click();page.wait_for_selector('#genFiles .catalogue-parent')
                 assert page.locator('#genRoot').input_value() == str(built)
                 page.locator('#genSelectVisible').click()
                 page.locator('.generation-advanced > summary').click()
-                page.locator('#genDurationMode').select_option('fixed')
-                assert page.locator('#genDuration').input_value() == '360'
+                page.locator('#genDurationExpression').fill('360')
                 page.locator('#genRepetitions').fill('2')
                 page.locator('#genCaptionCount').fill('2')
-                page.locator('#genCfgMode').select_option('range')
-                for control,value in zip(page.locator('#genCfgRange input').all(),['1','2','0.5']):control.fill(value)
-                page.locator('#genStepsMode').select_option('list')
-                page.locator('#genStepsList').fill('20,30')
+                page.locator('#genCaptionGroups').fill('2')
+                page.locator('#genCfgExpression').fill('1-2,0.5')
+                page.locator('#genStepsExpression').fill('20,30')
                 page.locator('#genPreview').click()
                 page.wait_for_selector('#genPlan:not([hidden])')
                 assert '24 generations' in page.locator('#genPlanSummary').inner_text()
-                page.reload();page.locator('#generationTab').click();page.wait_for_selector('#genFiles .generation-file')
-                assert page.locator('#genCfgMode').input_value()=='range'
-                assert page.locator('#genStepsMode').input_value()=='list'
-                assert page.locator('#genStepsList').input_value()=='20,30'
+                page.reload();page.locator('#generationTab').click();page.wait_for_selector('#genFiles .catalogue-parent')
+                assert page.locator('#genCfgExpression').input_value()=='1-2,0.5'
+                assert page.locator('#genStepsExpression').input_value()=='20,30'
                 page.locator('#genSelectVisible').click()
                 page.locator('.generation-advanced > summary').click()
                 assert not boundary.calls
                 page.locator('#genRepetitions').fill('1')
                 page.locator('#genCaptionCount').fill('1')
-                page.locator('#genCfgMode').select_option('yaml')
-                page.locator('#genStepsMode').select_option('yaml')
+                page.locator('#genCaptionGroups').fill('1')
+                page.locator('#genCfgExpression').fill('')
+                page.locator('#genStepsExpression').fill('')
                 page.locator('#genPreview').click()
                 page.wait_for_selector('#genPlan:not([hidden])')
                 assert '1 ready' in page.locator('#genPlanSummary').inner_text()

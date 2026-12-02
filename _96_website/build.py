@@ -73,7 +73,10 @@ def stage(root, target):
         shutil.copyfile(root / '_data' / name, target / name)
     shutil.copyfile(root / 'easter-egg.js', target / 'easter-egg.js')
     shutil.copyfile(root / 'rooms.js', target / 'rooms.js')
-    for name in ('display.css', 'display.js', 'lyric-presentation.js'):
+    dictionary=root.parent/'_gbr_censor_words.json'
+    if dictionary.is_file():
+        (root/'censor-words.js').write_text('globalThis.GBRCensorWords='+json.dumps(json.loads(dictionary.read_text(encoding='utf-8'))['words'],ensure_ascii=False)+';\n',encoding='utf-8')
+    for name in ('display.css', 'display.js', 'lyric-presentation.js', 'vocal-censor.js', 'censor-words.js'):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         shutil.copyfile(root / '_templates/landscape.html', target / name)

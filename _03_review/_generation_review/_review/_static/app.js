@@ -1,8 +1,10 @@
 import {toggleChoices,selectChoices} from "/static/choices.js";
 import {ReviewTags, savedTags} from "/static/tags.js";
 import {formatTime as fmt, initPlayer} from "/static/player.js";
+import {initActivity} from "/static/studio-ui.js";
 const $=id=>document.getElementById(id);
 const reviewTags=new ReviewTags($("tagGroups"),$("clearTags"));
+const studioActivity=initActivity({api,toast,navigate:view=>navigate(view)});
 const audio=$('audio'), canvas=$('waveform');
 const DIMENSIONS=['audio_quality','composition','consistency','realism'];
 const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
@@ -1352,6 +1354,7 @@ async function boot(){
   const b=await api('/bootstrap?include_directories=false');if(!b.authenticated){if(!$('loginDialog').open)$('loginDialog').showModal();return;}
   reviewTags.configure(b.review_tags||[]);
   state.canConfigure=b.can_configure;
+  studioActivity.enable(state.canConfigure);
   state.canManageHost=b.can_manage_host;
   $('workspaceMenu').hidden=!state.canConfigure;
   $('libraryTab').hidden=!b.library_available;

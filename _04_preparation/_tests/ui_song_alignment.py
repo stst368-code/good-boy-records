@@ -48,7 +48,7 @@ def main():
             page.goto(f'http://127.0.0.1:{port}')
             page.locator('#knownReviewers button',has_text='Simon').click()
             def open_tab():
-                if args.width<1080:page.locator('#workspaceMenu').click()
+                if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Alignment test'&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click()

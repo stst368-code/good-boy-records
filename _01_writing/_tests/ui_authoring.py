@@ -34,10 +34,13 @@ def main():
             page.locator('#baseAlbum').fill('First ALBUM');page.locator('#basePosition').fill('3');page.locator('#baseSave').click()
             page.wait_for_function("()=>document.getElementById('baseStatus').textContent.startsWith('Saved #')")
             assert page.locator('#baseTitle').input_value()=='my-écho-song'
-            assert page.locator('#baseLyrics').input_value()=='[verse]\nécho sing'
+            assert page.locator('#baseLyrics').input_value()=='[verse]\nÉCHO SING'
             page.locator('#baseSave').click();page.wait_for_function("()=>!document.getElementById('baseSave').disabled")
             assert len(w.review.db.all('SELECT * FROM catalogue_songs'))==1
-            page.locator('#baseSource').select_option('_yaml/my-écho-song.yaml')
+            page.get_by_role('button',name='Browse songs & variants',exact=True).click()
+            source=page.get_by_role('dialog',name='Choose a source song or variant')
+            source.locator('input[type=search]').fill('my-écho-song')
+            source.locator('.catalogue-leaf button').first.click()
             page.wait_for_function("()=>document.getElementById('baseSave').textContent==='Save as new variant'")
             assert page.locator('#baseLanguage').input_value()=='en'
             page.locator('#baseLanguage').fill('en, ro')
@@ -45,7 +48,7 @@ def main():
             page.wait_for_function("()=>document.getElementById('baseStatus').textContent.includes('variant 2')")
             assert (f.built/'_yaml/my-écho-song__v2.yaml').is_file()
             written=test_authoring.YamlDocument((f.built/'_yaml/my-écho-song__v2.yaml').read_bytes()).values
-            assert written['language']=='en, ro' and '{ro} bună ziua' in written['lyrics']
+            assert written['language']=='en, ro' and '{ro} BUNĂ ZIUA' in written['lyrics']
             page.locator('#writingMode1').click();page.locator('#captionCluster').fill('Rock');page.locator('#captionVersion').fill('Punk')
             pick=page.get_by_label('Vocal Style reference',exact=True);pick.focus()
             page.wait_for_function("()=>document.querySelector('[aria-label=\"Vocal Style reference\"]').options.length>1")

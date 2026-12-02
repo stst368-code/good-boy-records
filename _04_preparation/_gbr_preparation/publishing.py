@@ -154,10 +154,13 @@ class Publisher:
         from .library_import import LibraryImport
         self.library_import=LibraryImport(self)
         preparation.publisher=self
+        from .studio import Studio
+        self.studio=Studio(self)
         # Interrupted requests are never replayed automatically. Publish retries
         # reconcile the remote pointer before changing local release state.
         if preparation.enabled:
-            self.db.execute("UPDATE processing_tasks SET status='interrupted',error='Application restarted; retry explicitly to reconcile publication' WHERE kind IN ('release_prepare','release_publish') AND status IN ('queued','running')")
+            self.pool.submit(self.studio.backfill)
+            self.db.execute("UPDATE processing_tasks SET status='interrupted',error='Application restarted; retry explicitly to reconcile publication' WHERE kind IN ('release_prepare','release_publish','release_metadata') AND status IN ('queued','running')")
             self.db.execute("UPDATE processing_tasks SET status='interrupted',error='Application restarted. Retry the move through Publish or Library.' WHERE kind='showcase_move' AND status IN ('queued','running')")
             self.wait_thread=threading.Thread(target=self._resume_waiting,name='gbr-publication-wait',daemon=True)
             self.wait_thread.start()
@@ -168,7 +171,7 @@ class Publisher:
         if self.wait_thread:self.wait_thread.join()
         self.pool.shutdown(wait=True,cancel_futures=True)
         if self.prep.enabled:
-            self.db.execute("UPDATE processing_tasks SET status='interrupted',error='Application closed; retry publication to continue',completed_at=? WHERE kind='release_publish' AND status IN ('queued','running')",(now(),))
+            self.db.execute("UPDATE processing_tasks SET status='interrupted',error='Application closed; retry publication to continue',completed_at=? WHERE kind IN ('release_publish','release_metadata') AND status IN ('queued','running')",(now(),))
         if self.prep.enabled and self.library_import.running:
             state=self.library_import.state()
             if state['status']=='running':
@@ -368,7 +371,7 @@ class Publisher:
         with self.lock:
             self.prep.editable(gid)
             active=self.db.one("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status IN ('queued','running')",(gid,))
-            return {'id':active['id']} if active else self.start_prepare(gid,{**options,'finish_preparation':True,'complete_publish':False})
+            return {'id':active['id']} if active else self.start_prepare(gid,{**options,'finish_preparation':True,'complete_publish':True})
 
     def releases(self):
         if not self.prep.enabled:return []
@@ -397,7 +400,7 @@ class Publisher:
         # follows the verified local move, without requiring another UI action.
         self.store()
         with self.lock:
-            active=self.db.one("SELECT id FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish') AND status IN ('queued','running')",(gid,))
+            active=self.db.one("SELECT id FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish','release_metadata') AND status IN ('queued','running')",(gid,))
             if active:return {'id':active['id']}
             return self.start_prepare(gid,{**options,'complete_publish':True})
 
@@ -428,7 +431,7 @@ class Publisher:
                 result=self.start_publish(recipe['prepared_id'],recipe.get('visibility'))
             else:
                 gid=task['generation_id']
-                active=self.db.one("SELECT id FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish') AND status IN ('queued','running') ORDER BY rowid DESC LIMIT 1",(gid,))
+                active=self.db.one("SELECT id FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish','release_metadata') AND status IN ('queued','running') ORDER BY rowid DESC LIMIT 1",(gid,))
                 if active:return {'id':active['id'],'previous_task_id':identifier}
                 # Early failures retain the input options; later failures may
                 # already contain a built preview with those options nested.
@@ -485,6 +488,7 @@ class Publisher:
             if reuse:
                 previous=reuse['track'];song={'album_name':previous.get('album',{}).get('name'),'album_position':previous.get('album',{}).get('position')};title=previous.get('displayTitle') or meta.get('title')
             else:song,title=self.catalogue_song(meta)
+            group_title=(reuse['track'].get('group_title') or reuse['track'].get('displayTitle')) if reuse else display_title(title)
             title=display_title(patch.get('title',title))
             for key in ('album_name','album_position'):
                 if key in patch:song[key]=patch[key]
@@ -528,15 +532,9 @@ class Publisher:
             lyrics_url=None
             if options.get('timed_lyrics'):
                 if not editorial['approved']:raise ValueError('Approve lyrics for this exact working audio in Preparation first')
-                from .project_model import presentation_lines
-                lines={}
-                for index,block in enumerate(presentation_lines(editorial['words'])):
-                    for word in block:
-                        if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
-                        lines.setdefault(index,[]).append({k:word[k] for k in ('text','start','end','parts','language','backing') if k in word})
-                payload={'format':'gbr-lyrics-public-v1','language':editorial['language'],'lines':[
-                    {'text':' '.join(w['text'] for w in words),'start':min(w['start'] for w in words),'end':max(w['end'] for w in words),'words':words}
-                    for words in lines.values()]}
+                from _gbr_vocals import public_lines
+                payload={'format':'gbr-lyrics-public-v1','language':editorial['language'],'vocal_version':1,
+                         'lines':public_lines(editorial['words'])}
                 lyrics_url=directory/'lyrics.json';lyrics_url.write_bytes(encoded(payload));paths.append((lyrics_url,'application/json'))
             playback=None
             if editorial['features']:
@@ -580,6 +578,9 @@ class Publisher:
                 'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
                 'release_id':identifier,'generation_datetime':meta.get('generation_datetime')}
             track['visibility']=options.get('visibility','public')
+            name=self.studio.name(gid)
+            track['group_title']=group_title
+            if name['display_name']:track.update(displayTitle=name['display_name'],title=name['display_name'])
             if reuse:
                 track.update(id=reuse['track']['id'],shareToken=reuse['track']['shareToken'])
                 if reuse['track'].get('legacy_id'):track['legacy_id']=reuse['track']['legacy_id']

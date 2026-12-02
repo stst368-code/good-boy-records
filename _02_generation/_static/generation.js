@@ -1,6 +1,8 @@
+import {catalogueTable} from '/static/catalogue-table.js';
+import {expression} from './expressions.js';
 import {bindTabs} from './tabs.js';
 import {selectChoices} from "/static/choices.js";
-import {initCaptions} from "/tools/generation/captions.js";
+import {initCaptions} from "/tools/generation/caption-table.js";
 import {initJobs} from "/tools/generation/jobs.js";
 import {workerLabel} from "/tools/generation/workers.js";
 import {bindMultiSelect} from './selection.js';
@@ -103,11 +105,22 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   const guarded=fn=>(...args)=>Promise.resolve(fn(...args)).catch(error=>toast(error.message));
   const numericFields=[['encoder_cfg','genEncoderCfg','Encoder CFG',1.5,'genEncodingControls'],['top_k','genTopK','Top-k',50,'genEncodingControls'],['duration','genDuration','Maximum seconds',360,'genEncodingControls'],['encoder_seed','genEncoderSeed','Encoder seed','auto','genEncodingControls'],['sampler_steps','genSteps','Steps',30,'genDiffusionControls'],['sampler_cfg','genCfg','Diffusion CFG',1.7,'genDiffusionControls'],['sampler_seed','genSamplerSeed','Diffusion seed','auto','genDiffusionControls']];
   for(const [key,id,label,value,container] of numericFields){
-    const seed=key.endsWith('_seed'),box=document.createElement('div');box.className='gen-control';
-    box.innerHTML=`<label>${label}<select id="${id}Mode" aria-label="${label} source"><option value="yaml">YAML / worker</option><option value="worker">Worker default</option><option value="fixed">Fixed value</option><option value="list">List of values</option><option value="range">Range</option></select></label><input id="${id}" aria-label="${label} value" ${seed?'type="text"':'type="number" step="any"'} value="${value}" hidden><input id="${id}List" aria-label="${label} values" placeholder="${seed?'auto, 123, 456':'1.2, 1.5, 1.8'}" hidden><div id="${id}Range" class="gen-range" hidden><input aria-label="${label} range start" placeholder="Start" inputmode="decimal"><input aria-label="${label} range stop" placeholder="Stop" inputmode="decimal"><input aria-label="${label} range step" placeholder="Step" inputmode="decimal"></div>`;
+    const seed=key.endsWith('_seed'),integer=seed||['sampler_steps','top_k'].includes(key),box=document.createElement('div');box.className='gen-control';
+    box.innerHTML=`<label>${label}<input id="${id}Expression" type="text" placeholder="Song / worker · e.g. ${value}" aria-label="${label} values"><output id="${id}ExpressionHint">Use saved song / worker setting</output></label><div class="gen-legacy-numeric" hidden><select id="${id}Mode"><option value="yaml">YAML</option><option value="worker">Worker</option><option value="fixed">Fixed</option><option value="list">List</option><option value="range">Range</option></select><input id="${id}" ${seed?'type="text"':'type="number" step="any"'} value="${value}"><input id="${id}List"><div id="${id}Range"><input><input><input></div></div>`;
     $(container).append(box);
-    $(id+'Mode').onchange=()=>{const mode=$(id+'Mode').value;$(id).hidden=mode!=='fixed';$(id+'List').hidden=mode!=='list';$(id+'Range').hidden=mode!=='range';invalidate();};
+    function hint(){try{const parsed=expression($(id+'Expression').value,integer,seed);$(id+'ExpressionHint').textContent=parsed.label;$(id+'Expression').removeAttribute('aria-invalid');}catch(e){$(id+'ExpressionHint').textContent=e.message;$(id+'Expression').setAttribute('aria-invalid','true');}}
+    $(id+'Expression').oninput=()=>{try{const raw=$(id+'Expression').value.trim(),parsed=expression(raw,integer,seed);$(id+'Mode').value=parsed.mode;if(parsed.mode==='fixed')$(id).value=parsed.values[0];if(parsed.mode==='list')$(id+'List').value=raw;}catch{}hint();invalidate();};
+    $(id+'Mode').onchange=()=>{const mode=$(id+'Mode').value;$(id+'Expression').value=mode==='yaml'?'':mode==='worker'?'worker':mode==='fixed'?$(id).value:mode==='list'?$(id+'List').value:(()=>{const v=[...$(id+'Range').querySelectorAll('input')].map(e=>e.value);return v[0]+'-'+v[1]+','+v[2]})();hint();invalidate();};
   }
+  const parameterSection=document.createElement('section');parameterSection.className='generation-module generation-parameters';
+  const parameterTitle=document.createElement('h2'),parameterHelp=document.createElement('p'),parameterGrid=document.createElement('div');
+  parameterTitle.textContent='Generation values';parameterHelp.className='subtle small';parameterHelp.textContent='Blank keeps the song setting. Enter one value, a list (1.6,1.7), or a range (30-50,5). Check the batch to see exact runs.';
+  parameterGrid.className='generation-fields';
+  for(const node of [...$('genEncodingControls').children,...$('genDiffusionControls').children])parameterGrid.append(node);
+  $('genEncodingControls').closest('section').hidden=true;parameterSection.append(parameterTitle,parameterHelp,parameterGrid);
+  const outputSection=$('genRepetitions').closest('section');outputSection.classList.add('generation-output');outputSection.before(parameterSection);
+  const locationLabel=$('genRoot').closest('label'),locationDetails=document.createElement('details'),locationSummary=document.createElement('summary');
+  locationDetails.className='catalogue-location';locationSummary.textContent='Catalogue location';locationLabel.before(locationDetails);locationDetails.append(locationSummary,locationLabel);
   const pairs=[{name:'Models',container:'genModelPairs',mode:'genModelsMode',button:'genAddModelPair',fields:[['text_encoder','Text encoder','text_encoders'],['dit','DiT','diffusion_models']]},{name:'Sampling',container:'genSamplerPairs',mode:'genSamplingMode',button:'genAddSamplerPair',fields:[['sampler','Sampler','samplers'],['scheduler','Scheduler','schedulers']]}];
   function modelChoices(key){
     const relevant=state.workers.filter(w=>w.enabled&&($('genWorker').value==='auto'||w.id===$('genWorker').value));
@@ -122,7 +135,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   }
   for(const group of pairs){addPair(group);$(group.button).onclick=()=>{addPair(group);$(group.mode).value='pairs';invalidate();};$(group.mode).onchange=invalidate;}
   function connection(){return state.resolved?.connection||state.workers.find(w=>w.id===$('genWorker').value)?.connection||{backend:'automatic'};}
-  function parameters(){const out={};for(const [key,id] of numericFields)if($(id+'Mode').value==='fixed'){const raw=$(id).value.trim();if(raw==='')throw Error('Enter a value or choose YAML / worker.');out[key]=key.endsWith('_seed')?raw:Number(raw);}return out;}
+  function parameters(){if(root.querySelector('[id$="Expression"][aria-invalid="true"]'))throw Error('Correct the highlighted parameter expression first.');const out={};for(const [key,id] of numericFields)if($(id+'Mode').value==='fixed'){const raw=$(id).value.trim();if(raw==='')throw Error('Enter a value or choose YAML / worker.');out[key]=key.endsWith('_seed')?raw:Number(raw);}return out;}
   function sources(){const out={};for(const [key,id] of numericFields){const mode=$(id+'Mode').value;if(mode==='fixed')out[key]='control';if(mode==='worker')out[key]='worker';}for(const group of pairs)if($(group.mode).value==='worker')for(const [key] of group.fields)out[key]='worker';return out;}
   function experiments(){
     const sweeps={},groups=[];
@@ -139,7 +152,15 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     selectChoices($('genRatingStyle'),options.genres,{empty:'Any style',disabledMissing:true});
   }
   for(const id of ['genRatingCluster','genRatingStyle'])$(id).addEventListener('change',guarded(ratingOptions));
-  const captionPicker=initCaptions({root:$('genCaptionClusters'),onChange:invalidate});
+  const captionPicker=initCaptions({root:$('genCaptionClusters'),api,onChange:()=>{
+    const ids=new Set(captionPicker.ids()),sizes=new Map();for(const t of captionPicker.rows())if(ids.has(t.id))sizes.set(t.cluster,(sizes.get(t.cluster)||0)+1);
+    if(sizes.size){$('genCaptionGroups').value=sizes.size;$('genCaptionCount').value=Math.max(...sizes.values());}invalidate();
+  }});
+  $('genCaptionMode').closest('label').hidden=true;
+  const captionModes=document.createElement('div');captionModes.className='caption-source-options';captionModes.setAttribute('role','radiogroup');captionModes.setAttribute('aria-label','Caption strategy');
+  for(const [value,label,help] of [['yaml','Saved in song','Keep each variant’s own caption'],['random','Selected caption sets','Generate from the checked sets below'],['mix','Mix selected sections','Combine elements from checked captions']]){
+    const labelNode=document.createElement('label'),radio=document.createElement('input'),text=document.createElement('span'),small=document.createElement('small');radio.type='radio';radio.name='captionStrategy';radio.value=value;radio.onchange=()=>{$('genCaptionMode').value=value;invalidate();};text.textContent=label;small.textContent=help;labelNode.append(radio,text,small);captionModes.append(labelNode);
+  }$('genCaptionTemplates').querySelector('h2').after(captionModes);
   const rememberedFields=['genRepetitions','genStrategy','genSamples','genSeedPolicy','genCache','genCaptionMode','genCaptionCount','genCaptionGroups','genOrder'];
   function controlSettings(){return {version:1,caption_pool:captionPicker.snapshot(),numeric:Object.fromEntries(numericFields.map(([key,id])=>[key,{mode:$(id+'Mode').value,value:$(id).value,list:$(id+'List').value,range:[...$(id+'Range').querySelectorAll('input')].map(e=>e.value)}])),pairs:Object.fromEntries(pairs.map(g=>[g.name,{mode:$(g.mode).value,rows:[...$(g.container).children].map(row=>Object.fromEntries([...row.querySelectorAll('select')].map(e=>[e.dataset.field,e.value])))}])),fields:Object.fromEntries(rememberedFields.map(id=>[id,$(id).value]))};}
   function restoreControls(saved){
@@ -155,6 +176,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   function invalidate(){state.revision++;state.token=null;state.preview=null;$('genPlan').hidden=true;estimate();}
   function estimate() {
     purposeNotice();
+    for(const radio of root.querySelectorAll('[name=captionStrategy]'))radio.checked=radio.value===$('genCaptionMode').value;
     $('genCatalogue').hidden = Boolean(state.remix);
     $('genRemix').hidden = !state.remix;
     $('genCaptionTemplates').hidden = Boolean(state.remix);
@@ -167,10 +189,10 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     try {
       const experiment = experiments();
       let combinations = experiment.groups.reduce((count,group)=>count*group.length,1);
-      for (const value of Object.values(experiment.sweeps)) {
+      for (const [key,value] of Object.entries(experiment.sweeps)) {
         combinations *= typeof value === 'object'
           ? Math.max(0,Math.floor((Number(value.stop)-Number(value.start))/Number(value.step)+1+1e-8))
-          : value.split(',').length;
+          : expression(value,['sampler_steps','top_k','encoder_seed','sampler_seed'].includes(key),key.endsWith('_seed')).values.length;
       }
       if (experiment.strategy === 'sample') combinations = experiment.samples;
       const captions = state.remix || !['random','mix'].includes($('genCaptionMode').value) ? 1 : captionPicker.count(Number($('genCaptionGroups').value),Number($('genCaptionCount').value));
@@ -256,40 +278,15 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     );
   }
   function paintFiles() {
-    const shown = visible();
-    $("genFiles").replaceChildren();
-    for (const row of shown) {
-      const label = document.createElement("label");
-      label.className = "generation-file";
-      label.dataset.selectionKey = row.relative;
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.checked = state.selected.has(row.relative);
-      const text = document.createElement("span");
-      const title = document.createElement("strong");
-      title.textContent = row.title;
-      const detail = document.createElement("small");
-      detail.textContent = `${row.relative} · song ${row.song_id || "?"} / variant ${row.variant_id || "?"}${row.issues.length ? " · catalogue issue" : ""}`;
-      text.append(title, detail);
-      label.append(check, text);
-      $("genFiles").append(label);
-    }
-    fileSelection.sync();
-    paintSelected();
+    fileTable.render(visible().map(row=>({...row,id:row.relative,parent_id:row.song_id||row.title,parent_title:row.title,subtitle:'Variant '+(row.variant_id||'1'),style:row.style||row.style_primary||'',issue:row.issues?.join(', ')||''})),{reveal:Boolean($('genSearch').value.trim())});paintSelected();
   }
   function paintSelected() {
     estimate();
     $("genSelected").textContent =
       `${state.selected.size} selected · ${visible().length} shown / ${state.rows.length}`;
   }
-  const fileSelection = bindMultiSelect({
-    container:$('genFiles'),
-    rows:()=>[...$('genFiles').children],
-    key:row=>row.dataset.selectionKey,
-    selected:id=>state.selected.has(id),
-    select:(id,checked)=>checked ? state.selected.add(id) : state.selected.delete(id),
-    changed:()=>{invalidate();paintSelected();},
-  });
+  const fileTable=catalogueTable({root:$('genFiles'),label:'Songs and generation variants',selection:()=>state.selected,columns:[['song_id','Song ID'],['style','Style'],['issue','Status']],onChange:()=>{invalidate();paintSelected();}});
+  const fileSelection=fileTable;
   function clearCatalogue() {
     state.scanSequence++;
     state.catalogueRoot = null;
@@ -497,11 +494,11 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
         $("genRoot").value = prefs.input_root;
         state.paths = prefs;
         purposeNotice();
+        restoreControls(prefs.controls);
+        $("genLayout").value=prefs.layout;
+        captionPicker.load(templates.templates);
         await Promise.all([scan(), reloadWorkers(true).then(() => {
           if (state.workers.some(w => w.id === prefs.worker_id)) $('genWorker').value = prefs.worker_id;
-          restoreControls(prefs.controls);
-          $("genLayout").value = prefs.layout;
-          captionPicker.load(templates.templates);
           return chooseWorker();
         }), panels]);
         state.loaded = true;

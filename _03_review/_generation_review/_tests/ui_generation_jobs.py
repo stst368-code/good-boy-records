@@ -83,7 +83,7 @@ def main():
             page.goto('http://127.0.0.1:18775')
             page.locator('#knownReviewers button',has_text='Simon').click()
             page.locator('#generationTab').click()
-            page.wait_for_selector('.generation-file')
+            page.wait_for_selector('#genFiles .catalogue-parent')
 
             workspace=page.get_by_role('tablist',name='Generation sections')
             workspace.get_by_role('tab',name='Setup',exact=True).focus()
@@ -154,7 +154,7 @@ def main():
             for count in (100,25):
                 page.locator('#genSetupTab').click()
                 page.locator('#genSelectVisible').click()
-                page.locator('#genCaptionMode').select_option('yaml')
+                page.locator('[name=captionStrategy][value=yaml]').check()
                 page.locator('#genRepetitions').fill(str(count))
                 page.locator('#genPreview').click()
                 page.locator('#genPlan:not([hidden])').wait_for()

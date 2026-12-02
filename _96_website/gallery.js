@@ -21,8 +21,9 @@
       // Older exports use a composition slug, newer releases use a song ID.
       // A case-equivalent title connects the two without changing either ID.
       const keys = [
+        ['song', track.song_id?String(track.song_id):''],
         ['composition', titleKey(track.composition)],
-        ['title', titleKey(track.displayTitle || track.title)],
+        ['title', titleKey(track.group_title || track.displayTitle || track.title)],
       ];
       for (const [type, value] of keys) {
         if (!value) continue;
@@ -35,7 +36,7 @@
     tracks.forEach((track, index) => {
       const id = root(index);
       if (!groups.has(id)) {
-        const title = displayTitle(track.displayTitle || track.title || track.composition || 'Untitled');
+        const title = displayTitle(track.group_title || track.displayTitle || track.title || track.composition || 'Untitled');
         groups.set(id, {key: titleKey(title) || String(index), title, allItems: []});
       }
       const group = groups.get(id);

@@ -364,7 +364,7 @@ def test_publication_deduplicates_source_audio_across_generation_ids(publication
     for operation in review.db.all("SELECT * FROM archive_operations WHERE status='pending'"):
         review.archiver.process(operation)
     first, original = prepare(publication)
-    second = publisher.finish_preparation(sibling['id'], {'include_flac': True})['id']
+    second = publisher.start_prepare(sibling['id'], {'include_flac': True,'finish_preparation':True,'complete_publish':False})['id']
     alternate = wait(review.db, second)
     assert alternate['status'] == 'done', alternate['error']
     assert json.loads(alternate['recipe_json'])['track']['id'] != original['track']['id']
@@ -526,12 +526,15 @@ def test_retry_failed_release_preparation_after_catalogue_repair(publication, mo
     def wrong_worker(*args, **kwargs):
         raise AssertionError('A release must never be sent to the audio-processing worker')
     monkeypatch.setattr(prep.pool, 'submit', wrong_worker)
+    scheduled=[]
+    monkeypatch.setattr(publisher,'start_publish',lambda identifier:scheduled.append(identifier) or {'id':'scheduled-publication'})
     retry = prep.retry(first['id'])
     second = wait(review.db, retry['id'])
     assert second['status'] == 'done', second['error']
     assert retry['previous_task_id'] == first['id']
     recipe = json.loads(second['recipe_json'])
-    assert recipe['options'] == {**options, 'finish_preparation': True, 'complete_publish': False}
+    assert recipe['options'] == {**options, 'finish_preparation': True, 'complete_publish': True}
+    assert scheduled==[second['id']]
     assert recipe['track']['song_id'] == 13
     assert recipe['track']['displayTitle'] == 'Moses-Supposes'
     assert {item['content_type'] for item in recipe['files']} == {'audio/mpeg', 'image/jpeg'}

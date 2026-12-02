@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import product
 import math
 import secrets
+import re
 
 from .parameters import PARAMETERS, INTEGERS, NUMBERS, SEEDS
 
@@ -16,14 +17,23 @@ def choices(field, entered):
         raise ValueError('Unsupported experiment field: ' + field)
     if isinstance(entered, str):
         entered = entered.strip()
-        if ':' in entered:
+        if field in INTEGERS | NUMBERS | SEEDS:
+            number=r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+            match=re.fullmatch(rf'\s*({number})\s*-\s*({number})(?:\s*,\s*({number}))?\s*',entered)
+            if match:
+                start,stop=Decimal(match[1]),Decimal(match[2])
+                places=max(0,-start.as_tuple().exponent,-stop.as_tuple().exponent)
+                step=Decimal(match[3]) if match[3] else Decimal(1 if field in INTEGERS | SEEDS else 10)**(-places)
+                if not match[3] and stop<start:step=-step
+                entered={'start':str(start),'stop':str(stop),'step':str(step)}
+        if isinstance(entered,str) and ':' in entered:
             if field not in INTEGERS | NUMBERS | SEEDS:
                 raise ValueError(field + ': ranges are available for numeric fields only')
             pieces = entered.split(':')
             if len(pieces) != 3:
                 raise ValueError(field + ': use start:stop:step (inclusive stop)')
             entered = dict(zip(('start', 'stop', 'step'), pieces))
-        else:
+        elif isinstance(entered,str):
             entered = [value.strip() for value in entered.split(',')]
     if isinstance(entered, dict):
         if set(entered) != {'start', 'stop', 'step'} or field not in INTEGERS | NUMBERS | SEEDS:

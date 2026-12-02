@@ -1,5 +1,6 @@
 import {uid,clone,size,spans,duration,sounds,words,warp,split,insertGap,gesture,duplicate,remove,move} from './song-model.js';
 import {createSongPlayer} from './song-player.js';
+import {recordingNameControl} from '/static/studio-ui.js';
 import {shiftWordTiming} from './timeline.js';
 import {sourceTime,selectedWords,checked,nudgeWords,resizeWords,packWords,pauseWord,wordParts,insertWords,followStart,lyricBlocks,editLyricBlocks} from './lyric-tools.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,7 +14,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  <div class="song-transport"><button id="songPlay" class="song-play" aria-label="Play song">▶ Play</button><button id="songBack" class="secondary" aria-label="Back two seconds">−2s</button><output id="songClock">0:00 / 0:00</output><label>Listen to<select id="songListen"><option value="draft">Arrangement · edits + clips</option><option value="processed" disabled>Processed preview</option></select></label><label class="prep-checkbox"><input id="songLoop" type="checkbox">Loop range</label><label>Speed<select id="songSpeed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option></select></label><div class="song-zoom"><button id="songZoomOut" class="secondary" aria-label="Zoom out">−</button><output id="songZoomLabel">Fit</output><button id="songZoomIn" class="secondary" aria-label="Zoom in">+</button><button id="songFit" class="secondary">Fit</button></div></div>
  <div id="songEditingTools" class="song-tools" role="toolbar" aria-label="Song editing tools"><button id="songSplit" class="secondary">Split at playhead</button><button id="songBreak" class="secondary">＋ Silence</button><button id="songNeedle" class="secondary">Needle break</button><label>Selected range<select id="songGesture"><option value="">Record gesture…</option><option value="scratch">Vinyl scratch</option><option value="stop">Record stop</option><option value="start">Record start</option><option value="stutter">Stutter / repeat</option><option value="reverse">Reverse</option><option value="mute">Mute music</option><option value="normal">Normal playback</option></select></label><button id="songAddLight" class="secondary">＋ Light cue</button></div>
  <div class="song-touch-tools" role="group" aria-label="Touch timeline controls"><label>Touch tool<select id="songTouchMode"><option value="edit">Edit / move</option><option value="pan">Pan</option><option value="range">Select range</option><option value="select">Select words</option></select></label><button id="songTouchEdit" type="button" class="secondary">Edit word</button><button id="songTouchLeft" type="button" class="secondary" aria-label="Nudge selected words earlier by 50 milliseconds">−50ms</button><button id="songTouchRight" type="button" class="secondary" aria-label="Nudge selected words later by 50 milliseconds">＋50ms</button><button id="songTouchInspector" type="button" class="secondary">Selection ↓</button><p id="songTouchHint">Drag words to move them. Pinch to zoom. Drag empty space to pan.</p></div>
- <div class="song-canvas-wrap"><canvas id="songTimeline" height="390" tabindex="0" role="application" aria-label="Song timeline. Click a line marker to select its display block. Drag words or edges to adjust timing. Ctrl-drag trims a neighbour. Ctrl-click adds words; Shift-click selects a range. Double-click a word to extend and edit it; double-click empty lyric space to add words."></canvas><textarea id="songInlineWords" rows="2" hidden spellcheck="false" aria-label="Edit timeline lyrics" placeholder="Type lyrics · Enter to save · Escape to cancel"></textarea></div>
+ <div class="song-canvas-wrap"><canvas id="songTimeline" height="470" tabindex="0" role="application" aria-label="Song timeline. Click a line marker to select its display block. Drag words or edges to adjust timing. Ctrl-drag trims a neighbour. Ctrl-click adds words; Shift-click selects a range. Double-click a word to extend and edit it; double-click empty lyric space to add words."></canvas><textarea id="songInlineWords" rows="2" hidden spellcheck="false" aria-label="Edit timeline lyrics" placeholder="Type lyrics · Enter to save · Escape to cancel"></textarea></div>
  <div class="song-word-ribbon" id="songWordRibbon" role="group" aria-label="Readable timeline lyrics"></div>
  <div class="song-view"><input id="songScroll" type="range" min="0" max="0" step=".01" value="0" aria-label="Timeline view start"><label>Range<input id="songRangeStart" type="number" step=".01" min="0" value="0" aria-label="Range start in seconds"></label><span>→</span><input id="songRangeEnd" type="number" step=".01" min="0" value="0" aria-label="Range end in seconds"><button id="songSelection" class="secondary">Play range</button></div>
  <p id="songHint" class="song-hint">Drag the ruler to select a range. Music sections carry their lyrics and attached clips when moved.</p>
@@ -23,6 +24,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  <details class="song-versions"><summary>Saved versions</summary><div class="prep-actions"><select id="songVersions" aria-label="Saved song version"></select><button id="songRestore" class="secondary">Restore as draft</button><button id="songReload" class="secondary">Reload latest saved</button></div></details>`;
  root.querySelector('#prepWorkspace').prepend(host);
  const q=id=>root.querySelector('#'+id),canvas=q('songTimeline'),ctx=canvas.getContext('2d');
+ const recordingName=recordingNameControl({root:host.querySelector('.song-heading'),api,toast});
  let gid='',data=null,document=null,row=null,wave=null,library=[],selected=null,revision=null,dirty=false,canvasOnscreen=true;
  let viewStart=0,viewSpan=1,range={start:0,end:0},undo=[],redo=[],hits=[],drag=null,ticket=0,frame=null,lastDraw=0;
  let sourceChanged=async()=>{},releaseMaster='',renderPending='',renderBusy=false;
@@ -128,10 +130,10 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  }
  function draw(){
   if(!document||!canvas.clientWidth)return;
-  const dpr=Math.min(2,window.devicePixelRatio||1),w=canvas.clientWidth,h=390;
+  const dpr=Math.min(2,window.devicePixelRatio||1),w=canvas.clientWidth,h=470;
   if(canvas.width!==Math.round(w*dpr)||canvas.height!==h*dpr){canvas.width=Math.round(w*dpr);canvas.height=h*dpr;}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.fillStyle='#0a1118';ctx.fillRect(0,0,w,h);hits=[];ctx.font='11px ui-monospace,monospace';
-  for(const [text,y,height] of [['MUSIC',32,116],['SOUNDS',153,61],['LYRICS',220,68],['EFFECTS',294,42],['LIGHTS',342,38]]){
+  for(const [text,y,height] of [['MUSIC',32,116],['SOUNDS',153,61],['LEAD',220,68],['BACKING',294,68],['EFFECTS',368,42],['LIGHTS',416,38]]){
    ctx.fillStyle='#0d1822';ctx.fillRect(0,y,w,height);label(text,10,y+20,75,'#8ba3b6');
   }
   ctx.save();ctx.beginPath();ctx.rect(90,0,w-100,h);ctx.clip();
@@ -156,29 +158,31 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    const x=X(sound.position),width=X(sound.position+sound.duration)-x,y=158+(soundLane++%2)*25;
    box(x,y,width,23,'#3c3150',selected?.id===sound.id?'#f0bd67':'#8b6dab',{kind:'sound',id:sound.id});label(sound.label||'Sound',Math.max(93,x+5),y+15,width-8,'#e3c8f4');
   }
-  for(const [index,block] of lyricBlocks(lyricProjection).entries()){
-   const start=block[0].start,end=Math.max(...block.map(w=>w.end)),x=X(start),right=X(end);
-   box(x,218,right-x,13,'#243c4a','#698da1',{kind:'block',id:block[0].id});
-   ctx.font='10px system-ui';label('↳ '+(index+1)+(block.every(w=>w.backing)?' · backing':'')+' · '+block.map(w=>w.text).join(' '),Math.max(94,x+3),228,right-Math.max(94,x+3)-2,'#a9c8d9');
-  }
-  const lyricLanes=[-Infinity,-Infinity,-Infinity];
-  for(const word of lyricProjection){
-   if(word.end<viewStart||word.start>viewStart+viewSpan)continue;
-   const x=X(word.start),right=X(word.end),index=lyricLanes.findIndex(end=>end<x-2),lane=index<0?0:index;lyricLanes[lane]=right;
-   const y=235+lane*17,width=Math.max(3,right-x),chosen=wordSelection.has(word.source_id),playing=player.time()>=word.start&&player.time()<word.end;
-   box(x,y,width,18,playing?'#8c6a2c':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':'#6b6653',{kind:'word',id:word.id});
-   if(width>18){
-    ctx.save();ctx.beginPath();ctx.rect(Math.max(91,x+2),y,Math.max(0,Math.min(right,w-10)-Math.max(91,x+2)-3),18);ctx.clip();
-    ctx.font=(word.backing?'italic ':'')+'13px system-ui,sans-serif';ctx.fillStyle='#f7efdd';ctx.fillText(word.text,Math.max(93,x+4),y+13);ctx.restore();
+  for(const [backing,base] of [[false,220],[true,294]]){
+   for(const [index,block] of lyricBlocks(lyricProjection.filter(w=>Boolean(w.backing)===backing)).entries()){
+    const start=block[0].start,end=Math.max(...block.map(w=>w.end)),x=X(start),right=X(end);
+    box(x,base-2,right-x,13,'#243c4a','#698da1',{kind:'block',id:block[0].id});
+    ctx.font='10px system-ui';label('↳ '+(index+1)+' · '+block.map(w=>w.text).join(' '),Math.max(94,x+3),base+8,right-Math.max(94,x+3)-2,'#a9c8d9');
+   }
+   const occupied=[-Infinity,-Infinity,-Infinity];
+   for(const word of lyricProjection.filter(w=>Boolean(w.backing)===backing)){
+    if(word.end<viewStart||word.start>viewStart+viewSpan)continue;
+    const x=X(word.start),right=X(word.end),index=occupied.findIndex(end=>end<x-2),lane=index<0?0:index;occupied[lane]=right;
+    const y=base+15+lane*17,width=Math.max(3,right-x),chosen=wordSelection.has(word.source_id),playing=player.time()>=word.start&&player.time()<word.end;
+    box(x,y,width,18,playing?'#8c6a2c':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':word.censor?'#c87566':'#6b6653',{kind:'word',id:word.id});
+    if(width>18){
+     ctx.save();ctx.beginPath();ctx.rect(Math.max(91,x+2),y,Math.max(0,Math.min(right,w-10)-Math.max(91,x+2)-3),18);ctx.clip();
+     ctx.font=(backing?'italic ':'')+'13px system-ui,sans-serif';ctx.fillStyle='#f7efdd';ctx.fillText(word.text,Math.max(93,x+4),y+13);ctx.restore();
+    }
    }
   }
   for(const [index,effect] of (document.mix.effects||[]).entries()){
-   if(effect.bypassed)continue;const start=effect.range?.start||0,end=effect.range?.end||duration(document),left=X(start),right=X(end),y=299+(index%2)*16;
+   if(effect.bypassed)continue;const start=effect.range?.start||0,end=effect.range?.end||duration(document),left=X(start),right=X(end),y=373+(index%2)*16;
    box(left,y,right-left,14,'#243b3b','#467476',{kind:'effect',id:index});label(effect.preset.replaceAll('_',' '),Math.max(94,left+4),y+10,right-left-8,'#b6d7d0');
    if(effect.automation?.length){ctx.strokeStyle='#b4e4c0';ctx.beginPath();effect.automation.forEach((p,i)=>{const x=X(p.time),py=y+13-p.value/100*12;i?ctx.lineTo(x,py):ctx.moveTo(x,py);});ctx.stroke();}
   }
   const offsets=new Map(spans(document).map(s=>[s.id,s.at]));
-  document.lighting.cues.forEach((cue,index)=>{const at=cue.segment_id?(offsets.get(cue.segment_id)||0)+cue.offset:cue.at;box(X(at),349,X(at+cue.duration)-X(at),23,'#3c3924','#9e9255',{kind:'light',id:index});label('✦ '+(cue.label||'Cue'),X(at)+4,365,X(at+cue.duration)-X(at)-8,'#f2d88b');});
+  document.lighting.cues.forEach((cue,index)=>{const at=cue.segment_id?(offsets.get(cue.segment_id)||0)+cue.offset:cue.at;box(X(at),423,X(at+cue.duration)-X(at),23,'#3c3924','#9e9255',{kind:'light',id:index});label('✦ '+(cue.label||'Cue'),X(at)+4,439,X(at+cue.duration)-X(at)-8,'#f2d88b');});
   if(range.end>range.start){ctx.fillStyle='#e5b56513';ctx.fillRect(X(range.start),25,X(range.end)-X(range.start),h-25);ctx.strokeStyle='#c79e5b';ctx.strokeRect(X(range.start),25,X(range.end)-X(range.start),h-25);}
   const playhead=X(player.time());ctx.strokeStyle='#f9ebd1';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(playhead,24);ctx.lineTo(playhead,h);ctx.stroke();ctx.lineWidth=1;ctx.restore();ribbon();
  }
@@ -279,7 +283,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    const count=wordIds().size;q('songInspectorTitle').textContent=count>1?count+' words · '+word.text:'Lyric · '+word.text;
    panel.innerHTML=`<label>Word<input data-key="text" value="${esc(word.text)}"></label><p class="song-hint">${occurrence.outside?'Source word · omitted, untimed or outside the arrangement.':'Timeline '+stamp(occurrence.start)+' → '+stamp(occurrence.end)+'.'} Source timing applies to every occurrence.</p><div class="song-fields">${input('Source start / s','start',word.start??0,0,data.source_duration)+input('Source end / s','end',word.end??.1,0,data.source_duration)}</div><label class="prep-checkbox"><input type="checkbox" data-key="confirmed" ${word.confirmed?'checked':''}>Checked by me</label><label class="prep-checkbox"><input type="checkbox" data-key="omitted" ${word.omitted?'checked':''}>Not sung</label><button data-object="listenWord" class="secondary" ${occurrence.outside?'disabled':''}>Play this word</button>`;
    panel.insertAdjacentHTML('beforeend',`<div class="song-line-actions" role="group" aria-label="Lyric display markers"><strong>Display line / vocal markers</strong><div class="prep-actions"><button type="button" data-object="lineSplit">New line before selection</button><button type="button" data-object="lineJoin">Join with previous line</button><button type="button" data-object="lineIsolate">Selection as one line</button></div><label class="prep-checkbox"><input type="checkbox" data-key="backing" ${word.backing?'checked':''}>Backing vocals · italic${count>1?' · all selected':''}</label><p class="song-hint">Select first to last, then make a display line. Vocal markers extend to every selected word. Ctrl-drag trims a neighbour instead of pushing it.</p></div>`);
-   panel.insertAdjacentHTML('beforeend',`<label>Word language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label><div class="song-word-actions"><button data-object="packWords" class="secondary">Lay selected end to end</button><label>Length / seconds<input data-word-length type="number" min=".02" step=".01" value="${((word.end??.2)-(word.start??0)).toFixed(2)}"></label><button data-object="sameWordLength" class="secondary">Apply length to selected</button><button data-object="omitWords" class="secondary">Mark selected not sung</button></div><details class="song-emphasis"><summary>Highlight parts / emphasis</summary><p class="song-hint">Split the exact spelling with |, for example b|uil|t. Longer shares hold the highlight on that part.</p><label>Parts<input data-word-parts value="${esc(word.parts?.map(p=>p.text).join('|')||word.text)}" aria-label="Word highlight parts"></label><button data-object="splitParts" class="secondary">Set parts</button><div class="song-part-lengths">${(word.parts||[]).map((part,i)=>`<label>${esc(part.text)} · share<input data-part-weight="${i}" type="number" min=".001" step=".1" value="${((part.end-part.start)*100).toFixed(2)}"></label>`).join('')}</div>${word.parts?.length?'<button data-object="weightParts" class="secondary">Apply part lengths</button><button data-object="clearParts" class="secondary">Use whole word</button>':''}</details>`);
+   panel.insertAdjacentHTML('beforeend',`<label>Censor decision<select data-key="censor_override"><option value="auto" ${!word.censor_override||word.censor_override==='auto'?'selected':''}>Automatic · word list${word.censor?' · flagged':''}</option><option value="always" ${word.censor_override==='always'?'selected':''}>Always censor this word</option><option value="never" ${word.censor_override==='never'?'selected':''}>Allow · not offensive in context</option></select></label><label>Word language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label><div class="song-word-actions"><button data-object="packWords" class="secondary">Lay selected end to end</button><label>Length / seconds<input data-word-length type="number" min=".02" step=".01" value="${((word.end??.2)-(word.start??0)).toFixed(2)}"></label><button data-object="sameWordLength" class="secondary">Apply length to selected</button><button data-object="omitWords" class="secondary">Mark selected not sung</button></div><details class="song-emphasis"><summary>Highlight parts / emphasis</summary><p class="song-hint">Split the exact spelling with |, for example b|uil|t. Longer shares hold the highlight on that part.</p><label>Parts<input data-word-parts value="${esc(word.parts?.map(p=>p.text).join('|')||word.text)}" aria-label="Word highlight parts"></label><button data-object="splitParts" class="secondary">Set parts</button><div class="song-part-lengths">${(word.parts||[]).map((part,i)=>`<label>${esc(part.text)} · share<input data-part-weight="${i}" type="number" min=".001" step=".1" value="${((part.end-part.start)*100).toFixed(2)}"></label>`).join('')}</div>${word.parts?.length?'<button data-object="weightParts" class="secondary">Apply part lengths</button><button data-object="clearParts" class="secondary">Use whole word</button>':''}</details>`);
   }else if(selected.kind==='light'){
    const cue=document.lighting.cues[selected.id];if(!cue){selected=null;return inspect();}q('songInspectorTitle').textContent='Light cue';
    const at=cue.segment_id?(spans(document).find(s=>s.id===cue.segment_id)?.at||0)+cue.offset:cue.at;
@@ -318,12 +322,14 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     if(key==='start'&&object.start!=null){nudgeWords(document,wordIds(),value-object.start,data.source_duration);return;}
     if(key==='end'&&object.start!=null){if(value<=object.start)throw Error('Word end must follow its start');resizeWords(document,wordIds(),value-object.start,data.source_duration);return;}
     if(key==='text'&&value!==object.text)object.parts=null;
+    if(key==='censor_override'){for(const word of document.words)if(wordIds().has(word.id)){word.censor_override=value;word.censor=value==='always'||value==='auto'&&word.censor;}return;}
+
     if(key==='language'){
      if(!/^[a-z]{2,3}(?:-[a-z]{2,8})?$/.test(value))throw Error('Use one language code, e.g. en or ro');
      for(const word of document.words)if(wordIds().has(word.id))word.language=value;
      document.language=[...new Set([...document.language.split(',').map(s=>s.trim()),value])].join(', ');q('songLanguage').value=document.language;document.approved=false;return;
     }
-    if(key==='confirmed'||key==='omitted'||key==='backing'){for(const word of document.words)if(wordIds().has(word.id))word[key]=value;document.approved=false;return;}
+    if(key==='confirmed'||key==='omitted'||key==='backing'){for(const word of document.words)if(wordIds().has(word.id)){word[key]=value;if(key==='backing'){word.vocal_override=true;word.vocal_lane=value?'secondary':'primary';}}if(key!=='backing')document.approved=false;return;}
    }
    if(key.startsWith('attached_')){object.effects[Number(key.slice(9))].strength=value;return;}
    if(key==='position'){object.segment_id?anchorAt(object,value):object.at=value;}
@@ -411,7 +417,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  canvas.ondragover=event=>{if(event.dataTransfer.types.includes('application/x-gbr-sound')){event.preventDefault();event.dataTransfer.dropEffect='copy';}};
  canvas.ondrop=event=>{const clip=library.find(c=>c.id===event.dataTransfer.getData('application/x-gbr-sound'));if(!clip)return;event.preventDefault();mutate(()=>addSound(clip,T(event.clientX-canvas.getBoundingClientRect().left)));};
  canvas.onpointerdown=event=>{
-  if(event.button!==0||!document)return;canvas.focus();const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*390/rect.height;
+  if(event.button!==0||!document)return;canvas.focus();const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*470/rect.height;
   const hit=y<30?null:[...hits].reverse().find(h=>x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h);
   if(event.pointerType==='touch'){pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size===2){if(drag){document=drag.before;lyricProjection=words(document);drag=null;}const [a,b]=[...pointers.values()],middle=(a.x+b.x)/2-rect.left;pinch={distance:Math.hypot(a.x-b.x,a.y-b.y),span:viewSpan,anchor:T(middle),fraction:clamp((middle-90)/(canvas.clientWidth-100),0,1)};canvas.setPointerCapture(event.pointerId);return;}}
   const tool=event.pointerType==='touch'?touchMode.value:'edit';
@@ -432,7 +438,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(pointers.has(event.pointerId))pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
   if(pinch&&pointers.size===2){const [a,b]=[...pointers.values()];viewSpan=clamp(pinch.span*pinch.distance/Math.max(10,Math.hypot(a.x-b.x,a.y-b.y)),.25,duration(document));viewStart=clamp(pinch.anchor-pinch.fraction*viewSpan,0,Math.max(0,duration(document)-viewSpan));rangeInputs();draw();return;}
   if(!drag){
-   const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*390/rect.height;
+   const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*470/rect.height;
    const hit=[...hits].reverse().find(h=>h.kind==='word'&&x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h),word=hit&&wordOccurrence(hit.id);
    canvas.title=word?word.text+' · '+stamp(word.start)+' → '+stamp(word.end):'Drag to pan · Wheel to zoom · Shift-drag to select · Double-click the lyric lane to add words';return;
   }
@@ -460,8 +466,8 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    selected=current.hit?{kind:current.hit.kind,id:current.hit.id}:null;wordSelection.clear();wordAnchor=null;
    player.seek(current.time);range={start:current.time,end:current.time};rangeInputs();
   }
-  if(current.moved&&current.mode==='range'&&current.y>=220&&current.y<=288){
-   const inside=lyricProjection.filter(w=>w.end>range.start&&w.start<range.end);wordSelection=new Set(inside.map(w=>w.source_id));
+  if(current.moved&&current.mode==='range'&&current.y>=220&&current.y<=362){
+   const inside=lyricProjection.filter(w=>w.end>range.start&&w.start<range.end&&Boolean(w.backing)===(current.y>=294));wordSelection=new Set(inside.map(w=>w.source_id));
    if(inside.length){selected={kind:'word',id:inside[0].id};wordAnchor=inside[0].source_id;}
   }
   changed(current.before);refreshPlaybackLoop();inspect();draw();
@@ -482,7 +488,8 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   event.preventDefault();event.stopPropagation();const playing=player.active(),time=player.time();
   await toggle();
   if(playing&&(selected?.kind==='word'||q('workbenchTab-lyrics')?.getAttribute('aria-selected')==='true')){
-   const word=pauseWord(lyricProjection,time);if(word){wordSelection.clear();selectWord(word);canvas.focus();}
+   const current=wordOccurrence(selected?.id),lane=current?Boolean(current.backing):false;
+   const word=pauseWord(lyricProjection.filter(w=>Boolean(w.backing)===lane),time);if(word){wordSelection.clear();selectWord(word);canvas.focus();}
   }
  }));
  async function toggle(){
@@ -495,7 +502,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   range={start:clamp(Number(q('songRangeStart').value)||0,0,duration(document)),end:clamp(Number(q('songRangeEnd').value)||0,0,duration(document))};
   if(range.start>range.end)[range.start,range.end]=[range.end,range.start];rangeInputs();refreshPlaybackLoop();draw();
  };
- function zoom(factor){const center=player.active()?player.time():viewStart+viewSpan/2;viewSpan=clamp(viewSpan*factor,.25,duration(document));viewStart=clamp(center-viewSpan/2,0,duration(document)-viewSpan);rangeInputs();draw();}
+ function zoom(factor){const word=selected?.kind==='word'?wordOccurrence(selected.id):null,center=player.active()?player.time():word&&!word.outside?(word.start+word.end)/2:viewStart+viewSpan/2;viewSpan=clamp(viewSpan*factor,.25,duration(document));viewStart=clamp(center-viewSpan/2,0,duration(document)-viewSpan);rangeInputs();draw();}
  canvas.addEventListener('wheel',event=>{
   if(!document||!event.deltaY)return;event.preventDefault();
   const rect=canvas.getBoundingClientRect(),fraction=clamp((event.clientX-rect.left-90)/(canvas.clientWidth-100),0,1),anchor=viewStart+fraction*viewSpan;
@@ -522,20 +529,20 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  q('songSensitivity').onchange=()=>mutate(()=>{const value=Number(q('songSensitivity').value);if(!Number.isFinite(value)||value<.25||value>3)throw Error('Use sensitivity from 0.25 to 3');document.lighting.sensitivity=value;});
  q('songApprove').onclick=guard(async()=>{mutate(()=>{document.approved=true;});await save('Lyric approval');});
  function lyricText(){
-  q('songLyricText').innerHTML=lyricBlocks(document.words).map((line,i)=>'<p class="song-display-line"><small>Line '+(i+1)+'</small>'+line.map(word=>`<button data-source-word="${esc(word.id)}" style="font-style:${word.backing?'italic':'normal'}" class="secondary ${word.omitted?'omitted':''}">${esc(word.text)}</button>`).join(' ')+'</p>').join('');lyricSelection();
+  q('songLyricText').innerHTML=lyricBlocks(document.words,{includeOmitted:true}).map((line,i)=>'<p class="song-display-line"><small>Line '+(i+1)+'</small>'+line.map(word=>`<button data-source-word="${esc(word.id)}" style="font-style:${word.backing?'italic':'normal'}" class="secondary ${word.omitted?'omitted':''}">${esc(word.text)}</button>`).join(' ')+'</p>').join('');lyricSelection();
  }
  q('songLyricText').onclick=event=>{
   const id=event.target.closest('[data-source-word]')?.dataset.sourceWord;if(!id)return;const occurrence=lyricProjection.find(w=>w.source_id===id);
   selectTextWord(event,occurrence||wordOccurrence('source_'+id));
  };
- function openWordEntry(occurrence=null,time=player.time(),extend=false){
+ function openWordEntry(occurrence=null,time=player.time(),extend=false,backing=Boolean(occurrence?.backing)){
   if(!document)return;
   player.pause();
   const source=occurrence?document.words.find(w=>w.id===occurrence.source_id):null;
   const at=occurrence?.start??time;
   let start=source?.start??sourceTime(document,time);
   if(start==null){toast('Choose a normal music section for source lyric timing.');return;}
-  const next=lyricProjection.find(w=>w.start>at+.001&&w.source_id!==source?.id);
+  const next=lyricProjection.find(w=>w.start>at+.001&&w.source_id!==source?.id&&Boolean(w.backing)===backing);
   const section=spans(document).find(s=>s.kind==='audio'&&s.mode==='normal'&&at>=s.at-.001&&at<=s.until+.001);
   if(!section){toast('Edit words in a normal music section before applying record gestures.');return;}
   if(source&&extend&&next){
@@ -543,9 +550,9 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    if(end>start+.01)mutate(()=>{source.end=end;checked(source);document.approved=false;});
   }
   const end=source?.end??Math.min(section.end,start+Math.max(.3,Math.min(2,(next?.start??(at+1))-at)));
-  inlineEdit={id:source?.id||null,start,end,reference:source||document.words.find(w=>w.id===next?.source_id)};
+  inlineEdit={backing,id:source?.id||null,start,end,reference:source||document.words.find(w=>w.id===next?.source_id)};
   const input=q('songInlineWords');input.value=source?.text||'';input.hidden=false;
-  input.style.left=clamp(X(at),5,Math.max(5,canvas.clientWidth-280))+'px';input.style.top=(222/390*canvas.clientHeight)+'px';
+  input.style.left=clamp(X(at),5,Math.max(5,canvas.clientWidth-280))+'px';input.style.top=((222+(backing?74:0))/470*canvas.clientHeight)+'px';
   input.focus();input.select();
  }
  function closeWordEntry(focus=true){inlineEdit=null;q('songInlineWords').hidden=true;if(focus)canvas.focus();}
@@ -555,6 +562,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(!value.trim()){closeWordEntry(focus);return;}
   try{
    const made=insertWords(document,value,inlineEdit.start,inlineEdit.end,inlineEdit.reference,document.language,inlineEdit.id);
+   for(const word of made){word.backing=inlineEdit.backing;word.vocal_lane=inlineEdit.backing?'secondary':'primary';word.vocal_override=true;}
    q('songLanguage').value=document.language;wordSelection=new Set(made.map(w=>w.id));wordAnchor=made[0].id;selected={kind:'word',id:'source_'+made[0].id};
    closeWordEntry(focus);changed(before);
   }catch(error){document=before;toast(error.message);if(!focus)closeWordEntry(false);}
@@ -580,11 +588,11 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   }
  };
  canvas.ondblclick=event=>{
-  if(!document)return;const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*390/rect.height;
-  if(y<220||y>288)return;event.preventDefault();
+  if(!document)return;const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=(event.clientY-rect.top)*470/rect.height;
+  if(y<220||y>362)return;event.preventDefault();
   const hit=[...hits].reverse().find(h=>h.kind==='word'&&x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h);
   const occurrence=hit?wordOccurrence(hit.id):null;if(occurrence){wordSelection.clear();selectWord(occurrence);}
-  openWordEntry(occurrence,T(x),true);
+  openWordEntry(occurrence,T(x),true,y>=294);
  };
  q('songWordRibbon').ondblclick=event=>{const id=event.target.closest('[data-ribbon-word]')?.dataset.ribbonWord;if(id)openWordEntry(wordOccurrence(id),player.time(),true);};
  q('songLyricText').ondblclick=event=>{const id=event.target.closest('[data-source-word]')?.dataset.sourceWord;if(id)openWordEntry(wordOccurrence('source_'+id),player.time(),true);};
@@ -742,6 +750,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    cache();
    const request=++ticket;loadingProject=true;host.inert=true;resetPlayback();gid=project.generation_id;document=null;data=null;dirty=false;wave=null;canvas.dataset.waveform='loading';selected=null;wordSelection.clear();wordAnchor=null;inlineEdit=null;q('songInlineWords').hidden=true;ribbonSignature='';q('songWordRibbon').replaceChildren();undo=[];redo=[];releaseMaster='';masterSignature='';knownVersions='';renderPending='';
    alignmentLoading=false;alignmentFailure=null;requestedAlignment=null;q('songLoadAlignment').disabled=false;q('songAlignmentStatus').textContent='';
+   recordingName.load(project.generation_id);
    q('songTitle').textContent=project.title;q('songSaveState').textContent='Loading song…';
    try{
    const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=value.lyric_task_id;

@@ -29,6 +29,8 @@ class SongProjects:
         latest=self.revision(gid,identifier)
         if latest:
             recipe=latest['recipe']
+            from _gbr_vocals import annotate
+            recipe['project']['words']=annotate(recipe['project']['words'])
             return {'revision_id':latest['id'],'source_sha256':latest['input_sha256'],
                     'source_artifact_id':recipe.get('input_artifact_id'),
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),

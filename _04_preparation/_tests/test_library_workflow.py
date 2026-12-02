@@ -23,10 +23,10 @@ def published(data,art=False):
     return pid,json.loads(review.db.one('SELECT recipe_json FROM processing_tasks WHERE id=?',(pid,))['recipe_json'])
 
 
-def test_finish_preparation_is_offline_and_only_publish_places_it_in_library(publication, monkeypatch):
+def test_legacy_offline_preview_still_requires_publish_and_has_library_playback(publication, monkeypatch):
     review,prep,publisher,store,gid,_,_=publication
     assert prep.projects()['projects'] and not publisher.projects()['projects'] and not publisher.library.projects()['items']
-    task=wait(review.db,publisher.finish_preparation(gid,{'include_flac':True})['id'])
+    task=wait(review.db,publisher.start_prepare(gid,{'include_flac':True,'finish_preparation':True,'complete_publish':False})['id'])
     assert task['status']=='done',task['error']
     assert not store.objects and not prep.projects()['projects']
     queued=publisher.projects()['projects'];assert len(queued)==1 and queued[0]['prepared_id']==task['id']
@@ -157,7 +157,7 @@ def test_busy_alignment_worker_waits_on_the_same_task_instead_of_failing(prepare
 
 def test_return_to_preparation_discards_only_the_unpublished_package(publication):
     review,prep,publisher,store,gid,source,raw=publication
-    identifier=publisher.finish_preparation(gid,{'include_flac':True})['id']
+    identifier=publisher.start_prepare(gid,{'include_flac':True,'finish_preparation':True,'complete_publish':False})['id']
     assert wait(review.db,identifier)['status']=='done'
     assert publisher.projects()['projects'][0]['can_return']
     publisher.discard(identifier)

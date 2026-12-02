@@ -22,13 +22,16 @@ function ripple(original,edit){
  }
  // Word-array order is the supplied lyric order. Only collisions propagate:
  // moving a word left never pulls its following neighbour along.
- for(let i=ordered.length-1;i>0;i--){
-  const word=ordered[i],previous=ordered[i-1],overlap=previous.end-word.start;
+ for(const backing of [false,true]){
+ const lane=ordered.filter(w=>Boolean(w.backing)===backing);
+ for(let i=lane.length-1;i>0;i--){
+  const word=lane[i],previous=lane[i-1],overlap=previous.end-word.start;
   if(left.has(word.id)&&overlap>1e-9){previous.start-=overlap;previous.end-=overlap;left.add(previous.id);}
  }
- for(let i=1;i<ordered.length;i++){
-  const previous=ordered[i-1],word=ordered[i],overlap=previous.end-word.start;
+ for(let i=1;i<lane.length;i++){
+  const previous=lane[i-1],word=lane[i],overlap=previous.end-word.start;
   if(right.has(previous.id)&&overlap>1e-9){word.start+=overlap;word.end+=overlap;right.add(word.id);}
+ }
  }
  return words;
 }
@@ -46,20 +49,23 @@ export function nudgeWords(project,ids,delta,total,collision='push'){
  const items=selectedWords(project,ids);if(!items.length)return;
  if(!Number.isFinite(delta)||!delta)return;
  const original=project.words,selected=new Set(items.map(w=>w.id)),minimums=new Map(original.filter(timed).map(w=>[w.id,Math.min(.02,w.end-w.start)]));
- const existingOverlaps=new Map(original.filter(timed).map((w,i,a)=>[w.id,i?Math.max(0,a[i-1].end-w.start):0]));
+ const lanes=words=>[false,true].map(backing=>words.filter(w=>timed(w)&&Boolean(w.backing)===backing));
+ const existingOverlaps=new Map(lanes(original).flatMap(a=>a.map((w,i)=>[w.id,i?Math.max(0,a[i-1].end-w.start):0])));
  const trial=fraction=>{
   const edit=words=>{for(const word of words)if(selected.has(word.id)){word.start+=delta*fraction;word.end+=delta*fraction;}};
   if(collision!=='trim')return ripple(original,edit);
-  const result=structuredClone(original);edit(result);const ordered=result.filter(timed);
+  const result=structuredClone(original);edit(result);
+  for(const ordered of lanes(result)){
   for(let i=1;i<ordered.length;i++){
    const previous=ordered[i-1],word=ordered[i];
    if(previous.end<=word.start+1e-9)continue;
    if(delta>0&&selected.has(previous.id)&&!selected.has(word.id))word.start=previous.end;
    else if(delta<0&&selected.has(word.id)&&!selected.has(previous.id))previous.end=word.start;
   }
+  }
   return result;
  };
- const valid=result=>fits(result,total)&&(collision!=='trim'||result.filter(timed).every((w,i,a)=>w.end-w.start>=minimums.get(w.id)-1e-8&&(!i||a[i-1].end-w.start<=existingOverlaps.get(w.id)+1e-8)));
+ const valid=result=>fits(result,total)&&(collision!=='trim'||lanes(result).every(a=>a.every((w,i)=>w.end-w.start>=minimums.get(w.id)-1e-8&&(!i||a[i-1].end-w.start<=existingOverlaps.get(w.id)+1e-8))));
  let result=trial(1);
  if(collision!=='trim'&&!fits(result,total)){
   const active=result.filter(timed),overflow=delta>0?Math.max(...active.map(w=>w.end))-total:-Math.min(...active.map(w=>w.start));
@@ -88,8 +94,9 @@ export function resizeWords(project,ids,length,total,activeId=null,newStart=null
  commitTiming(project,original,result,total);
 }
 export function packWords(project,ids,total){
- const items=selectedWords(project,ids),lengths=items.map(w=>w.end-w.start),ordered=project.words.filter(timed);
+ const items=selectedWords(project,ids),lengths=items.map(w=>w.end-w.start),ordered=project.words.filter(w=>timed(w)&&Boolean(w.backing)===Boolean(items[0]?.backing));
  if(!items.length)return;
+ if(items.some(w=>Boolean(w.backing)!==Boolean(items[0].backing)))throw Error('Lay out one vocal lane at a time.');
  const first=ordered.findIndex(w=>w.id===items[0].id),last=ordered.findIndex(w=>w.id===items.at(-1).id);
  if(last-first+1!==items.length)throw Error('Select consecutive words to lay them end to end. Shift-click the first and last word.');
  let at=items[0].start;
@@ -145,12 +152,12 @@ export function followStart(time,start,span,total){
  return start;
 }
 
-export function lyricBlocks(items){
+export function lyricBlocks(items,{includeOmitted=false}={}){
  const blocks=[];let previous=null;
  for(const word of items){
   const key=String(word.section)+'|'+String(word.line);
   if(!blocks.length||(word.break_before??(previous!==null&&key!==previous)))blocks.push([]);
-  if(!word.omitted)blocks.at(-1).push(word);
+  if(includeOmitted||!word.omitted)blocks.at(-1).push(word);
   previous=key;
  }
  return blocks.filter(block=>block.length);

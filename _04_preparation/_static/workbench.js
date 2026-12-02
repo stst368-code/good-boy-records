@@ -53,7 +53,7 @@ export function initWorkbench(root,timeline){
  find('.song-bottom').remove();find('.prep-studio').remove();
  find('#prepVisuals').parentElement.hidden=true;
  const heading=find('.song-heading');heading.querySelector('.song-eyebrow').remove();
- heading.querySelector('h2').classList.add('workbench-sr');
+ heading.querySelector('h2').parentElement.classList.add('workbench-sr');
  const art=document.createElement('button');art.type='button';art.className='workbench-art';
  art.setAttribute('aria-label','Artwork and release settings');art.innerHTML='<img alt="" hidden><span>GBR</span>';
  heading.prepend(art);
@@ -76,6 +76,8 @@ export function initWorkbench(root,timeline){
   gestures.append(button);
  }
  find('.song-tools').insertBefore(gestures,find('#songAddLight'));
+ sources.lyrics.querySelector('.song-lyric-toolbar').append(find('#songAddLight'));
+ sources.sounds.prepend(find('.song-tools'));
  const queueButton=document.createElement('button');queueButton.type='button';queueButton.className='workbench-queue';
  queueButton.textContent='Processing';queueButton.setAttribute('aria-controls','workbenchPane-queue');
  find('.song-transport').append(queueButton);queueButton.append(find('#prepQueueStatus'));

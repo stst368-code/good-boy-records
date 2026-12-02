@@ -34,7 +34,7 @@ def section_name(text):
     return None
 
 
-def normalize_lyrics(value):
+def normalize_lyrics(value,preserve_case=False):
     unknown=[]
     def replace(match):
         section=section_name(match[1])
@@ -48,4 +48,4 @@ def normalize_lyrics(value):
     # Remove recognised markers before checking unclosed/nested brackets.
     remainder=re.sub(r'\[(?:'+ '|'.join(re.escape(tag) for tag in SECTION_ALIASES)+r')\]','',result)
     if '[' in remainder or ']' in remainder:raise ValueError('Malformed lyric section tag: close each tag with matching square brackets')
-    return '\n'.join(line.strip().lower() for line in result.splitlines() if line.strip())
+    return '\n'.join(line.strip() if preserve_case else line.strip().lower() for line in result.splitlines() if line.strip())

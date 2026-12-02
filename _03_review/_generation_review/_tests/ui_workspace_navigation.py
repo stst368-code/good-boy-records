@@ -44,7 +44,7 @@ def main():
                 page.wait_for_function("([id,hash])=>document.getElementById(id).getAttribute('aria-selected')==='true'&&location.hash===hash",arg=[identifier,hash_value])
             for width in (1440,3840,390):
                 page.set_viewport_size({'width':width,'height':1000})
-                assert page.locator('#workspaceNav>.tab').all_text_contents()==['Writing','Generation','Library','Preparation','Publish']
+                assert page.locator('#workspaceNav>.tab:visible').all_text_contents()==['Writing','Generation','Library','Preparation']
                 stage('writing')
                 page.wait_for_selector('#baseTitle')
                 assert page.locator('[data-workspace-group=writing] [role=tab]').all_text_contents()==['Lyrics','Captions','YAML editor']
@@ -54,7 +54,7 @@ def main():
                 assert page.locator('#writingBase').is_visible()
                 page.locator('#yamlTab').click();selected('yamlTab','#yaml')
                 assert page.locator('#writingTab').get_attribute('aria-current')=='page'
-                stage('generation');page.locator('#genSetupTab').click();page.wait_for_selector('#genRoot')
+                stage('generation');page.locator('#genSetupTab').click();page.wait_for_selector('#genFiles')
                 assert page.locator('#genWorkspaceTabs [role=tab]').all_text_contents()==['Setup','Running','Completed','Failed','Quick lab']
                 for identifier,section,status in [('genQueueTab','queue','queued'),('genCompletedTab','completed','completed'),('genFailedTab','failed','failed')]:
                     page.locator('#'+identifier).click();selected(identifier,'#generation/'+section)
@@ -74,7 +74,8 @@ def main():
                 page.locator('#reviewTab').click();selected('reviewTab','#listen/review')
                 page.locator('#libraryTab').click();selected('libraryTab','#listen/library')
                 stage('preparation');assert page.locator('#workspaceSubnav').is_hidden()
-                stage('publishing');assert page.locator('#workspaceSubnav').is_hidden()
+                page.locator('#activityButton').click();page.locator('#activityDialog').wait_for(state='visible')
+                page.get_by_role('button',name='Close activity',exact=True).click()
                 page.locator('#settingsButton').click();assert page.locator('#settingsDialog').is_visible()
                 page.locator('[data-close=settingsDialog]').click()
                 stage('generation');page.locator('#genCompletedTab').click();selected('genCompletedTab','#generation/completed')
