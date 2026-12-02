@@ -1,0 +1,61 @@
+song_id: 110
+variant_id: 3
+title: good-boy-records
+cluster:
+version:
+explicit:
+language: en
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [intro]
+  you are now listening to good boy records!
+  this is another hit from good boy records!
+  good boy records, in effect!
+  woof woof!
+  certified good boy classic
+  woof! woof! that's the sound of the good boys!
+  gee bee arr, baby!
+  you're gonna need the kennels after this one
+  straight outta the doghouse
+  good boys, good boys, what ya gonna do?
+  who let the good boys out?!
+  you don't need thumbs to get down to this!
+  who's a good boy?
+  all bark, all bass, this track will explode ya face
+  this track's got serious pedigree
+  warning, this track bites
+  it's off the fucking leash!
+  go fetch another one
+  oh my god, a banger!
+  [outro]
+  you are now listening to good boy records!
+  this is another hit from good boy records!
+  good boy records, in effect!
+  woof woof!
+  certified good boy classic
+  woof! woof! that's the sound of the good boys!
+  gee bee arr, baby!
+  you're gonna need the kennels after this one
+  straight outta the doghouse
+  good boys, good boys, what ya gonna do?
+  who let the good boys out?!
+  you don't need thumbs to get down to this!
+  who's a good boy?
+  all bark, all bass, this track will explode ya face
+  this track's got serious pedigree
+  warning, this track bites
+  it's off the fucking leash!
+  go fetch another one
+  oh my god, a banger!
