@@ -33,6 +33,28 @@ def test_vocal_and_context_overrides_survive_validation_and_annotation():
     with pytest.raises(ValueError):validate_lyrics({'words':changed},words,3)
 
 
+@pytest.mark.parametrize(('index','backing'),[(0,True),(1,False)])
+@pytest.mark.parametrize('explicit_auto',[False,True])
+def test_backing_flag_edits_override_stale_lane_hints_without_retiming(index,backing,explicit_auto):
+    from _gbr_preparation.project_model import projected_words
+    original=lyric_words('lead (echo) returns')
+    for i,word in enumerate(original):word.update(start=i,end=i+.5)
+    changed=deepcopy(original);changed[index]['backing']=backing
+    if explicit_auto:changed[index]['vocal_override']=False
+    expected_lane='secondary' if backing else 'primary'
+    assert changed[index]['vocal_lane']!=expected_lane
+    saved=validate_lyrics({'words':changed},original,3)
+    assert saved[index]['backing'] is backing and saved[index]['vocal_override'] is True
+    assert saved[index]['vocal_lane']==expected_lane and annotate(saved)==saved
+    for before,after in zip(original,saved):
+        assert all(after[key]==before[key] for key in ('id','text','source_text','line','start','end'))
+    project={'segments':[{'id':'music','kind':'audio','start':0,'end':3,'mode':'normal'}],'words':saved}
+    projected=projected_words(project)
+    assert projected[index]['backing'] is backing
+    public={word['id']:line['vocal_lane'] for line in public_lines(projected) for word in line['words']}
+    assert public[projected[index]['id']]==expected_lane
+
+
 def test_dictionary_uses_whole_words_and_retains_context_decisions():
     words=[{'text':s,'id':str(i),'start':i,'end':i+.5} for i,s in enumerate(['FUCK!','Scunthorpe','class','(shit)','motherfucking'])]
     assert [w['censor'] for w in annotate(words)]==[True,False,False,True,True]

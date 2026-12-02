@@ -97,6 +97,11 @@ def validate_lyrics(data, baseline, duration):
         if 'vocal_override' in word:
             if type(word['vocal_override']) is not bool:raise ValueError('Invalid vocal lane override')
             current['vocal_override']=word['vocal_override']
+        if 'backing' in word and word['backing']!=original.get('backing',False):
+            # Older editors send only the backing flag. Treat a changed flag
+            # as a manual lane edit, even when the saved lane hint is stale.
+            current['vocal_override']=True
+            current['vocal_lane']='secondary' if current['backing'] else 'primary'
         override=word.get('censor_override',original.get('censor_override','auto'))
         if override not in {'auto','always','never'}:raise ValueError('Choose automatic, censor or allow for this word')
         current['censor_override']=override
