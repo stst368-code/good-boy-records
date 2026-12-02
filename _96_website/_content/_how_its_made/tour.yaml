@@ -14,8 +14,7 @@ stages:
     nodes:
       - id: idea
         title: Find the story
-        summary: >-
-          A character, a joke, an image, or something that needs saying.
+        summary: A character, a joke, an image, or something that needs saying.
         body:
           - type: paragraph
             text: >-
@@ -24,13 +23,15 @@ stages:
             text: >-
               Draft the verses and chorus, read them aloud, and decide what should repeat. Section markers give the intended shape; they do not guarantee that a music model will follow every instruction literally.
           - type: note
+            text: The story comes first. A detailed caption cannot rescue a lyric that has nothing to say.
+          - type: paragraph
             text: >-
-              The story comes first. A detailed caption cannot rescue a lyric that has nothing to say.
-        next: [{to: identity}]
+              Writing has Lyrics, Captions and YAML editor views. The lyric editor provides find and replace, selected-text case tools, repeat and backing-vocal shortcuts, browser spelling and word/line counts. Saving keeps the chosen capitalisation and preserves the source as a new variant.
+        next:
+          - to: identity
       - id: identity
         title: Give the song an identity
-        summary: >-
-          One master song; explicit variants for deliberate changes.
+        summary: One master song; explicit variants for deliberate changes.
         body:
           - type: paragraph
             text: >-
@@ -50,11 +51,14 @@ stages:
           - type: note
             text: >-
               This is a small illustrative excerpt, not a complete generation recipe. The cluster/style pair must match the actual style catalogue.
-        next: [{to: caption}]
+          - type: paragraph
+            text: >-
+              Browse parent songs in an expandable table, then choose a variant. A recording can later have its own display name in Preparation or Published Library; its parent song, variant, recipe and sibling grouping remain linked.
+        next:
+          - to: caption
       - id: caption
         title: Describe the performance
-        summary: >-
-          Caption, style and lyrics describe different things.
+        summary: Caption, style and lyrics describe different things.
         body:
           - type: paragraph
             text: >-
@@ -66,14 +70,16 @@ stages:
             items:
               - label: Explore the caption references
                 url: https://github.com/stst368-code/good-boy-records/tree/main/_01_writing/_references
-                description: >-
-                  Vendor templates, custom templates and the shared style catalogue.
-        next: [{to: recipe}]
+                description: Vendor templates, custom templates and the shared style catalogue.
+          - type: paragraph
+            text: >-
+              Caption roots expand into individual sets. Select whole roots or specific sets, preview their text, filter by review history, or mix sections from selected captions. The caption editor retains version history for deliberate revisions.
+        next:
+          - to: recipe
       - id: recipe
         title: Preserve the recipe
         kind: output
-        summary: >-
-          Keep the writing original; send a copy through production.
+        summary: Keep the writing original; send a copy through production.
         body:
           - type: paragraph
             text: >-
@@ -84,6 +90,9 @@ stages:
           - type: stage-link
             stage: generation
             label: Follow the recipe into generation →
+          - type: paragraph
+            text: >-
+              A song can declare several languages. Inline markers such as {en} and {ro} switch the language for following words. They stay in the writing provenance and alignment context, and are removed before music generation.
         next: []
   - id: generation
     title: Generation
@@ -96,8 +105,7 @@ stages:
     nodes:
       - id: select
         title: Select and validate
-        summary: >-
-          Choose songs, captions and an experiment; catch bad inputs early.
+        summary: Choose songs, captions and an experiment; catch bad inputs early.
         body:
           - type: paragraph
             text: >-
@@ -105,7 +113,30 @@ stages:
           - type: paragraph
             text: >-
               A frozen job records what was actually selected. Invalid inputs can be excluded or the batch can be cancelled while they are fixed. An experiment should be understandable before the first worker starts.
-        next: [{to: engine}]
+          - type: paragraph
+            text: >-
+              Setup groups songs by parent and variant, with searchable rows and individual or group selection. Numeric values are entered directly: 1.7 is one value; 1.6,1.7 is a pair; 1.5-1.8 is a decimal sweep; 30-50,5 is 30, 35, 40, 45 and 50 steps. Preview the expanded combinations before dispatch.
+          - type: paragraph
+            text: >-
+              Batches append to a shared queue. Running, Completed and Failed views show track rows, worker progress and available start/completion times. Select rows for bulk cancellation or promotion; queued runs can be reordered or shuffled. A worker owning a run is distinct from ComfyUI actively sampling it.
+        next:
+          - to: engine
+            label: Production batch
+          - to: quick-lab
+            label: Short experiment
+      - id: quick-lab
+        title: Quick Lab
+        summary: Try a caption, lyric excerpt or seed before committing to a full song.
+        body:
+          - type: paragraph
+            text: >-
+              Quick Lab generates short 10–60 second experiments through the existing workers. Start from a recipe, adjust lyrics or caption, and compare selected seeds or settings. Trials retain their frozen controls and can be loaded for another iteration.
+          - type: paragraph
+            text: >-
+              Experiment outputs stay outside the production review inbox until deliberately promoted. Short trials are useful comparisons; a longer generation may develop differently even with the same seeds.
+        next:
+          - to: engine
+            label: Choose a worker
       - id: engine
         title: Choose an execution path
         kind: decision
@@ -266,21 +297,19 @@ stages:
       - id: keep
         title: Promote the candidate
         kind: output
-        summary: >-
-          Carry the selected recording and its context into preparation.
+        summary: Carry the selected recording and its context into preparation.
         body:
           - type: paragraph
             text: >-
               Review and preparation share the same recording identity. Moving an approved bundle through the workflow is not a reason to create another unrelated database record or a permanent second copy of its audio.
           - type: stage-link
             stage: post-process
-            label: Open post process →
+            label: Open Preparation →
         next: []
       - id: learn
         title: Keep the lesson
         kind: output
-        summary: >-
-          Change a deliberate variable, rather than blindly repeating a batch.
+        summary: Change a deliberate variable, rather than blindly repeating a batch.
         body:
           - type: paragraph
             text: >-
@@ -292,20 +321,22 @@ stages:
           - type: topic-link
             topic: analytics
             label: How do we analyse the evidence? ↗
+          - type: paragraph
+            text: >-
+              Remix opens the recording’s saved lyrics, caption and generation settings. Keep its exact seeds or change several values using lists and ranges. Revised lyrics and captions are retained as versions, and the resulting runs append to the generation queue.
         next: []
   - id: post-process
-    title: Post process
+    title: Preparation
     short: PREPARE
     colour: '#c6b27e'
     summary: >-
-      Prepare the chosen recording for release. Audition changes, check alignment and shape the visual response without losing the source performance.
+      One shared timeline holds the music, reusable sound clips, both vocal lanes, effects and lighting. Finish the checked arrangement and publish it in the background.
     delivers: ['Chosen source or master', 'Checked word timings', 'Artwork + light cues']
     entry: source
     nodes:
       - id: source
         title: Choose the source
-        summary: >-
-          Start from the exact reviewed recording and preserve it.
+        summary: Start from the exact reviewed recording and preserve it.
         body:
           - type: paragraph
             text: >-
@@ -313,11 +344,14 @@ stages:
           - type: paragraph
             text: >-
               A master is a deliberate derivative, not a replacement for the source. The release must identify which version was chosen, so later edits cannot quietly change what was approved.
-        next: [{to: mix}]
+          - type: paragraph
+            text: >-
+              The timeline is the focal point. Pan by dragging, zoom around the pointer with the wheel, follow the playhead, select word groups and listen as slowly as 0.25×. The tool trays below the timeline share its clock and selection.
+        next:
+          - to: mix
       - id: mix
         title: Audition the mix
-        summary: >-
-          Trial level, fades, EQ and effects, then compare source and master.
+        summary: Trial level, fades, EQ and effects, then compare source and master.
         body:
           - type: paragraph
             text: >-
@@ -329,13 +363,18 @@ stages:
             items:
               - label: Demucs
                 url: https://github.com/facebookresearch/demucs
-                description: >-
-                  Source separation used for optional preparation work.
-        next: [{to: lyrics}]
+                description: Source separation used for optional preparation work.
+          - type: paragraph
+            text: >-
+              Edit music sections, insert silence or needle breaks, apply record gestures, and stack EQ, dynamics and effect presets over chosen ranges. Strength curves follow the timeline. Import sound clips into the reusable library, then trim, position, fade, pan or duck them within each recording.
+          - type: paragraph
+            text: >-
+              Arrangement playback auditions edits and clips immediately. Render a range preview for the full mastering chain, then render and select the release master. Annotation-only changes can reuse verified rendered audio without another audio-processing pass.
+        next:
+          - to: lyrics
       - id: lyrics
         title: Check lyric alignment
-        summary: >-
-          Align the words, then correct what the model heard incorrectly.
+        summary: Align the words, then correct what the model heard incorrectly.
         body:
           - type: paragraph
             text: >-
@@ -347,13 +386,18 @@ stages:
             items:
               - label: WhisperX
                 url: https://github.com/m-bain/whisperX
-                description: >-
-                  Speech transcription and word alignment tooling; singing still needs human checking.
-        next: [{to: lights}]
+                description: Speech transcription and word alignment tooling; singing still needs human checking.
+          - type: paragraph
+            text: >-
+              Lead and Backing are independent lanes. Parenthesised sung words default to Backing; section tags such as [verse] remain structural. Existing saved timings are reused without moving words. Correct words directly, nudge or resize groups, split display lines and assign emphasis to parts of a word.
+          - type: paragraph
+            text: >-
+              Mark reliable timings as checked anchors, then refine unchecked words around them. Per-word languages support mixed-language songs. A separate censor decision can follow the editable word list, always mask a word, or allow it in context. Approve timings for the exact selected audio.
+        next:
+          - to: lights
       - id: lights
         title: Map the response
-        summary: >-
-          Turn audio events and deliberate boosts into visual cues.
+        summary: Turn audio events and deliberate boosts into visual cues.
         body:
           - type: paragraph
             text: >-
@@ -361,16 +405,29 @@ stages:
           - type: paragraph
             text: >-
               Previewing that response beside playback makes the mapping something to audition. Numeric light cues belong to the exact audio being prepared, just as word timings do.
-        next: [{to: package}]
-      - id: package
-        title: Assemble the release
-        kind: output
-        summary: >-
-          Attach artwork and choose which checked assets should travel with the audio.
+        next:
+          - to: package
+            label: Artwork and release
+          - to: video
+            label: Optional video
+      - id: video
+        title: Animate the artwork
+        summary: Prepare optional video from approved artwork zones and timed lyrics.
         body:
           - type: paragraph
             text: >-
-              Attach finished cover artwork or use the GBR sleeve fallback. Choose the reviewed source or a specific master, check the saved lyric timings and light cues, then press Complete & publish. This prepares the MP3, moves the completed recording into Showcase and synchronises the approved web package to R2.
+              The Video tray can animate non-overlapping regions of the selected cover with prompts and short clips. Review each generated clip before composition. Approved regions are placed back over the original canvas, with lyric highlighting available in the final local video.
+        next:
+          - to: package
+            label: Finish the recording
+      - id: package
+        title: Assemble the release
+        kind: output
+        summary: Attach artwork and choose which checked assets should travel with the audio.
+        body:
+          - type: paragraph
+            text: >-
+              Choose the artwork, release master, approved lyric timings, light cues and destination room. Finish & publish prepares the package and queues publication automatically. Activity, beside Settings, reports alignment, rendering, publication and any failures with supported retry actions.
           - type: stage-link
             stage: publishing
             label: Follow the release into publishing →
@@ -385,21 +442,20 @@ stages:
     entry: approve
     nodes:
       - id: approve
-        title: Approve the exact package
-        summary: >-
-          Confirm the audio and editorial choices that will become public.
+        title: Finish the checked preparation
+        summary: The selected source or master becomes an exact release package.
         body:
           - type: paragraph
             text: >-
-              Completion records the chosen source or master and its public assets. The local Showcase folder is grouped by song ID, variant ID and recording ID, so several performances in the same genre can coexist. Original YAML, processing history, artwork and timing files stay with that recording. The shared database switches to the verified new paths before the old working copies are removed. Publication can also use an auditioned preview; changed audio or editorial choices require a fresh preview.
+              Finish & publish continues directly from Preparation; there is no second Publish screen to approve. The chosen audio and annotations are verified, packaged and moved through the existing release journal. Original recipe, recording identity and history stay linked. A changed arrangement must use its current saved master.
           - type: paragraph
             text: >-
               A public MP3 is prepared for listening, with optional sanitised lossless FLAC. Raw writing YAML, private review Reasons, worker paths and credentials are excluded from new public release packages.
-        next: [{to: upload}]
+        next:
+          - to: upload
       - id: upload
         title: Upload and verify
-        summary: >-
-          Content-addressed media lives on R2; verify it before announcing it.
+        summary: Content-addressed media lives on R2; verify it before announcing it.
         body:
           - type: paragraph
             text: >-
@@ -407,11 +463,14 @@ stages:
           - type: paragraph
             text: >-
               The public URL and browser access settings are part of verification. A successful private object upload is not proof that a listener’s browser can fetch and play the result.
-        next: [{to: catalogue}]
+          - type: paragraph
+            text: >-
+              Publication runs in the background. Activity reports progress or an upload, permissions, verification or archive failure, and offers the appropriate retry. The recording appears in Published Library after successful publication.
+        next:
+          - to: catalogue
       - id: catalogue
         title: Update the catalogue
-        summary: >-
-          A small conditional update makes the verified release discoverable.
+        summary: A small conditional update makes the verified release discoverable.
         body:
           - type: paragraph
             text: >-
@@ -419,12 +478,15 @@ stages:
           - type: paragraph
             text: >-
               Existing showcase recordings keep their established identities and share links. The public player combines that saved catalogue with newer approved releases. It can still show its saved material if the live release catalogue is unavailable.
-        next: [{to: hear}]
+          - type: paragraph
+            text: >-
+              A display-name change updates one recording’s catalogue metadata without re-uploading its audio. Stable song and variant links keep renamed recordings in their original family. Published Library supports grouped browsing and later revisions.
+        next:
+          - to: hear
       - id: hear
         title: Hear it in the player
         kind: output
-        summary: >-
-          The public website presents the release, its artwork and checked visual material.
+        summary: The public website presents the release, its artwork and checked visual material.
         body:
           - type: paragraph
             text: >-
@@ -438,11 +500,16 @@ stages:
           - type: media
             kind: audio
             src: showcase:pupeii/pupeii-space-rock/pupeii-space-rock.mp3
-            caption: >-
-              Pupeii · space rock. The full existing release; audio loads when you choose to listen.
+            caption: Pupeii · space rock. The full existing release; audio loads when you choose to listen.
           - type: topic-link
             topic: platform
             label: Explore the website and shared platform ↗
+          - type: paragraph
+            text: >-
+              The public player shows Lead and Backing separately with word and part highlighting. Text fits the available width, with stable pages for very long lines. Backing text clears by the following lead line or the next backing entry. Gaps shorter than one second do not fade.
+          - type: paragraph
+            text: >-
+              CENSOR is a live player switch: flagged lyric letters become # marks, while the timed audio interval is muted and covered by a soft beep. Toggling does not restart the song. Its editable word list and Preparation overrides need accurate timings; it is not a universal language or offensive-content detector.
         next: []
 topics:
   - id: platform
@@ -453,8 +520,7 @@ topics:
         text: >-
           Writing, generation, review, preparation and publishing belong to one workflow. The operational database links those activities by stable song, variant, generation, recording and review identities. These entities describe different things; copying the same fact into every screen is not a useful integration strategy.
       - type: heading
-        text: >-
-          Capture the facts once
+        text: Capture the facts once
       - type: paragraph
         text: >-
           Workers report discovered model and hardware details, effective generation settings and available timings or memory measurements. Review adds human judgements and their revisions. Preparation and publishing refer back to the same recording and its derivatives.
@@ -462,8 +528,7 @@ topics:
         text: >-
           Missing historical telemetry stays null. A GPU name is not a measured peak VRAM value, and an unknown price is not free compute. The shared records make those distinctions visible to analysis.
       - type: heading
-        text: >-
-          What is public?
+        text: What is public?
       - type: paragraph
         text: >-
           The production app runs on the operator’s device. The website is a static public presentation. Media comes from R2, and the Observatory uses an explicit public research export. The website does not open the live operational database to visitors.
@@ -474,8 +539,10 @@ topics:
         items:
           - label: Explore the GBR source
             url: https://github.com/stst368-code/good-boy-records
-            description: >-
-              Application, worker integrations, shared schema and the public site build.
+            description: Application, worker integrations, shared schema and the public site build.
+      - type: paragraph
+        text: >-
+          Studio navigation follows Writing, Generation, Library and Preparation. Library contains Review, Reviewed and Published. Activity and Settings sit alongside them; Activity surfaces current work and errors without making publication another editing workspace.
   - id: analytics
     title: Ask a better question of the evidence
     short: Evidence & analytics

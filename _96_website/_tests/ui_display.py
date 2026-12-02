@@ -74,7 +74,7 @@ def main():
                     assert page.locator('#deskGenreZones').bounding_box()['width'] >= 85
                 if width == 1920:
                     # High-DPI alone must not double CSS dimensions.
-                    assert sleeve['width'] == 360
+                    assert sleeve['width'] == 450
                 if width < 900:
                     assert sleeve['width'] == 252 and rack['height'] == 164
 

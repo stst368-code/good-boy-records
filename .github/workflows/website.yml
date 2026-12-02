@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r _96_website/requirements.txt
+      - run: python -m pip install -r _96_website/requirements.txt playwright
       - run: python -m unittest discover -s _96_website/_tests -p 'test_*.py'
       - run: node --check _96_website/_analytics/analytics.js && node --check _96_website/_analytics/platform.js
       - run: node --check _96_website/releases.js && node --check _96_website/easter-egg.js && node --check _96_website/display.js && node --check _96_website/_how_its_made/making.js
@@ -33,6 +33,12 @@ jobs:
       - run: node --check _96_website/censor-words.js
       - run: node --check _96_website/lyric-presentation.js
       - run: python _96_website/build.py
+      - run: python -m playwright install --with-deps chromium
+      - name: Check public player layouts and uninterrupted guide
+        run: |
+          GBR_TEST_BROWSER="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python _96_website/_tests/ui_player_presentation.py --browser "$GBR_TEST_BROWSER" --skip-build
+          python _96_website/_tests/ui_lyric_parts.py --browser "$GBR_TEST_BROWSER"
       - uses: actions/upload-artifact@v4
         with:
           name: gbr-website

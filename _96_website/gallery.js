@@ -47,7 +47,7 @@
   }
 
   const COVER_WIDTH = 142;
-  const PITCH = 166;
+  const PITCH = 190;
   const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
   function spaceCovers(nodes, anchor, exclusion) {
