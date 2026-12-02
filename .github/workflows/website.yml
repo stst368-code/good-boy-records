@@ -39,6 +39,7 @@ jobs:
           GBR_TEST_BROWSER="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           python _96_website/_tests/ui_player_presentation.py --browser "$GBR_TEST_BROWSER" --skip-build
           python _96_website/_tests/ui_lyric_parts.py --browser "$GBR_TEST_BROWSER"
+          python _96_website/_tests/ui_public_vocals.py --browser "$GBR_TEST_BROWSER" --skip-build
       - uses: actions/upload-artifact@v4
         with:
           name: gbr-website

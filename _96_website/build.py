@@ -75,7 +75,8 @@ def stage(root, target):
     shutil.copyfile(root / 'rooms.js', target / 'rooms.js')
     dictionary=root.parent/'_gbr_censor_words.json'
     if dictionary.is_file():
-        (root/'censor-words.js').write_text('globalThis.GBRCensorWords='+json.dumps(json.loads(dictionary.read_text(encoding='utf-8'))['words'],ensure_ascii=False)+';\n',encoding='utf-8')
+        lexicon=json.loads(dictionary.read_text(encoding='utf-8'))
+        (root/'censor-words.js').write_text('globalThis.GBRCensorWords='+json.dumps(lexicon['words'],ensure_ascii=False)+';\nglobalThis.GBRCensorCorporate='+json.dumps(lexicon.get('corporate',{}),ensure_ascii=False)+';\n',encoding='utf-8')
     for name in ('display.css', 'display.js', 'lyric-presentation.js', 'vocal-censor.js', 'censor-words.js'):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):

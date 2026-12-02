@@ -4864,8 +4864,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
           </div>
           <div class="toggle-state"><span>OFF</span><span>ON</span></div>
           <div class="censor-control"><span class="desktop-switch-label">CENSOR</span>
-            <div class="guarded-switch-shell"><button class="guarded-toggle" id="deskCensor" type="button" aria-label="Censor offensive vocals" aria-pressed="false" title="Mask offensive lyrics and audio without restarting playback"><span class="toggle-lever" aria-hidden="true"></span></button></div>
-            <div class="toggle-state"><span>OFF</span><span>ON</span></div>
+            <button class="censor-rotary" id="deskCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="None"><span aria-hidden="true" class="censor-ticks">· · ·</span></button><output id="deskCensorValue">None</output>
           </div>
         </div>
 
@@ -4935,7 +4934,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       <div class="master-controls mobile-master-controls">
 
         <div class="power-format-stack">
-          <button class="power" id="power" aria-pressed="true">POWER</button><button class="power" id="mobileCensor" type="button" aria-pressed="false" aria-label="Censor offensive vocals">CENSOR</button>
+          <button class="power" id="power" aria-pressed="true">POWER</button><div class="mobile-censor-control"><span>CENSOR<output id="mobileCensorValue">None</output></span><button class="censor-rotary" id="mobileCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="None"></button></div>
           <div class="format-row" aria-label="Audio format">
             <button class="format-button active" id="fmtFlac" title="Prefer FLAC when available">FLAC</button>
             <button class="format-button" id="fmtMp3" title="Prefer MP3 when available">MP3</button>
@@ -4993,9 +4992,9 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="releases.js?v=2"></script>
 <script src="gallery.js?v=20261202"></script>
 <script src="rooms.js"></script>
-<script src="censor-words.js"></script>
-<script src="vocal-censor.js"></script>
-<script src="lyric-presentation.js?v=20261202"></script>
+<script src="censor-words.js?v=20261202-modes"></script>
+<script src="vocal-censor.js?v=20261202-modes"></script>
+<script src="lyric-presentation.js?v=20261202-modes"></script>
 <script src="easter-egg.js"></script>
 <script>
 const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d'),audio=$('audio');
@@ -5210,7 +5209,9 @@ function trackThumbnail(track){
 }
 function lyricOf(t){const l=t?.lyrics,raw=typeof l==='string'?l:l?.raw||t?.lyric||'';if(!raw)return' ';return raw.split(/\r?\n/).map(x=>x.trim()).find(x=>x&&!x.startsWith('['))||' '}
 let lyricsRequest,lyricTimeline=[],lyricLanes=GBRLyrics.lanes([]),liveCensor=null;
-let censorEnabled=localStorage.getItem("gbr-censor")==="true";
+const censorModes=['none','profanity','corporate'],censorLabels=['None','Profanity','Corporate'];
+let censorMode=GBRCensor.mode(localStorage.getItem('gbr-censor-mode')||(localStorage.getItem('gbr-censor')==='true'?'profanity':'none'));
+let censorEnabled=censorMode!=='none';
 async function loadLyrics(t){
   lyricsRequest?.abort();
   const request=new AbortController();
@@ -5267,9 +5268,11 @@ function fitLyricCurrent(){
     cur.style.transform='translate3d(0,'+(-shift)+'px,0)';
   }
 }
-const vocalFrames={},emptyVocalWords=[];
+const vocalFrames={},emptyVocalWords=[],censorDocuments=new WeakMap();
 function updateLyrics(force=false){
-  const now=audio.currentTime||0;
+  const now=audio.currentTime||0,mode=typeof censorMode==='undefined'?censorEnabled:censorMode;
+  let masked=censorDocuments.get(lyricLanes);
+  if(!masked||masked.mode!==mode){masked={mode,flags:GBRCensor.flags(Object.values(lyricLanes).flatMap(lane=>lane.lines.flatMap(line=>line.words||[])),mode)};censorDocuments.set(lyricLanes,masked);}
   if(!ui.lyric.querySelector('.lyric-row')){
     ui.lyric.replaceChildren();
     for(const lane of ['primary','secondary']){
@@ -5280,7 +5283,7 @@ function updateLyrics(force=false){
   for(const lane of ['primary','secondary']){
     const data=lyricLanes[lane],frame=GBRLyrics.frame(data.items,now,audio.duration);
     const row=ui.lyric.querySelector('[data-vocal-lane="'+lane+'"]');
-    const words=data.lines[frame.line]?.words||emptyVocalWords,key=frame.line+':'+censorEnabled;
+    const words=data.lines[frame.line]?.words||emptyVocalWords,key=frame.line+':'+mode;
     if(force||vocalFrames[lane]?.key!==key||vocalFrames[lane]?.words!==words){
       const current=document.createElement('span');current.className='karaoke-current';
       words.forEach((word,i)=>{
@@ -5288,9 +5291,9 @@ function updateLyrics(force=false){
         if(Array.isArray(word.parts)&&word.parts.map(p=>p.text).join('')===word.text){
           span.dataset.parts='true';word.parts.forEach((part,j)=>{
             const piece=document.createElement('span');piece.className='word-part';piece.dataset.part=String(j);
-            piece.textContent=GBRCensor.display(word,censorEnabled,part.text);span.append(piece);
+            piece.textContent=GBRCensor.display(word,mode,part.text,masked.flags);span.append(piece);
           });
-        }else span.textContent=GBRCensor.display(word,censorEnabled);
+        }else span.textContent=GBRCensor.display(word,mode,word.text,masked.flags);
         current.append(span);if(i<words.length-1)current.append(' ');
       });
       row.replaceChildren(current);vocalFrames[lane]={key,words};
@@ -5308,15 +5311,40 @@ function updateLyrics(force=false){
   fitLyricCurrent();
 }
 function syncCensor(){
-  for(const id of ['deskCensor','mobileCensor']){const button=$(id);if(button)button.setAttribute('aria-pressed',String(censorEnabled))}
-  liveCensor?.setEnabled(censorEnabled);updateLyrics(true);
+  censorEnabled=censorMode!=='none';const position=censorModes.indexOf(censorMode);
+  for(const id of ['deskCensor','mobileCensor']){
+    const dial=$(id);if(!dial)continue;
+    dial.setAttribute('aria-valuenow',String(position));dial.setAttribute('aria-valuetext',censorLabels[position]);
+    dial.style.setProperty('--censor-angle',(-120+position*120)+'deg');dial.dataset.mode=censorMode;
+    dial.title='Censorship: '+censorLabels[position]+' · None / Profanity / Corporate · click, drag, scroll or use arrow keys';
+    $(id+'Value').textContent=censorLabels[position];
+  }
+  liveCensor?.setMode(censorMode);updateLyrics(true);
 }
-async function toggleCensor(){
-  censorEnabled=!censorEnabled;localStorage.setItem('gbr-censor',String(censorEnabled));
+async function setCensorMode(value){
+  const next=GBRCensor.mode(value);if(next===censorMode)return;
+  censorMode=next;localStorage.setItem('gbr-censor-mode',censorMode);syncCensor();
   if(!audio.paused){await graph();await ac.resume()}
-  syncCensor();
 }
-for(const id of ['deskCensor','mobileCensor'])if($(id))$(id).onclick=()=>toggleCensor().catch(console.error);
+function bindCensorDial(dial){
+  if(!dial)return;let active=null,startY=0,start=0,moved=false;
+  const commit=value=>setCensorMode(censorModes[Math.max(0,Math.min(2,Math.round(value)))]).catch(console.error);
+  dial.addEventListener('pointerdown',event=>{if(event.button>0)return;event.preventDefault();dial.focus();active=event.pointerId;startY=event.clientY;start=censorModes.indexOf(censorMode);moved=false;dial.setPointerCapture(active);});
+  dial.addEventListener('pointermove',event=>{if(active!==event.pointerId)return;if(Math.abs(startY-event.clientY)>4)moved=true;if(moved)commit(start+(startY-event.clientY)/50);});
+  dial.addEventListener('pointerup',event=>{if(active!==event.pointerId)return;active=null;dial.releasePointerCapture(event.pointerId);});
+  dial.addEventListener('pointercancel',()=>{active=null;moved=true;});
+  dial.onclick=()=>{if(moved){moved=false;return;}commit((censorModes.indexOf(censorMode)+1)%3);};
+  dial.addEventListener('wheel',event=>{event.preventDefault();commit(censorModes.indexOf(censorMode)+(event.deltaY<0?1:-1));},{passive:false});
+  dial.addEventListener('keydown',event=>{
+    let position=censorModes.indexOf(censorMode);
+    if(['ArrowRight','ArrowUp'].includes(event.key))position++;
+    else if(['ArrowLeft','ArrowDown'].includes(event.key))position--;
+    else if(event.key==='Home')position=0;else if(event.key==='End')position=2;
+    else if(event.key===' '||event.key==='Enter')position=(position+1)%3;else return;
+    event.preventDefault();commit(position);
+  });
+}
+for(const id of ['deskCensor','mobileCensor'])bindCensorDial($(id));
 syncCensor();
 async function loadPlaybackVisuals(t){
   const token=++playbackVisualToken;
@@ -5445,7 +5473,7 @@ function clickSound(kind='button'){
     }
   }catch{}
 }
-async function graph(){if(analyser)return;if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();analyser=ac.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.78;source=ac.createMediaElementSource(audio);liveCensor=GBRCensor.connect({audio,context:ac,source,output:analyser});liveCensor.setWords(lyricLines.flatMap(line=>line.words||[]));liveCensor.setEnabled(censorEnabled);analyser.connect(ac.destination);freq=new Uint8Array(analyser.frequencyBinCount);timeData=new Uint8Array(analyser.fftSize)}
+async function graph(){if(analyser)return;if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();analyser=ac.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.78;source=ac.createMediaElementSource(audio);liveCensor=GBRCensor.connect({audio,context:ac,source,output:analyser});liveCensor.setWords(lyricLines.flatMap(line=>line.words||[]));liveCensor.setMode(censorMode);analyser.connect(ac.destination);freq=new Uint8Array(analyser.frequencyBinCount);timeData=new Uint8Array(analyser.fftSize)}
 function updateFaderVisual(el){
   if(!el)return;
   const control=el.closest('.slider-control');
@@ -7516,7 +7544,7 @@ body[data-view="knowledge"] .knowledge-tabs{display:none!important}
 </style>
 <!-- GBR_BUILD: v10.12.9 ZONE_EFFECT_RETHINK -->
 
-<link rel="stylesheet" href="display.css?v=20261202">
+<link rel="stylesheet" href="display.css?v=20261202-modes">
 </body>
 </html>
 <style>

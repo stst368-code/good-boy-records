@@ -41,6 +41,15 @@ def main():
         assert not page.evaluate('media.paused')
         page.evaluate('censor.setEnabled(false)')
         page.wait_for_function('()=>censor.input.gain.value>.99')
+        page.evaluate("censor.setWords([{text:'death',start:.1,end:4}]);censor.setMode('profanity')")
+        page.wait_for_function('censor.input.gain.value>.99')
+        page.evaluate("censor.setMode('corporate')")
+        page.wait_for_function('censor.input.gain.value<.01')
+        page.evaluate("censor.setWords([{text:'kick',start:.1,end:1.5},{text:'the',start:1.5,end:2.5},{text:'bucket',start:2.5,end:4}])")
+        page.wait_for_function('censor.input.gain.value<.01')
+        page.evaluate("censor.setMode('none')")
+        page.wait_for_function('censor.input.gain.value>.99')
+        assert page.evaluate('counts')=={'pause':0,'seeking':0,'loadstart':0}
         assert page.evaluate('GBRCensor.display({text:"Scunthorpe"},true)')=='Scunthorpe'
         assert page.evaluate('GBRCensor.display({text:"FUCK!",censor_override:"never"},true)')=='FUCK!'
         assert not errors,errors

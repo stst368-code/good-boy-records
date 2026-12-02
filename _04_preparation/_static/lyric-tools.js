@@ -152,13 +152,46 @@ export function followStart(time,start,span,total){
  return start;
 }
 
+export const endsLyricLine=text=>/[,.!?，。！？][)\]"'’”]*$/.test(String(text||''));
+export function copyWords(project,ids){
+ const words=selectedWords(project,ids);if(!words.length)throw Error('Select timed lyric words to copy.');
+ const start=Math.min(...words.map(w=>w.start));
+ return {format:'gbr-lyric-clipboard-v1',words:words.map(w=>({...structuredClone(w),start:w.start-start,end:w.end-start}))};
+}
+export function pasteWords(project,clipboard,start,total){
+ if(clipboard?.format!=='gbr-lyric-clipboard-v1'||!Array.isArray(clipboard.words)||!clipboard.words.length||clipboard.words.length>2000)throw Error('Copy a selection of lyric words first.');
+ const copied=structuredClone(clipboard.words);
+ if(!Number.isFinite(start)||start<0||copied.some(w=>typeof w.text!=='string'||!w.text.trim()||w.text.length>200||!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.start<0||w.end<=w.start))throw Error('Invalid copied lyrics.');
+ const trial=structuredClone(project.words),prefix='paste_'+crypto.randomUUID().replaceAll('-',''),lines=new Map();
+ const made=copied.map(word=>{
+  const key=String(word.section)+'|'+String(word.line);if(!lines.has(key))lines.set(key,prefix+'_'+lines.size);
+  return {...word,id:'manual_'+crypto.randomUUID().replaceAll('-',''),manual:true,edited:true,line:lines.get(key),start:start+word.start,end:start+word.end};
+ });
+ for(const backing of [false,true]){
+  const group=made.filter(w=>Boolean(w.backing)===backing);if(!group.length)continue;
+  const at=Math.min(...group.map(w=>w.start));
+  let index=trial.findIndex(w=>timed(w)&&Boolean(w.backing)===backing&&w.end>at+1e-8);
+  if(index<0)index=trial.length;
+  group[0].break_before=true;trial.splice(index,0,...group);
+  let tail=Math.max(...group.map(w=>w.end)),first=true;
+  for(const word of trial.slice(index+group.length)){
+   if(!timed(word)||Boolean(word.backing)!==backing)continue;
+   if(first){word.break_before=true;first=false;}
+   if(word.start>=tail-1e-8)break;
+   const shift=tail-word.start;word.start+=shift;word.end+=shift;checked(word);tail=word.end;
+  }
+ }
+ if(!fits(trial,total))throw Error('The copied lyrics and pushed words will not fit before the audio ends. Choose an earlier point.');
+ if(trial.length>20000)throw Error('Use up to 20,000 lyric words.');
+ project.words=trial;project.approved=false;return made;
+}
 export function lyricBlocks(items,{includeOmitted=false}={}){
- const blocks=[];let previous=null;
+ const blocks=[];let previous=null,last=null;
  for(const word of items){
   const key=String(word.section)+'|'+String(word.line);
-  if(!blocks.length||(word.break_before??(previous!==null&&key!==previous)))blocks.push([]);
+  if(!blocks.length||endsLyricLine(last?.text)||(word.break_before??(previous!==null&&key!==previous)))blocks.push([]);
   if(includeOmitted||!word.omitted)blocks.at(-1).push(word);
-  previous=key;
+  previous=key;last=word;
  }
  return blocks.filter(block=>block.length);
 }

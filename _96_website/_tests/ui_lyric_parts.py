@@ -41,6 +41,12 @@ def main():
         assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='####'
         page.evaluate("()=>{censorEnabled=false;updateLyrics(true)}")
         assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='fuck'
+        page.evaluate("""()=>{censorEnabled=false;lyricLanes=GBRLyrics.lanes([{words:[{text:'Hello,',start:1,end:2,parts:[{text:'Hel',start:0,end:.5},{text:'lo,',start:.5,end:1}]},{text:'world.',start:2,end:3},{text:'Really?',start:3,end:4},{text:'Yes!',start:4,end:5}]}]);audio.currentTime=1.5;updateLyrics(true)}""")
+        assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='Hello'
+        assert page.locator('.word-part').all_text_contents()==['Hel','lo']
+        for time,text in [(2.5,'world'),(3.5,'Really?'),(4.5,'Yes!')]:
+            page.evaluate('t=>{audio.currentTime=t;updateLyrics()}',time)
+            assert page.locator('[data-vocal-lane=primary] .word').inner_text()==text
         browser.close()
     print(json.dumps({'passed':True,'checks':['public player word parts','slow middle highlight','original spelling','rendered CSS']}))
 

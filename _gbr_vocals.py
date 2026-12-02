@@ -17,6 +17,14 @@ def token(value):
     return ''.join(c for c in unicodedata.normalize('NFKC',str(value)).casefold() if c.isalpha())
 
 
+def ends_line(text):
+    return bool(re.search(r'''[,.!?，。！？][)\]"'’”]*$''',str(text or '')))
+
+
+def display_text(text):
+    return re.sub(r'[,\.，。]','',str(text))
+
+
 def annotate(words, source_words=None):
     """Keep IDs, spelling, positions, approval and user overrides intact."""
     result=deepcopy(words);depth=0
@@ -41,14 +49,15 @@ def annotate(words, source_words=None):
 
 def public_lines(words):
     from collections import OrderedDict
-    words=annotate(words);groups=OrderedDict();serial={'primary':0,'secondary':0};last={}
+    words=annotate(words);groups=OrderedDict();serial={'primary':0,'secondary':0};last={};previous={}
     for word in words:
         if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
         lane=word['vocal_lane'];base=(word.get('section',''),word.get('line'))
-        if word.get('break_before') or last.get(lane)!=base:serial[lane]+=1
+        if word.get('break_before') or last.get(lane)!=base or ends_line(previous.get(lane,'')):serial[lane]+=1
+        previous[lane]=word.get('text','')
         last[lane]=base;key=(lane,serial[lane],base)
         keys=('id','text','start','end','parts','language','backing','vocal_lane','censor','censor_override','vocal_override')
         groups.setdefault(key,[]).append({k:word[k] for k in keys if k in word})
-    return [{'text':' '.join(w['text'] for w in block),'vocal_lane':key[0],
+    return [{'text':' '.join(display_text(w['text']) for w in block),'vocal_lane':key[0],
              'start':min(w['start'] for w in block),'end':max(w['end'] for w in block),'words':block}
             for key,block in groups.items()]

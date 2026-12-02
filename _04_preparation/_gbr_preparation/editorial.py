@@ -77,6 +77,8 @@ def validate_lyrics(data, baseline, duration):
             if type(word.get('line')) not in (int,str) or len(str(word['line']))>100:raise ValueError('Invalid lyric line')
             original={'id':identifier,'text':word.get('text'),'source_text':word.get('text'),'section':str(word.get('section',''))[:200],
                       'line':word['line'],'start':None,'end':None,'manual':True,'confirmed':False,'omitted':False}
+            if isinstance(word.get('source_text'),str) and len(word['source_text'])<=200:original['source_text']=word['source_text']
+            if word.get('confidence') is not None:original['confidence']=number(word['confidence'],0,1,'word confidence')
         text=word.get('text')
         if not isinstance(text,str) or not text.strip() or len(text)>200 or '\n' in text or '\r' in text:raise ValueError('Enter a short lyric token')
         start,end=word.get('start'),word.get('end')

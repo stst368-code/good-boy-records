@@ -22,7 +22,11 @@
         const backing=word.vocal_override?Boolean(word.backing):['primary','secondary'].includes(word.vocal_lane)?word.vocal_lane==='secondary':Boolean(word.backing||inferred||line.vocal_lane==='secondary');
         word.backing=backing;word.vocal_lane=backing?'secondary':'primary';split[word.vocal_lane].push(word);
       }
-      for(const lane of ['primary','secondary'])if(split[lane].length)result[lane].push({...line,words:split[lane],text:split[lane].map(w=>w.text).join(' ')});
+      for(const lane of ['primary','secondary']){
+        let chunk=[];
+        const flush=()=>{if(chunk.length)result[lane].push({...line,words:chunk,text:chunk.map(w=>w.text).join(' ')});chunk=[];};
+        for(const word of split[lane]){chunk.push(word);if(/[,.!?，。！？][)\]"'’”]*$/.test(word.text))flush();}flush();
+      }
     }
     const bounds=line=>{
       const timed=(line.words||[]).filter(w=>Number.isFinite(Number(w.start))&&Number(w.end)>Number(w.start));

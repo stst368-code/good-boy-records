@@ -509,7 +509,7 @@ stages:
               The public player shows Lead and Backing separately with word and part highlighting. Text fits the available width, with stable pages for very long lines. Backing text clears by the following lead line or the next backing entry. Gaps shorter than one second do not fade.
           - type: paragraph
             text: >-
-              CENSOR is a live player switch: flagged lyric letters become # marks, while the timed audio interval is muted and covered by a soft beep. Toggling does not restart the song. Its editable word list and Preparation overrides need accurate timings; it is not a universal language or offensive-content detector.
+              The CENSOR dial has three positions: None plays the original; Profanity masks the explicit word list; Corporate adds an intentionally overzealous humour list of sensitive words and phrases. Flagged lyric letters become # marks, while each timed audio interval is muted and covered by a soft beep. Changing modes keeps the music playing. Lists are editable, and Preparation can allow a word in context. These are authored lists, not an HR policy or a universal language detector.
         next: []
 topics:
   - id: platform

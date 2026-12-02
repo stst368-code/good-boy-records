@@ -8,6 +8,9 @@ import re
 import subprocess
 import sys
 
+# Shared lyric presentation rules are also used by rendered master sidecars.
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+
 
 def limiter_filters(ffmpeg, limit_db, sample_rate):
     """Query the installed build; older alimiter needs explicit lookahead compensation."""
