@@ -8,11 +8,19 @@ The studio uses the full window width with navigation along the top. Writing
 contains Lyrics, Captions and YAML editor; Generation contains Setup, Running,
 Completed, Failed and Quick lab; Library contains Review, Reviewed and Published.
 
+Lead and Backing have independent lyric lanes. Parenthesised words default to
+Backing, and the inspector can override the lane for selected words. Timing
+collisions push neighbours in the same lane. The one-time startup backfill
+reuses existing saved positions, including approved files. See the
+[vocal lanes guide](../_97_app/STUDIO_VOCALS.md) for its report, recording names,
+live censoring and Finish & publish.
+
 ## Navigate and listen
 
 - Drag the ruler, waveform or empty timeline space left/right to pan. Panning
   switches Follow off so playback does not immediately move the view back.
 - Roll the mouse wheel to zoom in/out around the time under the cursor.
+- Zoom buttons centre on the selected word while paused.
 - Shift-drag selects a time range; in the lyric lane it also selects its words.
 - Speed includes **0.25×** for precise correction, as well as 0.5×, 0.75× and 1×.
 

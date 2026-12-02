@@ -26,7 +26,8 @@ def lyric_words(lyrics, language='en'):
                               'language':current,'start':None,'end':None,'confidence':None,'confirmed':False,'omitted':False})
             if marker:current=marker[1].lower();position=marker.end()
         line+=1
-    return words
+    from _gbr_vocals import annotate
+    return annotate(words)
 
 
 def position_lyrics(words,duration):
@@ -76,6 +77,8 @@ def validate_lyrics(data, baseline, duration):
             if type(word.get('line')) not in (int,str) or len(str(word['line']))>100:raise ValueError('Invalid lyric line')
             original={'id':identifier,'text':word.get('text'),'source_text':word.get('text'),'section':str(word.get('section',''))[:200],
                       'line':word['line'],'start':None,'end':None,'manual':True,'confirmed':False,'omitted':False}
+            if isinstance(word.get('source_text'),str) and len(word['source_text'])<=200:original['source_text']=word['source_text']
+            if word.get('confidence') is not None:original['confidence']=number(word['confidence'],0,1,'word confidence')
         text=word.get('text')
         if not isinstance(text,str) or not text.strip() or len(text)>200 or '\n' in text or '\r' in text:raise ValueError('Enter a short lyric token')
         start,end=word.get('start'),word.get('end')
@@ -93,6 +96,17 @@ def validate_lyrics(data, baseline, duration):
                  'estimated':word.get('estimated',original.get('estimated',False))}
         for key in ('break_before','backing'):
             if key in word or key in original:current[key]=word.get(key,original.get(key,False))
+        if 'vocal_override' in word:
+            if type(word['vocal_override']) is not bool:raise ValueError('Invalid vocal lane override')
+            current['vocal_override']=word['vocal_override']
+        if 'backing' in word and word['backing']!=original.get('backing',False):
+            # Older editors send only the backing flag. Treat a changed flag
+            # as a manual lane edit, even when the saved lane hint is stale.
+            current['vocal_override']=True
+            current['vocal_lane']='secondary' if current['backing'] else 'primary'
+        override=word.get('censor_override',original.get('censor_override','auto'))
+        if override not in {'auto','always','never'}:raise ValueError('Choose automatic, censor or allow for this word')
+        current['censor_override']=override
         parts=word.get('parts',original.get('parts'))
         if parts is not None:
             if not isinstance(parts,list) or not 1<=len(parts)<=100:raise ValueError('Use 1 to 100 highlight parts')
@@ -110,7 +124,8 @@ def validate_lyrics(data, baseline, duration):
         result.append(current)
     if supplied!=[word['id'] for word in baseline]:
         raise ValueError('Keep every supplied lyric token in order; mark a missing word omitted instead of deleting it')
-    return result
+    from _gbr_vocals import annotate
+    return annotate(result)
 
 
 def lighting(data, features):

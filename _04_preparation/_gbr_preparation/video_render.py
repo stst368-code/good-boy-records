@@ -84,7 +84,8 @@ def ass_time(seconds):
 
 
 def safe_text(value):
-    return str(value).replace('\\','＼').replace('{','｛').replace('}','｝').replace('\n',' ').replace('\r',' ')
+    from _gbr_vocals import display_text
+    return display_text(value).replace('\\','＼').replace('{','｛').replace('}','｝').replace('\n',' ').replace('\r',' ')
 
 
 def lyric_fade_end(end, following):
@@ -94,11 +95,12 @@ def lyric_fade_end(end, following):
 
 
 def caption_groups(words, count):
+    from _gbr_vocals import ends_line
     groups=[];current=[];line=None
     for word in words:
         if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
         key=(word.get('section'),word.get('line'))
-        if current and (word.get('break_before',line!=key) or len(current)>=count or word['start']-current[-1]['end']>1.5):
+        if current and (ends_line(current[-1]['text']) or word.get('break_before',line!=key) or len(current)>=count or word['start']-current[-1]['end']>1.5):
             groups.append(current);current=[]
         current.append(word);line=key
     if current:groups.append(current)

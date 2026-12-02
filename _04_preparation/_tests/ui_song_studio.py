@@ -49,7 +49,7 @@ def main():
             page.goto(f'http://127.0.0.1:{port}')
             page.locator('#knownReviewers button',has_text='Simon').click()
             def open_tab():
-                if args.width<1080:page.locator('#workspaceMenu').click()
+                if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 try:page.wait_for_function("()=>['Original audio','Saved','Unsaved'].some(text=>document.getElementById('songSaveState')?.textContent.startsWith(text))")
                 except Exception:

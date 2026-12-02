@@ -200,13 +200,14 @@ def projected_words(project):
 
 def presentation_lines(words):
     """Display boundaries are annotations; original source line IDs stay intact."""
-    lines=[];previous=None
+    from _gbr_vocals import ends_line
+    lines=[];previous=None;last=None
     for word in words:
         key=(word.get('section'),word.get('line'))
-        boundary=word.get('break_before',previous is not None and key!=previous)
+        boundary=ends_line(last) or word.get('break_before',previous is not None and key!=previous)
         if not lines or boundary:lines.append([])
         if not word.get('omitted'):lines[-1].append(word)
-        previous=key
+        previous=key;last=word.get('text','')
     return [line for line in lines if line]
 
 

@@ -1,0 +1,60 @@
+"""Responsive player geometry and backing expiry must also work after seeks."""
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js required for player checks')
+class PlayerPresentationTest(unittest.TestCase):
+    def run_js(self, source, file):
+        subprocess.run(['node', '-e', source, str(ROOT / file)], check=True)
+
+    def test_vocal_deadlines_include_overlapping_primary_lines(self):
+        self.run_js("""
+const assert=require('node:assert/strict');require(process.argv[1]);
+const line=(text,start,end,backing=false)=>({words:[{text,start,end,backing}]});
+const {lanes,frame}=GBRLyrics;
+let data=lanes([line('lead',0,2),line('echo',1,4,true),line('next lead',3,6),line('later lead',10,12),line('later echo',20,21,true)]);
+assert.equal(data.secondary.lines[0].display_end,6);
+assert.equal(frame(data.secondary.items,3.5).opacity,1);
+assert.equal(frame(data.secondary.items,6).opacity,0);
+assert.equal(frame(data.secondary.items,15).opacity,0);
+// Seeking back recreates the same result without timer state.
+assert.equal(frame(data.secondary.items,3.5).opacity,1);
+assert.ok(frame(data.secondary.items,5).opacity>0);
+data=lanes([line('echo',1,2,true),line('next lead',3,8),line('new echo',4,5,true)]);
+assert.equal(data.secondary.lines[0].display_end,4);
+assert.equal(frame(data.secondary.items,4).line,1);
+data=lanes([line('one',1,2),line('two',2.8,3),line('echo',1,2,true)]);
+assert.equal(frame(data.primary.items,2.7).opacity,1);
+assert.equal(frame(data.secondary.items,3).opacity,0);
+assert.equal(frame(data.primary.items,.5).opacity,0);
+""", 'lyric-presentation.js')
+
+    def test_mobile_lanes_are_clear_of_art_and_dock(self):
+        self.run_js("""
+const assert=require('node:assert/strict');global.window=global;
+let resize;global.addEventListener=(name,cb)=>{resize=cb};
+global.document={documentElement:{dataset:{},style:{setProperty(){}}}};
+global.innerWidth=1440;global.innerHeight=1000;require(process.argv[1]);
+assert.equal(GBRDisplay.coverSize,450);
+for(const [width,height] of [[390,844],[320,568],[667,375],[844,390],[932,430],[1024,600]]){
+  global.innerWidth=width;global.innerHeight=height;resize();
+  assert.ok(GBRDisplay.mobile);
+  const top=GBRDisplay.landscape?84:74,bottom=GBRDisplay.landscape?82:164;
+  const {cover:c,lyrics:l,bounds:b}=GBRDisplay.layout(width,height,{x:width/2,y:height/2},{top,bottom});
+  assert.ok(b.x>=0&&b.y>=top&&b.x+b.width<=width&&b.y+b.height<=height-bottom,JSON.stringify({width,height,c,l,b}));
+  assert.ok(c.x+c.width<=l.x||c.y+c.height<=l.y);
+  assert.equal(l.height,94);
+}
+global.innerWidth=1920;global.innerHeight=1080;global.devicePixelRatio=2;resize();
+assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
+global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);
+""", 'display.js')
+
+
+if __name__ == '__main__':
+    unittest.main()

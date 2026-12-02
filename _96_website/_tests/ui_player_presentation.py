@@ -1,0 +1,180 @@
+"""Built-player checks for landscape vocals, line fitting and a non-pausing guide."""
+import argparse
+from functools import partial
+from http.server import ThreadingHTTPServer
+import io
+import json
+from pathlib import Path
+import sys
+import threading
+import wave
+
+from playwright.sync_api import sync_playwright
+from ui_website import IMAGE, Routes
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from build import build
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser', required=True)
+    parser.add_argument('--screenshots', type=Path)
+    parser.add_argument('--skip-build', action='store_true')
+    args = parser.parse_args()
+    if not args.skip_build:
+        build(ROOT)
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as wav:
+        wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(16000)
+        wav.writeframes(b'\0' * 16000 * 2 * 120)
+    track = {'id': 'layout-fixture', 'song_id': 13, 'composition': '13',
+             'displayTitle': 'Room for the music', 'duration': 120,
+             'audio': {'sources': {'mp3': 'layout.wav'}},
+             'lyrics_url': 'layout.lyrics.json', 'artwork_url': 'layout.png',
+             'genre': {'parent_genre': 'Hip-Hop & Rap', 'child_genre': 'Boom bap',
+                       'parent_colour': '#b47c50', 'child_colour': '#b47c50'}}
+    words = ['We', 'keep', 'the', 'rhythm', 'moving', 'with', 'the', 'music',
+             'and', 'the', 'words', 'all', 'in', 'view']
+    lead = [{'text': text, 'start': .1 + i * .2, 'end': .3 + i * .2} for i, text in enumerate(words)]
+    lyrics = {'lines': [{'words': lead}, {'words': [{'text': '(echo)', 'start': .2, 'end': 2.9}]}]}
+
+    def media(route):
+        url = route.request.url
+        if url.endswith('/layout.wav'):
+            raw = buffer.getvalue()
+            request_range = route.request.headers.get('range', '')
+            headers = {'Accept-Ranges': 'bytes'}
+            if request_range.startswith('bytes='):
+                first, last = request_range[6:].split('-', 1)
+                start = int(first or 0); end = min(int(last) if last else len(raw) - 1, len(raw) - 1)
+                headers['Content-Range'] = f'bytes {start}-{end}/{len(raw)}'
+                route.fulfill(status=206, content_type='audio/wav', body=raw[start:end + 1], headers=headers)
+            else:
+                route.fulfill(content_type='audio/wav', body=raw, headers=headers)
+        elif url.endswith('/layout.lyrics.json'):
+            route.fulfill(json=lyrics)
+        elif url.endswith('/layout.png'):
+            route.fulfill(content_type='image/png', body=IMAGE)
+        elif url.endswith('/catalogue.json'):
+            route.fulfill(json={'format': 'gbr-sonic-catalogue-v1', 'trackCount': 1, 'tracks': [track]})
+        else:
+            route.continue_()
+
+    errors, results = [], []
+    with ThreadingHTTPServer(('127.0.0.1', 0), partial(Routes, directory=str(ROOT / '_site'))) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=args.browser, headless=True,
+                args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
+            page = browser.new_page()
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.add_init_script('const raf=requestAnimationFrame.bind(window);window.requestAnimationFrame=cb=>setTimeout(()=>raf(cb),40)')
+            page.route('**/layout.*', media); page.route('**/catalogue.json', media)
+            page.route('https://pub-*.r2.dev/**', lambda route: route.fulfill(
+                json={'format': 'gbr-public-releases-v1', 'tracks': []}, headers={'Access-Control-Allow-Origin': '*'}))
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            page.wait_for_function('()=>tracks.length===1&&lyricLanes.secondary.items.length===1')
+            page.wait_for_function('audio.readyState>=1&&audio.duration>100')
+            page.wait_for_function('audio.seekable.length&&audio.seekable.end(0)>100')
+            page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=1;audio.pause()}')
+            for width, height in [(1440, 1000), (1920, 1080), (3840, 2160), (390, 844), (844, 390), (932, 430), (1024, 600), (667, 375), (320, 568)]:
+                page.set_viewport_size({'width': width, 'height': height})
+                page.wait_for_function('viewport=>innerWidth===viewport.width&&innerHeight===viewport.height&&GBRDisplay.scale===(GBRDisplay.mobile?1:Math.max(1,Math.min(2.5,innerWidth/1920,innerHeight/1080)))', arg={'width': width, 'height': height})
+                page.wait_for_function('()=>Number(document.querySelector("#playingCoverScreen").dataset.renderSize?.split("x")[0])===GBRDisplay.coverSize')
+                page.wait_for_function('()=>{const c=document.querySelector("#playingCoverScreen").getBoundingClientRect(),l=document.querySelector("#lyric").getBoundingClientRect();return c.width>0&&l.width>0&&l.left>=0&&l.right<=innerWidth+1&&(c.right<=l.left||c.bottom<=l.top)}')
+                page.evaluate('()=>{lyricLines=' + json.dumps(lyrics['lines']) + ';lyricLanes=GBRLyrics.lanes(lyricLines);audio.currentTime=.4;updateLyrics(true)}')
+                metrics = page.evaluate('''()=>{
+                    const box=id=>{const r=document.querySelector(id).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+                    return {cover:box('#playingCoverScreen'),lyrics:box('#lyric'),rack:box('.hardware'),mobile:GBRDisplay.mobile,landscape:GBRDisplay.landscape};
+                }''')
+                for lane in ['primary', 'secondary']:
+                    assert page.locator(f'[data-vocal-lane={lane}]').bounding_box()['height'] > 20
+                assert metrics['lyrics']['y'] >= 0 and metrics['lyrics']['bottom'] <= height
+                if metrics['mobile']:
+                    assert metrics['lyrics']['bottom'] <= metrics['rack']['y'], metrics
+                    assert page.locator('#mobileCensor').is_visible()
+                else:
+                    assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
+                # Rapid words stay on one fitted presentation, with no horizontal
+                # chasing; even exceptional lines page only at visual line breaks.
+                page.evaluate('()=>{window.fittedTime=.4;Object.defineProperty(audio,"currentTime",{configurable:true,get:()=>fittedTime})}')
+                for sentence in [words, words * 5]:
+                    timing = [{'text': text, 'start': 10 + i * .1, 'end': 10.06 + i * .1} for i, text in enumerate(sentence)]
+                    page.evaluate('words=>{lyricLanes=GBRLyrics.lanes([{words},{words:[{text:"(echo)",start:10,end:30}]}]);fittedTime=10.01;updateLyrics(true)}', timing)
+                    states = page.evaluate('''words=>words.map((word,i)=>{
+                        fittedTime=word.start+.02;updateLyrics();
+                        const row=document.querySelector('[data-vocal-lane=primary]'),cur=row.firstElementChild,active=cur.querySelector('.current');
+                        if(!active)return {inside:false,time:audio.currentTime,word:i,frame:GBRLyrics.frame(lyricLanes.primary.items,audio.currentTime)};
+                        const r=row.getBoundingClientRect(),a=active.getBoundingClientRect(),c=cur.getBoundingClientRect();
+                        const transform=cur.style.transform;
+                        fittedTime=word.end+.01;updateLyrics();
+                        return {inside:a.top>=r.top-1&&a.bottom<=r.bottom+1&&a.left>=r.left-1&&a.right<=r.right+1,x:c.x,transform,gapStable:cur.style.transform===transform,font:parseFloat(getComputedStyle(cur).fontSize)};
+                    })''', timing)
+                    assert all(s['inside'] for s in states), (width, states)
+                    assert all(s['gapStable'] for s in states), (width, states)
+                    assert max(s['x'] for s in states) - min(s['x'] for s in states) < 1
+                    transforms = {s['transform'] for s in states}
+                    assert len(transforms) <= (1 if sentence is words else len(sentence) // 2), (width, transforms)
+                page.evaluate('delete audio.currentTime')
+                page.evaluate('()=>{lyricLines=' + json.dumps(lyrics['lines']) + ';lyricLanes=GBRLyrics.lanes(lyricLines);audio.currentTime=.4;updateLyrics(true)}')
+                if args.screenshots:
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(args.screenshots / f'player-{width}.png'))
+
+                # Opening, navigating, resizing and closing the guide retain the
+                # exact player element, source, track and advancing audio clock.
+                page.evaluate('''async()=>{await audio.play();window.playerEvents={pause:0,seeking:0,loadstart:0};
+                    for(const event of Object.keys(playerEvents))audio.addEventListener(event,()=>playerEvents[event]++);
+                    window.guideBefore={time:audio.currentTime,src:audio.currentSrc,index,url:location.href};}''')
+                page.locator('#knowledgeButton').click()
+                frame = page.frame_locator('#gbrMaking iframe')
+                frame.get_by_role('tab', name='2. Generation', exact=True).click()
+                frame.locator('[data-node=quick-lab]').click()
+                assert frame.locator('#detailTitle').inner_text() == 'Quick Lab'
+                guide = page.locator('#gbrMaking').bounding_box()
+                nav = page.locator('#utilityNav').bounding_box()
+                assert guide['y'] >= nav['y'] + nav['height'] - 1
+                if metrics['mobile']:
+                    assert guide['y'] + guide['height'] <= metrics['rack']['y'] + 1
+                else:
+                    assert guide['x'] >= metrics['rack']['right'] - 1
+                    page.evaluate('testMode=true')
+                    page.wait_for_function('ui.vuL.style.transform==="rotate(43deg)"')
+                    page.evaluate('testMode=false')
+                if width == 390:
+                    page.set_viewport_size({'width': 844, 'height': 390})
+                    page.wait_for_function('document.documentElement.dataset.playerLayout==="landscape"&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
+                    page.set_viewport_size({'width': width, 'height': height})
+                    page.wait_for_function('document.documentElement.dataset.playerLayout==="portrait"&&document.querySelector(".hardware").getBoundingClientRect().height===164&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
+                for control in ['#play', '#prev', '#next']:
+                    assert page.locator(control).evaluate('e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}'), (width, control)
+                page.wait_for_timeout(180)
+                assert page.evaluate('!audio.paused&&audio.currentTime>guideBefore.time&&audio.currentSrc===guideBefore.src&&index===guideBefore.index&&location.href===guideBefore.url')
+                assert page.evaluate('playerEvents') == {'pause': 0, 'seeking': 0, 'loadstart': 0}
+                if args.screenshots:
+                    page.screenshot(path=str(args.screenshots / f'guide-{width}.png'))
+                page.locator('#gbrMakingClose').click()
+                assert not page.locator('#gbrMaking').is_visible()
+                page.locator('#knowledgeButton').click()
+                assert frame.locator('#detailTitle').inner_text() == 'Quick Lab'
+                if width == 1440:
+                    frame.locator('.back-player').click()
+                else:
+                    frame.locator('#detailTitle').click(); page.keyboard.press('Escape')
+                page.wait_for_function('!document.body.classList.contains("gbr-making-open")')
+                assert not page.evaluate('audio.paused')
+                assert page.evaluate('playerEvents') == {'pause': 0, 'seeking': 0, 'loadstart': 0}
+                page.evaluate('audio.pause()')
+                results.append({'width': width, 'height': height, 'passed': True})
+                print(json.dumps(results[-1]), flush=True)
+            browser.close()
+        server.shutdown()
+    assert not errors, errors
+    print(json.dumps({'javascript_errors': errors, 'viewports': len(results),
+                      'checks': ['clear vocal lanes', 'fitted lyrics', 'stable visual pages', 'uninterrupted guide', 'reachable controls']}))
+
+
+if __name__ == '__main__':
+    main()

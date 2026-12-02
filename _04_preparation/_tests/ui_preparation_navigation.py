@@ -56,7 +56,7 @@ def main():
             page.evaluate("value=>localStorage.setItem('gbr-song-draft:'+value.id,JSON.stringify(value.draft))",
                 {'id':first,'draft':{'revision_id':None,'source_sha256':legacy['source_sha256'],'project':legacy['project']}})
             def tab(name):
-                if args.width<1080:page.locator('#workspaceMenu').click()
+                if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#'+name+'Tab').click()
             def loaded(title):
                 page.wait_for_function("title=>document.getElementById('songTitle')?.textContent===title&&/Original audio|Saved|Unsaved/.test(document.getElementById('songSaveState')?.textContent)",arg=title)

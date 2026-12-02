@@ -211,6 +211,15 @@ def router(root, review_service, local):
             row['stats']=stats['sets'][row['id']];row['group_stats']=stats['groups'][row['cluster']]
         return {'templates':rows,'rating_basis':'Latest review per recording; percentile among reviewed recordings. Ties share a rank.'}
 
+    @routes.get('/templates/{identifier}')
+    def caption_preview(identifier:str):
+        root,catalogue=service.styles()
+        row=next((row for row in catalogue.rows if row['ID']==identifier),None)
+        if not row:raise HTTPException(404,'Caption set not found')
+        path=(root/row['template'].replace('\\','/')).resolve()
+        if not path.is_relative_to(root.resolve()) or not path.is_file():raise HTTPException(404,'Caption text is unavailable')
+        return {'id':identifier,'caption':path.read_text(encoding='utf-8-sig')}
+
     @routes.get('/workers')
     def workers(refresh: bool = False):
         return {'workers': service.workers.list(refresh)}

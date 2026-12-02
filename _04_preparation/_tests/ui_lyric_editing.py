@@ -51,7 +51,8 @@ def main():
                 return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
             def point(seconds,y=244):
                 stage=page.locator('#songTimeline');stage.scroll_into_view_if_needed();rect=stage.bounding_box()
-                return {'x':rect['x']+90+(rect['width']-100)*seconds/8,'y':rect['y']+y*rect['height']/390}
+                start=float(page.locator('#songScroll').input_value());span=8-float(page.locator('#songScroll').get_attribute('max'))
+                return {'x':rect['x']+90+(rect['width']-100)*(seconds-start)/span,'y':rect['y']+y*rect['height']/470}
             def word(text):return page.locator('#songLyricText [data-source-word]',has_text=text).filter(has_text=text)
             # View navigation is independent from source timings and edit history.
             assert page.locator('#songTimeline').bounding_box()['width']>args.width-60
@@ -62,13 +63,13 @@ def main():
             page.mouse.move(rect['x']+90+(rect['width']-100)*fraction,rect['y']+50)
             page.mouse.wheel(0,-300);page.wait_for_timeout(100);after=view()
             assert after[1]<before[1] and abs(before[0]+fraction*before[1]-after[0]-fraction*after[1])<.02
-            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+100*rect['height']/390}
+            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+100*rect['height']/470}
             page.mouse.move(**p);page.mouse.down();page.mouse.move(p['x']+50,p['y'],steps=8);page.mouse.up()
             assert abs(view()[0]-(after[0]-50/(rect['width']-100)*after[1]))<.02
             assert page.locator('#songFollow').get_attribute('aria-pressed')=='false'
             assert page.locator('#songUndo').is_disabled()
-            page.keyboard.down('Shift');page.mouse.move(rect['x']+90+(rect['width']-100)*.2,rect['y']+278*rect['height']/390)
-            page.mouse.down();page.mouse.move(rect['x']+90+(rect['width']-100)*.75,rect['y']+278*rect['height']/390,steps=8);page.mouse.up();page.keyboard.up('Shift')
+            page.keyboard.down('Shift');page.mouse.move(rect['x']+90+(rect['width']-100)*.2,rect['y']+278*rect['height']/470)
+            page.mouse.down();page.mouse.move(rect['x']+90+(rect['width']-100)*.75,rect['y']+278*rect['height']/470,steps=8);page.mouse.up();page.keyboard.up('Shift')
             assert float(page.locator('#songRangeEnd').input_value())-float(page.locator('#songRangeStart').input_value())>.4
             assert page.locator('#songUndo').is_disabled()
             page.locator('#songFit').click()
@@ -93,6 +94,7 @@ def main():
             assert page.locator('#songPlay').get_attribute('aria-label')=='Play song'
             page.locator('#songInlineWords').press('Enter')
             assert len(draft()['words'])==10 and [w['text'] for w in draft()['words'][-2:]]==['brand','new']
+            assert abs(draft()['words'][-1]['end']-draft()['words'][-2]['start']-.5)<.001
             buttons=page.locator('#songLyricText [data-source-word]')
             buttons.nth(0).click();buttons.nth(2).click(modifiers=['Control'])
             assert page.locator('#songInspectorTitle').inner_text().startswith('2 words')
@@ -110,16 +112,43 @@ def main():
             assert all(abs(w['end']-w['start']-.2)<.001 for w in draft()['words'][:4])
             assert all(abs(a['end']-b['start'])<.001 for a,b in zip(draft()['words'][:3],draft()['words'][1:4]))
             # Resize one selected word: the other selected words get its length.
+            if args.width<650:
+                for _ in range(2):page.locator('#songZoomIn').click()
+                page.locator('#songScroll').focus();page.keyboard.press('Home')
             original=draft()['words'][0];start=point(original['end']-.015)
-            page.mouse.move(**start);page.mouse.down();page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.35/8,start['y'],steps=8);page.mouse.up()
+            page.mouse.move(**start);page.mouse.down();page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.35/view()[1],start['y'],steps=8);page.mouse.up()
             lengths=[w['end']-w['start'] for w in draft()['words'][:4]]
-            assert max(lengths)-min(lengths)<.001 and lengths[0]>.4
+            assert max(lengths)-min(lengths)<.001 and lengths[0]>.4,{'lengths':lengths,'view':view(),'point':start,'bounds':page.locator('#songTimeline').bounding_box(),'selection':page.locator('#songInspectorTitle').inner_text(),'words':draft()['words'][:4]}
+            page.locator('#songFit').click()
             buttons.nth(0).click();page.locator('.song-emphasis summary').click()
             page.locator('[data-word-parts]').fill('b|uil|t');page.locator('[data-object=splitParts]').click()
             page.locator('.song-emphasis summary').click()
             for field,value in zip(page.locator('[data-part-weight]').all(),['1','8','1']):field.fill(value)
             page.locator('[data-object=weightParts]').click()
             assert abs(draft()['words'][0]['parts'][1]['end']-.9)<.0001
+            # Native Ctrl+C/V and the visible commands preserve the full
+            # selected objects and insert at the current timeline playhead.
+            buttons.nth(0).click();buttons.nth(1).click(modifiers=['Shift'])
+            before_copy=draft()['words'];copied=before_copy[:2]
+            page.locator('#songTimeline').focus();page.keyboard.press('Control+c')
+            assert '2 words copied' in page.locator('#songClipboardStatus').inner_text()
+            page.mouse.click(**point(6.6,12));page.keyboard.press('Control+v')
+            page.wait_for_function("()=>document.getElementById('songClipboardStatus').textContent.includes('2 words pasted')")
+            pasted=draft()['words'];made=[w for w in pasted if w['id'] not in {v['id'] for v in before_copy}]
+            assert len(made)==2 and made[0]['start']>6.55 and made[0]['start']<6.65
+            for original,copy in zip(copied,made):
+                for key in ['text','parts','backing','language','censor_override']:
+                    assert copy.get(key)==original.get(key),key
+                assert abs((copy['end']-copy['start'])-(original['end']-original['start']))<.001
+            page.locator('#songUndo').click();assert draft()['words']==before_copy
+            buttons.nth(0).click();page.locator('#songCopyWords').click()
+            page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click()
+            assert len(draft()['words'])==len(before_copy)+1
+            page.locator('#songUndo').click();assert draft()['words']==before_copy
+            # Copy/paste in a text field keeps ordinary browser text editing.
+            buttons.nth(0).click();field=page.locator('#songInspector [data-key=text]')
+            field.focus();page.keyboard.press('Control+a');page.keyboard.press('Control+c')
+            field.fill('');page.keyboard.press('Control+v');assert field.input_value()==copied[0]['text']
             # A narrow word remains available in the readable phrase ribbon.
             buttons.nth(4).click();assert page.locator('#songWordRibbon').get_by_role('button',name='tiny',exact=True).is_visible()
             assert page.locator('#songWordRibbon button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=14

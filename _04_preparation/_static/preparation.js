@@ -86,7 +86,7 @@ export function initPreparation({api,toast}){
     <label class="prep-checkbox"><input id="prepReleaseLyrics" type="checkbox" checked> Include approved lyric timings</label>
    </div>
    <p id="prepReleaseAudio" class="prep-note"></p>
-   <button id="prepComplete" class="primary">Finish preparation → Publish queue</button>
+   <button id="prepComplete" class="primary">Finish & publish</button>
   </section>
   <details id="prepYamlDetails" class="prep-yaml">
    <summary>Preparation YAML details</summary>
@@ -551,8 +551,8 @@ export function initPreparation({api,toast}){
    if(includeLyrics&&(editorial.lyric_task_id||editorial.lyric_revision_missing)&&!editorial.approved)throw Error('Approve the saved lyric timings, or turn off their inclusion before completing');
    await api(published?`/releases/library/recordings/${encodeURIComponent(id)}/prepare`:`/releases/projects/${encodeURIComponent(id)}/finish`,
     {...options,timed_lyrics:includeLyrics&&editorial.approved});
-   toast(published?'Updated Library release queued.':'Preparation queued. The completed package will appear in Publish.');
-   if(selected===id&&sequence===openSequence){if(published)await onBack?.();else document.getElementById('publishingTab').click();}
+   toast(published?'Website update queued.':'Preparation and publication queued. Follow progress in Activity.');
+   if(selected===id&&sequence===openSequence){if(published)await onBack?.();else document.dispatchEvent(new CustomEvent('gbr-activity'));}
   }finally{completing.delete(id);q('prepComplete').disabled=completing.has(selected);}
  });
  function identityVariants(){if(!identity)return;const sid=q('prepIdentitySong').value,variants=identity.variants.filter(r=>r.song_id===sid);q('prepIdentityVariant').replaceChildren(new Option('Base variant · 1','1'),...variants.filter(r=>r.id!=='1').map(r=>new Option(r.title+' · '+r.id,r.id)));if(sid===identity.song_id&&identity.variant_id){if(![...q('prepIdentityVariant').options].some(o=>o.value===identity.variant_id))q('prepIdentityVariant').append(new Option('Existing variant · '+identity.variant_id,identity.variant_id));q('prepIdentityVariant').value=identity.variant_id;}else if(sid===(identity.song_id||identity.suggested_song_id)&&identity.suggested_variant_id)q('prepIdentityVariant').value=identity.suggested_variant_id;}
@@ -632,7 +632,7 @@ export function initPreparation({api,toast}){
    q('prepBackLibrary').hidden=!libraryMode;
    q('prepFlagFilter').hidden=libraryMode;
    root.querySelector('h1').textContent=libraryMode?'Edit published recording':'Preparation';
-   q('prepComplete').textContent=libraryMode?'Update published recording':'Finish preparation → Publish queue';
+   q('prepComplete').textContent=libraryMode?'Update published recording':'Finish & publish';
    const [library, catalogue] = await Promise.all([
     api('/releases/library/settings'), effectPresets.size ? null : api('/preparation/effects'),
    ]);

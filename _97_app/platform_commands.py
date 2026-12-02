@@ -8,11 +8,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / '_99_tools' / '_workers_infdit'
 COMMANDS = {'setup-generation', 'doctor-generation', 'test-generation', 'setup-runpod', 'doctor-runpod',
-            'migrate', 'init-db', 'check-references', 'plan-r2', 'check-comfy', 'doctor-processing', 'setup-processing', 'processing-worker', 'cleanup-generations'}
+            'migrate', 'init-db', 'check-references', 'plan-r2', 'check-comfy', 'doctor-processing', 'setup-processing', 'processing-worker', 'cleanup-generations', 'backfill-vocals'}
 
 
 def dispatch(arguments):
     command, *tail = arguments
+    if command=='backfill-vocals':
+        from backfill_vocals import main
+        return main(tail)
     if command == 'cleanup-generations':
         for path in [ROOT/'_02_generation', ROOT/'_03_review/_generation_review', ROOT/'_99_tools/_yaml_editor']:
             sys.path.insert(0, str(path))

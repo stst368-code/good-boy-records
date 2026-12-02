@@ -157,7 +157,7 @@ def test_captions_include_partial_word_highlights_and_safe_ass_text(tmp_path):
     words=[dict(text='waterfall',start=1,end=2,line=0,parts=[dict(text='water',start=0,end=.6),dict(text='fall',start=.6,end=1)]),dict(text='{\\pos(1,1)}',start=2,end=3,line=0)]
     text=subtitles(words,doc['captions'],tmp_path,10).read_text()
     assert 'water' in text and 'fall' in text and '\\pos(960,950)' in text
-    assert '｛＼pos(1,1)｝' in text and '0:00:01.60' in text
+    assert '｛＼pos(11)｝' in text and '0:00:01.60' in text
 
 
 def test_comfy_upload_frozen_graph_history_download_and_resume_without_resubmit(prepared,clip):

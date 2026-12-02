@@ -1,8 +1,13 @@
 # GBR platform launcher
 
-The unified application provides Writing, Generation, Library, Preparation and
-Publish workspaces on desktop, phones and tablets, connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
+The unified application provides Writing, Generation, Library and Preparation
+workspaces with Activity beside Settings on desktop, phones and tablets,
+connected to `_98_database/gbr.sqlite3`. The shared platform belongs here;
 reusable worker and editing tools belong in `_99_tools`.
+
+See [vocal lanes and Studio catalogue tools](STUDIO_VOCALS.md) for the one-time
+timing backfill, live censor switch, recording names, Writing tools, grouped
+tables, direct parameter expressions and automatic publication.
 
 See the [mobile Studio and editing guide](STUDIO_EDITING.md) for trusted device
 pairing, display-line/backing-vocal markers, Ctrl-drag collision trimming, and

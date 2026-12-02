@@ -204,6 +204,9 @@ class Preparation:
         rows = [row for row in rows if include_completed or not row['completed']]
         if focused is not None and rows and not any(row['generation_id'] == focused for row in rows):
             focused = rows[0]['generation_id']
+        recording_names={}
+        for item in self.db.all("SELECT generation_id,recipe_json FROM processing_tasks WHERE kind='recording_metadata' AND status='done' ORDER BY rowid DESC"):
+            recording_names.setdefault(item['generation_id'],json.loads(item['recipe_json']).get('display_name',''))
         for row in rows:
             detailed = focused is None or focused == row['generation_id']
             if detailed:
@@ -211,7 +214,8 @@ class Preparation:
                 except (ValueError,OSError) as exc:row['yaml_error']=str(exc)
             meta=json.loads(row.pop('parsed_json'))
             row['yaml_sha256']=row.get('yaml_sha256')
-            row['title']=meta.get('title') or row['title']
+            row['parent_title']=meta.get('title') or row['title']
+            row['title']=recording_names.get(row['generation_id']) or row['parent_title']
             row.update(cluster=meta.get('cluster'),style=meta.get('style') or meta.get('style_primary'),
                        song_id=meta.get('song_id'),variant_id=meta.get('variant_id'))
             if not detailed:
@@ -688,7 +692,8 @@ class Preparation:
                 if key == 'lyric' and tasks:
                     result['timing_source'] = 'Saved lyric timings unavailable · showing estimated words from the YAML'
                     result['lyric_revision_missing'] = True
-        result['words']=position_lyrics(result['words'],result['duration'])
+        from _gbr_vocals import annotate
+        result['words']=position_lyrics(annotate(result['words'],lyric_words(fields.get('lyrics',''),language)),result['duration'])
         result['timing_source']=result.get('timing_source','Estimated positions only; audio alignment has not completed')
         result['timed_words']=sum(w.get('start') is not None and w.get('end') is not None and not w.get('estimated') for w in result['words'])
         return result

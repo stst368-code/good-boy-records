@@ -1,9 +1,10 @@
+import {catalogueTable} from '/static/catalogue-table.js';
 export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  const root=document.getElementById('libraryView'),q=id=>root.querySelector('#'+id);
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  root.innerHTML=`<div id="libraryManager"><p id="libraryStatus" role="status"></p>
  <nav class="library-tabs" aria-label="Library sections"><button data-library-tab="recordings" aria-pressed="true">Recordings</button><button data-library-tab="rooms">Rooms</button><button data-library-tab="settings">Library settings</button><button data-library-tab="import">Import old showcase</button><button id="libraryRefresh" class="quiet-button">Refresh</button></nav>
- <section data-library-panel="recordings"><div class="library-filters"><label>Room<select id="libraryRoomFilter"></select></label><label>Song<select id="librarySongFilter"></select></label><label>Genre cluster<select id="libraryClusterFilter"></select></label><output id="libraryCount"></output></div><div id="libraryRecordings" class="listen-list"></div><section id="libraryEdit" hidden><h2 id="libraryEditHeading"></h2><div class="library-form"><label>Title<input id="libraryTitle"></label><label>Room<select id="libraryRoom"></select></label><label>Cluster<select id="libraryCluster"></select></label><label>Style<select id="libraryStyle"></select></label><label>Language<input id="libraryLanguage" maxlength="3"></label><label>Explicit<select id="libraryExplicit"><option value="no">No</option><option value="yes">Yes</option></select></label><label>Album<input id="libraryAlbum"></label><label>Album position<input id="libraryAlbumPosition" type="number" min="0"></label><label>Display position<input id="libraryPosition" type="number" min="0"></label><label>Artwork<select id="libraryArtwork"></select></label><label>Replace artwork<input id="libraryArtworkFile" type="file" accept="image/png,image/jpeg,image/webp"></label></div><label>Lyrics<textarea id="libraryLyrics" rows="9"></textarea></label><div class="prep-actions"><button id="librarySave">Save draft</button><button id="libraryPublish">Update website</button><button id="libraryTimeline">Edit timings, lights and audio</button><button id="libraryWithdraw" class="secondary">Withdraw from website</button></div><p id="libraryEditStatus" role="status"></p><div id="libraryWork"></div></section></section>
+ <section data-library-panel="recordings"><div class="library-filters"><label>Room<select id="libraryRoomFilter"></select></label><label hidden>Song<select id="librarySongFilter"></select></label><label>Find songs or recordings<input id="librarySearch" type="search" placeholder="Name, song ID or style…"></label><label>Genre cluster<select id="libraryClusterFilter"></select></label><output id="libraryCount"></output></div><div id="libraryRecordings" class="listen-list"></div><section id="libraryEdit" hidden><h2 id="libraryEditHeading"></h2><div class="library-form"><label>Recording display name<input id="libraryTitle" maxlength="200"></label><label>Room<select id="libraryRoom"></select></label><label>Cluster<select id="libraryCluster"></select></label><label>Style<select id="libraryStyle"></select></label><label>Language<input id="libraryLanguage" maxlength="3"></label><label>Explicit<select id="libraryExplicit"><option value="no">No</option><option value="yes">Yes</option></select></label><label>Album<input id="libraryAlbum"></label><label>Album position<input id="libraryAlbumPosition" type="number" min="0"></label><label>Display position<input id="libraryPosition" type="number" min="0"></label><label>Artwork<select id="libraryArtwork"></select></label><label>Replace artwork<input id="libraryArtworkFile" type="file" accept="image/png,image/jpeg,image/webp"></label></div><label>Lyrics<textarea id="libraryLyrics" rows="9"></textarea></label><div class="prep-actions"><button id="librarySave">Save draft</button><button id="libraryPublish">Update website</button><button id="libraryTimeline">Edit timings, lights and audio</button><button id="libraryWithdraw" class="secondary">Withdraw from website</button></div><p id="libraryEditStatus" role="status"></p><div id="libraryWork"></div></section></section>
  <section data-library-panel="rooms" hidden><div class="prep-heading"><div><h2>Rooms and cover entrances</h2><p>Three clicks on each chosen playing cover open its room.</p></div><button id="libraryAddRoom">Create room</button></div><div id="libraryRooms"></div><div class="prep-actions"><button id="librarySaveRooms">Save rooms &amp; sync website</button></div></section>
  <section data-library-panel="settings" hidden><h2>Library defaults</h2><div class="library-form"><label>Overall lighting sensitivity<input id="librarySensitivity" type="range" min="0.25" max="3" step="0.05"><output id="librarySensitivityValue"></output></label><label>Display order<select id="libraryOrder"><option value="genre">Genre</option><option value="title">Title</option><option value="album">Album</option><option value="newest">Newest</option><option value="manual">Display position</option></select></label><label>Default room<select id="libraryDefaultRoom"></select></label><label><input id="libraryFlac" type="checkbox"> Include lossless FLAC when available</label><label><input id="libraryTimedLyrics" type="checkbox"> Include approved lyric timings by default</label></div><button id="librarySaveSettings">Save defaults &amp; sync website</button><div class="prep-actions"><button id="libraryResearch">Publish research snapshot</button></div></section>
  <section data-library-panel="import" hidden><h2>One-time porto showcase import</h2><p>Imports existing releases into this Library, keeps old public identities, and moves verified local files into the recording folders. MP3-only recordings remain labelled as lossy sources.</p><label>Old showcase directory<input id="libraryImportPath"></label><label class="library-check"><input id="libraryImportSync" type="checkbox" checked> Align imported releases with R2</label><button id="libraryImportStart">Import / resume showcase</button><p id="libraryImportStatus" role="status"></p><progress id="libraryImportProgress" max="1" value="0"></progress><div id="libraryImportIssues"></div></section>
@@ -15,12 +16,22 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  function options(id,values,label){const previous=q(id).value;q(id).replaceChildren(new Option(label,''),...values.map(v=>new Option(v.label||v,v.value||v)));if([...q(id).options].some(o=>o.value===previous))q(id).value=previous;}
  let visible = false;
  let entries = [];
+ const recordingTable=catalogueTable({root:q('libraryRecordings'),label:'Published songs and recordings',columns:[['style','Version / style'],['room','Room'],['duration_label','Length']],
+   onOpen:row=>action(()=>detail(row.id)),actions:row=>{
+     const actions=document.createElement('div');actions.className='catalogue-actions';const play=document.createElement('button'),edit=document.createElement('button');
+     play.type=edit.type='button';play.className='listen-play';play.setAttribute('aria-label','Play '+row.title);play.textContent='▶';play.disabled=!row.url;
+     play.onclick=()=>Promise.resolve(onPlay(entries,entries.findIndex(t=>t.id===row.id))).catch(e=>toast(e.message));
+     edit.textContent='Manage';edit.onclick=()=>action(()=>detail(row.id));actions.append(play,edit);return actions;
+   }});
+
  function list() {
   const room = q('libraryRoomFilter').value;
   const song = q('librarySongFilter').value;
   const cluster = q('libraryClusterFilter').value;
+  const query = q('librarySearch').value.trim().toLowerCase();
   const filtered = items.filter(item => (!room || item.visibility === room) &&
-    (!song || item.track.displayTitle === song) && (!cluster || item.track.genre?.parent_genre === cluster));
+    (!song || (item.track.group_title||item.track.displayTitle) === song) && (!cluster || item.track.genre?.parent_genre === cluster) &&
+    (!query || [item.track.group_title,item.track.displayTitle,item.track.song_id,item.track.variant,item.track.genre?.parent_genre].join(' ').toLowerCase().includes(query)));
   const recordings = q('libraryRecordings');
   const rows = filtered.map(item => {
     const roomName = config.settings.rooms.find(room => room.id === item.visibility)?.name || item.visibility;
@@ -29,30 +40,19 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
       key: `library:${item.prepared_id}`,
       source: 'library',
       title: item.track.displayTitle,
+      artwork_url: item.track.artwork_url||item.track.album_artwork_url||'',
       subtitle: `Library · ${roomName}`,
       duration: item.track.duration,
       url: item.playback_url,
       description: [item.track.genre?.parent_genre, item.track.variant, roomName, item.lossy_source && 'MP3 source'].filter(Boolean).join(' · '),
     };
   });
-  const signature = JSON.stringify(rows);
+  const signature = JSON.stringify([rows,query]);
   if (recordings.dataset.signature === signature) return;
   recordings.dataset.signature = signature;
   entries = rows.filter(row => row.url);
   q('libraryCount').textContent = filtered.length + ' published recordings';
-  recordings.innerHTML = rows.map(row => `
-    <article class="listen-row" data-play-key="${esc(row.key)}">
-      <button type="button" class="listen-play" data-title="${esc(row.title)}" aria-label="Play ${esc(row.title)}" title="${row.url ? 'Play ' + esc(row.title) : 'Published audio is unavailable locally'}" ${row.url ? '' : 'disabled'}><span class="play-symbol" aria-hidden="true"></span></button>
-      <div><h2 class="listen-track-title">${esc(row.title)}</h2><p>${esc(row.description)}${row.url ? '' : ' · Audio unavailable locally'}</p></div>
-      <div class="library-card-actions"><button type="button" class="listen-open" data-edit="${esc(row.id)}">Manage recording</button></div>
-    </article>`).join('') || '<p class="subtle">No published recordings match these filters.</p>';
-  for (const [index, row] of [...recordings.children].entries()) {
-    const play = row.querySelector('.listen-play');
-    const track = rows[index];
-    if (play && track.url) play.onclick = () => Promise.resolve(onPlay(entries, entries.indexOf(track))).catch(error => toast(error.message));
-    const edit = row.querySelector('[data-edit]');
-    if (edit) edit.onclick = () => action(() => detail(edit.dataset.edit));
-  }
+  recordingTable.render(rows.map((row,index)=>({...row,parent_id:filtered[index].track.song_id||filtered[index].track.composition||filtered[index].track.group_title||filtered[index].track.displayTitle,parent_title:filtered[index].track.group_title||filtered[index].track.displayTitle,playKey:row.key,className:'listen-row',variant_id:filtered[index].track.variant_id||filtered[index].track.variant,style:filtered[index].track.variant,room:config.settings.rooms.find(room=>room.id===filtered[index].visibility)?.name||filtered[index].visibility,duration_label:Math.floor(row.duration/60)+':'+String(Math.round(row.duration%60)).padStart(2,'0')})),{reveal:Boolean(query)});
   onListChange();
  }
  function styleOptions(value){const styles=config.genres[q('libraryCluster').value]||[];if(value&&!styles.includes(value))styles.push(value);q('libraryStyle').replaceChildren(...styles.map(v=>new Option(v,v)));if(value)q('libraryStyle').value=value;}
@@ -69,7 +69,16 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  }
  function work(value){q('libraryWork').innerHTML=(value?.work||[]).slice(0,4).map(row=>{const progress=JSON.parse(row.telemetry_json);return `<div class="prep-task"><strong>${esc(row.kind.replaceAll('_',' '))} · ${esc(row.status)}</strong><span>${esc(progress.message||progress.phase||'')}</span>${row.error?`<p>${esc(row.error)}</p>`:''}${row.kind==='release_publish'&&['failed','interrupted'].includes(row.status)?`<button data-retry="${esc(JSON.parse(row.recipe_json).prepared_id)}">Retry update</button>`:''}</div>`;}).join('');for(const b of q('libraryWork').querySelectorAll('[data-retry]'))b.onclick=()=>action(async()=>{await api(`/releases/${b.dataset.retry}/publish`,{});toast('Library update retried.');});}
  function changes(){const fields={title:q('libraryTitle').value,cluster:q('libraryCluster').value,style:q('libraryStyle').value,language:q('libraryLanguage').value,explicit:q('libraryExplicit').value,lyrics:q('libraryLyrics').value,album_name:q('libraryAlbum').value,album_position:q('libraryAlbumPosition').value===''?null:Number(q('libraryAlbumPosition').value),display_order:q('libraryPosition').value===''?null:Number(q('libraryPosition').value)};return Object.fromEntries(Object.entries(fields).filter(([key,value])=>value!==baseline[key]));}
- async function save(){if(!selected)throw Error('Choose a recording');const patch=changes();selected=await api(`/releases/library/recordings/${selected.generation_id}`,{parent_id:selected.draft.id,changes:patch});Object.assign(baseline,patch);q('libraryEditHeading').textContent=baseline.title;q('libraryEditStatus').textContent='Library draft saved. The live recording is unchanged.';}
+ async function save(){
+  if(!selected)throw Error('Choose a recording');const patch=changes();let renamed=false;
+  if(Object.hasOwn(patch,'title')){
+    const current=selected.recording_name||await api(`/releases/projects/${selected.generation_id}/display-name`);
+    await api(`/releases/projects/${selected.generation_id}/display-name`,{parent_id:current.id,display_name:patch.title});
+    baseline.title=patch.title;delete patch.title;renamed=true;
+  }
+  selected=await api(`/releases/library/recordings/${selected.generation_id}`,{parent_id:selected.draft.id,changes:patch});Object.assign(baseline,patch);
+  q('libraryEditHeading').textContent=baseline.title;q('libraryEditStatus').textContent=renamed?'Recording name saved. Website update is in Activity; parent song links are retained.':'Library draft saved. The live recording is unchanged.';
+ }
  q('libraryCluster').onchange=()=>styleOptions();q('librarySave').onclick=()=>action(save);
  q('libraryPublish').onclick=()=>action(async()=>{await save();await api(`/releases/library/recordings/${selected.generation_id}/prepare`,{room:q('libraryRoom').value,...(q('libraryArtwork').value?{artwork_id:q('libraryArtwork').value}:{})});publishingRevision=true;q('libraryEditStatus').textContent='Release revision queued. Existing audio is reused when unchanged.';});
  q('libraryTimeline').onclick=()=>action(async()=>{await save();q('libraryManager').hidden=true;q('libraryEditorContainer').hidden=false;await onEdit({...selected,room:q('libraryRoom').value});});
@@ -89,7 +98,8 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  q('libraryImportStart').onclick=()=>action(async()=>{const result=await api('/releases/library/import',{directory:q('libraryImportPath').value,synchronise:q('libraryImportSync').checked});importStatus(result);});
  for(const button of root.querySelectorAll('[data-library-tab]'))button.onclick=()=>{for(const panel of root.querySelectorAll('[data-library-panel]'))panel.hidden=panel.dataset.libraryPanel!==button.dataset.libraryTab;for(const b of root.querySelectorAll('[data-library-tab]'))b.setAttribute('aria-pressed',String(b===button));};
  for(const id of ['libraryRoomFilter','librarySongFilter','libraryClusterFilter'])q(id).onchange=list;
- async function refresh(){items=(await api('/releases/library')).items;const counts=new Map();for(const i of items)counts.set(i.visibility,(counts.get(i.visibility)||0)+1);options('libraryRoomFilter',config.settings.rooms.filter(r=>counts.has(r.id)).map(r=>({value:r.id,label:r.name+' · '+counts.get(r.id)})),'All rooms');options('librarySongFilter',[...new Set(items.map(i=>i.track.displayTitle))].sort(),'All songs');options('libraryClusterFilter',[...new Set(items.map(i=>i.track.genre?.parent_genre).filter(Boolean))].sort(),'All clusters');list();importStatus(await api('/releases/library/import'));if(selected){const latest=await api(`/releases/library/recordings/${selected.generation_id}`);work(latest);if(publishingRevision&&latest.publication_id!==selected.publication_id&&latest.draft.applied){publishingRevision=false;selected=latest;q('libraryEditStatus').textContent='Website updated. Published recording is current.';}}}
+ q('librarySearch').oninput=list;
+ async function refresh(){items=(await api('/releases/library')).items;const counts=new Map();for(const i of items)counts.set(i.visibility,(counts.get(i.visibility)||0)+1);options('libraryRoomFilter',config.settings.rooms.filter(r=>counts.has(r.id)).map(r=>({value:r.id,label:r.name+' · '+counts.get(r.id)})),'All rooms');options('librarySongFilter',[...new Set(items.map(i=>i.track.group_title||i.track.displayTitle))].sort(),'All songs');options('libraryClusterFilter',[...new Set(items.map(i=>i.track.genre?.parent_genre).filter(Boolean))].sort(),'All clusters');list();importStatus(await api('/releases/library/import'));if(selected){const latest=await api(`/releases/library/recordings/${selected.generation_id}`);work(latest);if(publishingRevision&&latest.publication_id!==selected.publication_id&&latest.draft.applied){publishingRevision=false;selected=latest;q('libraryEditStatus').textContent='Website updated. Published recording is current.';}}}
  q('libraryRefresh').onclick=()=>action(refresh);
  return {
   async open() {

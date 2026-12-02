@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/listening.css">
   <link id="workspaceStyles" rel="stylesheet" href="/static/workspace.css">
   <link rel="stylesheet" href="/static/mobile.css">
+  <link rel="stylesheet" href="/static/studio.css">
 </head>
 <body>
 <header class="topbar" id="workspaceHeader">
@@ -21,6 +22,7 @@
     <button id="preparationTab" class="tab" hidden>Preparation</button>
     <button id="publishingTab" class="tab" hidden>Publish</button>
   </nav>
+  <button id="activityButton" class="quiet-button" type="button" aria-label="Studio activity" hidden>◉ <span class="activity-label">Activity</span> <span id="activityCount"></span></button>
   <button id="settingsButton" class="quiet-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span> <span class="settings-label">Settings</span></button>
   <div id="workspaceSubnav">
     <nav data-workspace-group="writing" role="tablist" aria-label="Writing sections" hidden>

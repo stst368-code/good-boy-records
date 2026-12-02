@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .service import canonical,now
-from .release_catalogue import destination,release_url
+from .release_catalogue import destination,release_url,display_title
 
 DEFAULTS={'revision':0,'sensitivity':1,'display_order':'genre','default_room':'public',
           'include_flac':True,'timed_lyrics':True,'rooms':[
@@ -119,6 +119,11 @@ class Library:
             prepared=self.db.one("SELECT * FROM processing_tasks WHERE id=? AND kind='release_prepare' AND status='done'",(pid,))
             if prepared:
                 recipe=json.loads(prepared['recipe_json'])
+                name=self.publisher.studio.name(gid)
+                recipe['track'].setdefault('group_title',recipe['track'].get('displayTitle') or display_title(name['parent_title']))
+                if name['id']:
+                    title=name['display_name'] or display_title(name['parent_title'])
+                    recipe['track'].update(displayTitle=title,title=title)
                 source=self.db.one('SELECT a.archive_path FROM audio a JOIN generations g ON g.audio_id=a.id WHERE g.id=?',(gid,))
                 return {'generation_id':gid,'prepared_id':pid,'publication_id':task['id'],'track':recipe['track'],
                         'master_id':recipe.get('options',{}).get('master_id'),
@@ -130,11 +135,28 @@ class Library:
 
     def projects(self):
         if not self.prep.enabled:return {'items':[]}
+        rows=self.db.all("""WITH published AS (
+          SELECT t.generation_id,t.id publication_id,t.created_at published_at,p.published_at selected_at,
+            prepared.id prepared_id,json_extract(prepared.recipe_json,'$.track') track_json,
+            json_extract(prepared.recipe_json,'$.options.master_id') master_id,
+            json_extract(prepared.recipe_json,'$.options.artwork_id') artwork_id,
+            COALESCE(json_extract(t.recipe_json,'$.visibility'),json_extract(prepared.recipe_json,'$.options.visibility'),'public') visibility,
+            a.archive_path,ROW_NUMBER() OVER(PARTITION BY t.generation_id ORDER BY t.rowid DESC) position
+          FROM publishing_selection p JOIN processing_tasks t ON t.generation_id=p.generation_id AND t.kind='release_publish' AND t.status='done'
+          JOIN processing_tasks prepared ON prepared.id=json_extract(t.recipe_json,'$.prepared_id') AND prepared.kind='release_prepare' AND prepared.status='done'
+          JOIN generations g ON g.id=p.generation_id JOIN audio a ON a.id=g.audio_id WHERE p.status='published'
+        ) SELECT * FROM published WHERE position=1 ORDER BY selected_at DESC""")
+        names={}
+        for row in self.db.all("SELECT generation_id,recipe_json FROM processing_tasks WHERE kind='recording_metadata' AND status='done' ORDER BY rowid DESC"):
+            names.setdefault(row['generation_id'],json.loads(row['recipe_json']).get('display_name',''))
         items=[]
-        for row in self.db.all("SELECT generation_id FROM publishing_selection WHERE status='published' ORDER BY published_at DESC"):
-            try:
-                item=self.record(row['generation_id']);item.pop('recipe');items.append(item)
-            except ValueError:continue
+        for row in rows:
+            track=json.loads(row['track_json'])
+            track.setdefault('group_title',track.get('displayTitle') or track.get('title'))
+            if row['generation_id'] in names:
+                title=names[row['generation_id']] or track['group_title'];track.update(title=title,displayTitle=title)
+            items.append({key:row[key] for key in ('generation_id','publication_id','prepared_id','published_at','master_id','artwork_id','visibility')}|
+                         {'track':track,'lossy_source':Path(row['archive_path'] or '').suffix.lower()=='.mp3'})
         return {'items':items}
 
     def draft(self,gid):
@@ -142,7 +164,7 @@ class Library:
         return {'id':row['id'],'changes':json.loads(row['recipe_json'])['changes']} if row else {'id':None,'changes':{}}
 
     def detail(self,gid):
-        item=self.record(gid);recipe=item.pop('recipe');item['draft']=self.draft(gid)
+        item=self.record(gid);recipe=item.pop('recipe');item['draft']=self.draft(gid);item['recording_name']=self.publisher.studio.name(gid)
         item['draft']['applied']=not item['draft']['id'] or recipe.get('options',{}).get('library_draft')==item['draft']['id']
         item['editorial']=self.prep.editorial(gid,item.get('master_id'))
         item['work']=self.db.all("SELECT id,kind,status,error,telemetry_json,recipe_json FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish') ORDER BY rowid DESC LIMIT 8",(gid,))
