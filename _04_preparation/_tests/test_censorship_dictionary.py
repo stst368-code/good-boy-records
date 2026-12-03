@@ -215,3 +215,12 @@ def test_packaged_baseline_has_identical_entries_and_verifies_its_parts(tmp_path
 def test_dictionary_part_cannot_escape_its_repository(tmp_path):
     manifest=tmp_path/'dictionary.json';manifest.write_text(json.dumps({'version':3,'parts':[{'path':'../outside.json','sha256':'0'*64}]}))
     with pytest.raises(ValueError,match='inside the repository'):baseline(manifest)
+
+
+def test_dictionary_parts_validate_after_windows_crlf_checkout(tmp_path):
+    entries=policy(('pissed',['profanity']),('bladdered',['corporate']))['entries']
+    raw=(json.dumps(entries,ensure_ascii=False,indent=2)+'\n').encode('utf-8')
+    (tmp_path/'part.json').write_bytes(raw.replace(b'\n',b'\r\n'))
+    manifest=tmp_path/'dictionary.json'
+    manifest.write_text(json.dumps({'version':3,'parts':[{'path':'part.json','sha256':sha256(raw).hexdigest()}]}))
+    assert baseline(manifest)['entries']==entries

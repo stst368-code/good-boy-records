@@ -91,7 +91,7 @@ def _baseline(path,stamp):
             if Path(item['path']).is_absolute() or not part.resolve().is_relative_to(path.parent.resolve()):raise ValueError('Dictionary parts must remain inside the repository')
             size+=part.stat().st_size
             if size>64*1024**2:raise ValueError('Baseline dictionary exceeds 64 MiB')
-            data=part.read_bytes()
+            data=part.read_bytes().replace(b'\r\n',b'\n')  # Git Windows checkouts may use CRLF.
             if sha256(data).hexdigest()!=item.get('sha256'):raise ValueError('Dictionary part checksum mismatch: '+item['path'])
             values=json.loads(data)
             if not isinstance(values,list):raise ValueError('Dictionary part must contain entries')
