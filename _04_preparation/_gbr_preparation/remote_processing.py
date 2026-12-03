@@ -199,6 +199,9 @@ class RemoteProcessing:
                             if original.get('confirmed') and any(word.get(key)!=original.get(key) for key in ['start','end','parts','confirmed']):
                                 raise ValueError('Worker changed a checked lyric anchor')
                         if recipe['words'] and not any(word.get('start') is not None for word in lyrics['words']):raise ValueError('Alignment matched no supplied lyric words')
+                        from _gbr_alignment import alignment_result
+                        path.write_text(canonical(alignment_result(lyrics,recipe['words'],duration)),encoding='utf-8')
+                        sha=digest(path)
                     else:
                         info=sf.info(path)
                         if abs(info.duration-duration)>.25 or info.channels not in (1,2):raise ValueError('Separated stem does not match source duration')

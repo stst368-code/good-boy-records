@@ -157,3 +157,5 @@
 .studio-point label {min-width:0;font-size:12px}
 .studio-point input {width:100%}
 @media(max-width:600px){.mastering-studio{padding:10px}.studio-transport button,.studio-selection button{flex:1}.studio-transport label{min-width:120px}.studio-parameters{grid-template-columns:1fr 1fr}}
+
+.song-censor-info{border:1px solid #42505b;border-radius:6px;padding:10px;margin-block:12px;font-size:12px}.song-censor-info ul{margin:6px 0;padding-left:18px}.song-censor-info p{margin:5px 0}.song-censor-info button{font-size:11px}.song-censor-info strong{color:#e9bd73}

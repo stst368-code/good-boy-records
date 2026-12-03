@@ -1,9 +1,10 @@
 """Optional isolated Demucs/WhisperX worker; imports GPU libraries only on execution."""
-import difflib
+from collections import Counter
 import gc
 import importlib.metadata
 import json
 import math
+from numbers import Real
 import os
 from pathlib import Path
 import re
@@ -94,17 +95,37 @@ def recover_silero_cache(torch):
         print(f'Preserved incomplete Silero cache at {backup}. Torch Hub will download a fresh copy.', file=sys.stderr)
 
 
-def match_words(expected, recognised):
-    def normal(text):return ''.join(c for c in text.casefold() if c.isalnum())
-    a=[normal(w['text']) for w in expected];b=[normal(w.get('word','')) for w in recognised]
+def match_words(expected, recognised, duration=None):
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from _gbr_alignment import normalized,ordered_matches,ordered_timings,lane,timed
+    duration=duration if duration is not None else max([w.get('end',0) or 0 for w in recognised+expected if type(w.get('end')) in (int,float) and math.isfinite(w['end'])]+[1])
     result=[dict(w) for w in expected];used=set()
-    for block in difflib.SequenceMatcher(None,a,b,autojunk=False).get_matching_blocks():
-        for offset in range(block.size):
-            index=block.a+offset;found=recognised[block.b+offset];used.add(block.b+offset)
-            if result[index].get('confirmed'):continue
-            start,end,score=found.get('start'),found.get('end'),found.get('score')
-            if start is not None and end is not None and end>start:
-                result[index].update(start=float(start),end=float(end),estimated=False,confidence=float(score) if score is not None and math.isfinite(float(score)) and 0<=float(score)<=1 else None)
+    # A fresh run must not retain guessed positions from the current timeline.
+    for w in result:
+        if not w.get('confirmed') and not w.get('omitted'):w.update(start=None,end=None,estimated=True,confidence=None,alignment_anchor=False)
+    result,_=ordered_timings(result,duration)
+    observed=sorted([(i,w) for i,w in enumerate(recognised) if timed(w,duration)],key=lambda item:(item[1]['start'],item[1]['end']))
+    # Recognition calls the token "word"; timing validation only needs its clock.
+    for backing in (False,True):
+        indices=[i for i,w in enumerate(result) if not w.get('omitted') and lane(w)==backing]
+        anchors=[p for p,i in enumerate(indices) if result[i].get('confirmed')]
+        for left,right in zip([-1,*anchors],[*anchors,len(indices)]):
+            indexes=indices[left+1:right];lo=result[indices[left]]['end'] if left>=0 else 0;hi=result[indices[right]]['start'] if right<len(indices) else duration
+            found=[(i,w) for i,w in observed if w['start']>=lo and w['end']<=hi]
+            a=[normalized(result[i]['text']) for i in indexes];b=[normalized(w.get('word','')) for _,w in found];pairs=list(ordered_matches(a,b));counts_a=Counter(a);counts_b=Counter(b)
+            credible=set();run=[]
+            for pair in pairs:
+                if run and pair!=(run[-1][0]+1,run[-1][1]+1):
+                    if len(run)>=3:credible.update(run)
+                    run=[]
+                run.append(pair)
+            if len(run)>=3:credible.update(run)
+            for ai,bi in pairs:
+                index=indexes[ai];original,word=found[bi];score=word.get('score');used.add(original)
+                anchor=(ai,bi) in credible or len(a[ai])>=4 and counts_a[a[ai]]==counts_b[a[ai]]==1
+                score=float(score) if isinstance(score,Real) and not isinstance(score,bool) and math.isfinite(score) and 0<=score<=1 else None
+                result[index].update(start=float(word['start']),end=float(word['end']),estimated=not anchor,confidence=score,alignment_anchor=anchor)
+    result,_=ordered_timings(result,duration)
     return result,[word for index,word in enumerate(recognised) if index not in used]
 
 
@@ -147,6 +168,8 @@ def run(request):
     from alignment_refinement import refine
     words=deepcopy(request['recipe']['words']);unmatched=[]
     if not request['recipe'].get('refine'):
+        for word in words:
+            if not word.get('confirmed') and not word.get('omitted'):word.update(start=None,end=None,confidence=None,estimated=True,alignment_anchor=False)
         import ctranslate2
         compute=asr_compute(torch,device,ctranslate2);asr_language=language if len(languages)==1 else None
         report(request,'asr_model','Loading / downloading Whisper large-v3 · '+compute,device=device)
@@ -161,7 +184,7 @@ def run(request):
             aligner,metadata=whisperx.load_align_model(language_code=language,device=device)
             report(request,'alignment','Aligning recognised words to the audio')
             aligned=whisperx.align(transcript['segments'],aligner,metadata,speech,device,return_char_alignments=False)
-            words,unmatched=match_words(words,aligned.get('word_segments',[]))
+            words,unmatched=match_words(words,aligned.get('word_segments',[]),request['duration'])
             del aligner;gc.collect()
             if device=='cuda':torch.cuda.empty_cache()
         except ValueError as error:
@@ -169,10 +192,13 @@ def run(request):
     words,refinement=refine(words,speech,request['duration'],whisperx,torch,device,
                            lambda phase,message,**values:report(request,phase,message,**values),language,
                            only_missing=not request['recipe'].get('refine'))
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from _gbr_alignment import prepare_alignment
+    words,order=prepare_alignment(words,request['duration']);refinement.update(order)
     matched=sum(w.get('start') is not None and not w.get('estimated') for w in words if not w.get('omitted'))
     if words and not matched:raise RuntimeError('WhisperX matched 0 of '+str(len(words))+' supplied words. Check the language and worker log; the visible word positions remain estimates.')
     data={'format':'gbr-lyrics-v1','source_sha256':request['source_sha256'],'language':request['recipe']['language'],'words':words,
-          'unmatched_recognition':unmatched,'method':'WhisperX with known-text refinement by language and checked timing anchors',
+          'unmatched_recognition':unmatched,'alignment_version':3,'method':'WhisperX with source-ordered known-text refinement, independent vocal lanes and checked timing anchors',
           'refinement':refinement,
           'approved':False}
     path=out/'lyrics.json';path.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8')

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "cuss",
+    "url": "https://github.com/words/cuss",
+    "commit": "6bab3fef250481e34ba55bc400fac5c6d25f1429",
+    "file": "index.js",
+    "sha256": "1d18ada207c6551513c767492b9441619ceea0dfe0895552410040ee0c937223",
+    "licence": "MIT",
+    "status": "imported",
+    "notes": "English literal entries only; no upstream substring matching.",
+    "notice": "(The MIT License)\n\nCopyright (c) 2016 Titus Wormer <tituswormer@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n'Software'), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n"
+  },
+  {
+    "id": "surge",
+    "url": "https://github.com/mod-tc/profanity",
+    "commit": "db99278fc4c2e5238a4285558fb072cc21420e04",
+    "file": "profanity_en.csv",
+    "sha256": "45214f1e4522a1c36cee7efa94440fce4188871db105abeb93d9dfe8c66feb6a",
+    "licence": "MIT",
+    "status": "imported",
+    "notes": "English literal entries only; no upstream substring matching.",
+    "notice": "MIT License\n\nCopyright (c) 2021 Surge AI\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  {
+    "id": "profanity-list",
+    "url": "https://github.com/dsojevic/profanity-list",
+    "commit": "c27924319aa9bd6f917e3782b4f4b6604a50b652",
+    "file": "en.json",
+    "sha256": "bcf8bfc09dd3f7480972cb041a4cba291a6ff16a6fbf29022d5d679e3c39502c",
+    "licence": "MIT",
+    "status": "imported",
+    "notes": "English literal entries only; no upstream substring matching.",
+    "notice": "MIT License\n\nCopyright (c) 2021 David Sojevic\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  {
+    "id": "uk",
+    "url": "https://peterkwells.github.io/uk-attitudes-to-offensive-language-and-gestures-data/",
+    "commit": "bb478d4f63ab85edb978cc62f65315ff21510b36",
+    "file": "data/list-of-swearwords-and-offensive-gestures.csv",
+    "sha256": "a44f4238bef22450c0b5fd73e6ee60a9a97b5b08445595295f8c98c328cbcec2",
+    "licence": "OGL-UK-3.0",
+    "status": "imported",
+    "notes": "English literal entries only; no upstream substring matching.",
+    "notice": "Contains public sector information licensed under the Open Government Licence v3.0. Source: Peter Wells, UK attitudes to offensive language and gestures data, based on Ofcom/Ipsos MORI 2016 research. Historical ratings are contextual and are not current broadcast guidance.",
+    "licence_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  {
+    "id": "gbr",
+    "url": "https://github.com/stst368-code/good-boy-records",
+    "licence": "Project-authored",
+    "status": "curated",
+    "notes": "Existing vocabulary, user-provided examples and independently curated drinking slang; not copied from the research appendix."
+  },
+  {
+    "id": "ldnoobw-v2",
+    "url": "https://github.com/LDNOOBWV2/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words_V2",
+    "licence": "CC0-1.0 claimed; heterogeneous upstream sources",
+    "status": "not-imported",
+    "notes": "Aggregate includes many upstream projects with differing licences; no wholesale ingestion without a per-source rights audit."
+  },
+  {
+    "id": "drunkonyms-paper",
+    "url": "https://doi.org/10.1515/gcla-2023-0007",
+    "licence": "CC-BY-NC-ND-4.0",
+    "status": "reference-only",
+    "notes": "546-item appendix not incorporated: non-commercial/no-derivatives terms are unsuitable for this redistributed editable baseline."
+  }
+]

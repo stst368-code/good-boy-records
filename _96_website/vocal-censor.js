@@ -1,41 +1,69 @@
 (function(scope){
-  const terms=new Set(scope.GBRCensorWords||[]);
-  const token=text=>String(text||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}]/gu,'');
-  const corporate=new Set((scope.GBRCensorCorporate?.words||[]).map(token));
-  const phrases=(scope.GBRCensorCorporate?.phrases||[]).map(s=>s.split(/\s+/).map(token));
   const mode=value=>value===true?'profanity':['none','profanity','corporate'].includes(value)?value:'none';
-  function flagged(word,setting='profanity'){
-    setting=mode(setting);if(setting==='none')return false;
-    if(word.censor_override==='never')return false;
-    return word.censor_override==='always'||Boolean(word.censor)||terms.has(token(word.text))||setting==='corporate'&&corporate.has(token(word.text));
+  function tokens(value){
+    value=String(value??'').normalize('NFKC').toLowerCase().replace(/[’‘]/g,"'");
+    const out=[];let word='';const chars=Array.from(value);
+    for(let i=0;i<chars.length;i++){
+      const c=chars[i];if(/[\p{L}\p{M}\p{N}]/u.test(c))word+=c;
+      else if(c==="'"&&word&&i+1<chars.length&&/[\p{L}\p{M}\p{N}]/u.test(chars[i+1]))continue;
+      else{if(word)out.push(word);word='';}
+    }if(word)out.push(word);return out;
   }
-  function flags(words,setting='profanity'){
-    setting=mode(setting);const result=new Set(words.filter(w=>!w.omitted&&flagged(w,setting)));
-    if(setting!=='corporate')return result;
-    for(const backing of [false,true]){
-      const lane=words.filter(w=>Boolean(w.backing||w.vocal_lane==='secondary')===backing)
-        .map((word,index)=>({word,index})).sort((a,b)=>(Number(a.word.start)||0)-(Number(b.word.start)||0)||a.index-b.index).map(w=>w.word);
-      for(let i=0;i<lane.length;i++)for(const phrase of phrases){
-        const sequence=lane.slice(i,i+phrase.length);
-        if(sequence.length!==phrase.length||!sequence.every((w,j)=>!w.omitted&&token(w.text)===phrase[j]&&(!j||!Number.isFinite(Number(w.start))||!Number.isFinite(Number(sequence[j-1].end))||Number(w.start)-Number(sequence[j-1].end)<=1)))continue;
-        for(const word of sequence)if(word.censor_override!=='never')result.add(word);
-      }
+  const normalise=value=>tokens(value).join(' ');
+  function legacy(){return {version:3,revision:'legacy',entries:[...(scope.GBRCensorWords||[]).map(term=>({id:'legacy:'+term,term,normalised:normalise(term),enabled:true,modes:['profanity','corporate']})),...[...(scope.GBRCensorCorporate?.words||[]),...(scope.GBRCensorCorporate?.phrases||[])].map(term=>({id:'legacy:'+term,term,normalised:normalise(term),enabled:true,modes:['corporate']}))]};}
+  function compile(data){
+    if(!Array.isArray(data?.entries)||data.entries.length>20000)throw Error('Invalid censorship dictionary');
+    const index={profanity:new Map(),corporate:new Map()},byId=new Map();
+    for(const entry of data.entries){
+      const ts=tokens(entry.term);if(!ts.length||ts.length>12||typeof entry.id!=='string')throw Error('Invalid dictionary entry');
+      byId.set(entry.id,entry);if(!entry.enabled)continue;
+      const modes=new Set(entry.modes||[]);if(modes.has('profanity'))modes.add('corporate');
+      for(const setting of modes){if(!index[setting])continue;let node=index[setting];for(const t of ts){if(!node.has(t))node.set(t,new Map());node=node.get(t);}if(!node.has(''))node.set('',[]);node.get('').push(entry.id);}
     }
-    return result;
+    function analyse(words,setting='profanity'){
+      setting=mode(setting);if(setting==='none')return {matched:[],matches:[]};
+      const matched=new Set(),matches=[];
+      for(const backing of [false,true]){
+        const stream=[];
+        words.forEach((word,i)=>{
+          const lane=word.vocal_override?Boolean(word.backing):['primary','secondary'].includes(word.vocal_lane)?word.vocal_lane==='secondary':Boolean(word.backing);
+          if(lane!==backing)return;if(word.omitted){stream.push([null,i]);return;}
+          for(const t of tokens(word.text))stream.push([t,i]);
+          if(/[.!?。！？][)\]"'’”]*$/.test(word.text))stream.push([null,i]);
+        });
+        for(let start=0;start<stream.length;start++){
+          let node=index[setting],indices=[],previous=stream[start][1];
+          for(let j=start;j<Math.min(stream.length,start+12);j++){
+            const [t,i]=stream[j];if(!node.has(t))break;
+            const a=words[previous].end,b=words[i].start;
+            if(i!==previous&&typeof a==='number'&&typeof b==='number'&&b-a>1)break;
+            node=node.get(t);previous=i;if(!indices.includes(i))indices.push(i);
+            if(node.has('')){
+              const chosen=indices.filter(i=>words[i].censor_override!=='never');
+              if(chosen.length){chosen.forEach(i=>matched.add(i));for(const id of node.get(''))matches.push({entry_id:id,indices:[...indices],masked_indices:chosen,phrase:byId.get(id).term});}
+            }
+          }
+        }
+      }
+      words.forEach((word,i)=>{if(!word.omitted&&word.censor_override==='always'){matched.add(i);matches.push({entry_id:null,indices:[i],masked_indices:[i],phrase:'Track override'});}});
+      return {matched:[...matched].sort((a,b)=>a-b),matches};
+    }
+    return {analyse,byId,data};
   }
+  let engine=compile(scope.GBRCensorDictionary||legacy()),generation=0;
+  function configure(data){const next=compile(data);engine=next;generation++;return data.revision;}
+  const analyse=(words,setting)=>engine.analyse(words,setting);
+  function flags(words,setting='profanity'){return new Set(analyse(words,setting).matched.map(i=>words[i]));}
+  const flagged=(word,setting='profanity')=>flags([word],setting).has(word);
   function display(word,setting,text=word.text,matched=null){
     const value=String(text||'').replace(/[()[\],.，。]/g,'');
     return mode(setting)!=='none'&&(matched?matched.has(word):flagged(word,setting))?value.replace(/\p{L}/gu,'#'):value;
   }
   function intervals(words,setting='profanity'){
     const marked=flags(words,setting);
-    const ranges=words.filter(w=>marked.has(w)&&Number.isFinite(Number(w.start))&&Number(w.end)>Number(w.start))
-      .map(w=>[Math.max(0,Number(w.start)-.025),Number(w.end)+.035]).sort((a,b)=>a[0]-b[0]);
-    const merged=[];for(const range of ranges){
-      const previous=merged.at(-1);
-      if(previous&&range[0]<=previous[1]+.01)previous[1]=Math.max(previous[1],range[1]);
-      else merged.push(range);
-    }return merged;
+    const ranges=words.filter(w=>marked.has(w)&&!w.omitted&&typeof w.start==='number'&&typeof w.end==='number'&&w.end>w.start)
+      .map(w=>[Math.max(0,w.start-.025),w.end+.035]).sort((a,b)=>a[0]-b[0]);
+    const merged=[];for(const range of ranges){const previous=merged.at(-1);if(previous&&range[0]<=previous[1]+.01)previous[1]=Math.max(previous[1],range[1]);else merged.push(range);}return merged;
   }
   function connect({audio,context,source,output}){
     const clean=context.createGain(),beep=context.createGain(),tone=context.createOscillator();
@@ -68,5 +96,6 @@
     return {input:clean,setWords(value){words=value;ranges=intervals(words,setting);schedule();},setMode,setEnabled(value){setMode(Boolean(value));},
       get enabled(){return setting!=='none';},get mode(){return setting;},dispose(){for(const event of events)audio.removeEventListener(event,schedule);tone.stop();clean.disconnect();beep.disconnect();}};
   }
-  scope.GBRCensor={mode,flagged,flags,display,intervals,connect};
+  scope.GBRCensor={mode,tokens,normalise,compile,configure,analyse,flagged,flags,display,intervals,connect,
+    get revision(){return engine.data.revision+':'+generation;},get entries(){return engine.byId;}};
 })(globalThis);

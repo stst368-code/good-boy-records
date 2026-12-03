@@ -750,6 +750,7 @@ window.addEventListener('popstate', guarded(async () => {
   }
 }));
 $('openWritingSettings').onclick=guarded(async()=>{const writing=await loadTool('writing');$('settingsDialog').close();await writing.openSettings();});
+$('openCensorship').onclick=guarded(async()=>{const {openCensorship}=await import('/static/censorship.js');$('settingsDialog').close();await openCensorship({api,toast});});
 $('openWorkerSettings').onclick=guarded(async()=>{const workers=await loadTool('workers');$('settingsDialog').close();await workers.open();});
 $('back').onclick=guarded(()=>changeReview(()=>previousReview()));
 $('autoplayNext').checked=localStorage.getItem('gbr-autoplay-next')==='true';

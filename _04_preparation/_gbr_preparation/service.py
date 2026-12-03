@@ -104,7 +104,7 @@ class Preparation:
         from _gbr_lyrics import language_value
         data=self.metadata.read(gid)
         text=data['metadata'].get('lyrics','');language=language_value(recipe.get('language') or data['metadata'].get('language'),text)
-        return {**recipe,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
+        return {**recipe,'alignment_version':3,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
 
     def close(self):
         self.closed=True
@@ -404,6 +404,8 @@ class Preparation:
                     raise ValueError('The lyric project belongs to different audio')
                 recipe.update(words=saved['project']['words'],language=language_value(saved['project']['language']),
                               project_revision_id=saved['revision_id'])
+            from _gbr_alignment import ordered_timings
+            ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
             if recipe.get('refine'):
                 for previous in self.db.all("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 10",(gid,digest(source))):
                     owner=json.loads(previous['recipe_json']).get('reuse_stem_task_id') or previous['id']
@@ -487,6 +489,11 @@ class Preparation:
                     raise RuntimeError(worker_error(tail))
                 result=json.loads(process.stdout.decode('utf-8'));output=Path(result['output'])
                 if not output.resolve().is_relative_to(Path(temporary).resolve()) or not output.is_file():raise ValueError('Invalid worker output')
+                if task['kind']=='lyric_alignment':
+                    from _gbr_alignment import alignment_result
+                    payload=json.loads(output.read_text(encoding='utf-8'))
+                    if payload.get('source_sha256')!=task['input_sha256'] or payload.get('language')!=recipe['language']:raise ValueError('Alignment belongs to different audio or language')
+                    output.write_text(canonical(alignment_result(payload,recipe['words'],row['duration'])),encoding='utf-8')
                 if digest(source)!=task['input_sha256']:raise ValueError('Source changed while processing; result was not published')
                 if any(digest(value['path'])!=value['sha256'] for value in stems.values()):raise ValueError('Stem bytes changed while processing')
                 published=[]
@@ -662,7 +669,7 @@ class Preparation:
                 args+= (alignment_language,)
             if alignment_only and alignment_task:
                 extra+=" AND id=?";args+=(alignment_task,)
-            tasks = self.db.all(f"""SELECT id,kind FROM processing_tasks WHERE generation_id=? AND input_sha256=?
+            tasks = self.db.all(f"""SELECT id,kind,recipe_json FROM processing_tasks WHERE generation_id=? AND input_sha256=?
                 AND kind IN ({placeholders}) AND status='done'{extra} ORDER BY rowid DESC LIMIT 25""", args)
             for index, task in enumerate(tasks):
                 artifact = self.db.one("""SELECT id,uri,sha256,size_bytes,metadata_json FROM generation_artifacts
@@ -674,6 +681,10 @@ class Preparation:
                 if key == 'lyric':
                     if not isinstance(data.get('words'), list):
                         continue
+                    if task['kind']=='lyric_alignment':
+                        from _gbr_alignment import alignment_result
+                        expected=json.loads(task['recipe_json']).get('words') or lyric_words(fields.get('lyrics',''),language)
+                        data=alignment_result(data,expected,row['duration'])
                     timing = 'WhisperX alignment' if task['kind'] == 'lyric_alignment' else 'Saved lyric corrections'
                     if index:
                         timing = 'Latest lyric revision unavailable · showing earlier saved lyrics'
@@ -694,6 +705,7 @@ class Preparation:
                     result['lyric_revision_missing'] = True
         from _gbr_vocals import annotate
         result['words']=position_lyrics(annotate(result['words'],lyric_words(fields.get('lyrics',''),language)),result['duration'])
+        if hasattr(self,'censorship'):result['words']=self.censorship.matcher().annotate(result['words'])
         result['timing_source']=result.get('timing_source','Estimated positions only; audio alignment has not completed')
         result['timed_words']=sum(w.get('start') is not None and w.get('end') is not None and not w.get('estimated') for w in result['words'])
         return result

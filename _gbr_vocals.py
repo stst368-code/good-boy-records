@@ -10,7 +10,8 @@ DICTIONARY = Path(__file__).with_name('_gbr_censor_words.json')
 
 
 def vocabulary():
-    return set(json.loads(DICTIONARY.read_text(encoding='utf-8'))['words'])
+    from _gbr_censorship import default_matcher
+    return {e['normalised'] for e in default_matcher().document['entries'] if e['enabled'] and 'profanity' in e['modes']}
 
 
 def token(value):
@@ -25,11 +26,11 @@ def display_text(text):
     return re.sub(r'[,\.，。]','',str(text))
 
 
-def annotate(words, source_words=None):
+def annotate(words, source_words=None, dictionary=None):
     """Keep IDs, spelling, positions, approval and user overrides intact."""
     result=deepcopy(words);depth=0
     original={w['id']:w for w in source_words or [] if w.get('id')}
-    terms=vocabulary()
+
     for word in result:
         text=str(word.get('source_text') or word.get('text') or '')
         backing=depth>0 or '(' in text or '[' in text
@@ -41,10 +42,9 @@ def annotate(words, source_words=None):
             # words after the source-order assignment has already been saved.
             word['backing']=(word['vocal_lane']=='secondary') if word.get('vocal_lane') in {'primary','secondary'} else bool(backing or (source or {}).get('backing') or word.get('backing'))
         word['vocal_lane']='secondary' if word.get('backing') else 'primary'
-        override=word.get('censor_override','auto')
-        word['censor']=override=='always' or override!='never' and token(word.get('text','')) in terms
         word['vocal_version']=VERSION
-    return result
+    from _gbr_censorship import default_matcher,Matcher
+    return (Matcher(dictionary) if dictionary is not None else default_matcher()).annotate(result)
 
 
 def public_lines(words):

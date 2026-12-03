@@ -232,6 +232,8 @@ def create_app(config_path, start_worker=True, database_path=None):
                     limit = 8 * 1024 * 1024
                 elif request.url.path.startswith('/api/processing-worker/tasks/') and request.url.path.endswith('/result'):
                     limit = 1024 ** 3
+                elif request.url.path in ('/api/censorship','/api/censorship/import-preview','/api/censorship/analyse'):
+                    limit = 20 * 1024 * 1024
                 if int(request.headers.get("content-length", "0")) > limit:
                     return JSONResponse({"detail": "Request too large"}, status_code=413)
             if request.url.path not in ("/api/bootstrap", "/api/login") and not request.url.path.startswith('/api/processing-worker/') and not authenticated(request):
@@ -763,6 +765,10 @@ def create_app(config_path, start_worker=True, database_path=None):
     release_routes,publisher=publishing_router(repo_root,service,preparation,studio_access)
     app.include_router(release_routes)
     app.state.publisher=publisher
+    from _gbr_preparation.censorship_api import router as censorship_router
+    censorship_routes,censorship=censorship_router(repo_root,service,preparation,publisher,studio_access)
+    app.include_router(censorship_routes)
+    app.state.censorship=censorship
     from _gbr_generation.experiment_publishing import ExperimentPublisher
     generation.experiment_publisher=ExperimentPublisher(generation,publisher)
     app.mount('/tools/preparation', StaticFiles(directory=preparation_root / '_static'), name='preparation')

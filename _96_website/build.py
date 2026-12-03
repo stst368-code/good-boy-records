@@ -1,5 +1,7 @@
 """Build or preview the public GBR website without staging the private repository."""
 import argparse
+import hashlib
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -75,12 +77,17 @@ def stage(root, target):
     shutil.copyfile(root / 'rooms.js', target / 'rooms.js')
     dictionary=root.parent/'_gbr_censor_words.json'
     if dictionary.is_file():
-        lexicon=json.loads(dictionary.read_text(encoding='utf-8'))
-        (root/'censor-words.js').write_text('globalThis.GBRCensorWords='+json.dumps(lexicon['words'],ensure_ascii=False)+';\nglobalThis.GBRCensorCorporate='+json.dumps(lexicon.get('corporate',{}),ensure_ascii=False)+';\n',encoding='utf-8')
-    for name in ('display.css', 'display.js', 'lyric-presentation.js', 'vocal-censor.js', 'censor-words.js'):
+        sys.path.insert(0,str(root.parent))
+        from _gbr_censorship import baseline,runtime,canonical
+        (root/'censor-words.js').write_text('globalThis.GBRCensorDictionary='+canonical(runtime(baseline(dictionary)))+';\n',encoding='utf-8')
+    for name in ('display.css', 'display.js', 'lyric-presentation.js', 'vocal-censor.js', 'censor-words.js', 'censor-loader.js'):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
-        shutil.copyfile(root / '_templates/landscape.html', target / name)
+        html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
+        for asset in ('censor-words.js','vocal-censor.js','censor-loader.js'):
+            digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
+            html=re.sub(r'(?<=src=")'+re.escape(asset)+r'(?:\?[^\"]*)?',asset+'?v='+digest,html)
+        (target/name).write_text(html,encoding='utf-8')
     (target / 'analytics').mkdir()
     for name in ('index.html', 'analytics.js', 'analytics.css', 'platform.js'):
         shutil.copyfile(root / '_analytics' / name, target / 'analytics' / name)

@@ -4993,7 +4993,8 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="gallery.js?v=20261202"></script>
 <script src="rooms.js"></script>
 <script src="censor-words.js?v=20261202-modes"></script>
-<script src="vocal-censor.js?v=20261202-modes"></script>
+<script src="vocal-censor.js?v=20261202-expanded"></script>
+<script src="censor-loader.js?v=20261202-expanded"></script>
 <script src="lyric-presentation.js?v=20261202-modes"></script>
 <script src="easter-egg.js"></script>
 <script>
@@ -5272,7 +5273,7 @@ const vocalFrames={},emptyVocalWords=[],censorDocuments=new WeakMap();
 function updateLyrics(force=false){
   const now=audio.currentTime||0,mode=typeof censorMode==='undefined'?censorEnabled:censorMode;
   let masked=censorDocuments.get(lyricLanes);
-  if(!masked||masked.mode!==mode){masked={mode,flags:GBRCensor.flags(Object.values(lyricLanes).flatMap(lane=>lane.lines.flatMap(line=>line.words||[])),mode)};censorDocuments.set(lyricLanes,masked);}
+  if(!masked||masked.mode!==mode||masked.revision!==GBRCensor.revision){masked={mode,revision:GBRCensor.revision,flags:GBRCensor.flags(Object.values(lyricLanes).flatMap(lane=>lane.lines.flatMap(line=>line.words||[])),mode)};censorDocuments.set(lyricLanes,masked);}
   if(!ui.lyric.querySelector('.lyric-row')){
     ui.lyric.replaceChildren();
     for(const lane of ['primary','secondary']){
@@ -5310,6 +5311,7 @@ function updateLyrics(force=false){
   }
   fitLyricCurrent();
 }
+window.addEventListener('gbr:censorship',()=>{liveCensor?.setWords(lyricLines.flatMap(line=>line.words||[]));updateLyrics(true);});
 function syncCensor(){
   censorEnabled=censorMode!=='none';const position=censorModes.indexOf(censorMode);
   for(const id of ['deskCensor','mobileCensor']){

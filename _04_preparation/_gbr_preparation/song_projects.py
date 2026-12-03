@@ -31,6 +31,7 @@ class SongProjects:
             recipe=latest['recipe']
             from _gbr_vocals import annotate
             recipe['project']['words']=annotate(recipe['project']['words'])
+            if hasattr(self.prep,'censorship'):recipe['project']['words']=self.prep.censorship.matcher().annotate(recipe['project']['words'])
             return {'revision_id':latest['id'],'source_sha256':latest['input_sha256'],
                     'source_artifact_id':recipe.get('input_artifact_id'),
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),

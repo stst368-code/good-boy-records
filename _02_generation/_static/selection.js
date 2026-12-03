@@ -1,4 +1,4 @@
-export function bindMultiSelect({container, rows, key, selected, select, changed}) {
+export function bindMultiSelect({container, rows, key, selected, select, changed, ignore = () => false}) {
   let anchor = null;
   let gesture = null;
   let suppressClick = false;
@@ -21,7 +21,7 @@ export function bindMultiSelect({container, rows, key, selected, select, changed
   }
 
   function rowFor(target) {
-    if (!(target instanceof Element) || target.closest('button,a,select,textarea,summary,input:not([type=checkbox])')) return;
+    if (!(target instanceof Element) || ignore(target) || target.closest('button,a,select,textarea,summary,input:not([type=checkbox])')) return;
     return rows().find(row => row.contains(target));
   }
 

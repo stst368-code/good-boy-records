@@ -1,5 +1,6 @@
 import {uid,clone,size,spans,duration,sounds,words,warp,split,insertGap,gesture,duplicate,remove,move} from './song-model.js';
 import {createSongPlayer} from './song-player.js';
+import {loadDictionary,wordCensorship,currentDictionary} from '/static/censorship-client.js';
 import {recordingNameControl} from '/static/studio-ui.js';
 import {shiftWordTiming} from './timeline.js';
 import {sourceTime,selectedWords,checked,nudgeWords,resizeWords,packWords,pauseWord,wordParts,insertWords,copyWords,pasteWords,followStart,lyricBlocks,editLyricBlocks} from './lyric-tools.js';
@@ -36,6 +37,10 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  let processingItems=new Map();
  let wordSelection=new Set(),wordAnchor=null,inlineEdit=null,ribbonSignature='';
  const sessionDrafts=new Map();
+ let censorAnnotations=new Map();
+ const refreshCensor=()=>{censorAnnotations=document?wordCensorship(document.words)||new Map():new Map();};
+ globalThis.addEventListener('gbr:censorship',()=>{if(document){refreshCensor();inspect();draw();}});
+ loadDictionary(api).catch(error=>toast(error.message));
  let loadingProject=false,localDraftStored=true;
  const endpoint=(suffix='')=>'/preparation/projects/'+encodeURIComponent(gid)+suffix;
  const sourceUrl=()=>'/api/preparation/audio/'+encodeURIComponent(gid)+(data?.source_artifact_id?'?'+new URLSearchParams({artifact:data.source_artifact_id}):'');
@@ -172,7 +177,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     if(word.end<viewStart||word.start>viewStart+viewSpan)continue;
     const x=X(word.start),right=X(word.end),index=occupied.findIndex(end=>end<x-2),lane=index<0?0:index;occupied[lane]=right;
     const y=base+15+lane*17,width=Math.max(3,right-x),chosen=wordSelection.has(word.source_id),playing=player.time()>=word.start&&player.time()<word.end;
-    box(x,y,width,18,playing?'#8c6a2c':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':word.censor?'#c87566':'#6b6653',{kind:'word',id:word.id});
+    box(x,y,width,18,playing?'#8c6a2c':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':censorAnnotations.get(word.source_id||word.id)?.modes.length?'#c87566':'#6b6653',{kind:'word',id:word.id});
     if(width>18){
      ctx.save();ctx.beginPath();ctx.rect(Math.max(91,x+2),y,Math.max(0,Math.min(right,w-10)-Math.max(91,x+2)-3),18);ctx.clip();
      ctx.font=(backing?'italic ':'')+'13px system-ui,sans-serif';ctx.fillStyle='#f7efdd';ctx.fillText(word.text,Math.max(93,x+4),y+13);ctx.restore();
@@ -263,7 +268,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  }
  q('songWordRibbon').onclick=event=>{const id=event.target.closest('[data-ribbon-word]')?.dataset.ribbonWord;if(id)selectTextWord(event,wordOccurrence(id));};
  function inspect(){
-  if(!document)return;const panel=q('songInspector');panel.parentElement.dataset.empty=String(!selected);q('songInspectorTitle').textContent='Selection';
+  if(!document)return;refreshCensor();const panel=q('songInspector');panel.parentElement.dataset.empty=String(!selected);q('songInspectorTitle').textContent='Selection';
   const options=[...spans(document).map(s=>({value:'music|'+s.id,label:stamp(s.at)+' · '+(s.label||(s.kind==='gap'?'Silence':'Music'))})),
    ...sounds(document).map(s=>({value:'sound|'+s.id,label:stamp(s.position)+' · '+s.label})),
    ...(document.mix.effects||[]).map((s,i)=>({value:'effect|'+i,label:'Effect · '+s.preset.replaceAll('_',' ')})),
@@ -286,7 +291,9 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    const count=wordIds().size;q('songInspectorTitle').textContent=count>1?count+' words · '+word.text:'Lyric · '+word.text;
    panel.innerHTML=`<label>Word<input data-key="text" value="${esc(word.text)}"></label><p class="song-hint">${occurrence.outside?'Source word · omitted, untimed or outside the arrangement.':'Timeline '+stamp(occurrence.start)+' → '+stamp(occurrence.end)+'.'} Source timing applies to every occurrence.</p><div class="song-fields">${input('Source start / s','start',word.start??0,0,data.source_duration)+input('Source end / s','end',word.end??.1,0,data.source_duration)}</div><label class="prep-checkbox"><input type="checkbox" data-key="confirmed" ${word.confirmed?'checked':''}>Checked by me</label><label class="prep-checkbox"><input type="checkbox" data-key="omitted" ${word.omitted?'checked':''}>Not sung</label><button data-object="listenWord" class="secondary" ${occurrence.outside?'disabled':''}>Play this word</button>`;
    panel.insertAdjacentHTML('beforeend',`<div class="song-line-actions" role="group" aria-label="Lyric display markers"><strong>Display line / vocal markers</strong><div class="prep-actions"><button type="button" data-object="lineSplit">New line before selection</button><button type="button" data-object="lineJoin">Join with previous line</button><button type="button" data-object="lineIsolate">Selection as one line</button></div><label class="prep-checkbox"><input type="checkbox" data-key="backing" ${word.backing?'checked':''}>Backing vocals · italic${count>1?' · all selected':''}</label><p class="song-hint">Select first to last, then make a display line. Vocal markers extend to every selected word. Ctrl-drag trims a neighbour instead of pushing it.</p></div>`);
-   panel.insertAdjacentHTML('beforeend',`<label>Censor decision<select data-key="censor_override"><option value="auto" ${!word.censor_override||word.censor_override==='auto'?'selected':''}>Automatic · word list${word.censor?' · flagged':''}</option><option value="always" ${word.censor_override==='always'?'selected':''}>Always censor this word</option><option value="never" ${word.censor_override==='never'?'selected':''}>Allow · not offensive in context</option></select></label><label>Word language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label><div class="song-word-actions"><button data-object="packWords" class="secondary">Lay selected end to end</button><label>Length / seconds<input data-word-length type="number" min=".02" step=".01" value="${((word.end??.2)-(word.start??0)).toFixed(2)}"></label><button data-object="sameWordLength" class="secondary">Apply length to selected</button><button data-object="omitWords" class="secondary">Mark selected not sung</button></div><details class="song-emphasis"><summary>Highlight parts / emphasis</summary><p class="song-hint">Split the exact spelling with |, for example b|uil|t. Longer shares hold the highlight on that part.</p><label>Parts<input data-word-parts value="${esc(word.parts?.map(p=>p.text).join('|')||word.text)}" aria-label="Word highlight parts"></label><button data-object="splitParts" class="secondary">Set parts</button><div class="song-part-lengths">${(word.parts||[]).map((part,i)=>`<label>${esc(part.text)} · share<input data-part-weight="${i}" type="number" min=".001" step=".1" value="${((part.end-part.start)*100).toFixed(2)}"></label>`).join('')}</div>${word.parts?.length?'<button data-object="weightParts" class="secondary">Apply part lengths</button><button data-object="clearParts" class="secondary">Use whole word</button>':''}</details>`);
+   panel.insertAdjacentHTML('beforeend',`<label>Censor decision<select data-key="censor_override"><option value="auto" ${!word.censor_override||word.censor_override==='auto'?'selected':''}>Automatic · word list${censorAnnotations.get(word.id)?.modes.length?' · flagged':''}</option><option value="always" ${word.censor_override==='always'?'selected':''}>Always censor this word</option><option value="never" ${word.censor_override==='never'?'selected':''}>Allow · not offensive in context</option></select></label><label>Word language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label><div class="song-word-actions"><button data-object="packWords" class="secondary">Lay selected end to end</button><label>Length / seconds<input data-word-length type="number" min=".02" step=".01" value="${((word.end??.2)-(word.start??0)).toFixed(2)}"></label><button data-object="sameWordLength" class="secondary">Apply length to selected</button><button data-object="omitWords" class="secondary">Mark selected not sung</button></div><details class="song-emphasis"><summary>Highlight parts / emphasis</summary><p class="song-hint">Split the exact spelling with |, for example b|uil|t. Longer shares hold the highlight on that part.</p><label>Parts<input data-word-parts value="${esc(word.parts?.map(p=>p.text).join('|')||word.text)}" aria-label="Word highlight parts"></label><button data-object="splitParts" class="secondary">Set parts</button><div class="song-part-lengths">${(word.parts||[]).map((part,i)=>`<label>${esc(part.text)} · share<input data-part-weight="${i}" type="number" min=".001" step=".1" value="${((part.end-part.start)*100).toFixed(2)}"></label>`).join('')}</div>${word.parts?.length?'<button data-object="weightParts" class="secondary">Apply part lengths</button><button data-object="clearParts" class="secondary">Use whole word</button>':''}</details>`);
+   const annotation=censorAnnotations.get(word.id),dictionary=currentDictionary();
+   panel.insertAdjacentHTML('beforeend',`<section class="song-censor-info" aria-label="Censorship matches"><strong>Censorship · ${annotation?.modes.length?annotation.modes.map(m=>m==='profanity'?'Profanity':'Corporate').join(' + '):dictionary?'Allowed in both modes':'Loading dictionary…'}</strong><p>${word.censor_override&&word.censor_override!=='auto'?'Manual override: '+esc(word.censor_override)+' · takes priority when censorship is enabled.':'Automatic · current global dictionary.'}</p>${annotation?.matches.length?'<ul>'+[...new Map(annotation.matches.map(h=>[h.entry_id||'override',h])).values()].map(h=>`<li>${esc(h.phrase)}${h.indices.length>1?' · phrase: '+esc(h.indices.map(i=>document.words[i].text).join(' ')):''}${h.entry?' · '+esc(h.entry.categories.join(', '))+' · sources: '+esc(h.entry.sources.map(s=>s.id).join(', ')):''}${h.entry?` <button type="button" data-censor-edit="${esc(h.entry_id)}">Edit entry</button>`:''}</li>`).join('')+'</ul>':''}<div class="prep-actions"><button type="button" data-censor-add>Add selection to dictionary</button><button type="button" data-censor-open>Open dictionary</button></div><p class="song-hint">Censor decision above applies to every selected word in this track. Global classifications leave timing and approval unchanged.</p></section>`);
   }else if(selected.kind==='light'){
    const cue=document.lighting.cues[selected.id];if(!cue){selected=null;return inspect();}q('songInspectorTitle').textContent='Light cue';
    const at=cue.segment_id?(spans(document).find(s=>s.id===cue.segment_id)?.at||0)+cue.offset:cue.at;
@@ -325,7 +332,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     if(key==='start'&&object.start!=null){nudgeWords(document,wordIds(),value-object.start,data.source_duration);return;}
     if(key==='end'&&object.start!=null){if(value<=object.start)throw Error('Word end must follow its start');resizeWords(document,wordIds(),value-object.start,data.source_duration);return;}
     if(key==='text'&&value!==object.text)object.parts=null;
-    if(key==='censor_override'){for(const word of document.words)if(wordIds().has(word.id)){word.censor_override=value;word.censor=value==='always'||value==='auto'&&word.censor;}return;}
+    if(key==='censor_override'){for(const word of document.words)if(wordIds().has(word.id)){word.censor_override=value;}return;}
 
     if(key==='language'){
      if(!/^[a-z]{2,3}(?:-[a-z]{2,8})?$/.test(value))throw Error('Use one language code, e.g. en or ro');
@@ -353,6 +360,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   });
  };
  q('songInspector').onclick=guard(async event=>{
+  const censorButton=event.target.closest('[data-censor-edit],[data-censor-add],[data-censor-open]');
+  if(censorButton){
+   const {openCensorship}=await import('/static/censorship.js');
+   const text=selectedWords(document,wordIds()).map(w=>w.text.replace(/[()[\],.，。]/g,'')).join(' ');
+   await openCensorship({api,toast,term:censorButton.hasAttribute('data-censor-add')?text:'',entryId:censorButton.dataset.censorEdit||''});return;
+  }
+
   const action=event.target.closest('[data-object]')?.dataset.object;if(!action||!selected)return;
   if(action==='listenWord'){const word=wordOccurrence(selected.id);if(!word||word.outside)throw Error('This word is outside the song arrangement');player.pause();player.seek(word.start);player.setStop(word.end);await player.play();return;}
   if(action==='revealEffect'){root.querySelector('#prepEffectChain').children[selected.id]?.scrollIntoView({behavior:'smooth',block:'center'});return;}

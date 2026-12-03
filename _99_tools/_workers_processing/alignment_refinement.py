@@ -1,19 +1,17 @@
 """Bounded, language-specific forced alignment around human timing anchors."""
 from copy import deepcopy
-import difflib
 import gc
 import math
-
-
-def normalized(text):
-    return ''.join(c for c in text.casefold() if c.isalnum())
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from _gbr_alignment import normalized,ordered_matches,ordered_timings,position_missing,lane
 
 
 def aligned_tokens(expected,found,language):
     if language not in {'ja','zh'}:
         recognized=[normalized(w.get('word','')) for w in found]
-        for block in difflib.SequenceMatcher(None,expected,recognized,autojunk=False).get_matching_blocks():
-            for offset in range(block.size):yield block.a+offset,found[block.b+offset]
+        for a,b in ordered_matches(expected,recognized):yield a,found[b]
         return
     # WhisperX emits individual characters for Japanese/Chinese. GBR retains
     # the supplied token, so aggregate those character times back into it.
@@ -21,8 +19,7 @@ def aligned_tokens(expected,found,language):
     for index,word in enumerate(found):
         text=normalized(word.get('word',''));transcript+=text;owners.extend([index]*len(text))
     wanted=''.join(expected);matched={}
-    for block in difflib.SequenceMatcher(None,wanted,transcript,autojunk=False).get_matching_blocks():
-        matched.update({block.a+i:block.b+i for i in range(block.size)})
+    matched.update(ordered_matches(wanted,transcript))
     at=0
     for index,text in enumerate(expected):
         positions=[matched.get(i) for i in range(at,at+len(text))];at+=len(text)
@@ -37,52 +34,45 @@ def aligned_tokens(expected,found,language):
 
 
 def estimated_positions(words,duration,reset_between_anchors=False):
-    result=deepcopy(words);active=[w for w in result if not w.get('omitted')];index=0
+    result=deepcopy(words)
     if reset_between_anchors:
-        anchors=[i for i,w in enumerate(active) if w.get('confirmed') and w.get('start') is not None]
-        for left,right in zip(anchors,anchors[1:]):
-            if active[right]['start']<=active[left]['end']:continue
-            for word in active[left+1:right]:
-                # The old automatic positions can be far outside a corrected
-                # section. Re-estimate this interval from the human anchors,
-                # rather than keeping the old clock as a hidden constraint.
-                word.update(start=None,end=None)
-    while index<len(active):
-        if active[index].get('start') is not None:index+=1;continue
-        first=index
-        while index<len(active) and active[index].get('start') is None:index+=1
-        left=active[first-1]['end'] if first else 0
-        right=active[index]['start'] if index<len(active) else duration
-        if right<=left:left=max(0,min(left,duration-.02));right=min(duration,left+max(.02,(index-first)*.2))
-        step=(right-left)/(index-first)
-        for offset,word in enumerate(active[first:index]):
-            word.update(start=left+offset*step,end=min(duration,left+(offset+.9)*step),estimated=True)
-    return result
+        for backing in (False,True):
+            active=[w for w in result if not w.get('omitted') and lane(w)==backing]
+            anchors=[i for i,w in enumerate(active) if w.get('confirmed') and w.get('start') is not None]
+            for left,right in zip(anchors,anchors[1:]):
+                for word in active[left+1:right]:word.update(start=None,end=None)
+    clean,_=ordered_timings(result,duration)
+    return position_missing(clean,duration)
 
 
 def refinement_windows(words,duration,default='en',only_missing=False):
-    placed=estimated_positions(words,duration,reset_between_anchors=not only_missing);groups=[];current=[]
+    placed=estimated_positions(words,duration,reset_between_anchors=not only_missing);groups=[]
     def anchor(word):
         return word.get('confirmed') or (only_missing and not word.get('estimated') and word.get('start') is not None
-            and (word.get('language') or default).split('-')[0]==default and (word.get('confidence') or 0)>=.5)
-    for index,word in enumerate(placed):
-        if word.get('omitted') or anchor(word):
-            if current:groups.append(current);current=[]
-            continue
-        language=(word.get('language') or default).split('-')[0]
-        if current:
-            first=placed[current[0]]
-            if language!=(first.get('language') or default).split('-')[0] or word.get('line')!=first.get('line') or len(current)>=24 or word['end']-first['start']>24:
-                groups.append(current);current=[]
-        current.append(index)
-    if current:groups.append(current)
+            and (word.get('language') or default).split('-')[0]==default and word.get('alignment_anchor',True) and (word.get('confidence') or 0)>=.5)
+    for backing in (False,True):
+        current=[]
+        for index,word in enumerate(placed):
+            if lane(word)!=backing:continue
+            if word.get('omitted') or anchor(word):
+                if current:groups.append(current);current=[]
+                continue
+            language=(word.get('language') or default).split('-')[0]
+            if current:
+                first=placed[current[0]]
+                # Align several supplied lines together rather than independent,
+                # overlapping searches for common words from each individual line.
+                if language!=(first.get('language') or default).split('-')[0] or len(current)>=24 or word['end']-first['start']>24:
+                    groups.append(current);current=[]
+            current.append(index)
+        if current:groups.append(current)
     result=[]
     for indexes in groups:
-        first,last=indexes[0],indexes[-1]
-        previous=next((w for w in reversed(placed[:first]) if anchor(w) and not w.get('omitted') and w.get('end') is not None),None)
-        following=next((w for w in placed[last+1:] if anchor(w) and not w.get('omitted') and w.get('start') is not None),None)
-        left=max(previous['end'] if previous else 0,placed[first]['start']-.35)
-        right=min(following['start'] if following else duration,placed[last]['end']+.35)
+        first,last=indexes[0],indexes[-1];backing=lane(placed[first])
+        previous=next((w for w in reversed(placed[:first]) if lane(w)==backing and not w.get('omitted') and w.get('end') is not None),None)
+        following=next((w for w in placed[last+1:] if lane(w)==backing and not w.get('omitted') and w.get('start') is not None),None)
+        left=max((previous['end']+placed[first]['start'])/2 if previous else 0,placed[first]['start']-.35)
+        right=min((placed[last]['end']+following['start'])/2 if following else duration,placed[last]['end']+.35)
         if right-left<.02:continue
         result.append({'indexes':indexes,'language':(placed[first].get('language') or default).split('-')[0],
                        'start':left,'end':right,'text':' '.join(placed[i]['text'] for i in indexes)})
@@ -118,5 +108,8 @@ def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_
         finally:
             del model;gc.collect()
             if device=='cuda':torch.cuda.empty_cache()
+    result,order=ordered_timings(result,duration)
+    if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting automatic timings discarded; words remain estimates in source order')
+    improved=sum(not w.get('confirmed') and w.get('start') is not None and not w.get('estimated') and w!=words[i] for i,w in enumerate(result))
     return result,{'refined_words':improved,'fixed_anchors':sum(bool(w.get('confirmed')) for w in words),
                   'languages':languages,'warnings':warnings,'windows':len(windows)}
