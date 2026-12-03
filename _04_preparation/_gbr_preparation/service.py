@@ -710,6 +710,22 @@ class Preparation:
         result['timed_words']=sum(w.get('start') is not None and w.get('end') is not None and not w.get('estimated') for w in result['words'])
         return result
 
+    def preview_alignment(self,gid,data):
+        """Validate a read-only merge against the current, possibly unsaved draft."""
+        from _gbr_alignment import merge_alignment
+        from _gbr_lyrics import language_value
+        result=self.editorial(gid,data.get('input_artifact_id'),alignment_only=True,
+                              alignment_language=language_value(data['language']),alignment_task=data.get('task_id'))
+        if data.get('source_sha256')!=result['source_sha256']:raise ValueError('The alignment belongs to different audio. Reload this recording.')
+        if not result['lyric_task_id']:raise ValueError('No completed alignment is available for this audio and language. Check the processing queue.')
+        current=validate_lyrics({'words':data.get('words')},result['words'],result['duration'])
+        words,order=merge_alignment(current,result['words'],result['duration'])
+        warnings=list(result.get('alignment_warnings',[]))
+        if order['rejected_timings']:
+            warnings.append(str(order['rejected_timings'])+' automatic timings conflict with current checked edits; those words remain source-ordered estimates')
+        return {**result,'words':words,'approved':False,'alignment_warnings':warnings,
+                'timed_words':sum(w.get('start') is not None and not w.get('estimated') and not w.get('omitted') for w in words)}
+
     def save_editorial(self,gid,kind,data):
         self.require()
         with self.lock:

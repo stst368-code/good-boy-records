@@ -222,7 +222,7 @@ def create_app(config_path, start_worker=True, database_path=None):
                 limit = 64 * 1024 * 1024 if request.url.path == '/api/import/reviews' else 100000
                 if request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith('/artwork/import'):
                     limit = 14 * 1024 * 1024 + 1024
-                elif request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith(('/editorial/lyric_edit','/song-project')):
+                elif request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith(('/editorial/lyric_edit','/song-project','/alignment-preview')):
                     limit = 8 * 1024 * 1024
                 elif request.url.path == '/api/preparation/sounds/import':
                     limit = 32 * 1024 * 1024

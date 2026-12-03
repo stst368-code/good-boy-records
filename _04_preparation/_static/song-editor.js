@@ -682,10 +682,9 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   const request=ticket,sequence=++alignmentSequence,before=JSON.stringify(document.words),language=document.language;
   alignmentLoading=true;q('songLoadAlignment').disabled=true;
   try{
-   const query=new URLSearchParams({alignment_only:'true',language});
-   const alignment=currentAlignment();if(alignment)query.set('task',alignment.id);
-   if(data.source_artifact_id)query.set('artifact',data.source_artifact_id);
-   const result=await api(endpoint('/editorial')+'?'+query);
+   // Validate against the current draft's checks, not only the anchors the worker received.
+   const result=await api(endpoint('/alignment-preview'),{language,words:clone(document.words),
+    source_sha256:data.source_sha256,input_artifact_id:data.source_artifact_id||null,task_id:currentAlignment()?.id||null});
    if(request!==ticket||sequence!==alignmentSequence)return;
    if(JSON.stringify(document.words)!==before||document.language!==language){
     if(automatic)return;
@@ -698,7 +697,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     word.id===document.words[index].id&&(word.source_text||word.text)===(document.words[index].source_text||document.words[index].text));
    if(!matches)throw Error('Source lyrics changed. This alignment was not applied to your edited words.');
    mutate(()=>{
-    document.words=document.words.map((word,index)=>{if(word.confirmed)return word;const aligned=result.words[index];return {...word,
+    document.words=document.words.map((word,index)=>{if(word.confirmed||word.omitted)return word;const aligned=result.words[index];return {...word,
      start:aligned.start,end:aligned.end,confidence:aligned.confidence,estimated:Boolean(aligned.estimated),confirmed:false};});
     document.approved=false;
    });

@@ -163,3 +163,19 @@ def alignment_result(data,expected,duration):
     if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting automatic timings replaced with source-ordered estimates; run alignment again to measure them')
     refinement.update(order,warnings=warnings)
     return {**data,'words':words,'refinement':refinement,'approved':bool(data.get('approved')) and not order['rejected_timings']}
+
+
+def merge_alignment(current,aligned,duration):
+    """Apply measured times around the draft's current checked edits and lanes.
+
+    Checked words may have changed since the job ran. Merge first, then apply
+    the same ordering guard as the worker; never ripple or move those edits.
+    """
+    if len(current)!=len(aligned):raise ValueError('Source lyrics changed. This alignment was not applied to your edited words.')
+    result=[]
+    for word,found in zip(current,aligned):
+        if word.get('id')!=found.get('id') or (word.get('source_text') or word.get('text'))!=(found.get('source_text') or found.get('text')):
+            raise ValueError('Source lyrics changed. This alignment was not applied to your edited words.')
+        result.append(deepcopy(word) if word.get('confirmed') or word.get('omitted') else
+                      {**deepcopy(word),**{k:found[k] for k in TIMING_KEYS if k in found}})
+    return prepare_alignment(result,duration)

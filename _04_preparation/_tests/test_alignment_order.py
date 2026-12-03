@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 import pytest
 ROOT=Path(__file__).resolve().parents[2];sys.path[:0]=[str(ROOT),str(ROOT/'_04_preparation')]
-from _gbr_alignment import ordered_matches,ordered_timings,prepare_alignment,bind_words,lane,alignment_result
+from _gbr_alignment import ordered_matches,ordered_timings,prepare_alignment,bind_words,lane,alignment_result,merge_alignment
 from _gbr_preparation.editorial import lyric_words
 from test_preparation import prepared,promote
 
@@ -159,3 +159,44 @@ def test_large_matching_and_timestamp_checks_are_bounded():
     for i,w in enumerate(words):w.update(start=i*.1,end=i*.1+.05,estimated=False)
     start=time.monotonic();pairs=list(ordered_matches([w['text'] for w in words],[w['text'] for w in words]));result,_=prepare_alignment(words,501)
     assert len(pairs)==5000;assert_ordered(result,501);assert time.monotonic()-start<5
+
+
+def test_loading_old_alignment_is_constrained_by_current_checked_timings():
+    current=lyric_words('first second\nthird fourth');aligned=deepcopy(current)
+    for w,start in zip(aligned,[.5,1.5,4.5,6.5]):w.update(start=start,end=start+.3,confidence=.9,estimated=False)
+    for w,start in zip(current,[3,4,5,7]):w.update(start=start,end=start+.3,estimated=False)
+    current[0].update(text='First!',confirmed=True,censor_override='never',parts=[{'text':'First!','start':0,'end':1}])
+    current[1].update(break_before=True,censor_override='always')
+    original=deepcopy(current);model=deepcopy(aligned)
+    result,info=merge_alignment(current,aligned,8)
+    assert current==original and aligned==model and result[0]==current[0]
+    assert info['rejected_timings']==1 and result[1]['estimated'] and result[1]['confidence'] is None
+    assert result[1]['start']>=current[0]['end'] and result[1]['end']<=aligned[2]['start']
+    assert result[1]['break_before'] and result[1]['censor_override']=='always'
+    assert [w['line'] for w in result]==[w['line'] for w in current];assert_ordered(result,8)
+
+
+def test_alignment_merge_preserves_omissions_and_checked_part_emphasis():
+    current=lyric_words('built (reply) omitted');aligned=deepcopy(current)
+    current[0].update(start=1,end=2,confirmed=True,parts=[{'text':'b','start':0,'end':.1},{'text':'uil','start':.1,'end':.9},{'text':'t','start':.9,'end':1}])
+    current[2].update(start=3,end=3.5,omitted=True,censor_override='never')
+    for i,w in enumerate(aligned):w.update(start=i*.2,end=i*.2+.1,estimated=False)
+    result,_=merge_alignment(current,aligned,4)
+    assert result[0]==current[0] and result[2]==current[2]
+    assert result[1]['start']==.2 and lane(result[1])
+
+
+def test_alignment_merge_uses_the_current_vocal_lane_override():
+    current=lyric_words('lead (echo) returns');aligned=deepcopy(current)
+    for w,start in zip(aligned,[1,1,2]):w.update(start=start,end=start+.2,estimated=False)
+    current[0].update(start=1,end=1.2,confirmed=True)
+    current[1].update(start=1.5,end=1.7,backing=False,vocal_lane='primary',vocal_override=True)
+    result,_=merge_alignment(current,aligned,4)
+    assert not lane(result[1]) and result[1]['estimated'];assert_ordered(result,4)
+
+
+def test_alignment_merge_refuses_different_or_reordered_source_words():
+    current=lyric_words('first second');aligned=deepcopy(current)
+    aligned.reverse()
+    with pytest.raises(ValueError,match='Source lyrics changed'):merge_alignment(current,aligned,4)
+    with pytest.raises(ValueError,match='Source lyrics changed'):merge_alignment(current,aligned[:1],4)

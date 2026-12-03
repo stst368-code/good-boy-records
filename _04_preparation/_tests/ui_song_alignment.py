@@ -108,11 +108,26 @@ def main():
             assert float(page.locator('#songInspector [data-key=start]').input_value())==1.5
             assert page.locator('#songInspector [data-key=text]').input_value()=='Kept'
             assert page.locator('#songLyricState').text_content()=='not approved'
+            # Loading an older result must respect checks made after it was
+            # measured, including neighbours whose old times now cross them.
+            page.locator('#songInspector [data-key=start]').fill('2.1');page.locator('#songInspector [data-key=start]').press('Tab')
+            assert page.locator('#songInspector [data-key=confirmed]').is_checked()
+            alignment_result(prep,gid,[.6,1.6,4.75,6.75])
+            page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('newer alignment available')",timeout=10000)
+            page.locator('#songLoadAlignment').click()
+            page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')")
+            page.locator('#songSave').click()
+            page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
+            merged=prep.song_projects.get(gid)['project']['words']
+            assert merged[0]['confirmed'] and abs(merged[0]['start']-2.1)<1e-8
+            assert merged[1]['start']>=merged[0]['end'] and merged[1]['estimated'],merged
+            active=[w for w in merged if not w.get('omitted')]
+            assert all(a['end']<=b['start']+1e-8 for a,b in zip(active,active[1:])),merged
             failed=alignment_result(prep,gid,[1.6,2.8,4.8,6.8])
             prep.db.execute("UPDATE processing_tasks SET status='failed',error='Worker test failure' WHERE id=?",(failed,))
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('Open Processing queue')",timeout=10000)
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['completed alignment loads','saved song updates','draft mix retained','saved manual corrections protected','word audition after editing','approval survives reload','explicit rerun','failed task guidance']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['completed alignment loads','saved song updates','draft mix retained','saved manual corrections protected','word audition after editing','approval survives reload','explicit rerun','newer checked edits constrain loaded timings','failed task guidance']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

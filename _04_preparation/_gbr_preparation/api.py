@@ -58,6 +58,15 @@ class SoundDetails(BaseModel):
     category:str=Field(default='Imported',max_length=80)
 
 
+class AlignmentPreview(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    source_sha256:str=Field(pattern=r'^[a-f0-9]{64}$')
+    input_artifact_id:str|None=Field(default=None,max_length=100)
+    task_id:str|None=Field(default=None,max_length=100)
+    language:str=Field(min_length=2,max_length=500)
+    words:list[dict]=Field(max_length=20000)
+
+
 def router(root,review,local):
     service=Preparation(root,review)
     def host(request: Request):
@@ -151,6 +160,8 @@ def router(root,review,local):
     @routes.get('/projects/{gid}/editorial')
     def editorial(gid: str,artifact: str | None=None,alignment_only:bool=False,language:str|None=None,task:str|None=None):
         return service.editorial(gid,artifact,alignment_only=alignment_only,alignment_language=language,alignment_task=task)
+    @routes.post('/projects/{gid}/alignment-preview')
+    def alignment_preview(gid:str,body:AlignmentPreview):return service.preview_alignment(gid,body.model_dump())
     @routes.get('/projects/{gid}/waveform')
     def waveform(gid: str,artifact: str | None=None):
         from .waveform import waveform as build_waveform
