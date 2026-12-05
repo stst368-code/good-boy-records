@@ -8,6 +8,13 @@ POINTER = 'gbr/v2/catalogue.json'
 HIDDEN_POINTER = 'gbr/v2/hidden/catalogue.json'
 
 
+def release_genre(meta):
+    """The release and its Studio lyric preview use the same genre treatment."""
+    return {'parent_genre':str(meta.get('cluster') or 'Unclassified'),
+            'child_genre':str(meta.get('style') or meta.get('style_primary') or 'Unspecified'),
+            'parent_colour':'#a89069','child_colour':'#c4aa82','taxonomy_order':10000}
+
+
 def display_title(value):
     title = ' '.join(unicodedata.normalize('NFC', str(value or '')).split())
     if title.islower():

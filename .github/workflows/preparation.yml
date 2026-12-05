@@ -36,6 +36,7 @@ jobs:
       - run: node --input-type=module --check < _04_preparation/_static/preparation.js
       - run: node --input-type=module --check < _04_preparation/_static/mastering-studio.js
       - run: node --input-type=module --check < _04_preparation/_static/song-editor.js
+      - run: node --input-type=module --check < _04_preparation/_static/song-preview.js
       - run: node --input-type=module --check < _04_preparation/_static/workbench.js
       - run: node --input-type=module --check < _04_preparation/_static/song-model.js
       - run: node --input-type=module --check < _04_preparation/_static/lyric-tools.js
@@ -61,6 +62,8 @@ jobs:
           python _04_preparation/_tests/ui_song_studio.py --browser "$GBR_TEST_BROWSER" --width 1440
           python _04_preparation/_tests/ui_lyric_editing.py --browser "$GBR_TEST_BROWSER" --width 1440
           python _04_preparation/_tests/ui_lyric_editing.py --browser "$GBR_TEST_BROWSER" --width 390
+          python _04_preparation/_tests/ui_lyric_workspace.py --browser "$GBR_TEST_BROWSER" --width 1440
+          python _04_preparation/_tests/ui_lyric_workspace.py --browser "$GBR_TEST_BROWSER" --width 390
           python _03_review/_generation_review/_tests/ui_workspace_navigation.py --browser "$GBR_TEST_BROWSER"
           python _96_website/_tests/ui_lyric_parts.py --browser "$GBR_TEST_BROWSER"
           python _04_preparation/_tests/ui_censorship.py --browser "$GBR_TEST_BROWSER"

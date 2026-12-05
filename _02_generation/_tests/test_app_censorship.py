@@ -38,5 +38,15 @@ class CensorshipAPITests(unittest.TestCase):
             self.assertIn(remote.get('/api/censorship').status_code,(401,403))
             self.assertIn(remote.post('/api/censorship',headers=self.headers,json={'entries':[]}).status_code,(401,403))
 
+    def test_shared_preview_assets_are_read_only_and_allow_listed(self):
+        for name,mime in [('lyric-presentation.js','text/javascript'),('lyric-view.css','text/css')]:
+            response=self.client.get('/api/preparation/lyric-assets/'+name)
+            self.assertEqual(response.status_code,200,response.text[:100])
+            self.assertIn(mime,response.headers['content-type'])
+            self.assertIn(response.headers['cache-control'],('no-cache','no-store'))
+        self.assertEqual(self.client.get('/api/preparation/lyric-assets/config.json').status_code,422)
+        with TestClient(self.fixture.app,base_url='http://localhost',client=('192.0.2.45',1234)) as remote:
+            self.assertIn(remote.get('/api/preparation/lyric-assets/lyric-presentation.js').status_code,(401,403))
+
 
 if __name__=='__main__':unittest.main()

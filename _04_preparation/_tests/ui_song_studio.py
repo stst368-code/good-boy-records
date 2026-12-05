@@ -61,13 +61,15 @@ def main():
             open_tab()
             # Tools share one dock. Changing tools never replaces or moves the
             # timeline, starts playback, or exposes another competing canvas.
-            initial_bounds=page.locator('#songTimeline').bounding_box()
+            def document_bounds():
+                bounds=page.locator('#songTimeline').bounding_box();bounds['y']+=page.evaluate('scrollY');return bounds
+            initial_bounds=document_bounds()
             for pane in ['effects','lyrics','release','queue','versions','details','sounds']:
                 page.locator('#workbenchTab-'+pane).click()
                 assert page.locator('#workbenchTab-'+pane).get_attribute('aria-selected')=='true'
                 assert page.locator('#preparationView [role=tabpanel]:visible').count()==1
                 assert page.locator('#preparationView canvas:visible').count()==1
-                assert page.locator('#songTimeline').bounding_box()==initial_bounds
+                assert document_bounds()==initial_bounds
             page.locator('#workbenchTab-sounds').focus();page.keyboard.press('ArrowRight')
             assert page.locator('#workbenchTab-effects').get_attribute('aria-selected')=='true'
             page.keyboard.press('Home')
@@ -132,7 +134,7 @@ def main():
             effect.locator('[data-parameter=frequency]').fill('330');effect.locator('[data-parameter=frequency]').press('Tab')
             effect.locator('[data-parameter=gain_db]').fill('4');effect.locator('[data-parameter=gain_db]').press('Tab')
             effect.locator('[data-scope=selection]').click()
-            effect.locator('.studio-automation summary').click();effect.locator('[data-curve=rise]').click()
+            assert effect.locator('.studio-automation [data-curve=rise]').is_visible();effect.locator('[data-curve=rise]').click()
             page.locator('#workbenchTab-lyrics').click()
             page.locator('#songSensitivity').fill('1.5');page.locator('#songSensitivity').press('Tab')
             page.locator('#songApprove').click()

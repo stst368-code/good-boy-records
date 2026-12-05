@@ -7,10 +7,7 @@
   const landscape = () => innerWidth > innerHeight && innerWidth <= 1180 && innerHeight <= 600;
   const mobile = () => innerWidth <= 900 || landscape();
   function sizes() {
-    const lead=mobile()?62:72*scale,backing=mobile()?32:34*scale,gap=mobile()?8:12*scale;
-    const cover=landscape()?Math.max(96,Math.min(252,innerHeight-184)):
-      mobile()?Math.max(96,Math.min(252,innerHeight-76-164-lead-backing-gap-12)):450*scale;
-    return {cover,lead,backing,gap};
+    return GBRLyrics.geometry(innerWidth,innerHeight);
   }
   function layout(width,height,anchor,{top=0,bottom=0}={}) {
     const m=sizes(),inset=16,between=landscape()?24:m.gap,lyricHeight=m.lead+m.backing;

@@ -76,7 +76,7 @@ export function initMasteringStudio({root, api, toast, getTime, seek, play, paus
   const range=effect.range;
   extra.innerHTML=`<div class="studio-effect-scope"><span>${range?stamp(range.start)+' – '+stamp(range.end):'Whole track'}</span><button type="button" data-scope="selection">Selection</button><button type="button" data-scope="all">Whole track</button></div>
    <div class="studio-parameters">${(preset.parameters||[]).map(p=>`<label>${esc(p.label)}<input data-parameter="${esc(p.id)}" type="number" min="${p.min}" max="${p.max}" step="${p.step}" value="${effect.parameters?.[p.id]??p.default}"></label>`).join('')}${range?`<label>Fade in / s<input data-fade="fade_in" type="number" min="0" step=".05" value="${range.fade_in||0}"></label><label>Fade out / s<input data-fade="fade_out" type="number" min="0" step=".05" value="${range.fade_out||0}"></label>`:''}</div>
-   <details class="studio-automation"><summary>Automation · ${effect.automation?.length||0} points</summary><p class="subtle small">Click to add a point. Drag it to change the strength over time.</p><canvas height="100" tabindex="0" aria-label="${esc(preset.name)} strength automation"></canvas><div data-points></div><div class="studio-effect-scope"><button type="button" data-curve="rise">Fade effect in</button><button type="button" data-curve="fall">Fade effect out</button><button type="button" data-curve="clear">Clear points</button></div></details>`;
+   <section class="studio-automation"><h4 data-curve-title>Automation · ${effect.automation?.length||0} points</h4><p class="subtle small">Click to add a point. Drag it to change the strength over time.</p><canvas height="100" tabindex="0" aria-label="${esc(preset.name)} strength automation"></canvas><div data-points></div><div class="studio-effect-scope"><button type="button" data-curve="rise">Fade effect in</button><button type="button" data-curve="fall">Fade effect out</button><button type="button" data-curve="clear">Clear points</button></div></section>`;
   row.append(extra);
   if(shared){extra.querySelector('canvas').hidden=true;extra.querySelector('.studio-automation p').textContent='Use the song timeline for position. Edit points below or add one in the timeline effect inspector.';}
   const bounds=()=>({start:effect.range?.start||0,end:effect.range?.end||duration()});
@@ -88,7 +88,7 @@ export function initMasteringStudio({root, api, toast, getTime, seek, play, paus
    for(const p of points){ctx.beginPath();ctx.arc((p.time-b.start)/(b.end-b.start)*w,100-p.value,4,0,Math.PI*2);ctx.fill();}
   }
   function points(){
-   extra.querySelector('summary').textContent='Automation · '+(effect.automation?.length||0)+' points';
+   extra.querySelector('[data-curve-title]').textContent='Automation · '+(effect.automation?.length||0)+' points';
    extra.querySelector('[data-points]').innerHTML=(effect.automation||[]).map((p,i)=>`<div class="studio-point"><label>Time / s<input type="number" step=".01" min="0" value="${p.time}" data-point="${i}" data-key="time"></label><label>Strength / %<input type="number" min="0" max="100" value="${p.value}" data-point="${i}" data-key="value"></label><button type="button" data-delete="${i}" aria-label="Remove automation point">×</button></div>`).join('');
    curvePaint();
   }
@@ -125,7 +125,6 @@ export function initMasteringStudio({root, api, toast, getTime, seek, play, paus
   curve.onpointerup=event=>{if(!moving)return;const point=moving;moving=null;effect.automation=effect.automation.filter(p=>p===point||Math.abs(p.time-point.time)>.005).sort((a,b)=>a.time-b.time);curve.releasePointerCapture(event.pointerId);points();onChange();};
   const cancelCurve=()=>{if(!moving)return;moving=null;effect.automation=curveBefore;points();};
   curve.onpointercancel=cancelCurve;curve.onlostpointercapture=cancelCurve;
-  extra.querySelector('details').ontoggle=curvePaint;
   points();
  }
  return {

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @unittest.skipUnless(shutil.which('node'), 'Node.js required for player checks')
 class PlayerPresentationTest(unittest.TestCase):
     def run_js(self, source, file):
-        subprocess.run(['node', '-e', source, str(ROOT / file)], check=True)
+        subprocess.run(['node', '-e', ("require(require('node:path').join(require('node:path').dirname(process.argv[1]),'lyric-presentation.js'));" if file=='display.js' else '')+source, str(ROOT / file)], check=True)
 
     def test_vocal_deadlines_include_overlapping_primary_lines(self):
         self.run_js("""

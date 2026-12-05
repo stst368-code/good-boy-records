@@ -4785,6 +4785,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 .wake-button:disabled{opacity:.42;cursor:not-allowed}
 @media(max-width:900px){.wake-button{min-width:68px;font-size:8px;padding-inline:5px}}
 </style>
+<script src="lyric-presentation.js?v=20261205-studio"></script>
 <script src="display.js?v=20261202"></script>
 <style id="independent-vocal-lanes">
 #lyric.lyrics{height:96px!important;min-height:96px!important;max-height:96px!important;flex:0 0 96px!important;padding:0!important;white-space:normal!important}
@@ -4995,7 +4996,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="censor-words.js?v=20261202-modes"></script>
 <script src="vocal-censor.js?v=20261202-expanded"></script>
 <script src="censor-loader.js?v=20261202-expanded"></script>
-<script src="lyric-presentation.js?v=20261202-modes"></script>
+
 <script src="easter-egg.js"></script>
 <script>
 const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d'),audio=$('audio');
@@ -5242,74 +5243,9 @@ async function loadLyrics(t){
     if(!request.signal.aborted)console.warn('Live lyrics unavailable',src,error);
   }
 }
-function fitLyricCurrent(){
-  for(const row of ui.lyric.querySelectorAll('.lyric-row')){
-    const cur=row.querySelector('.karaoke-current');if(!cur)continue;
-    const key=[row.clientWidth,row.clientHeight,innerWidth,innerHeight,document.body.dataset.lyricFont].join(':');
-    if(cur._fit?.key!==key){
-      const style=getComputedStyle(row),base=parseFloat(style.fontSize)||24;
-      const height=Math.max(1,row.clientHeight-parseFloat(style.paddingTop||0)-parseFloat(style.paddingBottom||0));
-      const minimum=Math.min(base,base*.72);let low=minimum,high=base;
-      cur.style.setProperty('--lyric-fit-font',base+'px');cur.style.transform='none';
-      if(cur.scrollHeight>height+.5){
-        for(let i=0;i<7;i++){
-          const size=(low+high)/2;cur.style.setProperty('--lyric-fit-font',size+'px');
-          if(cur.scrollHeight<=height+.5)low=size;else high=size;
-        }
-        cur.style.setProperty('--lyric-fit-font',low+'px');
-      }
-      const lineHeight=parseFloat(getComputedStyle(cur).lineHeight)||base*1.2;
-      cur._fit={key,height,lineHeight,pageHeight:Math.max(1,Math.floor((height+.5)/lineHeight))*lineHeight,word:null};
-    }
-    const fit=cur._fit,active=cur.querySelector('.word.current'),word=active?.dataset.word??'';
-    if(!active)continue;
-    if(fit.word===word)continue;fit.word=word;
-    const page=active?Math.floor((active.offsetTop+fit.lineHeight*.15)/fit.pageHeight):0;
-    const shift=Math.min(Math.max(0,cur.scrollHeight-fit.height),page*fit.pageHeight);
-    cur.style.transform='translate3d(0,'+(-shift)+'px,0)';
-  }
-}
-const vocalFrames={},emptyVocalWords=[],censorDocuments=new WeakMap();
+function fitLyricCurrent(){(ui.lyric._gbrRenderer||=GBRLyrics.createRenderer(ui.lyric)).fit();}
 function updateLyrics(force=false){
-  const now=audio.currentTime||0,mode=typeof censorMode==='undefined'?censorEnabled:censorMode;
-  let masked=censorDocuments.get(lyricLanes);
-  if(!masked||masked.mode!==mode||masked.revision!==GBRCensor.revision){masked={mode,revision:GBRCensor.revision,flags:GBRCensor.flags(Object.values(lyricLanes).flatMap(lane=>lane.lines.flatMap(line=>line.words||[])),mode)};censorDocuments.set(lyricLanes,masked);}
-  if(!ui.lyric.querySelector('.lyric-row')){
-    ui.lyric.replaceChildren();
-    for(const lane of ['primary','secondary']){
-      const row=document.createElement('div');row.className='lyric-row '+lane;row.dataset.vocalLane=lane;
-      row.setAttribute('aria-label',lane==='primary'?'Lead vocals':'Backing vocals');ui.lyric.append(row);
-    }force=true;
-  }
-  for(const lane of ['primary','secondary']){
-    const data=lyricLanes[lane],frame=GBRLyrics.frame(data.items,now,audio.duration);
-    const row=ui.lyric.querySelector('[data-vocal-lane="'+lane+'"]');
-    const words=data.lines[frame.line]?.words||emptyVocalWords,key=frame.line+':'+mode;
-    if(force||vocalFrames[lane]?.key!==key||vocalFrames[lane]?.words!==words){
-      const current=document.createElement('span');current.className='karaoke-current';
-      words.forEach((word,i)=>{
-        const span=document.createElement('span');span.className='word future';span.dataset.word=String(i);
-        if(Array.isArray(word.parts)&&word.parts.map(p=>p.text).join('')===word.text){
-          span.dataset.parts='true';word.parts.forEach((part,j)=>{
-            const piece=document.createElement('span');piece.className='word-part';piece.dataset.part=String(j);
-            piece.textContent=GBRCensor.display(word,mode,part.text,masked.flags);span.append(piece);
-          });
-        }else span.textContent=GBRCensor.display(word,mode,word.text,masked.flags);
-        current.append(span);if(i<words.length-1)current.append(' ');
-      });
-      row.replaceChildren(current);vocalFrames[lane]={key,words};
-    }
-    row.style.opacity=String(data.items.length?frame.opacity:0);
-    row.querySelectorAll('.word').forEach((span,i)=>{
-      const word=words[i];span.className='word '+(i===frame.word?'current':now>=Number(word.end)?'past':'future');
-      const position=(now-Number(word.start))/(Number(word.end)-Number(word.start));
-      span.querySelectorAll('.word-part').forEach(piece=>{
-        const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start));
-        piece.style.setProperty('--part-progress',(100*Math.max(0,Math.min(1,fraction)))+'%');
-      });
-    });
-  }
-  fitLyricCurrent();
+  (ui.lyric._gbrRenderer||=GBRLyrics.createRenderer(ui.lyric)).render(lyricLanes,audio.currentTime||0,audio.duration,{mode:typeof censorMode==='undefined'?censorEnabled:censorMode,force});
 }
 window.addEventListener('gbr:censorship',()=>{liveCensor?.setWords(lyricLines.flatMap(line=>line.words||[]));updateLyrics(true);});
 function syncCensor(){
@@ -5913,16 +5849,8 @@ window.addEventListener('pageshow',()=>{if(wakeLockWanted)acquireWakeLock();upda
 // Where supported, identify GBR as a media-playback page to the OS/browser.
 try{if('audioSession' in navigator)navigator.audioSession.type='playback'}catch(_){ }
 function setLyricTypography(t){
-  const raw=[t?.genre?.cluster,t?.genre?.parent_genre,t?.genre?.child_genre,variantOf(t)].filter(Boolean).join(' ').toLowerCase();
-  let family='default';
-  // Keep the treatment broad and restrained: the accent colour carries most of the genre identity.
-  if(/metal|hardcore|punk|rock|grunge|industrial/.test(raw)) family='heavy';
-  else if(/hip.?hop|rap|trap|grime|drill|g.?funk|electro|electronic|techno|house|synth|phonk|jungle|garage/.test(raw)) family='modern';
-  else if(/jazz|soul|r.?b|funk|crooner|gospel|blues/.test(raw)) family='soul';
-  else if(/country|folk|bluegrass|americana|western|acoustic|singer.?songwriter|reggae|ska|samba|bossa|latin|mariachi|flamenco|tropical/.test(raw)) family='roots';
-  else if(/classical|orchestral|opera|operatic|choral|choir|showtune|musical|baroque|romantic/.test(raw)) family='classical';
-  else if(/pop|disco|dance|club|city.?pop|hyper.?pop/.test(raw)) family='pop';
-  document.body.dataset.lyricFont=family;
+  const raw=[t?.genre?.cluster,t?.genre?.parent_genre,t?.genre?.child_genre,variantOf(t)].filter(Boolean).join(' ');
+  document.body.dataset.lyricFont=ui.lyric.dataset.lyricFont=GBRLyrics.fontFor(raw);
 }
 function select(i,autoplay=true){window.GBRcoverEgg?.reset();if(!tracks.length)return;index=(i%tracks.length+tracks.length)%tracks.length;const t=tracks[index],candidates=audioCandidates(t),src=candidates[0]||'';audioCandidateIndex=0;loadPlaybackVisuals(t);accent(t);setLyricTypography(t);updateFormatButtons(t);ui.title.textContent=titleOf(t);ui.variant.textContent=variantOf(t);ui.mobileSongTitle.textContent=titleOf(t);const parentGenre=t.genre?.parent_genre||'',childGenre=t.genre?.child_genre||'';ui.genreParent.textContent=parentGenre;ui.genreChild.textContent=GBRGallery.titleKey(parentGenre)===GBRGallery.titleKey(childGenre)?'':childGenre;ui.metaTitle.textContent=titleOf(t);ui.metaSub.textContent=[variantOf(t),t.genre?.cluster].filter(Boolean).join(' · ');updateEasterStory(t);syncMediaSession(t);loadLyrics(t);ui.cover.onload=paintFixedCover;ui.cover.onerror=()=>{if(ui.cover.src!==FALLBACK_ART)ui.cover.src=FALLBACK_ART};ui.fixedCover.onerror=()=>{if(ui.fixedCover.src!==FALLBACK_ART)ui.fixedCover.src=FALLBACK_ART};if(ui.playingCoverScreen)ui.playingCoverScreen.onerror=()=>{if(ui.playingCoverScreen.src!==FALLBACK_ART)ui.playingCoverScreen.src=FALLBACK_ART};const artwork=artOf(t);ui.cover.src=artwork;ui.fixedCover.src=artwork;if(ui.playingCoverScreen)ui.playingCoverScreen.src=artwork;ui.cover.alt=`Album artwork for ${titleOf(t)}`;ui.fixedCover.alt=`Now playing artwork for ${titleOf(t)}`;if(ui.playingCoverScreen)ui.playingCoverScreen.alt=`Now playing artwork for ${titleOf(t)}`;if(src&&audio.src!==new URL(src,location.href).href){audio.src=src;audio.load()}if(autoplay&&src&&power)startPlaybackNow();if(openTab==='tracks')renderTrackRows();if(openTab==='story')renderStoryPanel()}
 function seededUnit(text){let h=2166136261;for(const ch of String(text)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return((h>>>0)%10000)/10000}
@@ -7547,6 +7475,7 @@ body[data-view="knowledge"] .knowledge-tabs{display:none!important}
 <!-- GBR_BUILD: v10.12.9 ZONE_EFFECT_RETHINK -->
 
 <link rel="stylesheet" href="display.css?v=20261202-modes">
+<link rel="stylesheet" href="lyric-view.css?v=20261205-studio">
 </body>
 </html>
 <style>

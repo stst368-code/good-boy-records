@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt,StrictBool
 from typing import Literal
+from pathlib import Path
 from .service import Preparation
 from .mastering import preset_catalogue
 from starlette.concurrency import run_in_threadpool
@@ -72,6 +73,11 @@ def router(root,review,local):
     def host(request: Request):
         if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes=APIRouter(prefix='/api/preparation',dependencies=[Depends(host)])
+
+    @routes.get('/lyric-assets/{name}')
+    def lyric_asset(name:Literal['lyric-presentation.js','lyric-view.css']):
+        path=Path(__file__).resolve().parents[2]/'_96_website'/name
+        return FileResponse(path,media_type='text/css' if name.endswith('.css') else 'text/javascript',headers={'Cache-Control':'no-cache'})
 
     @routes.get('/projects')
     def projects(published:bool=False, focused:str|None=None, flagged_only:bool=True):

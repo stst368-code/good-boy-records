@@ -129,6 +129,13 @@ export function wordParts(text,split,weights=null){
  const total=values.reduce((a,b)=>a+b,0);let at=0;
  return labels.map((label,i)=>{const start=at;at+=values[i]/total;return {text:label,start,end:i===labels.length-1?1:at};});
 }
+export function movePartBoundary(word,index,fraction){
+ if(!Array.isArray(word.parts)||!Number.isInteger(index)||index<0||index>=word.parts.length-1||!Number.isFinite(fraction))throw Error('Choose an existing highlight divider.');
+ const left=word.parts[index],right=word.parts[index+1],epsilon=Math.min(.001,(right.end-left.start)/3);
+ const value=bound(fraction,left.start+epsilon,right.end-epsilon);
+ left.end=right.start=value;word.edited=true;
+ return value;
+}
 export function insertWords(project,text,start,end,reference=null,language='en',replaceId=null){
  let current=reference?.language||language.split(/[,\s]+/)[0]||'en';const tokens=[];
  for(const piece of text.split(/(\{[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,8})?\})/g)){

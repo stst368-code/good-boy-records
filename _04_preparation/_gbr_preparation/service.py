@@ -220,6 +220,8 @@ class Preparation:
                        song_id=meta.get('song_id'),variant_id=meta.get('variant_id'))
             if not detailed:
                 continue
+            from .release_catalogue import release_genre
+            row['preview_genre']=release_genre(meta)
             row['tasks']=self.tasks(row['generation_id'])
             row['masters']=[{'id':item['id'],'created_at':item['created_at']} for item in self.db.all("SELECT a.id,a.uri,t.created_at FROM generation_artifacts a JOIN processing_tasks t ON t.id=json_extract(a.metadata_json,'$.processing_task_id') WHERE t.generation_id=? AND t.status='done' AND a.kind='master_candidate' ORDER BY t.rowid DESC",(row['generation_id'],)) if Path(item['uri']).is_file()]
             row['artworks'] = [

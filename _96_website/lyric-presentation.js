@@ -50,5 +50,85 @@
     const until=Math.min(next?.start??previous.end+1.1,previous.displayEnd??Infinity);
     return {line:previous.line,word:-1,opacity:gapOpacity(time,previous.end,until)};
   }
-  scope.GBRLyrics={gapOpacity,timeline,frame,lanes};
+  function fontFor(raw){
+    raw=String(raw||'').toLowerCase();
+    if(/metal|hardcore|punk|rock|grunge|industrial/.test(raw))return 'heavy';
+    if(/hip.?hop|rap|trap|grime|drill|g.?funk|electro|electronic|techno|house|synth|phonk|jungle|garage/.test(raw))return 'modern';
+    if(/jazz|soul|r.?b|funk|crooner|gospel|blues/.test(raw))return 'soul';
+    if(/country|folk|bluegrass|americana|western|acoustic|singer.?songwriter|reggae|ska|samba|bossa|latin|mariachi|flamenco|tropical/.test(raw))return 'roots';
+    if(/classical|orchestral|opera|operatic|choral|choir|showtune|musical|baroque|romantic/.test(raw))return 'classical';
+    if(/pop|disco|dance|club|city.?pop|hyper.?pop/.test(raw))return 'pop';
+    return 'default';
+  }
+  function geometry(width,height){
+    const landscape=width>height&&width<=1180&&height<=600,mobile=width<=900||landscape;
+    const scale=mobile?1:Math.max(1,Math.min(2.5,width/1920,height/1080));
+    const lead=mobile?62:72*scale,backing=mobile?32:34*scale,gap=mobile?8:12*scale;
+    const cover=landscape?Math.max(96,Math.min(252,height-184)):mobile?Math.max(96,Math.min(252,height-76-164-lead-backing-gap-12)):450*scale;
+    const lyricWidth=landscape?Math.max(140,Math.min(640,width-cover-24-32)):mobile?Math.min(width-32,Math.max(cover,width*.9)):cover;
+    return {scale,lead,backing,gap,cover,lyricWidth,layout:landscape?'landscape':mobile?'portrait':'desktop'};
+  }
+  // The player and Studio share the actual DOM renderer, not an imitation.
+  function createRenderer(root){
+    root.classList.add('gbr-lyric-view');root.dataset.gbrLyrics='';
+    let source=null,mask=null;const frames={},empty=[];
+    function fit(){
+      for(const row of root.querySelectorAll('.lyric-row')){
+        if(row.hidden)continue;
+        const cur=row.querySelector('.karaoke-current');if(!cur)continue;
+        const style=getComputedStyle(row),key=[row.clientWidth,row.clientHeight,style.fontFamily,style.fontSize,style.fontWeight].join(':');
+        if(cur._fit?.key!==key){
+          const base=parseFloat(style.fontSize)||24,height=Math.max(1,row.clientHeight-parseFloat(style.paddingTop||0)-parseFloat(style.paddingBottom||0));
+          let low=base*.72,high=base;cur.style.setProperty('--lyric-fit-font',base+'px');cur.style.transform='none';cur.style.setProperty('--lyric-shift','none');
+          if(cur.scrollHeight>height+.5){
+            for(let i=0;i<7;i++){const size=(low+high)/2;cur.style.setProperty('--lyric-fit-font',size+'px');if(cur.scrollHeight<=height+.5)low=size;else high=size;}
+            cur.style.setProperty('--lyric-fit-font',low+'px');
+          }
+          const lineHeight=parseFloat(getComputedStyle(cur).lineHeight)||base*1.2;
+          cur._fit={key,height,lineHeight,pageHeight:Math.max(1,Math.floor((height+.5)/lineHeight))*lineHeight,word:null};
+        }
+        const current=cur.querySelector('.word.current'),word=current?.dataset.word??'',f=cur._fit;
+        if(!current||f.word===word)continue;f.word=word;
+        const page=Math.floor((current.offsetTop+f.lineHeight*.15)/f.pageHeight),shift=Math.min(Math.max(0,cur.scrollHeight-f.height),page*f.pageHeight);
+        cur.style.transform='translate3d(0,'+(-shift)+'px,0)';cur.style.setProperty('--lyric-shift',cur.style.transform);
+      }
+    }
+    function render(data,time,duration,{mode='none',visible={},censor=scope.GBRCensor,force=false}={}){
+      const revision=censor?.revision||censor?.data?.revision||'';
+      if(source!==data||mask?.mode!==mode||mask?.revision!==revision){
+        source=data;const words=Object.values(data).flatMap(lane=>lane.lines.flatMap(line=>line.words||[]));
+        mask={mode,revision,flags:censor?.flags?censor.flags(words,mode):new Set((censor?.analyse(words,mode).matched||[]).map(i=>words[i]))};force=true;
+      }
+      if(!root.querySelector('.lyric-row')){
+        root.replaceChildren();
+        for(const lane of ['primary','secondary']){const row=document.createElement('div');row.className='lyric-row '+lane;row.dataset.vocalLane=lane;row.setAttribute('aria-label',lane==='primary'?'Lead vocals':'Backing vocals');root.append(row);}force=true;
+      }
+      for(const lane of ['primary','secondary']){
+        const data=source[lane],state=frame(data.items,time,duration),row=root.querySelector('[data-vocal-lane="'+lane+'"]');
+        const words=data.lines[state.line]?.words||empty,key=state.line+':'+mode;
+        row.hidden=visible[lane]===false;
+        if(force||frames[lane]?.key!==key||frames[lane]?.words!==words){
+          const current=document.createElement('span');current.className='karaoke-current';
+          words.forEach((word,i)=>{
+            const span=document.createElement('span');span.className='word future';span.dataset.word=String(i);
+            if(Array.isArray(word.parts)&&word.parts.map(p=>p.text).join('')===word.text){
+              span.dataset.parts='true';word.parts.forEach((part,j)=>{const piece=document.createElement('span');piece.className='word-part';piece.dataset.part=String(j);piece.textContent=scope.GBRCensor.display(word,mode,part.text,mask.flags);span.append(piece);});
+            }else span.textContent=scope.GBRCensor.display(word,mode,word.text,mask.flags);
+            current.append(span);if(i<words.length-1)current.append(' ');
+          });
+          row.replaceChildren(current);frames[lane]={key,words};
+        }
+        row.style.opacity=String(data.items.length&&!row.hidden?state.opacity:0);
+        row.querySelectorAll('.word').forEach((span,i)=>{
+          const word=words[i];span.className='word '+(i===state.word?'current':time>=Number(word.end)?'past':'future');
+          const position=(time-Number(word.start))/(Number(word.end)-Number(word.start));
+          span.querySelectorAll('.word-part').forEach(piece=>{const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start));piece.style.setProperty('--part-progress',(100*Math.max(0,Math.min(1,fraction)))+'%');});
+        });
+      }
+      fit();
+    }
+    document.fonts?.addEventListener('loadingdone',()=>{for(const cur of root.querySelectorAll('.karaoke-current'))delete cur._fit;fit();});
+    return {render,fit};
+  }
+  scope.GBRLyrics={gapOpacity,timeline,frame,lanes,fontFor,geometry,createRenderer};
 })(globalThis);

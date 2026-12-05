@@ -57,11 +57,16 @@ def main():
                 return {'x':rect['x']+90+(rect['width']-100)*(seconds-start)/span,'y':rect['y']+y*rect['height']/580}
             def word(text):return page.locator('#songLyricText [data-source-word]',has_text=text).filter(has_text=text)
             # View navigation is independent from source timings and edit history.
-            assert page.locator('#songTimeline').bounding_box()['width']>args.width-60
+            timeline=page.locator('#songTimeline').bounding_box();rail=page.locator('.song-lyric-rail').bounding_box()
+            if args.width>=1080:
+                assert 180<=rail['width']<=270 and timeline['x']>=rail['x']+rail['width']-1
+                assert timeline['width']>args.width-330
+            else:assert timeline['width']>args.width-60
+            assert page.locator('#songInspector details').count()==0
             page.locator('#songZoomIn').click()
             def view():
                 return (float(page.locator('#songScroll').input_value()),8-float(page.locator('#songScroll').get_attribute('max')))
-            before=view();rect=page.locator('#songTimeline').bounding_box();fraction=.7
+            before=view();page.locator('#songTimeline').scroll_into_view_if_needed();rect=page.locator('#songTimeline').bounding_box();fraction=.7
             page.mouse.move(rect['x']+90+(rect['width']-100)*fraction,rect['y']+50)
             page.mouse.wheel(0,-300);page.wait_for_timeout(100);after=view()
             assert after[1]<before[1] and abs(before[0]+fraction*before[1]-after[0]-fraction*after[1])<.02
@@ -153,9 +158,8 @@ def main():
             lengths=[w['end']-w['start'] for w in draft()['words'][:4]]
             assert max(lengths)-min(lengths)<.001 and lengths[0]>.4,{'lengths':lengths,'view':view(),'point':start,'bounds':page.locator('#songTimeline').bounding_box(),'selection':page.locator('#songInspectorTitle').inner_text(),'words':draft()['words'][:4]}
             page.locator('#songFit').click()
-            buttons.nth(0).click();page.locator('.song-emphasis summary').click()
+            buttons.nth(0).click();assert page.locator('.song-emphasis').is_visible()
             page.locator('[data-word-parts]').fill('b|uil|t');page.locator('[data-object=splitParts]').click()
-            page.locator('.song-emphasis summary').click()
             for field,value in zip(page.locator('[data-part-weight]').all(),['1','8','1']):field.fill(value)
             page.locator('[data-object=weightParts]').click()
             assert abs(draft()['words'][0]['parts'][1]['end']-.9)<.0001
@@ -189,8 +193,8 @@ def main():
             field.focus();page.keyboard.press('Control+a');page.keyboard.press('Control+c')
             field.fill('');page.keyboard.press('Control+v');assert field.input_value()==copied[0]['text']
             # A narrow word remains available in the readable phrase ribbon.
-            buttons.nth(4).click();assert page.locator('#songWordRibbon').get_by_role('button',name='tiny',exact=True).is_visible()
-            assert page.locator('#songWordRibbon button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=14
+            buttons.nth(4).click();assert page.locator('#songLyricText').get_by_role('button',name='tiny',exact=True).is_visible()
+            assert page.locator('#songLyricText button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=14
             # Pause near the beginning of 'today': select the previous word.
             page.locator('#songSpeed').select_option('.25')
             page.mouse.click(**point(4.65,12));page.locator('#songPlay').click()

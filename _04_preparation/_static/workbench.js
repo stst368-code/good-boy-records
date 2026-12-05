@@ -12,13 +12,14 @@ export function initWorkbench(root,timeline){
  const body=document.createElement('div');body.className='workbench-body';
  const content=document.createElement('div');content.className='workbench-content';
  const inspector=find('.song-inspector');inspector.classList.add('workbench-inspector');
- body.append(content,inspector);dock.append(tabs,body);
+ body.append(inspector,content);dock.append(tabs,body);
  const footer=find('.song-render');editor.insertBefore(dock,footer);
  const panelNodes=new Map();
  const flatten=node=>{
   if(node.tagName!=='DETAILS')return node;
   const replacement=document.createElement('section');
   replacement.id=node.id;replacement.className=node.className;
+  const title=document.createElement('h3');title.textContent=(node.querySelector(':scope > summary')?.firstChild?.textContent||'').replace(/[·:\s]+$/,'');replacement.append(title);
   for(const status of node.querySelectorAll(':scope > summary [id]'))replacement.append(status);
   for(const child of [...node.childNodes])if(child.nodeName!=='SUMMARY')replacement.append(child);
   node.replaceWith(replacement);return replacement;
@@ -49,6 +50,20 @@ export function initWorkbench(root,timeline){
  const workers=document.createElement('section');workers.className='workbench-workers';
  workers.innerHTML='<div class="workbench-worker-heading"><strong>Preparation PCs</strong><button id="prepPairWorker" type="button">Pair another PC</button><button id="prepUnpairWorker" type="button" hidden>Disconnect workers</button></div><p id="prepWorkerStatus" role="status">A paired PC can align songs while this PC generates.</p><div id="prepWorkers"></div><div id="prepPairGuide" hidden><p>On the other PC, pull main and install processing once. For the GTX 1060 use:</p><code>py -3.12 _97_app/run_gbr.py setup-processing --cuda cu126</code><label>Main GBR LAN address<input id="prepWorkerServer" placeholder="http://192.168.1.10:8765"></label><p>Then run this command on that PC. Paste the pairing key at its hidden prompt.</p><pre id="prepWorkerCommand"></pre><label>Pairing key<input id="prepWorkerKey" type="password" readonly autocomplete="off"></label><button id="prepCopyWorkerKey" type="button">Copy key</button><span id="prepWorkerCopyStatus" role="status"></span><p>Keep the worker running when that PC is available. It pauses pickup while its GPU or ComfyUI is busy. Existing workers need a replacement key if you create a new one.</p></div>';
  sources.queue.insertBefore(workers,find('#prepResumeQueue'));
+ // A narrow lyric rail, one tall timeline, and a full-width open inspector.
+ const workspace=document.createElement('div');workspace.className='song-workspace';
+ const rail=document.createElement('aside');rail.className='song-lyric-rail';rail.setAttribute('aria-label','Song lyrics');
+ rail.innerHTML='<header><h3>Lyrics</h3><label><span class="workbench-sr">Find lyrics</span><input id="songLyricFind" type="search" placeholder="Find lyrics…"></label></header>';
+ const text=find('#songLyricText');rail.append(text);
+ const stage=document.createElement('section');stage.className='song-timeline-stage';stage.setAttribute('aria-label','Timeline and word controls');
+ editor.insertBefore(workspace,find('.song-site-preview'));
+ stage.append(find('.song-site-preview'),find('.song-touch-tools'),find('.song-canvas-wrap'),find('.song-view'),dock);
+ find('#songWordRibbon').hidden=true;
+ workspace.append(rail,stage);
+ const filter=()=>{const term=rail.querySelector('input').value.trim().toLocaleLowerCase();for(const line of text.children)line.hidden=!!term&&!line.textContent.toLocaleLowerCase().includes(term);};
+ rail.querySelector('input').oninput=filter;new MutationObserver(filter).observe(text,{childList:true});
+ // Word fine-tuning and the persistent tool sections are never disclosures.
+ for(const disclosure of [...editor.querySelectorAll('details')])flatten(disclosure);
  footer.querySelector('div').remove();footer.prepend(finish);
  find('.song-bottom').remove();find('.prep-studio').remove();
  find('#prepVisuals').parentElement.hidden=true;
@@ -106,7 +121,7 @@ export function initWorkbench(root,timeline){
  };
  art.onclick=()=>setPane('release');queueButton.onclick=()=>setPane('queue');
  root.addEventListener('click',event=>{if(event.target.closest('[data-object="revealEffect"]'))setPane('effects');});
- let initial='sounds';try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
+ let initial='lyrics';try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
  setPane(initial);root.classList.add('timeline-workbench');
  return {setPane};
 }

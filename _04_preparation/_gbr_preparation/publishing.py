@@ -565,14 +565,13 @@ class Publisher:
                 files.append({'path':str(path),'sha256':sha,'key':key,'size':path.stat().st_size,'content_type':mime})
                 urls[logical]=base+'/'+key
             track_id='gbr-'+str(meta.get('song_id'))+'-'+str(meta.get('variant_id') or '1')+'-'+row['audio_id'][:16]
-            from .release_catalogue import share_token
+            from .release_catalogue import share_token,release_genre
             track={'id':track_id,'displayTitle':title,'title':title,'composition':str(meta.get('song_id') or ''),
                 'shareToken':share_token(track_id,'release'),
                 'variant':str(meta.get('style') or meta.get('style_primary') or ''),'version':str(meta.get('style') or meta.get('style_primary') or ''),
                 'song_id':meta.get('song_id'),'variant_id':meta.get('variant_id'),'language':meta.get('language') or 'en',
                 'explicit':meta.get('explicit'),'duration':info.duration,'album':{'name':song.get('album_name') or None,'position':song.get('album_position') or None},
-                'genre':{'parent_genre':str(meta.get('cluster') or 'Unclassified'),'child_genre':str(meta.get('style') or meta.get('style_primary') or 'Unspecified'),
-                         'parent_colour':'#a89069','child_colour':'#c4aa82','taxonomy_order':10000},
+                'genre':release_genre(meta),
                 'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},
                 'artwork_url':urls.get('cover.jpg'),'lyrics':{'raw':str(editorial.get('raw_lyrics') if editorial.get('song_project_id') else meta.get('lyrics') or '')},
                 'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),

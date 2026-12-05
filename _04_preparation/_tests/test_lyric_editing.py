@@ -45,6 +45,21 @@ def test_global_phrase_cannot_join_fragments_across_an_omitted_word():
     assert javascript("try{m.censorPhrase(input,new Set(['a','b']));console.log(JSON.stringify(false));}catch{console.log(JSON.stringify(true));}",data)
 
 
+def test_dragging_highlight_divider_preserves_word_timing_spelling_and_adjacent_boundaries():
+    word={'id':'built','text':'built','start':1,'end':2,'confirmed':True,'parts':[
+        {'text':'b','start':0,'end':.1},{'text':'uil','start':.1,'end':.9},{'text':'t','start':.9,'end':1}]}
+    result=javascript("m.movePartBoundary(input,0,.3);console.log(JSON.stringify(input));",word)
+    assert [result[k] for k in ('id','text','start','end','confirmed')]==[word[k] for k in ('id','text','start','end','confirmed')]
+    assert result['parts']==[{'text':'b','start':0,'end':.3},{'text':'uil','start':.3,'end':.9},{'text':'t','start':.9,'end':1}]
+    assert result['edited']
+    for index,fraction in [(0,-1),(0,2),(1,-1),(1,2)]:
+        value=javascript("m.movePartBoundary(input.word,input.index,input.fraction);console.log(JSON.stringify(input.word.parts));",{'word':word,'index':index,'fraction':fraction})
+        assert value[0]['start']==0 and value[-1]['end']==1
+        assert ''.join(p['text'] for p in value)=='built'
+        assert all(p['end']>p['start'] for p in value)
+        assert all(a['end']==b['start'] for a,b in zip(value,value[1:]))
+
+
 @pytest.mark.parametrize('ids', [['a','c'],['a','echo'],['b','c'],['omitted']])
 def test_global_phrase_rejects_disjoint_lanes_omissions_and_sentence_joins(ids):
     data={'words':[{'id':'a','text':'one'}, {'id':'echo','text':'echo','backing':True},
