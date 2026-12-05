@@ -36,10 +36,13 @@
     root.style.setProperty('--display-scale', scale);
     root.style.setProperty('--display-height', `${innerHeight / scale}px`);
     root.style.setProperty('--display-width', `${innerWidth / scale}px`);
-    const m=sizes();
-    root.style.setProperty('--playing-cover-size',m.cover+'px');
-    root.style.setProperty('--lead-row-height',m.lead+'px');
-    root.style.setProperty('--backing-row-height',m.backing+'px');
+    // The guide and analytics share density scaling without a lyric player.
+    if(window.GBRLyrics){
+      const m=sizes();
+      root.style.setProperty('--playing-cover-size',m.cover+'px');
+      root.style.setProperty('--lead-row-height',m.lead+'px');
+      root.style.setProperty('--backing-row-height',m.backing+'px');
+    }
   }
   window.GBRDisplay = Object.freeze({
     get scale() { return scale; },

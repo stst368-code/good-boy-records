@@ -114,17 +114,25 @@ def main():
             assert page.locator('#songSaveState').text_content().startswith('Unsaved')
             assert not prep.db.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind='song_project'",(second,))
             page.locator('#prepProject').select_option(first);loaded('Recording 13')
-            editorial_pattern=f'**/api/preparation/projects/{first}/editorial*';alignment=[]
-            page.route(editorial_pattern,lambda route:alignment.append(route))
+            alignment_pattern=f'**/api/preparation/projects/{first}/alignment-preview';alignment=[]
+            page.route(alignment_pattern,lambda route:alignment.append(route))
             page.locator('#songLoadAlignment').click()
             deadline=time.monotonic()+5
             while not alignment and time.monotonic()<deadline:page.wait_for_timeout(50)
             assert alignment
+            assert alignment[0].request.method=='POST'
+            alignment_input=alignment[0].request.post_data_json
+            assert [word['text'] for word in alignment_input['words']]==['First','recording','words']
+            late_alignment={'source_sha256':alignment_input['source_sha256'],'lyric_task_id':'completed-first-alignment',
+                'timed_words':3,'words':[dict(word,start=index,end=index+.5,estimated=False) for index,word in enumerate(alignment_input['words'])]}
             page.locator('#prepProject').select_option(second);loaded('Recording 14')
-            for route in alignment:route.fulfill(response=route.fetch())
-            page.unroute(editorial_pattern);page.wait_for_timeout(100)
+            alignment_status=page.locator('#songAlignmentStatus').text_content()
+            for route in alignment:route.fulfill(json=late_alignment)
+            page.unroute(alignment_pattern);page.wait_for_timeout(100)
             assert 'Second' in page.locator('#songLyricText').text_content()
             assert 'First' not in page.locator('#songLyricText').text_content()
+            assert page.locator('#songAlignmentStatus').text_content()==alignment_status
+            assert page.locator('#songLanguage').input_value()=='de'
             # A stale response for the previous recording cannot replace the
             # selected song, its controls, source or unsaved draft.
             held=[]
@@ -169,7 +177,7 @@ def main():
             # Finish stays bound to the clicked recording across selection.
             page.locator('#workbenchTab-release').click()
             page.locator('#prepReleaseLyrics').uncheck()
-            finishing=[];requests=[]
+            editorial_pattern=f'**/api/preparation/projects/{first}/editorial*';finishing=[];requests=[]
             page.route(editorial_pattern,lambda route:finishing.append(route))
             def finish(route):
                 requests.append({'url':route.request.url,'body':route.request.post_data_json})

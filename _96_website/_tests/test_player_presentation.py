@@ -9,8 +9,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which('node'), 'Node.js required for player checks')
 class PlayerPresentationTest(unittest.TestCase):
-    def run_js(self, source, file):
-        subprocess.run(['node', '-e', ("require(require('node:path').join(require('node:path').dirname(process.argv[1]),'lyric-presentation.js'));" if file=='display.js' else '')+source, str(ROOT / file)], check=True)
+    def run_js(self, source, file, *, lyrics=False):
+        subprocess.run(['node', '-e', ("require(require('node:path').join(require('node:path').dirname(process.argv[1]),'lyric-presentation.js'));" if lyrics else '')+source, str(ROOT / file)], check=True)
+
+    def test_guide_and_analytics_density_without_lyric_player(self):
+        self.run_js("""
+const assert=require('node:assert/strict');global.window=global;
+const properties=new Map();let resize;
+global.addEventListener=(name,cb)=>{resize=cb};
+global.document={documentElement:{dataset:{},style:{setProperty:(key,value)=>properties.set(key,value)}}};
+global.innerWidth=3840;global.innerHeight=2160;require(process.argv[1]);
+assert.equal(GBRDisplay.scale,2);assert.equal(properties.get('--display-width'),'1920px');
+assert.equal(properties.get('--display-height'),'1080px');
+assert.ok(!properties.has('--playing-cover-size'));
+global.innerWidth=390;global.innerHeight=844;resize();
+assert.equal(GBRDisplay.scale,1);assert.equal(properties.get('--display-width'),'390px');
+assert.equal(document.documentElement.dataset.playerLayout,'portrait');
+""", 'display.js')
 
     def test_vocal_deadlines_include_overlapping_primary_lines(self):
         self.run_js("""
@@ -53,7 +68,7 @@ for(const [width,height] of [[390,844],[320,568],[667,375],[844,390],[932,430],[
 global.innerWidth=1920;global.innerHeight=1080;global.devicePixelRatio=2;resize();
 assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
 global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);
-""", 'display.js')
+""", 'display.js', lyrics=True)
 
 
 if __name__ == '__main__':

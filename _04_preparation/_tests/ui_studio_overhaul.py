@@ -96,7 +96,11 @@ def main():
             assert page.locator('#genCfgMode').is_hidden() and page.locator('#genCaptionMode').is_hidden()
             screenshot('generation-overhaul')
             stage('preparation');page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
+            assert page.locator('#workbenchTab-lyrics').get_attribute('aria-selected')=='true'
+            assert page.locator('#songEditingTools').is_hidden()
+            page.locator('#workbenchTab-sounds').click()
             assert page.locator('#songEditingTools').is_visible()
+            assert page.locator('#workbenchPane-sounds #songEditingTools').count()==1
             page.locator('#workbenchTab-lyrics').click()
             assert page.locator('#songEditingTools').is_hidden()
             page.locator('#songLyricText [data-source-word]',has_text='(fuck)').click()
