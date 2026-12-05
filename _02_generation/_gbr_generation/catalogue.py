@@ -142,7 +142,11 @@ class Catalogue:
             add(matches)
         if not selected:
             raise ValueError("Select --all, --song, --album or --file")
-        if order == "filename":
+        if order == 'alphabetical':
+            selected.sort(key=lambda i: (title_key(i.metadata.get('song_name') or i.path.stem), int(i.variant_id or 0), str(i.path)))
+        elif order in {'newest','oldest'}:
+            selected.sort(key=lambda i: (int(i.song_id or 0), int(i.variant_id or 0), str(i.path)), reverse=order=='newest')
+        elif order == "filename":
             selected.sort(key=lambda i: (i.path.name.casefold(), str(i.path)))
         elif order == "album":
             positions = []
@@ -155,7 +159,7 @@ class Catalogue:
                     raise ValueError(f"{item.path.name}: album ordering requires a positive album_position") from exc
                 positions.append((item.metadata.get("album_name", "").casefold(), position, item.path.name.casefold(), item))
             selected = [row[-1] for row in sorted(positions, key=lambda row: row[:-1])]
-        elif order != "selection":
+        elif order not in {'selection','caption','shuffle'}:
             raise ValueError("Unknown selection order")
         return selected
 

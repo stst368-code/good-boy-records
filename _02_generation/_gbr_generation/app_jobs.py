@@ -100,12 +100,18 @@ def _run_task(path):
     folder = Path(path).parent
     connection = task['connection']
     try:
-        manifest=verify_plan(task['manifest']) if task.get('manifest') else None
+        manifest=verify_plan(task['manifest'],verify_inputs=False) if task.get('manifest') else None
+        def checking():
+            identifier=(manifest or {}).get('selection',{}).get('submission_id')
+            if not identifier:return False
+            with closing(open_database(manifest['database'])) as db:
+                row=db.execute('SELECT status,updated_at FROM generation_submissions WHERE id=?',(identifier,)).fetchone()
+            return bool(row and row['status']=='checking' and (datetime.now(timezone.utc)-datetime.fromisoformat(row['updated_at'])).total_seconds()<30)
         def needed():
             if not manifest or task.get('cleanup'):return True
             with closing(open_database(manifest['database'])) as db:
                 states={r[0] for r in db.execute('SELECT status FROM generation_runs WHERE batch_id=?',(manifest['batch_id'],))}
-            return bool(states & ({'prepared','running','cancel_requested'}|({'failed'} if task.get('retry_failed') else set())))
+            return bool(states & ({'prepared','running','cancel_requested'}|({'failed'} if task.get('retry_failed') else set()))) or checking()
         if not needed():write_state(folder,'queue_complete');return 0
         # Multiple controller processes cannot run overlapping batches on the same target.
         with controller_slot(folder, connection,needed) as acquired:
@@ -133,7 +139,7 @@ def _run_task(path):
             if not task.get('manifest'):
                 write_state(folder, 'succeeded')
                 return 0
-            manifest = verify_plan(task['manifest'])
+            manifest = verify_plan(task['manifest'],verify_inputs=False)
             try:
                 cleanup_outputs(task['manifest'], runpod_identity=connection.get('identity_file') or None,**({'worker_id':task['worker_id']} if task.get('worker_id') else {}))
             except (OSError, ValueError, RuntimeError) as exc:
@@ -143,14 +149,20 @@ def _run_task(path):
                 write_state(folder, 'running', batch_id=manifest['batch_id'])
                 result = execute(task['manifest'], worker_python=connection.get('worker_python') or None,
                     runpod_identity=connection.get('identity_file') or None, limit=1,
+                    exclude_run_ids=attempted,preflight_all=False,
                     retry_failed=task.get('retry_failed', False), resume_remote=task.get('resume', False),worker_id=task.get('worker_id'),
                     progress=lambda **p:write_state(folder,'running',batch_id=manifest['batch_id'],**p))
                 print(canonical(result), flush=True)
                 if not result['attempts']:
+                    if checking():
+                        write_state(folder,'checking',batch_id=manifest['batch_id'],message='Waiting for the next checked recipes')
+                        time.sleep(.25)
+                        continue
                     write_state(folder, 'queue_complete' if task.get('worker_id') else result['status'], batch_id=manifest['batch_id'])
                     return 1 if result['status'] == 'failed' else 0
-                # A failed or disconnected attempt stops the queue; only explicit actions retry it.
-                if result['attempts'][0]['status'] not in {'succeeded','cancelled'}:
+                # Never resubmit an uncertain remote attempt. A confirmed failure
+                # belongs in Failed while unrelated queued recipes keep running.
+                if result['attempts'][0]['status'] not in {'succeeded','cancelled','failed'}:
                     write_state(folder, result['status'], batch_id=manifest['batch_id'], reconnect=result['status'] == 'running')
                     return 3 if result['status'] == 'running' else 1
                 if result['attempts'][0]['run_id'] in attempted:

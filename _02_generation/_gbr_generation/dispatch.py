@@ -20,14 +20,25 @@ class Dispatcher:
     def __init__(self,generation):
         self.g=generation;self.stop=threading.Event();self.wake=threading.Event();self.thread=None;self.notices={};self.incompatible={}
         self.cancellations = CancellationRecovery(generation)
+        self.recover_pending=set()
 
     def start(self):
         if self.thread and self.thread.is_alive():return
+        if self.g.shared_ready():
+            self.recover_pending.update(r['batch_id'] for r in self.g.review.db.all("SELECT DISTINCT batch_id FROM generation_runs WHERE status='prepared'"))
         self.stop.clear();self.thread=threading.Thread(target=self.work,name='gbr-worker-dispatch',daemon=True);self.thread.start()
 
     def close(self):
         self.stop.set();self.wake.set()
         if self.thread:self.thread.join(timeout=1)
+
+    def changed(self,batch_ids):
+        batch_ids=set(batch_ids)
+        with self.g.lock:
+            self.recover_pending.update(batch_ids)
+            for key in list(self.incompatible):
+                if key[0] in batch_ids:self.incompatible.pop(key,None)
+        self.wake.set()
 
     def work(self):
         while not self.stop.is_set():
@@ -68,42 +79,42 @@ class Dispatcher:
             tasks=[t for t in self.g.tasks(False) if t.get('batch_id')==batch_id]
             if any(t['active'] and not t.get('worker_id') for t in tasks):
                 raise ValueError('This batch has a controller from before worker joining was supported. Pause it after the current song, then Continue with the updated app before adding a worker.')
-            if any((t.get('worker_id') or connection_key(t['connection']))==worker_id for t in tasks):
+            if any(t['active'] and (t.get('worker_id') or connection_key(t['connection']))==worker_id for t in tasks):
                 return {'status':'already_assigned','worker_id':worker_id,'batch_id':batch_id}
+            registration=policy(manifest).get('worker_assignments',{}).get(worker_id)
             frozen=admission(path,manifest,worker_id)
-            options={};errors=[]
-            if frozen is not None:options=frozen
-            else:
-                pending={r['id'] for r in self.g.review.db.all("SELECT id FROM generation_runs r WHERE batch_id=? AND status='prepared' AND NOT EXISTS(SELECT 1 FROM generation_attempts a WHERE a.run_id=r.id)",(batch_id,))}
-                defaults=self.g.worker_parameters({'connection':entry['connection']},entry,report.get('_inventory'))
-                for run in manifest['runs']:
-                    if run['id'] not in pending:continue
-                    existing=next((o for o in run.get('worker_options',[]) if o['worker_id']==worker_id),None)
-                    if existing:options[run['id']]=existing;continue
-                    values=deepcopy(run['effective']);provenance=dict(run['provenance'])
-                    flexible=run.get('worker_default_fields')
-                    if flexible is None:flexible=[k for k,v in provenance.items() if v=='defaults' and k in self.g.workers.default_fields]
-                    for field in flexible:
-                        if field in defaults:values[field]=defaults[field];provenance[field]='worker_default:admitted'
-                    target=execution(entry['connection'],run['execution'].get('encoding_cache','prefer'))
-                    revision=None if entry['connection']['backend']=='comfyui' else run.get('model_revision') or SMOKE_MODEL_REVISION
-                    option={'effective':values,'provenance':provenance,'execution':target,'model_revision':revision}
-                    try:
-                        job=make_job({**run,**option},path.parent,'preflight',path.parent)
-                        if entry['connection']['backend']=='comfyui':
-                            if target['encoding_cache']!='prefer':raise ValueError('This batch requires native encoding-cache controls')
-                            Client(entry['connection']['address']).prepare(job,report['_inventory'])
-                        options[run['id']]=option
-                    except (ValueError,KeyError) as error:
-                        if len(errors)<3:errors.append(str(error))
-                if not options:raise ValueError('No compatible queued configurations for this worker'+(': '+'; '.join(errors) if errors else ''))
+            options=dict(frozen or {});errors=[]
+            pending={r['id'] for r in self.g.review.db.all("SELECT id FROM generation_runs r WHERE batch_id=? AND status='prepared' AND NOT EXISTS(SELECT 1 FROM generation_attempts a WHERE a.run_id=r.id)",(batch_id,))}
+            defaults=self.g.worker_parameters({'connection':entry['connection']},entry,report.get('_inventory'))
+            for run in manifest['runs']:
+                if run['id'] not in pending or run['id'] in options:continue
+                existing=next((o for o in run.get('worker_options',[]) if o['worker_id']==worker_id),None)
+                if existing:options[run['id']]=existing;continue
+                values=deepcopy(run['effective']);provenance=dict(run['provenance'])
+                flexible=run.get('worker_default_fields')
+                if flexible is None:flexible=[k for k,v in provenance.items() if v=='defaults' and k in self.g.workers.default_fields]
+                for field in flexible:
+                    if field in defaults:values[field]=defaults[field];provenance[field]='worker_default:admitted'
+                target=execution(entry['connection'],run['execution'].get('encoding_cache','prefer'))
+                revision=None if entry['connection']['backend']=='comfyui' else run.get('model_revision') or SMOKE_MODEL_REVISION
+                option={'effective':values,'provenance':provenance,'execution':target,'model_revision':revision}
+                try:
+                    job=make_job({**run,**option},path.parent,'preflight',path.parent)
+                    if entry['connection']['backend']=='comfyui':
+                        if target['encoding_cache']!='prefer':raise ValueError('This batch requires native encoding-cache controls')
+                        Client(entry['connection']['address']).prepare(job,report['_inventory'])
+                    options[run['id']]=option
+                except (ValueError,KeyError) as error:
+                    if len(errors)<3:errors.append(str(error))
+            if not options:raise ValueError('No compatible queued configurations for this worker'+(': '+'; '.join(errors) if errors else ''))
+            if frozen is None or set(options)!=set(frozen):
                 with closing(open_database(manifest['database'])) as db,db:
                     db.execute('BEGIN IMMEDIATE')
                     saved=json.loads(db.execute('SELECT policy_json FROM generation_batches WHERE id=?',(batch_id,)).fetchone()[0])
                     registry=saved.setdefault('worker_assignments',{})
-                    if worker_id in registry:raise ValueError('Worker was assigned concurrently; refresh the queue')
+                    if registry.get(worker_id)!=registration:raise ValueError('Worker was assigned concurrently; refresh the queue')
                     pending={r[0] for r in db.execute("SELECT id FROM generation_runs r WHERE batch_id=? AND status='prepared' AND NOT EXISTS(SELECT 1 FROM generation_attempts a WHERE a.run_id=r.id)",(batch_id,))}
-                    options={id:option for id,option in options.items() if id in pending}
+                    options={id:option for id,option in options.items() if id in pending or id in (frozen or {})}
                     if not options:raise ValueError('No queued configurations remain for this worker')
                     folder=path.parent/'worker_assignments';folder.mkdir(exist_ok=True)
                     file=folder/(uuid.uuid4().hex+'.json')
@@ -117,11 +128,13 @@ class Dispatcher:
                         registry[worker_id]={'file':str(file.relative_to(path.parent)).replace('\\','/'),'sha256':sha(raw)}
                         db.execute('UPDATE generation_batches SET policy_json=? WHERE id=?',(json_text(saved),batch_id))
                     except BaseException:file.unlink(missing_ok=True);raise
+            waiting={r['id'] for r in self.g.review.db.all("SELECT id FROM generation_runs WHERE batch_id=? AND status='prepared'",(batch_id,))}
+            if not waiting.intersection(options):raise ValueError('No compatible queued configurations remain for this worker')
             if self.stop.is_set():raise ValueError('GBR is closing; no worker was started')
             launched=self.g.launch({'manifest':str(path),'batch_id':batch_id,'connection':entry['connection'],'launcher':entry.get('launcher'),
                 'install':entry['connection']['auto_setup'],'worker_id':worker_id})
             self.notices.pop((batch_id,worker_id),None)
-            return {**launched,'worker_id':worker_id,'status':'assigned','eligible':len(options),'excluded_errors':errors}
+            return {**launched,'worker_id':worker_id,'status':'assigned','eligible':len(waiting.intersection(options)),'excluded_errors':errors}
 
     def tick(self):
         from .jobs import Jobs
@@ -130,18 +143,28 @@ class Dispatcher:
             self.cancellations.reconcile()
         except (OSError,ValueError,RuntimeError):
             LOG.exception('Could not reconcile generation cancellations')
-        tasks=self.g.tasks(False);active={t.get('batch_id') for t in tasks if t['active'] and t.get('batch_id')}
+        tasks=self.g.tasks(False)
+        with self.g.lock:requested=set(self.recover_pending)
+        active={t.get('batch_id') for t in tasks if t['active'] and t.get('batch_id')}|requested
         if not active:return
         entries=[e for e in self.g.workers.entries() if self.g.workers.automatic(e)]
         for batch_id in active:
             if self.stop.is_set():return
-            if not self.g.review.db.one("SELECT 1 FROM generation_runs WHERE batch_id=? AND status='prepared'",(batch_id,)):continue
+            if not self.g.review.db.one("SELECT 1 FROM generation_runs WHERE batch_id=? AND status='prepared'",(batch_id,)):
+                with self.g.lock:self.recover_pending.discard(batch_id)
+                continue
             path,manifest=Jobs(self.g).batch(batch_id)
-            if not self.automatic(manifest):continue
-            known={t.get('worker_id') or connection_key(t['connection']) for t in tasks if t.get('batch_id')==batch_id}
-            for entry in entries:
+            automatic=self.automatic(manifest)
+            batch_tasks=[t for t in tasks if t.get('batch_id')==batch_id]
+            known={t.get('worker_id') or connection_key(t['connection']) for t in batch_tasks if t['active'] or t['status']=='paused' or (self.g.runtime/'app_jobs'/t['id']/'pause').exists()}
+            selected=manifest.get('selection',{}).get('resolved_worker_id')
+            candidates=entries if automatic else [e for e in self.g.workers.entries() if e['enabled'] and e['id']==selected] if batch_id in requested else []
+            for entry in candidates:
                 if self.stop.is_set():return
                 if entry['id'] in known:continue
+                if any(not t['active'] and (t.get('worker_id') or connection_key(t['connection']))==entry['id'] and any(r['status'] in {'running','publishing','cancel_requested'} for r in t.get('runs',[])) for t in tasks):
+                    self.notices[(batch_id,entry['id'])]='Reconnect the unfinished attempt before starting more work on this worker.'
+                    continue
                 signature=None
                 try:
                     report=self.g.workers.query(entry)

@@ -24,7 +24,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     <div class="generation-inline"><label class="flex">Find a song or file<input id="genSearch" type="search"></label><label>Album<select id="genAlbum"><option value="">All albums</option></select></label></div>
     <div class="generation-inline"><button id="genSelectVisible" type="button">Select shown</button><button id="genClear" type="button">Clear</button><span id="genSelected" class="subtle small"></span></div><div id="genFiles" class="generation-files" aria-label="Writing inputs"></div>
     <p class="subtle small selection-help">Drag across rows or Shift-click to select a range.</p>
-    <details><summary>Selection and order</summary><label>Run order<select id="genOrder"><option value="selection">Selection order</option><option value="filename">Filename</option><option value="album">Album track order</option></select></label><label class="generation-check"><input id="genLowRated" type="checkbox">Only tracks with low saved ratings</label><div class="generation-fields"><label>Mean rating at or below<input id="genRatingMax" type="number" min="0" max="5" step="0.1" value="3"></label><label>Review cluster<select id="genRatingCluster"><option value="">Any cluster</option></select></label><label>Review style<select id="genRatingStyle"><option value="">Any style</option></select></label></div></details></div>
+    <div class="generation-run-order"><label>Generation order<select id="genOrder"><option value="alphabetical">Song · A–Z</option><option value="newest">Song · newest first</option><option value="oldest">Song · oldest first</option><option value="caption">Caption · all songs, then next caption</option><option value="shuffle">Random shuffle · all configurations</option><option value="selection">Selection order</option><option value="album">Album track order</option><option value="filename">Filename</option></select></label><p class="subtle small">Caption order runs the songs for each chosen caption before moving on. Song age follows catalogue IDs.</p></div><details><summary>Saved-rating filter</summary><label class="generation-check"><input id="genLowRated" type="checkbox">Only tracks with low saved ratings</label><div class="generation-fields"><label>Mean rating at or below<input id="genRatingMax" type="number" min="0" max="5" step="0.1" value="3"></label><label>Review cluster<select id="genRatingCluster"><option value="">Any cluster</option></select></label><label>Review style<select id="genRatingStyle"><option value="">Any style</option></select></label></div></details></div>
     <section id="genRemix" class="generation-remix" hidden aria-label="Remix editor">
       <div class="generation-queue-heading"><h2 id="genRemixHeading">Remix</h2><button id="genRemixExit" type="button">Back to catalogue</button></div>
       <p id="genRemixNote" class="subtle small"></p>
@@ -49,9 +49,9 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       </div>
       <div class="generation-builder-footer">
         <p id="genEstimate" class="subtle" role="status"></p>
-        <button id="genPreview" class="primary" type="button">Check selected tracks</button>
+        <button id="genPreview" class="primary" type="button">Generate selected tracks</button>
       </div>
-      <section id="genPlan" class="generation-plan" hidden><h2>Batch check</h2><p id="genPlanSummary"></p><div id="genPlanRows"></div><label class="generation-check"><input id="genDropErrors" type="checkbox">Drop errored inputs and run valid tracks</label><button id="genStart" class="primary" type="button">Generate checked tracks</button><button id="genCancelPreview" type="button">Clear preview</button></section>
+      <section id="genPlan" class="generation-plan" hidden aria-label="Generation submission progress"><div class="generation-inline"><h2>Submission checks</h2><button id="genOpenQueue" type="button">View queue</button></div><p id="genPlanSummary" role="status"></p><div id="genSubmissionProgress"></div><div id="genPlanRows"></div></section>
     </div>
   </section>
   <section id="genQueuePanel" hidden>
@@ -114,7 +114,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   }
   const parameterSection=document.createElement('section');parameterSection.className='generation-module generation-parameters';
   const parameterTitle=document.createElement('h2'),parameterHelp=document.createElement('p'),parameterGrid=document.createElement('div');
-  parameterTitle.textContent='Generation values';parameterHelp.className='subtle small';parameterHelp.textContent='Blank keeps the song setting. Enter one value, a list (1.6,1.7), or a range (30-50,5). Check the batch to see exact runs.';
+  parameterTitle.textContent='Generation values';parameterHelp.className='subtle small';parameterHelp.textContent='Blank keeps the song setting. Enter one value, a list (1.6,1.7), or a range (30-50,5). Generate sends valid configurations straight to the queue.';
   parameterGrid.className='generation-fields';
   for(const node of [...$('genEncodingControls').children,...$('genDiffusionControls').children])parameterGrid.append(node);
   $('genEncodingControls').closest('section').hidden=true;parameterSection.append(parameterTitle,parameterHelp,parameterGrid);
@@ -173,15 +173,15 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     invalidate();
   }
   function preferences(){return {worker_id:$('genWorker').value,input_root:$('genRoot').value,parameters:parameters(),controls:controlSettings(),layout:$('genLayout').value};}
-  function invalidate(){state.revision++;state.token=null;state.preview=null;$('genPlan').hidden=true;estimate();}
+  let preferenceTimer=null;
+  function invalidate(){state.revision++;state.token=null;state.preview=null;estimate();if(state.loaded&&!state.remix){clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>save().catch(()=>{}),350);}}
   function estimate() {
     purposeNotice();
     for(const radio of root.querySelectorAll('[name=captionStrategy]'))radio.checked=radio.value===$('genCaptionMode').value;
     $('genCatalogue').hidden = Boolean(state.remix);
     $('genRemix').hidden = !state.remix;
     $('genCaptionTemplates').hidden = Boolean(state.remix);
-    $('genPreview').textContent = state.remix ? 'Check remix' : 'Check selected tracks';
-    $('genStart').textContent = state.remix ? 'Queue remix' : 'Generate checked tracks';
+    $('genPreview').textContent = state.remix ? 'Generate remix' : 'Generate selected tracks';
     $('genCaptionPool').hidden = !['random','mix'].includes($('genCaptionMode').value);
     $('genCaptionGroups').disabled = !['random','mix'].includes($('genCaptionMode').value);
     $('genCaptionCount').disabled = !['random','mix'].includes($('genCaptionMode').value);
@@ -314,45 +314,72 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     invalidate();
     paintFiles();
   }
-  function paintPlan() {
-    const plan = state.preview;
-    $("genPlan").hidden = !plan;
-    if (!plan) return;
-    $("genPlanSummary").textContent =
-      `${plan.purpose==='experiment'?'Experiment · ':'Production · '}${plan.ready} ready · ${plan.generation_count ?? plan.ready} generations · ${plan.invalid} errored${plan.caption_skipped?.length?' · '+plan.caption_skipped.length+' skipped (no eligible captions)':''} · ${plan.workers?.length || 1} worker(s). Seeds and source copies will be frozen before dispatch.`;
-    $("genPlanRows").replaceChildren();
-    for(const path of plan.caption_skipped||[]){const note=document.createElement('p');note.className='subtle small';note.textContent='Skipped · '+path.split(/[\\/]/).pop()+' · No caption sets match this track and the history filters.';$('genPlanRows').append(note);}
-    for (const row of plan.inputs) {
-      const details = document.createElement("details");
-      const summary = document.createElement("summary");
-      summary.textContent = `${row.status === "ready" ? "Ready" : "Error"} · ${row.path.split(/[\\/]/).pop()}`;
-      const text = document.createElement("pre");
-      text.textContent = [
-        ...row.issues.map((issue) => `${issue.severity}: ${issue.message}`),
-        JSON.stringify(
-          { controls: row.effective, from: row.provenance, generations: row.generation_count, experiments: row.experiments },
-          null,
-          2,
-        ),
-      ].join("\n");
-      details.append(summary, text);
-      $("genPlanRows").append(details);
-    }
-    $("genDropErrors").closest("label").hidden = plan.invalid === 0;
-    $("genStart").disabled =
-      !plan.ready || Boolean(plan.invalid && !$("genDropErrors").checked);
+  let submissionRefresh=null,submitting=false,currentSubmission=null,submissionSignature='',remixBatch=null,pendingSubmission=null;
+  const issuePages=new Map();
+  function inputIssue(issue,submission){
+    const row=document.createElement('article');row.className='generation-input-error';row.dataset.submission=submission;
+    const title=document.createElement('strong');title.textContent=(issue.path?.split(/[\\/]/).pop()||'Generation configuration')+(issue.template?.id?' · '+issue.template.id:'');
+    const detail=document.createElement('p');detail.textContent=(issue.issues||[]).filter(i=>i.severity==='error').map(i=>i.message).join(' · ');
+    const config=document.createElement('small');config.textContent=Object.entries(issue.configuration||{}).map(([k,v])=>`${k}: ${v}`).join(' · ');
+    row.append(title,detail,config);return row;
   }
-  async function preview() {
+  async function refreshSubmissions(){
+    if(submissionRefresh)return submissionRefresh;
+    submissionRefresh=api('/generation/submissions').then(async({submissions})=>{
+      if(submitting)return;
+      if(currentSubmission&&!submissions.some(s=>s.id===currentSubmission))submissions.unshift(await api('/generation/submissions/'+currentSubmission));
+      const signature=JSON.stringify(submissions);
+      if(signature===submissionSignature)return;submissionSignature=signature;
+      $('genPlan').hidden=!submissions.length;
+      if(!submissions.length)return;
+      const latest=submissions.find(s=>s.id===currentSubmission)||submissions[0];
+      $('genPlan').dataset.checking=String(submissions.some(s=>['queued','checking'].includes(s.status)));
+      $('genPlan').dataset.submission=latest.id;
+      $('genPlan').dataset.batch=latest.batch_id||'';
+      $('genPlanSummary').textContent=`${latest.queued.toLocaleString()} generations added · ${latest.checked.toLocaleString()} / ${latest.total.toLocaleString()} checked · ${(latest.invalid+Number(!!latest.error)).toLocaleString()} need attention`;
+      const progress=$('genSubmissionProgress'),errors=$('genPlanRows');progress.replaceChildren();errors.replaceChildren();
+      for(const item of submissions){
+        if(['queued','checking'].includes(item.status)){
+          const row=document.createElement('div');row.className='generation-check-progress';row.dataset.submission=item.id;
+          const text=document.createElement('span');text.textContent=item.status==='queued'?'Waiting to check…':`${item.checked} / ${item.total} checked · ${item.queued} already queued`;
+          const bar=document.createElement('progress');bar.max=item.total||1;if(item.total)bar.value=item.checked;bar.setAttribute('aria-label','Generation configurations checked');row.append(text,bar);progress.append(row);
+        }
+        if(item.error){const note=document.createElement('p');note.className='error';note.textContent=item.error+(item.queued?' Earlier valid generations remain queued.':'');errors.append(note);}
+        if(['failed','interrupted'].includes(item.status)){
+          const retry=document.createElement('button');retry.type='button';retry.textContent='Resume remaining checks';
+          retry.onclick=guarded(async()=>{retry.disabled=true;try{await api(`/generation/submissions/${item.id}/resume`,{});submissionSignature='';await refreshSubmissions();}finally{retry.disabled=false;}});errors.append(retry);
+        }
+        const extra=issuePages.get(item.id)||[];
+        const groups=new Map();
+        for(const issue of [...item.issues,...extra]){const key=JSON.stringify(issue),group=groups.get(key);if(group)group.count++;else groups.set(key,{issue,count:1});}
+        for(const {issue,count} of groups.values()){
+          const row=inputIssue(issue,item.id);row.dataset.instances=String(count);
+          if(count>1){const n=document.createElement('span');n.className='generation-error-count';n.textContent=` · ${count} configurations`;row.querySelector('strong').append(n);}
+          errors.append(row);
+        }
+        if(item.invalid>item.issues.length+extra.length){
+          const more=document.createElement('button');more.type='button';more.textContent=`Show more errors · ${item.invalid} total`;
+          more.onclick=guarded(async()=>{
+            more.disabled=true;
+            try{const next=await api(`/generation/submissions/${item.id}?offset=${item.issues.length+extra.length}`);issuePages.set(item.id,[...extra,...next.issues]);submissionSignature='';await refreshSubmissions();}
+            finally{more.disabled=false;}
+          });errors.append(more);
+        }
+      }
+      if(state.remix&&latest.status==='complete'&&latest.batch_id&&remixBatch!==latest.batch_id){
+        remixBatch=latest.batch_id;
+        api('/generation/remix/'+state.remix.generation_id).then(source=>{if(state.remix?.generation_id===source.generation_id){state.remix.versions=source.versions;remixVersions(state.remix);}}).catch(()=>{});
+      }
+    }).finally(()=>{submissionRefresh=null;});return submissionRefresh;
+  }
+  async function submitSelected() {
     if (!state.remix && (!state.catalogueRoot || $("genRoot").value.trim() !== state.catalogueRoot))
-      throw new Error("Load the writing catalogue before checking tracks.");
+      throw new Error("Load the writing catalogue before generating.");
     if (!state.remix && !state.selected.size)
       throw new Error("Select one or more writing YAMLs first.");
     if(['random','mix'].includes($('genCaptionMode').value)&&!captionPicker.ids().length)throw new Error('Turn on at least one caption cluster.');
     const loadedRoot = state.catalogueRoot, files = state.remix ? [] : [...state.selected];
     const requestedWorker = $('genWorker').value;
-    if (!state.remix) await save();
-    if (!state.remix && (loadedRoot !== state.catalogueRoot || $("genRoot").value.trim() !== loadedRoot))
-      throw new Error("Writing folder changed. Load it again before checking tracks.");
     const body = {
       purpose: $('genPurpose').value,
       experiment_label: $('genExperimentLabel').value.trim(),
@@ -385,15 +412,18 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
           }
         : null,
     };
-    const revision = state.revision;
-    const result = await api("/generation/preview", body);
-    if (revision !== state.revision || !state.remix && (loadedRoot !== state.catalogueRoot || $("genRoot").value.trim() !== loadedRoot)) return;
-    $("genConnectionStatus").textContent = `Batch checked · ${result.generation_count} configurations · ${result.workers?.length||1} worker(s)`;
-    state.preview = result;
-    state.token = state.preview.token;
-    $("genDropErrors").checked = false;
-    paintPlan();
+    const signature=JSON.stringify(body);
+    if(pendingSubmission?.signature!==signature)pendingSubmission={signature,key:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')};
+    body.submission_key=pendingSubmission.key;
+    if(!state.remix)await save();
+    const result=await api('/generation/submit',body);
+    currentSubmission=result.id;pendingSubmission=null;submitting=false;submissionSignature='';
+    $('genConnectionStatus').textContent='Submitted · the first checked configurations go straight to workers while the rest are checked.';
+    toast('Submitted. Valid configurations join the queue automatically.');
+    await refreshSubmissions();
+    return result;
   }
+
   const dashboard=initJobs({root:$('genJobs'),api,toast});
   async function jobs(options){return dashboard.refresh(options);}
   $('genWorker').onchange = guarded(chooseWorker);
@@ -421,44 +451,12 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   $("genPreview").onclick = guarded(async () => {
     if ($('genPreview').disabled) return;
     $('genPreview').disabled = true;
-    $('genConnectionStatus').textContent = 'Checking worker availability…';
-    try {await preview();} catch (error) {$('genConnectionStatus').textContent = error.message; throw error;} finally {$('genPreview').disabled = false;}
+    submitting=true;submissionSignature='';$('genPlan').dataset.checking='true';
+    $('genConnectionStatus').textContent = 'Submitting generation configuration…';
+    try {await submitSelected();} catch (error) {$('genConnectionStatus').textContent = error.message; throw error;} finally {submitting=false;$('genPreview').disabled = false;}
   });
-  $("genDropErrors").onchange = paintPlan;
-  $("genCancelPreview").onclick = invalidate;
   $("genRefreshJobs").onclick = guarded(jobs);
-  $("genStart").onclick = guarded(async () => {
-    if (!state.token || state.busy) return;
-    state.busy = true;
-    $("genStart").disabled = true;
-    try {
-      const experimental = state.preview?.purpose === "experiment";
-      const count = state.preview.generation_count ?? state.preview.ready;
-      await api("/generation/start", {
-        token: state.token,
-        skip_errors: $("genDropErrors").checked,
-      });
-      invalidate();
-      if (!experimental) dashboard.showQueue();
-      await showPanel(experimental?'experiments':'queue');
-      (experimental ? $('genExperimentsTab') : $('genQueueTab')).focus();
-      toast(experimental?"Experiment queued. Results and timings appear under Experiments.":`Added ${count.toLocaleString()} generations to the queue.`);
-      if (state.remix) {
-        const id = state.remix.generation_id;
-        try {
-          const source = await api('/generation/remix/' + id);
-          if (state.remix?.generation_id === id) {
-            state.remix.versions = source.versions;
-            remixVersions(state.remix);
-          }
-        } catch {
-          toast('Remix queued. Reopen Remix to refresh its saved history.');
-        }
-      }
-    } finally {
-      state.busy = false;
-    }
-  });
+  $('genOpenQueue').onclick=guarded(async()=>{dashboard.showQueue();await showPanel('queue');});
   $("genRoot").addEventListener("input", clearCatalogue);
   for (const element of $('genSetupPanel').querySelectorAll("input,select,textarea"))
     if (
@@ -481,6 +479,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     reloadWorkers,
     close() {
       clearInterval(state.poll);
+      clearTimeout(preferenceTimer);
       lab.close();
       for (const audio of root.querySelectorAll('audio')) audio.pause();
     },
@@ -511,15 +510,16 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       if(state.catalogueDirty){await scan();state.catalogueDirty=false;}
       if(state.templatesDirty){const result=await api('/generation/templates');captionPicker.load(result.templates);state.templatesDirty=false;}
       await panels;
+      await refreshSubmissions();
       clearInterval(state.poll);
       let ticks = 0;
       let polling = false;
       state.poll = setInterval(async () => {
         ticks++;
-        if (root.hidden || document.hidden || ['setup','lab'].includes(activePanel) || polling) return;
+        if (root.hidden || document.hidden || polling) return;
         if (activePanel === 'experiments' && ticks % 2) return;
         polling = true;
-        try {await jobs({background:true});} catch { /* Manual refresh reports errors. */ }
+        try {await refreshSubmissions();if(!['setup','lab'].includes(activePanel))await jobs({background:true});} catch { /* Manual refresh reports errors. */ }
         finally {polling = false;}
       }, 2000);
     },

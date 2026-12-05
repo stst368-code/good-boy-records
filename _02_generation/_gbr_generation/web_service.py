@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import random
 import secrets
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import threading
 import time
 import uuid
 
-from .catalogue import Catalogue, Issue, Styles
+from .catalogue import Catalogue, Issue, Styles, title_key
 from .planner import json_text, preflight, prepare_batch, verify_plan
 from .connections import connection_key, execution, key_candidates, normalize
 from .review_selection import select_by_rating
@@ -41,6 +42,8 @@ class GenerationService:
         self.dispatcher=Dispatcher(self)
         from .runpod_account import RunpodDiscovery
         self.runpod=RunpodDiscovery(self)
+        from .submissions import Submissions
+        self.submissions=Submissions(self)
 
     @property
     def runtime(self):
@@ -157,7 +160,7 @@ class GenerationService:
         return {'root': str(catalogue.root), 'inputs': rows,
                 'albums': sorted({row['album'] for row in rows if row['album'] and row['exists']})}
 
-    def preview(self, data):
+    def preview(self, data, *, consumer=None):
         if not self.shared_ready():
             raise ValueError('Open GBR through _97_app with the migrated shared database before generating')
         data=deepcopy(data)
@@ -244,7 +247,8 @@ class GenerationService:
             if not caption_templates:raise ValueError('Turn on at least one caption cluster or template')
             if set(caption_templates)-set(styles.by_id):raise ValueError('Selected caption templates are no longer in styles.csv; refresh the caption list')
         experiment = data.get('experiments') or {}
-        combinations = expand(experiment)
+        rng = random.Random(data['_plan_seed']) if '_plan_seed' in data else secrets.SystemRandom()
+        combinations = expand(experiment, rng=rng)
         if data.get('lab'):
             if len(combinations) > 16 or any('duration' in overrides and overrides['duration'] != data['parameters']['duration'] for overrides,_,_ in combinations):
                 raise ValueError('Quick lab supports up to 16 trials at one fixed clip length')
@@ -269,7 +273,6 @@ class GenerationService:
                 if not data.get('_comfy_inventory'):data['_comfy_inventory']=Client(connection['address']).inventory()
             except OSError as error:raise ValueError('Cannot query ComfyUI pod URL: '+str(error)) from error
         allowed_templates = None if caption_templates is None else set(caption_templates)
-        rng = secrets.SystemRandom()
         worker_contexts = []
         for entry,report in pool or []:
             candidate_data={**data,'connection':entry['connection'],'_worker':entry,'_comfy_inventory':report.get('_inventory')}
@@ -278,9 +281,8 @@ class GenerationService:
                 'model_revision':None if entry['connection']['backend']=='comfyui' else data.get('model_revision') or SMOKE_MODEL_REVISION}
             if data.get('parameter_priority')=='form':candidate_spec['batch']=dict(candidate_spec['defaults'])
             worker_contexts.append((entry,candidate_data,candidate_spec))
-        checked = [];planned_total=0;data['_caption_skipped']=[]
+        checked = [];planned_total=0;data['_caption_skipped']=[];descriptors=[];caption_choices={}
         for item in selected:
-            planned = []
             random_ids = None
             if caption_mode in {'random','mix'} and not data.get('template_id'):
                 caption_cluster = data.get('caption_cluster') or (rating_filter or {}).get('cluster')
@@ -302,37 +304,76 @@ class GenerationService:
                 if not caption_pool:
                     data['_caption_skipped'].append(str(item.path))
                     continue
-                random_ids = sample_captions(caption_pool,styles.by_id,caption_count,caption_groups,rng)
-                if caption_mode == 'mix':
-                    random_ids = [(key, rng.choice(partners[key])) if key in partners else key for key in random_ids]
+                pool_key=tuple(caption_pool)
+                random_ids = caption_choices.get(pool_key) if data.get('order')=='caption' else None
+                if random_ids is None:
+                    random_ids = sample_captions(caption_pool,styles.by_id,caption_count,caption_groups,rng)
+                    if caption_mode == 'mix':
+                        random_ids = [(key, rng.choice(partners[key])) if key in partners else key for key in random_ids]
+                    if data.get('order')=='caption':caption_choices[pool_key]=random_ids
             planned_total+=len(random_ids or [None])*len(combinations)
             if planned_total>MAX_RUNS:raise ValueError('Batch exceeds 10000 generations; select fewer tracks, captions or combinations')
             for caption_index, chosen_template in enumerate(random_ids or [data.get('template_id')]):
                 for overrides, combination_index, repeat_index in combinations:
-                    if not pool:
-                        case=self._preview_case(item, spec, styles, reference_root, data,chosen_template,overrides,caption_index,combination_index,repeat_index)
-                    else:
-                        candidates=[];errors=[];case=None
-                        for entry,candidate_data,candidate_spec in worker_contexts:
-                            trial=self._preview_case(item,candidate_spec,styles,reference_root,candidate_data,chosen_template,overrides,caption_index,combination_index,repeat_index)
-                            if trial.ready:
-                                if not candidates:case=trial
-                                candidates.append({'worker_id':entry['id'],'effective':dict(trial.effective),'provenance':dict(trial.provenance),
-                                    'execution':candidate_spec['execution'],'model_revision':candidate_spec['model_revision']})
-                            else:errors.append(entry['id']+': '+'; '.join(i.message for i in trial.issues if i.severity=='error'));case=case or trial
-                        if not candidates:case.issues.append(Issue('no_compatible_worker','No worker can run this combination: '+' | '.join(errors)))
-                        case._worker_options=candidates
-                    planned.append(case)
-            record = planned[0]
-            record.planned_runs = [{'effective': dict(case.effective), 'provenance': dict(case.provenance),
-                'template': case.template, 'experiment': case._experiment, 'worker_options':getattr(case,'_worker_options',None),
-                'worker_default_fields':getattr(case,'_worker_defaults',[])} for case in planned]
-            for case in planned[1:]:
-                record.issues.extend(issue for issue in case.issues if issue not in record.issues)
-            checked.append(record)
+                    descriptors.append((item,chosen_template,overrides,caption_index,combination_index,repeat_index))
+        if data.get('order')=='caption':
+            descriptors.sort(key=lambda d: (str(d[1] or ''),title_key(d[0].metadata.get('song_name') or d[0].path.stem),d[4],d[5]))
+        elif data.get('order')=='shuffle':rng.shuffle(descriptors)
+        if spec.get('request_id') and len(descriptors)!=1:raise ValueError('A rerun request ID must identify one generation')
         data['_pool']=[e for e,r in pool] if pool else None
+        context={'spec':spec,'connection':connection,'workers':data['_pool'],
+                 'worker_id':(data.get('_worker') or {}).get('id',connection_key(connection)),
+                 'launcher':(data.get('_worker') or {}).get('launcher'),'root':catalogue.root,
+                 'layout':data.get('layout','single'),'selection':self._selection(data),
+                 'warmup':max(1,sum(not r.get('busy') for e,r in pool)) if pool else 1}
+        pending_writing=self.writing_publications() if consumer else set()
+        if consumer:consumer.begin(context,len(descriptors),data['_caption_skipped'])
+        groups={}
+        for queue_index,(item,chosen_template,overrides,caption_index,combination_index,repeat_index) in enumerate(descriptors):
+            if consumer and queue_index<consumer.cursor:continue
+            if not pool:
+                case=self._preview_case(item,spec,styles,reference_root,data,chosen_template,overrides,caption_index,combination_index,repeat_index)
+            else:
+                candidates=[];errors=[];case=None
+                for entry,candidate_data,candidate_spec in worker_contexts:
+                    trial=self._preview_case(item,candidate_spec,styles,reference_root,candidate_data,chosen_template,overrides,caption_index,combination_index,repeat_index)
+                    if trial.ready:
+                        if not candidates:case=trial
+                        candidates.append({'worker_id':entry['id'],'effective':dict(trial.effective),'provenance':dict(trial.provenance),
+                            'execution':candidate_spec['execution'],'model_revision':candidate_spec['model_revision']})
+                    else:errors.append(entry['id']+': '+'; '.join(i.message for i in trial.issues if i.severity=='error'));case=case or trial
+                if not candidates:case.issues.append(Issue('no_compatible_worker','No enabled worker can run this configuration.' if len(pool)==1 else 'No worker can run this combination: '+' | '.join(errors)))
+                case._worker_options=candidates
+            planned_run={'effective': dict(case.effective), 'provenance': dict(case.provenance),
+                'template': case.template, 'experiment': case._experiment, 'worker_options':getattr(case,'_worker_options',None),
+                'worker_default_fields':getattr(case,'_worker_defaults',[]),'queue_index':queue_index}
+            if consumer:
+                case.planned_runs=[planned_run]
+                if item.path.resolve() in pending_writing:case.issues.append(Issue('writing_publication_pending','Finish this recipe publication in Writing before generating it'))
+                for field in ('cluster','style'):
+                    requested=(rating_filter or {}).get(field)
+                    if requested and str(case.effective.get(field,'')).strip().casefold()!=requested.strip().casefold():
+                        case.issues.append(Issue('review_target_mismatch',f'Effective {field} differs from the requested review target'))
+                consumer.input(case,queue_index+1)
+            else:
+                key=(str(item.path),item.song_id,item.variant_id)
+                if key not in groups:
+                    groups[key]=case;case.planned_runs=[];checked.append(case)
+                record=groups[key];record.planned_runs.append(planned_run)
+                if record is not case:record.issues.extend(issue for issue in case.issues if issue not in record.issues)
+        if consumer:return consumer.finish()
         result=self._remember_preview(checked, spec, connection, catalogue, data, rating_filter, rating_evidence)
         result['workers']=[{'id':e['id'],'busy':r['busy']} for e,r in pool] if pool else [{'id':connection_key(connection)}]
+        return result
+
+    @staticmethod
+    def _selection(data):
+        keys=('purpose','experiment_label','worker_id','files','all_inputs','songs','albums','order','rating_filter',
+              'parameter_priority','template_id','catalogue_captions','caption_mode','caption_count','caption_groups',
+              'caption_rating','caption_group_rating','_caption_skipped','caption_cluster','caption_style','caption_templates',
+              'experiments','remix','lab')
+        result={key:data.get(key) for key in keys}
+        result['resolved_worker_id']=(data.get('_worker') or {}).get('id',connection_key(data['connection']))
         return result
 
     def worker_parameters(self,data,worker,inventory):
@@ -396,7 +437,7 @@ class GenerationService:
                 request.setdefault('batch', {}).update(overrides)
                 request.setdefault('field_precedence', {}).update({key: ['defaults', 'preset', 'yaml', 'template', 'batch', 'rerun'] for key in overrides})
             record = preflight([item], request, styles, reference_root)[0]
-            if record.effective.get('model') != MODEL:
+            if record.effective.get('model') and record.effective['model'] != MODEL:
                 record.issues.append(Issue('unsupported_model', 'This worker currently supports native ' + MODEL + ' only'))
             if data.get('_comfy_inventory') and record.ready:
                 from client import Client
@@ -579,7 +620,7 @@ class GenerationService:
                     attempts=self.review.db.all('SELECT a.id,a.run_id FROM generation_attempts a JOIN generation_runs r ON r.id=a.run_id WHERE r.batch_id=? ORDER BY a.started_at DESC,a.rowid DESC',(task['batch_id'],))
                     latest={}
                     for attempt in attempts:latest.setdefault(attempt['run_id'],attempt['id'])
-                    frozen=json.loads(Path(task['manifest']).read_text(encoding="utf-8"))
+                    frozen=verify_plan(task['manifest'],verify_inputs=False)
                     from .assignments import runs_for
                     eligible={r['id'] for r in runs_for(task['manifest'],frozen,task['worker_id'])[0]}
                     item['runs']=[r for r in item['runs'] if (owns(latest[r['id']]) if r['id'] in latest else r['id'] in eligible)]

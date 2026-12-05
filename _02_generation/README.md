@@ -8,6 +8,37 @@ automatic hardware discovery and stage/memory telemetry are implemented.
 Use the Generation tab in the unified app for local, ComfyUI, dedicated RunPod
 and serverless workers. [The first local test](LOCAL_TEST.md) remains available.
 
+## Submit and order the queue
+
+Choose songs, captions and generation values, then press **Generate selected
+tracks** once. Setup checks recipes in the background and sends the first valid
+group to workers immediately; its size follows the number of available workers.
+Further valid recipes join the same batch while generation runs. Setup shows
+checking progress and invalid configurations, without requiring a second submit
+or a drop-errors checkbox. Correct the flagged sources/settings while the valid
+queue continues. Setup controls are saved automatically.
+
+**Generation order** supports song A–Z, newest/oldest songs (catalogue IDs),
+caption, random configuration shuffle, selection order and album order. Caption
+order shares the selected caption sample across eligible songs, runs those songs
+for one caption, then advances to the next caption. Linked-song caption rules
+and caption filters still apply. Random orders use a persistent submission seed.
+
+Requests and progress survive an app restart. Valid requests use the existing
+batch/run/attempt ledger: later groups are registered, hash-verified, append-only
+segments under the original batch. Source snapshots, automatic seeds and already
+started attempts are retained. Controllers wait briefly for active checking;
+closing Studio lets already queued recipes finish and resumes remaining checks
+when Studio opens again.
+
+Queue **Shuffle within jobs** and **Move to front** change only waiting runs and
+wake worker admission. Stopped controllers can resume compatible waiting work;
+explicit pauses and uncertain remote attempts are preserved. A confirmed failed
+generation moves to Failed while other recipes continue, without implicitly
+retrying it. Workers validate the selected frozen recipe before dispatch rather
+than rechecking every queued YAML before each song. The CLI's full-plan
+validation and the legacy preview/start API remain available.
+
 ## Production and experiments
 
 **New batch → Run purpose** defaults to **Production**, which sends completed

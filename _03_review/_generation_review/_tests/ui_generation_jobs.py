@@ -157,7 +157,7 @@ def main():
                 page.locator('[name=captionStrategy][value=yaml]').check()
                 page.locator('#genRepetitions').fill(str(count))
                 page.locator('#genPreview').click()
-                page.locator('#genPlan:not([hidden])').wait_for()
+                page.locator('#genPlan[data-checking="false"]:not([hidden])').wait_for()
                 assert f'{count} generations' in page.locator('#genPlanSummary').inner_text()
                 page.locator('#genQueueTab').click()
                 if count==100:
@@ -167,9 +167,8 @@ def main():
                     queue.get_by_role('button',name='Next',exact=True).click()
                     page.wait_for_function("()=>document.querySelector('.queue-range').textContent.startsWith('51')")
                 page.locator('#genSetupTab').click()
-                with page.expect_response('**/api/generation/start') as added:
-                    page.locator('#genStart').click()
-                batch_id=added.value.json()['batch_id']
+                batch_id=page.locator('#genPlan').get_attribute('data-batch')
+                page.locator('#genOpenQueue').click()
                 expected+=count
                 page.wait_for_function('(count)=>document.querySelector("#genRunTab-queued .generation-tab-count").textContent===String(count)',arg=expected)
                 assert statuses.get_by_role('tab',name='Running',exact=True).get_attribute('aria-selected')=='true'

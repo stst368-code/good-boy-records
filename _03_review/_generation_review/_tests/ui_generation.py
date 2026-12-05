@@ -150,10 +150,9 @@ def main():
                 page.locator('#genCaptionCount').fill('2')
                 page.locator('#genCaptionGroups').fill('2')
                 page.locator('#genCfgExpression').fill('1-2,0.5')
-                page.locator('#genStepsExpression').fill('20,30')
-                page.locator('#genPreview').click()
-                page.wait_for_selector('#genPlan:not([hidden])')
-                assert '24 generations' in page.locator('#genPlanSummary').inner_text()
+                with page.expect_response('**/api/generation/preferences'):
+                    page.locator('#genStepsExpression').fill('20,30')
+                assert 'Estimated 24 generations' in page.locator('#genEstimate').inner_text()
                 page.reload();page.locator('#generationTab').click();page.wait_for_selector('#genFiles .catalogue-parent')
                 assert page.locator('#genCfgExpression').input_value()=='1-2,0.5'
                 assert page.locator('#genStepsExpression').input_value()=='20,30'
@@ -166,16 +165,15 @@ def main():
                 page.locator('#genCfgExpression').fill('')
                 page.locator('#genStepsExpression').fill('')
                 page.locator('#genPreview').click()
-                page.wait_for_selector('#genPlan:not([hidden])')
-                assert '1 ready' in page.locator('#genPlanSummary').inner_text()
-                assert not boundary.calls
+                page.wait_for_selector('#genPlan[data-checking="false"]:not([hidden])')
+                assert '1 generations' in page.locator('#genPlanSummary').inner_text()
+                assert len(boundary.calls)==1
                 page.locator('#genQueueTab').click()
                 page.get_by_role('tab',name='Completed',exact=False).click()
                 page.get_by_role('searchbox',name='Find generation runs').fill('a previous search')
                 page.locator('#genSetupTab').click()
-                with page.expect_response('**/api/generation/start') as submitted:
-                    page.locator('#genStart').click()
-                batch_id = submitted.value.json()['batch_id']
+                batch_id = page.locator('#genPlan').get_attribute('data-batch')
+                page.locator('#genOpenQueue').click()
                 page.locator('#genQueueTab[aria-selected=true]').wait_for()
                 assert page.locator('.queue-job-filter').count()==0
                 assert page.get_by_role('searchbox',name='Find generation runs').input_value()==''
@@ -245,11 +243,9 @@ def main():
                     page.locator('#genAddSamplerPair').click()
                     page.locator('#genSamplerPairs [data-field=sampler]').nth(1).select_option('dpmpp_2m_sde_gpu')
                     page.locator('#genSamplerPairs [data-field=scheduler]').nth(1).select_option('ddim_uniform')
-                    page.locator('#genPreview').click();page.wait_for_selector('#genPlan:not([hidden])')
-                    assert '2 generations' in page.locator('#genPlanSummary').inner_text()
+                    assert 'Estimated 2 generations' in page.locator('#genEstimate').inner_text()
                     page.locator('#genSamplerPairs button').nth(1).click()
-                    page.locator('#genPreview').click();page.wait_for_selector('#genPlan:not([hidden])')
-                    assert '1 ready' in page.locator('#genPlanSummary').inner_text()
+                    assert 'Estimated 1 generations' in page.locator('#genEstimate').inner_text()
                     assert comfy['submissions']==0
                     with page.expect_response('**/api/generation/workers/query'):
                         page.locator('#genWorker').select_option('local|')

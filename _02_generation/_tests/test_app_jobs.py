@@ -51,11 +51,23 @@ class AppQueueTests(unittest.TestCase):
         self.assertEqual(len(self.fixture.calls), 2)
         self.assertNotEqual(self.fixture.calls[0]['run_id'], self.fixture.calls[1]['run_id'])
 
-    def test_failed_song_stops_queue_without_implicit_retry(self):
-        self.assertEqual(self.run_task(lambda *args: self.fixture.worker(*args, fail=True)), 1)
+    def test_failed_song_is_not_retried_and_other_songs_keep_running(self):
+        self.assertEqual(self.run_task(lambda *args: self.fixture.worker(*args, fail=not self.fixture.calls)), 1)
         self.assertEqual(json.loads((self.folder / 'state.json').read_text())['status'], 'failed')
-        self.assertEqual(len(self.fixture.calls), 1)
-        self.assertEqual(sorted(row[0] for row in self.fixture.rows('SELECT status FROM generation_runs')), ['failed', 'prepared'])
+        self.assertEqual(len(self.fixture.calls), 2)
+        self.assertNotEqual(self.fixture.calls[0]['run_id'],self.fixture.calls[1]['run_id'])
+        self.assertEqual(sorted(row[0] for row in self.fixture.rows('SELECT status FROM generation_runs')), ['failed', 'succeeded'])
+
+    def test_one_corrupt_frozen_input_is_failed_without_holding_other_songs(self):
+        manifest=verify_plan(self.manifest)
+        source=self.manifest.parent/manifest['runs'][0]['snapshot']
+        source.write_bytes(source.read_bytes()+b'\n# changed\n')
+        # The Studio controller checks only the next selected recipe, retaining
+        # strict hash verification before that recipe can reach a worker.
+        with patch.object(app_jobs,'cleanup_outputs',return_value={}):
+            self.assertEqual(self.run_task(self.fixture.worker),1)
+        self.assertEqual(len(self.fixture.calls),1)
+        self.assertEqual(sorted(row[0] for row in self.fixture.rows('SELECT status FROM generation_runs')),['failed','succeeded'])
 
     def test_cleanup_controller_does_not_prepare_a_worker_or_call_inference(self):
         task = json.loads(self.task.read_text())

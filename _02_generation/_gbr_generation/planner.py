@@ -202,7 +202,7 @@ def open_database(path):
 
 
 def prepare_batch(checked, specification, workspace, database, *, input_root, error_policy="cancel", selection=None,
-                  output_root=None, output_layout='single'):
+                  output_root=None, output_layout='single', append_to=None):
     from .purpose import purpose, label
     run_purpose, experiment_label = purpose(specification), label(specification)
     if error_policy not in {"cancel", "drop"}:
@@ -238,8 +238,13 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
         if parent and not conn.execute("SELECT 1 FROM generations WHERE id=?", (parent,)).fetchone():
             raise ValueError("Parent review generation does not exist")
         workspace.mkdir(parents=True, exist_ok=True)
-        batch_id = uuid.uuid4().hex
-        target = workspace / batch_id
+        segment_id = uuid.uuid4().hex
+        base_manifest = verify_plan(append_to,verify_inputs=False) if append_to else None
+        batch_id = base_manifest['batch_id'] if base_manifest else uuid.uuid4().hex
+        prefix = f'segments/{segment_id}/' if base_manifest else ''
+        target = Path(append_to).parent / 'segments' / segment_id if base_manifest else workspace / batch_id
+        if base_manifest:
+            target.parent.mkdir(exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix="gbr-plan-", dir=workspace))
         published = False
         try:
@@ -252,10 +257,12 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
                         "selection": selection or {}, "specification": specification, "inputs": [], "runs": []}
             if output_root is not None:
                 manifest.update(output_root=str(output_root / batch_id if run_purpose == 'experiment' else output_root), output_layout=output_layout)
-            shared_seeds = {}
+            shared_seeds = (json.loads(conn.execute('SELECT policy_json FROM generation_batches WHERE id=?',(batch_id,)).fetchone()[0]).get('shared_seeds',{})
+                            if base_manifest and specification.get('experiments',{}).get('seed_policy')=='shared' else {})
             for index, record in enumerate(checked):
                 summary = record.summary()
-                summary.update({"input_id": str(index), "status": "ready" if record.ready else "excluded"})
+                input_id = f'{segment_id}:{index}' if base_manifest else str(index)
+                summary.update({"input_id": input_id, "status": "ready" if record.ready else "excluded"})
                 manifest["inputs"].append(summary)
                 if not record.ready:
                     continue
@@ -286,9 +293,9 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
                     request_name = f"requests/{run_id}.yaml"
                     working = record.document.with_generation_values(output_changes(record.document, effective))
                     write_new(staging / request_name, working)
-                    manifest["runs"].append({"id": run_id, "input_id": str(index), "snapshot": input_name,
+                    manifest["runs"].append({"id": run_id, "input_id": input_id, "snapshot": prefix + input_name,
                         "purpose": run_purpose,
-                        "source_sha256": record.document.sha256, "request_yaml": request_name, "request_yaml_sha256": sha(working),
+                        "source_sha256": record.document.sha256, "request_yaml": prefix + request_name, "request_yaml_sha256": sha(working),
                         "song_id": record.item.song_id, "variant_id": record.item.variant_id,
                         "title": record.document.values["title"], "effective": effective, "provenance": provenance,
                         'album': record.item.metadata.get('album_name') or '',
@@ -296,14 +303,26 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
                         "worker_options":worker_options,
                         "worker_default_fields":case.get('worker_default_fields',[]),
                         "model_revision": specification.get("model_revision"),
-                        "template": case.get("template"), "experiment": case.get("experiment"), "parent_review_generation_id": parent, "request_id": request_id})
+                        "template": case.get("template"), "experiment": case.get("experiment"), "queue_index":case.get('queue_index',len(manifest['runs'])),
+                        "parent_review_generation_id": parent, "request_id": request_id})
+            manifest['runs'].sort(key=lambda run:run['queue_index'])
             rendered = json_text(manifest).encode("utf-8")
             write_new(staging / "manifest.json", rendered)
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("INSERT INTO generation_batches VALUES(?,?,?,?,?)", (
-                batch_id, created, "prepared", json_text(selection or {}),
-                json_text({"error_policy": error_policy, "manifest_sha256": sha(rendered),
-                           "purpose": run_purpose, "experiment_label": experiment_label})))
+            if base_manifest:
+                policy = json.loads(conn.execute('SELECT policy_json FROM generation_batches WHERE id=?',(batch_id,)).fetchone()[0])
+                policy.setdefault('segments',[]).append({'path':prefix+'manifest.json','sha256':sha(rendered)})
+                policy['shared_seeds']=shared_seeds
+                if (selection or {}).get('submission_cursor') is not None:policy['submission_cursor']=selection['submission_cursor']
+                conn.execute("UPDATE generation_batches SET policy_json=?,status=CASE WHEN status IN ('succeeded','failed','cancelled') THEN 'prepared' ELSE status END WHERE id=?",
+                             (json_text(policy),batch_id))
+            else:
+                conn.execute("INSERT INTO generation_batches VALUES(?,?,?,?,?)", (
+                    batch_id, created, "prepared", json_text(selection or {}),
+                    json_text({"error_policy": error_policy, "manifest_sha256": sha(rendered),
+                               "submission_cursor":(selection or {}).get('submission_cursor',0),
+                               "shared_seeds":shared_seeds,
+                               "purpose": run_purpose, "experiment_label": experiment_label})))
             for record, summary in zip(checked, manifest["inputs"]):
                 source_hash = None
                 if record.ready:
@@ -328,14 +347,22 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
             staging.rename(target)
             published = True
             conn.commit()
-            return target / "manifest.json"
+            return Path(append_to) if base_manifest else target / "manifest.json"
         except Exception:
             conn.rollback()
             shutil.rmtree(target if published else staging)
             raise
 
 
-def verify_plan(path):
+def verify_run_files(path, run):
+    path=Path(path)
+    for key,digest in (("snapshot","source_sha256"),("request_yaml","request_yaml_sha256")):
+        target=(path.parent/run[key]).resolve(strict=True)
+        if not target.is_relative_to(path.parent) or sha(target.read_bytes())!=run[digest]:
+            raise ValueError('Frozen source/request YAML has changed')
+
+
+def verify_plan(path, *, verify_inputs=True):
     path = Path(relocated_path(path)).resolve(strict=True)
     raw = path.read_bytes()
     manifest = manifest_paths(json.loads(raw))
@@ -343,13 +370,23 @@ def verify_plan(path):
         raise ValueError("Not a supported frozen batch manifest")
     with closing(open_database(manifest["database"])) as conn:
         row = conn.execute("SELECT policy_json FROM generation_batches WHERE id=?", (manifest["batch_id"],)).fetchone()
-        if row is None or json.loads(row[0])["manifest_sha256"] != sha(raw):
+        policy = json.loads(row[0]) if row else {}
+        if policy.get("manifest_sha256") != sha(raw):
             raise ValueError("Frozen manifest is unregistered or has changed")
-    for run in manifest["runs"]:
-        for key, digest in (("snapshot", "source_sha256"), ("request_yaml", "request_yaml_sha256")):
-            target = (path.parent / run[key]).resolve(strict=True)
-            if not target.is_relative_to(path.parent) or sha(target.read_bytes()) != run[digest]:
-                raise ValueError("Frozen source/request YAML has changed")
+    for segment in policy.get('segments',[]):
+        target = (path.parent / segment['path']).resolve(strict=True)
+        if not target.is_relative_to((path.parent/'segments').resolve()):
+            raise ValueError('Frozen segment path changed')
+        raw = target.read_bytes()
+        if sha(raw) != segment['sha256']:
+            raise ValueError('Frozen generation segment changed')
+        extra = manifest_paths(json.loads(raw))
+        if extra['batch_id'] != manifest['batch_id'] or extra['database'] != manifest['database']:
+            raise ValueError('Frozen generation segment identity changed')
+        manifest['runs'].extend(extra['runs'])
+        manifest.setdefault('inputs',[]).extend(extra['inputs'])
+    if verify_inputs:
+        for run in manifest['runs']:verify_run_files(path,run)
     return manifest
 
 

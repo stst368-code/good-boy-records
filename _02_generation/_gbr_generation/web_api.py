@@ -121,7 +121,7 @@ class Preview(Body):
     files: list[str] = Field(default_factory=list, max_length=5000)
     songs: list[str] = Field(default_factory=list, max_length=5000)
     albums: list[str] = Field(default_factory=list, max_length=5000)
-    order: Literal['selection', 'filename', 'album'] = 'selection'
+    order: Literal['selection', 'filename', 'album', 'alphabetical', 'newest', 'oldest', 'caption', 'shuffle'] = 'selection'
     parameters: dict = Field(default_factory=dict)
     parameter_priority: Literal['yaml', 'form'] = 'yaml'
     parameter_sources: dict[str, Literal['yaml', 'worker', 'control']] = Field(default_factory=dict)
@@ -151,6 +151,10 @@ class Preview(Body):
 class Start(Body):
     token: str
     skip_errors: StrictBool = False
+
+
+class Submit(Preview):
+    submission_key: str | None = Field(default=None,pattern=r'^[0-9a-f]{32}$')
 
 
 class PublishComparison(Body):
@@ -300,6 +304,20 @@ def router(root, review_service, local):
             raise ValueError('Cannot connect to the generation worker: ' + str(exc.reason)) from None
         except OSError as exc:
             raise ValueError('Cannot read a writing input or caption reference: ' + str(exc)) from None
+
+    @routes.post('/submit',status_code=202)
+    def submit(body:Submit):
+        return service.submissions.submit(body.model_dump())
+
+    @routes.get('/submissions')
+    def submissions():return service.submissions.listing()
+
+    @routes.get('/submissions/{identifier}')
+    def submission(identifier:str,offset:int=Query(default=0,ge=0)):
+        return service.submissions.get(identifier,offset)
+
+    @routes.post('/submissions/{identifier}/resume',status_code=202)
+    def resume_submission(identifier:str):return service.submissions.resume(identifier)
 
     @routes.get('/remix/{generation_id}')
     def remix_source(generation_id:str,revision:str|None=Query(default=None,pattern=r'^[0-9a-f]{32}$')):

@@ -83,7 +83,7 @@ def main():
             assert page.locator('#genFiles .catalogue-leaf').count()==2
             page.locator('[name=captionStrategy][value=yaml]').check()
             page.locator('#genStepsExpression').fill('30-50,5');page.locator('#genCfgExpression').fill('1.6,1.7')
-            page.locator('#genPreview').click();page.wait_for_selector('#genPlan:not([hidden])')
+            page.locator('#genPreview').click();page.wait_for_selector('#genPlan[data-checking="false"]:not([hidden])')
             assert '20 generations' in page.locator('#genPlanSummary').inner_text(),{'summary':page.locator('#genPlanSummary').inner_text(),'selected':page.locator('#genSelected').inner_text(),'steps':page.locator('#genStepsExpression').input_value(),'cfg':page.locator('#genCfgExpression').input_value(),'rows':page.locator('#genPlanRows').text_content()}
             page.locator('[name=captionStrategy][value=random]').check()
             page.locator('#genCaptionClusters').get_by_role('button',name='Clear selection',exact=True).click()

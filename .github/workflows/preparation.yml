@@ -69,5 +69,6 @@ jobs:
           python _04_preparation/_tests/ui_censorship.py --browser "$GBR_TEST_BROWSER"
           python _04_preparation/_tests/ui_censorship.py --browser "$GBR_TEST_BROWSER" --width 390
           python _04_preparation/_tests/ui_studio_overhaul.py --browser "$GBR_TEST_BROWSER"
+          python _02_generation/_tests/ui_generation_submit.py --browser "$GBR_TEST_BROWSER"
           python _96_website/_tests/ui_live_censor.py --browser "$GBR_TEST_BROWSER"
           python _96_website/_tests/ui_public_vocals.py --browser "$GBR_TEST_BROWSER"

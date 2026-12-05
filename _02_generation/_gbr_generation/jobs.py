@@ -167,7 +167,7 @@ class Jobs:
         return {'runs':rows,'counts':counts,'waiting':waiting,'can_shuffle':bool(waiting)}
 
     def reorder(self, action, run_ids, batch_id=None):
-        selected = set(run_ids)
+        selected = set(run_ids);changed=[]
         with closing(open_database(self.g.review.config.database)) as conn, conn:
             from .planner import ensure_queue_order
             ensure_queue_order(conn)
@@ -179,7 +179,7 @@ class Jobs:
                       AND (? IS NULL OR r.batch_id=?)
                     ORDER BY r.batch_id,COALESCE(q.position,r.rowid),r.rowid""", (batch_id,batch_id)):
                 groups.setdefault(row['batch_id'],[]).append(row['id'])
-            for queue in groups.values():
+            for identifier,queue in groups.items():
                 if action == 'shuffle':
                     shuffle(queue)
                 elif selected.intersection(queue):
@@ -188,6 +188,8 @@ class Jobs:
                     continue
                 conn.executemany('INSERT OR REPLACE INTO generation_queue_order(run_id,position) VALUES (?,?)',
                                  [(run_id,position) for position,run_id in enumerate(queue)])
+                changed.append(identifier)
+        self.g.dispatcher.changed(changed)
         return {'ok':True}
 
     def listing(self,purpose='production'):

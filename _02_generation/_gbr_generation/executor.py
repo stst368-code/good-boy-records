@@ -371,20 +371,20 @@ def cleanup_outputs(manifest_path, *, runpod_identity=None, worker_id=None):
 
 
 def execute(manifest_path, *, worker_python=None, limit=1, retry_failed=False, timezone_name="Europe/London",
-            launcher=None, runpod_identity=None, resume_remote=False, worker_id=None,progress=None):
+            launcher=None, runpod_identity=None, resume_remote=False, worker_id=None,progress=None,exclude_run_ids=(),preflight_all=True):
     from zoneinfo import ZoneInfo
     ZoneInfo(timezone_name)
     if type(limit) is not int or limit < 1:
         raise ValueError("limit must be a positive integer")
     manifest_path = Path(manifest_path).resolve(strict=True)
-    manifest = verify_plan(manifest_path)
+    manifest = verify_plan(manifest_path,verify_inputs=preflight_all)
     from .assignments import runs_for
     runs,worker_id=runs_for(manifest_path,manifest,worker_id)
     manifest={**manifest,'runs':runs}
     # Resolving a venv's interpreter symlink would select its base environment on POSIX.
     python = Path(worker_python or default_python()).expanduser().absolute()
     # Validate every selected job before claiming any or starting inference.
-    for run in manifest["runs"]:
+    for run in manifest['runs'] if preflight_all else []:
         make_job(run, manifest_path.parent, "preflight", manifest_path.parent)
         backend, address = execution_target(run["execution"])
         if backend == "local" and not python.is_file():
@@ -400,13 +400,14 @@ def execute(manifest_path, *, worker_python=None, limit=1, retry_failed=False, t
         upgrade_database(conn)
         from .planner import ensure_queue_order
         ensure_queue_order(conn)
-        remaining_runs = {run["id"]:run for run in manifest["runs"]}
+        excluded=set(exclude_run_ids)
+        remaining_runs = {run["id"]:run for run in manifest["runs"] if run['id'] not in excluded}
         while remaining_runs and len(results) < limit:
             conn.execute("BEGIN IMMEDIATE")
             promoted = conn.execute("""SELECT q.run_id FROM generation_queue_order q
                 JOIN generation_runs r ON r.id=q.run_id
-                WHERE r.batch_id=? AND r.status='prepared' ORDER BY q.position""",
-                (manifest["batch_id"],))
+                WHERE r.batch_id=? AND r.status='prepared' ORDER BY q.position,r.rowid""",
+                (manifest["batch_id"],)).fetchall()
             run_id = next((row[0] for row in promoted if row[0] in remaining_runs), None)
             run = remaining_runs.pop(run_id or next(iter(remaining_runs)))
             status = conn.execute("SELECT status FROM generation_runs WHERE id=?", (run["id"],)).fetchone()[0]
@@ -429,6 +430,27 @@ def execute(manifest_path, *, worker_python=None, limit=1, retry_failed=False, t
             if status not in {"prepared", "failed"} and not resuming:
                 conn.rollback()
                 raise ValueError(f"Run {run['id']} is {status}; use --resume-remote for ComfyUI/RunPod or recover for an interrupted local job")
+            if not preflight_all:
+                from .planner import verify_run_files
+                try:
+                    verify_run_files(manifest_path,run)
+                    make_job(run,manifest_path.parent,'preflight',manifest_path.parent)
+                    if backend=='local' and not python.is_file():raise FileNotFoundError('Worker Python is missing; install the local worker: '+str(python))
+                except (OSError,ValueError) as error:
+                    if resuming:
+                        conn.rollback()
+                        raise
+                    # Keep a visible, terminal row instead of repeatedly stopping
+                    # a controller on the same unclaimed, invalid recipe.
+                    attempt_id,started=uuid.uuid4().hex,now()
+                    directory=attempts_root/attempt_id;directory.mkdir(parents=True)
+                    write_new(directory/'request.json',json_text({'execution':run['execution'],'parameters':run['effective']}).encode())
+                    conn.execute('INSERT INTO generation_attempts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                        (attempt_id,run['id'],None,'full_generation','failed',backend,'{}',started,started,str(error)))
+                    conn.execute("UPDATE generation_runs SET status='failed',completed_at=? WHERE id=?",(started,run['id']))
+                    conn.commit()
+                    results.append({'run_id':run['id'],'attempt_id':attempt_id,'status':'failed','error':str(error),'diagnostics':str(directory)})
+                    continue
             state = reserve_output(conn, run, output_root, manifest.get('output_layout', 'legacy'))
             if Path(state["output_directory"]).exists():
                 conn.rollback()

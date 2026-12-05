@@ -157,7 +157,9 @@ def create_app(config_path, start_worker=True, database_path=None):
             service.start()
             app.state.generation.dispatcher.start()
             app.state.generation.runpod.start()
+            app.state.generation.submissions.start()
         yield
+        app.state.generation.submissions.close()
         app.state.publisher.close()
         app.state.generation.runpod.close()
         app.state.generation.dispatcher.close()
