@@ -1,0 +1,107 @@
+song_id: 112
+variant_id: 2
+title: mr-mihai
+cluster:
+version:
+explicit:
+language: en
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [verse]
+  You know the mountains, you know the seas
+  Cunoști munții, cunoști mările
+  You know the birds, you know the trees
+  Cunoști păsările, cunoști pădurile
+  You know the moon, the stars above
+  Cunoști luna, stelele de sus
+  But somehow you don't know what I'm speaking of
+  Dar cumva nu înțelegi despre ce vorbesc
+  I asked politely
+  I asked for the truth
+  You answered with nonsense
+  You answered with more words than Dickens
+  Te-am întrebat frumos
+  Ți-am cerut adevărul
+  Mi-ai răspuns cu prostii
+  Mi-ai răspuns cu mai multe cuvinte decât Eminescu
+  [chorus]
+  hey mihai, tell, me why
+  Hei, Mihai, spune-mi de ce
+  the diamonds are with lucy in the sky
+  Diamantele-s cu Lucy sus în cer
+  oh mihai, why why why
+  Of, Mihai, de ce, de ce, de ce
+  i've asked you thirteen times, you're gonna make me cry
+  Te-am întrebat de treisprezece ori
+  o să mă
+  faci
+  să plâng
+  mr mihai, i've wasted my time
+  Domnule Mihai, mi-am pierdut timpul cu tine
+  now its time to say bye bye bye
+  Acum îți spun pa, pa, pa, rămâi cu bine
+  and though I say goodbye
+  Și chiar dacă îți spun rămas-bun
+  I know that soon enough
+  Știu că în curând
+  i'll, come, back, to, you
+  Mă, voi, întoarce, la, tine
+  [verse]
+  I asked you one simple thing
+  How do I make an omelette, that's all I wanted from you
+  Te-am întrebat un singur lucru
+  Cum se fac micii, doar atât voiam să știu
+  Now it's three in the morning
+  I've disassembled the TV, I've painted the wall blue
+  Acum e trei dimineața
+  Am demontat televizorul, am vopsit peretele-n albastru
+  On and on and on and on you go
+  How to make one simple omelette, I don't think you have a clue
+  Și vorbești, vorbești, vorbești întruna
+  Cum se fac micii, cred că n-ai habar nici tu
+  You told me once, you told me twice
+  And I followed your advice
+  Mi-ai spus o dată, mi-ai spus de două ori
+  Și ți-am urmat sfatul până-n zori
+  But when I told you it was wrong
+  You said you knew it all along
+  Dar când ți-am spus că ai greșit
+  Mi-ai spus că din prima ai știut
+  Why did you direct me to dig up the floor
+  I wanted one simple omelette, not a thing more
+  De ce m-ai pus să sparg podeaua?
+  Voiam doar niște mici, nu toată dandana!
+  [chorus]
+  hey mihai, tell, me why
+  Hei, Mihai, spune-mi de ce
+  the diamonds are with lucy in the sky
+  Diamantele-s cu Lucy sus în cer
+  oh mihai, why why why
+  Of, Mihai, de ce, de ce, de ce
+  i've asked you thirteen times, you're gonna make me cry
+  Te-am întrebat de treisprezece ori
+  o să mă
+  faci
+  să plâng
+  mr mihai, i've wasted my time
+  Domnule Mihai, mi-am pierdut timpul cu tine
+  now its time to say bye bye bye
+  Acum îți spun pa, pa, pa, rămâi cu bine
+  and though I say goodbye
+  Și chiar dacă îți spun rămas-bun
+  I know that soon enough
+  Știu că în curând
+  i'll, come, back, to, you
+  Mă, voi, întoarce, la, tine

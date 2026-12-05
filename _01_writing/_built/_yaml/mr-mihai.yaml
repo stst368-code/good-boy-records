@@ -1,0 +1,34 @@
+song_id: 112
+variant_id: 1
+title: mr-mihai
+cluster:
+version:
+explicit:
+language: en
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [chorus]
+  hey mihai, tell me why
+  Hei, Mihai, spune-mi de ce
+  the diamonds are with lucy in the sky
+  Diamantele-s cu Lucy sus în cer
+  oh mihai, why why why
+  Of, Mihai, de ce, de ce, de ce
+  i've asked you thirteen times, you're gonna make me cry
+  Te-am întrebat de treisprezece ori, o să mă faci să plâng
+  mr mihai, i've wasted my time
+  Domnule Mihai, mi-am pierdut timpul cu tine
+  now its time to say bye bye bye
+  Acum îți spun pa, pa, pa, rămâi cu bine

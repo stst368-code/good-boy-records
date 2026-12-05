@@ -1,0 +1,70 @@
+song_id: 111
+variant_id: 1
+title: chasing-cars
+cluster:
+version:
+explicit:
+language: en
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [verse]
+  We'll do it all
+  Everything
+  On our own
+  We don't need
+  Anything
+  Or anyone
+  [chorus]
+  If I lay here
+  If I just lay here
+  Would you lie with me and just forget the world?
+  [verse]
+  I don't quite know
+  How to say
+  How I feel
+  Those three words
+  Are said too much
+  They're not enough
+  [chorus]
+  If I lay here
+  If I just lay here
+  Would you lie with me and just forget the world?
+  Forget what we're told
+  Before we get too old
+  Show me a garden that's burstin' into life
+  [verse]
+  Let's waste time
+  Chasin' cars
+  Around our heads
+  I need your grace
+  To remind me
+  To find my own
+  [chorus]
+  If I lay here
+  If I just lay here
+  Would you lie with me and just forget the world?
+  Forget what we're told
+  Before we get too old
+  Show me a garden that's burstin' into life
+  All that I am
+  All that I ever was
+  Is here in your perfect eyes, they're all I can see
+  I don't know where
+  Confused about how, as well
+  Just know that these things will never change for us at all
+  [outro]
+  If I lay here
+  If I just lay here
+  Would you lie with me and just forget the world?

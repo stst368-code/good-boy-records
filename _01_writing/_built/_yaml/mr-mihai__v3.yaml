@@ -1,0 +1,165 @@
+song_id: 112
+variant_id: 3
+title: mr-mihai
+cluster:
+version:
+explicit:
+language: "en, ro"
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [verse]
+  {en}
+  You know the mountains, you know the seas
+  {ro}
+  Cunoști munții, cunoști mările
+  {en}
+  You know the birds, you know the trees
+  {ro}
+  Cunoști păsările, cunoști pădurile
+  {en}
+  You know the moon, the stars above
+  {ro}
+  Cunoști luna, stelele de sus
+  {en}
+  But somehow you don't know what I'm speaking of
+  {ro}
+  Dar cumva nu înțelegi despre ce vorbesc
+  {en}
+  I asked politely
+  I asked for the truth
+  You answered with nonsense
+  You answered with more words than Dickens
+  {ro}
+  Te-am întrebat frumos
+  Ți-am cerut adevărul
+  Mi-ai răspuns cu prostii
+  Mi-ai răspuns cu mai multe cuvinte decât Eminescu
+  [chorus]
+  {en}
+  hey mihai, tell, me why
+  {ro}
+  Hei, Mihai, spune-mi de ce
+  {en}
+  the diamonds are with lucy in the sky
+  {ro}
+  Diamantele-s cu Lucy sus în cer
+  {en}
+  oh mihai, why why why
+  {ro}
+  Of, Mihai, de ce, de ce, de ce
+  {en}
+  i've asked you thirteen times, you're gonna make me cry
+  {ro}
+  Te-am întrebat de treisprezece ori
+  o să mă
+  faci
+  să plâng
+  {en}
+  mr mihai, i've wasted my time
+  {ro}
+  Domnule Mihai, mi-am pierdut timpul cu tine
+  {en}
+  now its time to say bye bye bye
+  {ro}
+  Acum îți spun pa, pa, pa, rămâi cu bine
+  {en}
+  and though I say goodbye
+  {ro}
+  Și chiar dacă îți spun rămas-bun
+  {en}
+  I know that soon enough
+  {ro}
+  Știu că în curând
+  {en}
+  i'll, come, back, to, you
+  {ro}
+  Mă, voi, întoarce, la, tine
+  [verse]
+  {en}
+  I asked you one simple thing
+  How do I make an omelette, that's all I wanted from you
+  {ro}
+  Te-am întrebat un singur lucru
+  Cum se fac micii, doar atât voiam să știu
+  {en}
+  Now it's three in the morning
+  I've disassembled the TV, I've painted the wall blue
+  {ro}
+  Acum e trei dimineața
+  Am demontat televizorul, am vopsit peretele-n albastru
+  {en}
+  On and on and on and on you go
+  How to make one simple omelette, I don't think you have a clue
+  {ro}
+  Și vorbești, vorbești, vorbești întruna
+  Cum se fac micii, cred că n-ai habar nici tu
+  {en}
+  You told me once, you told me twice
+  And I followed your advice
+  {ro}
+  Mi-ai spus o dată, mi-ai spus de două ori
+  Și ți-am urmat sfatul până-n zori
+  {en}
+  But when I told you it was wrong
+  You said you knew it all along
+  {ro}
+  Dar când ți-am spus că ai greșit
+  Mi-ai spus că din prima ai știut
+  {en}
+  Why did you direct me to dig up the floor
+  I wanted one simple omelette, not a thing more
+  {ro}
+  De ce m-ai pus să sparg podeaua?
+  Voiam doar niște mici, nu toată dandana!
+  [chorus]
+  {en}
+  hey mihai, tell, me why
+  {ro}
+  Hei, Mihai, spune-mi de ce
+  {en}
+  the diamonds are with lucy in the sky
+  {ro}
+  Diamantele-s cu Lucy sus în cer
+  {en}
+  oh mihai, why why why
+  {ro}
+  Of, Mihai, de ce, de ce, de ce
+  {en}
+  i've asked you thirteen times, you're gonna make me cry
+  {ro}
+  Te-am întrebat de treisprezece ori
+  o să mă
+  faci
+  să plâng
+  {en}
+  mr mihai, i've wasted my time
+  {ro}
+  Domnule Mihai, mi-am pierdut timpul cu tine
+  {en}
+  now its time to say bye bye bye
+  {ro}
+  Acum îți spun pa, pa, pa, rămâi cu bine
+  {en}
+  and though I say goodbye
+  {ro}
+  Și chiar dacă îți spun rămas-bun
+  {en}
+  I know that soon enough
+  {ro}
+  Știu că în curând
+  {en}
+  i'll, come, back, to, you
+  {ro}
+  Mă, voi, întoarce, la, tine
