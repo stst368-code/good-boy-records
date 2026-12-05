@@ -10,6 +10,15 @@ export function sourceTime(project,time){
  return null;
 }
 export function selectedWords(project,ids){return project.words.filter(w=>ids.has(w.id)&&!w.omitted&&w.start!=null&&w.end!=null);}
+export function censorPhrase(project,ids){
+ const selected=project.words.filter(w=>ids.has(w.id));
+ if(!selected.length||selected.some(w=>w.omitted))throw Error('Select sung lyric words for the censor book.');
+ const backing=Boolean(selected[0].backing),lane=project.words.filter(w=>Boolean(w.backing)===backing);
+ const first=lane.indexOf(selected[0]),last=lane.indexOf(selected.at(-1));
+ if(selected.some(w=>Boolean(w.backing)!==backing)||last-first+1!==selected.length)throw Error('Select consecutive words in one vocal lane for a phrase.');
+ if(selected.slice(0,-1).some(w=>/[.!?。！？][)\]"'’”]*$/u.test(w.text)))throw Error('Choose a phrase within one sentence.');
+ return selected.map(w=>w.text).join(' ').trim().replace(/\s+/gu,' ').toLowerCase();
+}
 export function checked(word){word.confirmed=true;word.estimated=false;word.edited=true;}
 const timed=word=>!word.omitted&&word.start!=null&&word.end!=null;
 function ripple(original,edit){

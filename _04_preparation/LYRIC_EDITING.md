@@ -55,6 +55,26 @@ The selection inspector has **Lay selected end to end** and a shared length
 control. Resizing one selected word's edge gives every selected word the same
 length. Group moves stop at the source audio boundaries.
 
+Word blocks use taller lanes, larger lettering and visible left/right grips.
+Drag the body to move a word, or a grip to resize it. Short-duration words
+retain their real width; zoom in or use the readable word strip to select them.
+
+Hold **Ctrl** (Command on macOS) while moving or resizing to snap a word edge
+to a nearby waveform attack or quiet boundary. A teal guide shows the boundary
+actually reached; release the modifier to return to free dragging. Body moves
+can snap either end and preserve word length and selected-group spacing.
+Ordinary collision pushing and audio limits still apply. **Alt-drag** a word
+body to trim its neighbour instead of pushing it; Ctrl-click still selects.
+
+Snapping uses a cached 10 ms energy envelope for typical song lengths, computed
+with the waveform in one decode pass. Very long recordings use a bounded,
+coarser envelope. No model, stem separation or playback-time request is needed.
+The boundaries describe the current source mix, including drums and other
+instruments; they suggest positions rather than identify vocal syllables.
+Without a nearby boundary, or while the waveform is loading, dragging stays
+free. Edits in normal music sections use source time correctly after cuts,
+inserted silence and repeats.
+
 The supplied lyric order stays fixed. Moving or extending a word into its next
 neighbour pushes that neighbour right by exactly the overlap, cascading only
 when another word is contacted. Moving a word left similarly pushes earlier
@@ -66,6 +86,21 @@ Moving or resizing words checks their timings. **Checked by me** makes those
 timings fixed anchors during alignment/refinement. Uncheck them if a new pass
 should change them. Mark unsung words **Not sung** rather than deleting source
 tokens, so earlier versions remain recoverable.
+
+## Add lyrics to the global censor book
+
+Select a word or consecutive words in one vocal lane, then use **Add as
+Profanity** or **Add as Corporate** in the selection inspector. The complete
+selection is saved as one lowercase phrase. Profanity applies in both censored
+modes; Corporate applies only in Corporate mode. The existing shared dictionary
+updates immediately across Studio songs, without changing timing, emphasis or
+lyric approval. Reclassifying an existing term updates its mode and preserves
+its notes and source metadata. Disjoint selections cannot create accidental
+phrases.
+
+Automatic / Always / Never remains a per-track override. Use the dictionary
+manager's **Publish dictionary to site** to update existing published songs;
+no alignment or audio regeneration is required.
 
 ## Highlight part of a word
 

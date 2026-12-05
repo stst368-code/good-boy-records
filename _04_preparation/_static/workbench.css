@@ -46,7 +46,7 @@
 .song-emphasis summary{cursor:pointer;color:#e0c38c;font-size:12px}.song-part-lengths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px}
 .song-highlight-part{background:linear-gradient(to right,#f4cc78 var(--part-progress,0%),#c7d3da var(--part-progress,0%));color:transparent;background-clip:text;-webkit-background-clip:text}
 #preparationView.timeline-workbench #songLanguage{width:150px;max-width:100%;font-size:12px}
-.timeline-workbench #songTimeline{display:block;width:100%;height:clamp(340px,40vh,470px);touch-action:none}
+.timeline-workbench #songTimeline{display:block;width:100%;height:clamp(480px,54vh,620px);touch-action:none}
 .timeline-workbench .song-view{padding:6px 12px;gap:7px;border-block:1px solid var(--wb-line);background:#121c24}
 #preparationView.timeline-workbench .song-view label{font-size:10px;margin:0;display:flex;align-items:center;gap:6px}
 #preparationView.timeline-workbench .song-view input[type=number]{width:69px;padding:4px 6px;min-height:28px;font-size:11px}
@@ -141,7 +141,7 @@
  .timeline-workbench .song-transport>label:first-of-type{width:auto}
  .timeline-workbench .workbench-queue{margin-left:0}
  .timeline-workbench #prepQueueStatus{max-width:110px}
- .timeline-workbench #songTimeline{height:280px}
+ .timeline-workbench #songTimeline{height:460px}
  .workbench-body{display:block;height:340px;overflow:auto}
  .workbench-content{overflow:visible}
  .workbench-inspector{border-left:0;border-top:1px solid var(--wb-line);overflow:visible}

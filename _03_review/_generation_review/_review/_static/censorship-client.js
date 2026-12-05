@@ -16,6 +16,21 @@ export async function loadDictionary(api,refresh=false){
  if(pending)return pending;if(snapshot&&!refresh)return snapshot;
  pending=Promise.all([matcherScript(),api('/censorship')]).then(([,data])=>installDictionary(data)).finally(()=>{pending=null;});return pending;
 }
+export async function classifyLyricPhrase(api,text,mode){
+ if(!['profanity','corporate'].includes(mode))throw Error('Choose Profanity or Corporate.');
+ const term=text.trim().replace(/\s+/gu,' ').toLowerCase();
+ if(!term||term.length>200)throw Error('Select a word or phrase of up to 200 characters.');
+ // Use the existing revision-checked dictionary mutation, including baseline overrides.
+ // Refresh before editing so an open timeline does not overwrite a manager edit.
+ const data=await loadDictionary(api,true),normal=globalThis.GBRCensor.normalise(term);
+ if(!normal||normal.split(' ').length>12)throw Error('Select a phrase of up to 12 tokens.');
+ const existing=data.entries.find(e=>e.normalised===normal);
+ const item={...(existing||{}),term,enabled:true,modes:mode==='profanity'?['profanity','corporate']:['corporate'],
+  categories:existing?.categories||[mode==='profanity'?'profanity':'workplace','custom'],
+  sources:existing?.sources||[{id:'custom',origin:'lyric-editor'}]};
+ const saved=await api('/censorship',{revision:data.revision,entries:[item]});
+ installDictionary(saved);return {term,dictionary:saved};
+}
 export function previewText(text){
  const words=[...text.matchAll(/\S+/gu)].map(m=>({text:m[0],offset:m.index,end_offset:m.index+m[0].length}));
  const modes={};for(const mode of ['none','profanity','corporate']){

@@ -31,6 +31,28 @@ def phrase():
     return [{'id':text,'text':text,'start':i+1,'end':i+1.5} for i,text in enumerate('scared of the water fall'.split())]
 
 
+def test_global_censor_phrase_is_literal_lowercase_and_follows_source_selection_order():
+    data={'words':[{'id':'a','text':'GREMLIN'}, {'id':'b','text':'Meeting?'}, {'id':'c','text':'elsewhere'}]}
+    result=javascript("console.log(JSON.stringify(m.censorPhrase(input,new Set(['b','a']))));",data)
+    assert result=='gremlin meeting?'
+    # Vocal lanes can overlap: backing words do not interrupt a lead phrase.
+    data['words'].insert(1,{'id':'backing','text':'echo','backing':True})
+    assert javascript("console.log(JSON.stringify(m.censorPhrase(input,new Set(['a','b']))));",data)=='gremlin meeting?'
+
+
+def test_global_phrase_cannot_join_fragments_across_an_omitted_word():
+    data={'words':[{'id':'a','text':'one'}, {'id':'gap','text':'unsung','omitted':True}, {'id':'b','text':'two'}]}
+    assert javascript("try{m.censorPhrase(input,new Set(['a','b']));console.log(JSON.stringify(false));}catch{console.log(JSON.stringify(true));}",data)
+
+
+@pytest.mark.parametrize('ids', [['a','c'],['a','echo'],['b','c'],['omitted']])
+def test_global_phrase_rejects_disjoint_lanes_omissions_and_sentence_joins(ids):
+    data={'words':[{'id':'a','text':'one'}, {'id':'echo','text':'echo','backing':True},
+                   {'id':'b','text':'two!'}, {'id':'c','text':'three'}, {'id':'omitted','text':'unsung','omitted':True}]}
+    result=javascript("try{m.censorPhrase(input.project,new Set(input.ids));console.log(JSON.stringify(false));}catch{console.log(JSON.stringify(true));}",{'project':data,'ids':ids})
+    assert result
+
+
 @pytest.mark.parametrize('selected,delta,expected',[
     (['scared'],.75,[(1.75,2.25),(2.25,2.75),(3,3.5),(4,4.5),(5,5.5)]),
     (['scared'],2,[(3,3.5),(3.5,4),(4,4.5),(4.5,5),(5,5.5)]),

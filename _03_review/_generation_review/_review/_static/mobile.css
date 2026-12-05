@@ -60,7 +60,7 @@
   .song-touch-tools select { width: auto; }
   .song-touch-tools button { padding: 8px 10px; font-size: 13px; }
   .song-touch-tools p { margin: 0; width: 100%; font-size: 12px; color: var(--muted); }
-  #preparationView.timeline-workbench #songTimeline { height: 280px; }
+  #preparationView.timeline-workbench #songTimeline { height: 460px; }
   #preparationView .song-word-ribbon { max-height: 100px; }
   #preparationView .song-word-ribbon button { min-width: 44px; }
   #preparationView.timeline-workbench .song-view { flex-wrap: wrap; padding: 8px; }

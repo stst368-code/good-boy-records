@@ -339,6 +339,7 @@ body {
 #workspaceSubnav button::before{display:none}
 #writingControls,#genWorkspaceControls{display:none}
 @media (min-width: 1080px) {
+  html{scroll-padding-top:64px}
   body{display:block}
   #workspaceHeader{position:sticky;z-index:7;top:0;display:flex;flex-flow:row wrap;align-items:center;justify-content:flex-start;height:auto;padding:7px 16px 0;border-right:0;border-bottom:1px solid var(--line)}
   #workspaceHeader .wordmark{padding:0 16px 0 0;min-width:175px}

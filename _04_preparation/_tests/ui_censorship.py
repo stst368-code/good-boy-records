@@ -17,7 +17,7 @@ def main():
     try:
         review=fixture.app.state.service;prep=fixture.app.state.preparation;prep.root=fixture.root;prep.tracks=fixture.root/'_tracks';review.archiver.preparation_root=prep.tracks
         source=fixture.root/'song.flac';rate=16000;t=np.arange(rate*8)/rate;sf.write(source,.1*np.sin(2*np.pi*330*t),rate,subtype='PCM_24')
-        source.with_suffix('.yaml').write_text('song_id: 13\nvariant_id: 1\ntitle: Censor fixture\nlanguage: en\nlyrics: bladdered kick the bucket gremlinxyz\n')
+        source.with_suffix('.yaml').write_text('song_id: 13\nvariant_id: 1\ntitle: Censor fixture\nlanguage: en\nlyrics: bladdered kick the bucket gremlinxyz MEETING\n')
         aid=review.indexer.index(source);gid=review.db.one('SELECT id FROM generations WHERE audio_id=?',(aid,))['id']
         review.set_flags(gid,review.default_reviewer_id,distribution=True);complete(review,gid);archive_all(review)
         loaded=prep.song_projects.get(gid)
@@ -59,6 +59,36 @@ def main():
             assert 'Corporate' in page.locator('.song-censor-info').inner_text()
             page.locator('#songInspector [data-key=censor_override]').select_option('never');assert 'Manual override: never' in page.locator('.song-censor-info').inner_text()
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
+            # A selected phrase is one shared lowercase entry, with exact mode
+            # changes rather than one always-censor flag on each source word.
+            before_project=prep.song_projects.get(gid)
+            page.locator('#songLyricText [data-source-word]',has_text='gremlinxyz').click()
+            page.locator('#songLyricText [data-source-word]',has_text='MEETING').click(modifiers=['Shift'])
+            assert page.locator('.song-censor-classify q').inner_text()=='gremlinxyz meeting'
+            page.locator('[data-censor-classify=corporate]').click()
+            page.wait_for_function("()=>document.querySelector('[data-censor-classify=corporate]')&&!document.querySelector('[data-censor-classify=corporate]').disabled")
+            book=prep.censorship.get();phrase=next(e for e in book['entries'] if e['term']=='gremlinxyz meeting')
+            assert phrase['custom'] and phrase['modes']==['corporate'] and phrase['sources']==[{'id':'custom','origin':'lyric-editor'}]
+            other=[{'text':'GREMLINXYZ'},{'text':'meeting'}]
+            assert prep.censorship.matcher().analyse(other,'profanity')['matched']==[]
+            assert prep.censorship.matcher().analyse(other,'corporate')['matched']==[0,1]
+            # Saving a new classification updates rather than duplicates the
+            # entry, and keeps metadata previously edited in the manager.
+            prep.censorship.mutate({'revision':book['revision'],'entries':[{**phrase,'notes':'Keep this note','ambiguous':True}]})
+            page.locator('[data-censor-classify=profanity]').click()
+            page.wait_for_function("()=>document.querySelector('[data-censor-classify=profanity]')&&!document.querySelector('[data-censor-classify=profanity]').disabled")
+            entries=[e for e in prep.censorship.get()['entries'] if e['normalised']=='gremlinxyz meeting']
+            assert len(entries)==1 and entries[0]['notes']=='Keep this note' and entries[0]['ambiguous']
+            assert prep.censorship.matcher().analyse(other,'profanity')['matched']==[0,1]
+            page.locator('[data-censor-classify=corporate]').click()
+            page.wait_for_function("()=>document.querySelector('[data-censor-classify=corporate]')&&!document.querySelector('[data-censor-classify=corporate]').disabled")
+            assert prep.censorship.matcher().analyse(other,'profanity')['matched']==[]
+            assert prep.censorship.matcher().analyse(other,'corporate')['matched']==[0,1]
+            after_project=prep.song_projects.get(gid)
+            assert after_project['revision_id']==before_project['revision_id']
+            clean=lambda project:{**project,'words':[{k:v for k,v in w.items() if k not in ('censor','censor_modes','censor_automatic_modes','censor_matches','censor_revision')} for w in project['words']]}
+            assert clean(after_project['project'])==clean(before_project['project'])
+            assert page.locator('#songSaveState').inner_text().startswith('Saved')
             page.locator('#songLyricText [data-source-word]',has_text='gremlinxyz').click();before=prep.song_projects.get(gid)['revision_id']
             page.locator('[data-censor-add]').click();assert page.locator('[name=term]').input_value()=='gremlinxyz';page.locator('[name=mode]').select_option('profanity');page.locator('[data-entry-form] button[type=submit]').click();page.wait_for_function("()=>document.querySelector('.censor-status').textContent.startsWith('Saved')");page.locator('[data-action=close-editor]').click();manager.locator('[data-close]').click()
             assert 'Profanity + Corporate' in page.locator('.song-censor-info').inner_text();assert page.locator('#songSaveState').inner_text().startswith('Saved');assert prep.song_projects.get(gid)['revision_id']==before

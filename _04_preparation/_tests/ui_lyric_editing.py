@@ -23,7 +23,9 @@ def main():
     try:
         review=fixture.app.state.service;prep=fixture.app.state.preparation;prep.root=fixture.root;prep.tracks=fixture.root/'_tracks'
         prep.sounds.root=fixture.root/'_04_preparation/_references/_sounds';review.archiver.preparation_root=prep.tracks
-        source=fixture.root/'song.flac';rate=16000;t=np.arange(rate*8)/rate;sf.write(source,.1*np.sin(2*np.pi*330*t),rate,subtype='PCM_24')
+        source=fixture.root/'song.flac';rate=16000;t=np.arange(rate*8)/rate
+        gain=np.where((t>=.75)&(t<1.75),2,1)
+        sf.write(source,.1*np.sin(2*np.pi*330*t)*gain,rate,subtype='PCM_24')
         source.with_suffix('.yaml').write_text('song_id: 13\nvariant_id: 1\ntitle: Built this house\nlanguage: en\nlyrics: built this house with tiny little words today\n')
         aid=review.indexer.index(source);gid=review.db.one('SELECT id FROM generations WHERE audio_id=?',(aid,))['id']
         review.set_flags(gid,review.default_reviewer_id,distribution=True);complete(review,gid);archive_all(review)
@@ -52,7 +54,7 @@ def main():
             def point(seconds,y=244):
                 stage=page.locator('#songTimeline');stage.scroll_into_view_if_needed();rect=stage.bounding_box()
                 start=float(page.locator('#songScroll').input_value());span=8-float(page.locator('#songScroll').get_attribute('max'))
-                return {'x':rect['x']+90+(rect['width']-100)*(seconds-start)/span,'y':rect['y']+y*rect['height']/470}
+                return {'x':rect['x']+90+(rect['width']-100)*(seconds-start)/span,'y':rect['y']+y*rect['height']/580}
             def word(text):return page.locator('#songLyricText [data-source-word]',has_text=text).filter(has_text=text)
             # View navigation is independent from source timings and edit history.
             assert page.locator('#songTimeline').bounding_box()['width']>args.width-60
@@ -63,13 +65,13 @@ def main():
             page.mouse.move(rect['x']+90+(rect['width']-100)*fraction,rect['y']+50)
             page.mouse.wheel(0,-300);page.wait_for_timeout(100);after=view()
             assert after[1]<before[1] and abs(before[0]+fraction*before[1]-after[0]-fraction*after[1])<.02
-            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+100*rect['height']/470}
+            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+100*rect['height']/580}
             page.mouse.move(**p);page.mouse.down();page.mouse.move(p['x']+50,p['y'],steps=8);page.mouse.up()
             assert abs(view()[0]-(after[0]-50/(rect['width']-100)*after[1]))<.02
             assert page.locator('#songFollow').get_attribute('aria-pressed')=='false'
             assert page.locator('#songUndo').is_disabled()
-            page.keyboard.down('Shift');page.mouse.move(rect['x']+90+(rect['width']-100)*.2,rect['y']+278*rect['height']/470)
-            page.mouse.down();page.mouse.move(rect['x']+90+(rect['width']-100)*.75,rect['y']+278*rect['height']/470,steps=8);page.mouse.up();page.keyboard.up('Shift')
+            page.keyboard.down('Shift');page.mouse.move(rect['x']+90+(rect['width']-100)*.2,rect['y']+278*rect['height']/580)
+            page.mouse.down();page.mouse.move(rect['x']+90+(rect['width']-100)*.75,rect['y']+278*rect['height']/580,steps=8);page.mouse.up();page.keyboard.up('Shift')
             assert float(page.locator('#songRangeEnd').input_value())-float(page.locator('#songRangeStart').input_value())>.4
             assert page.locator('#songUndo').is_disabled()
             page.locator('#songFit').click()
@@ -80,10 +82,41 @@ def main():
             first=clock();page.wait_for_timeout(1000);elapsed=clock()-first;page.locator('#songPlay').click()
             assert .15<elapsed<.4,elapsed
             page.locator('#songSpeed').select_option('1')
-            before_trim=prep.song_projects.get(gid)['project']['words'];start=point(.75)
+            # Real waveform onset/release snapping. Ctrl-click remains selection;
+            # releasing Ctrl mid-drag restores continuous movement immediately.
+            page.wait_for_selector('#songTimeline[data-waveform=ready]')
+            if args.width<650:
+                page.locator('#songZoomIn').click();page.locator('#songScroll').focus();page.keyboard.press('Home')
+            original=prep.song_projects.get(gid)['project']['words']
+            def drag_word(start_time,delta,expected_edge,expected_time):
+                start=point(start_time);bounds=page.locator('#songTimeline').bounding_box();span=view()[1]
+                page.keyboard.down('Control');page.mouse.move(**start);page.mouse.down()
+                page.mouse.move(start['x']+(bounds['width']-100)*delta/span,start['y'],steps=8)
+                assert page.locator('#songTimeline').get_attribute('data-snap-edge')==expected_edge
+                assert abs(float(page.locator('#songTimeline').get_attribute('data-snap-time'))-expected_time)<.011
+                page.mouse.up();page.keyboard.up('Control')
+            drag_word(.75,.24,'start',.75)
+            moved=draft()['words'];assert abs(moved[0]['start']-.75)<.011 and abs(moved[0]['end']-1.25)<.011
+            page.locator('#songUndo').click();assert draft()['words']==original
+            drag_word(.5+.005,.24,'start',.75)
+            assert abs(draft()['words'][0]['start']-.75)<.011 and draft()['words'][0]['end']==1
+            page.locator('#songUndo').click();assert draft()['words']==original
+            drag_word(1-.005,.73,'end',1.75)
+            resized=draft()['words'];assert abs(resized[0]['end']-1.75)<.011
+            assert resized[0]['end']<=resized[1]['start'] and resized[1]['end']<=resized[2]['start']
+            page.locator('#songUndo').click();assert draft()['words']==original
+            start=point(.75);bounds=page.locator('#songTimeline').bounding_box();span=view()[1]
             page.keyboard.down('Control');page.mouse.move(**start);page.mouse.down()
+            page.mouse.move(start['x']+(bounds['width']-100)*.24/span,start['y'],steps=8)
+            page.keyboard.up('Control')
+            page.mouse.move(start['x']+(bounds['width']-100)*.22/span,start['y'])
+            assert page.locator('#songTimeline').get_attribute('data-snap-time') is None
+            page.mouse.up();assert abs(draft()['words'][0]['start']-.72)<.005
+            page.locator('#songUndo').click();page.locator('#songFit').click()
+            before_trim=prep.song_projects.get(gid)['project']['words'];start=point(.75)
+            page.keyboard.down('Alt');page.mouse.move(**start);page.mouse.down()
             page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.45/8,start['y'],steps=8)
-            page.mouse.up();page.keyboard.up('Control')
+            page.mouse.up();page.keyboard.up('Alt')
             trimmed=draft()['words'];assert abs(trimmed[1]['start']-1.45)<.001 and trimmed[1]['end']==1.6 and trimmed[2:]==before_trim[2:]
             page.locator('#songUndo').click();assert draft()['words']==before_trim
             page.mouse.dblclick(**point(.75))
@@ -133,7 +166,13 @@ def main():
             page.locator('#songTimeline').focus();page.keyboard.press('Control+c')
             assert '2 words copied' in page.locator('#songClipboardStatus').inner_text()
             page.mouse.click(**point(6.6,12));page.keyboard.press('Control+v')
-            page.wait_for_function("()=>document.getElementById('songClipboardStatus').textContent.includes('2 words pasted')")
+            try:page.wait_for_function("()=>document.getElementById('songClipboardStatus').textContent.includes('2 words pasted')")
+            except Exception:
+                page.screenshot(path='/tmp/gbr-lyric-clipboard-failure.png',full_page=True)
+                print(json.dumps({'status':page.locator('#songClipboardStatus').inner_text(),'clock':clock(),
+                    'focus':page.evaluate('document.activeElement?.tagName'),'toast':page.locator('#toast').all_text_contents(),
+                    'copied':copied,'words':draft()['words']}),flush=True)
+                raise
             pasted=draft()['words'];made=[w for w in pasted if w['id'] not in {v['id'] for v in before_copy}]
             assert len(made)==2 and made[0]['start']>6.55 and made[0]['start']<6.65
             for original,copy in zip(copied,made):
