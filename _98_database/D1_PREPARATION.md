@@ -60,6 +60,12 @@ argument creates a dated package. An interrupted package resumes its original
 snapshot and reuses verified objects. Repeating a completed output verifies that
 snapshot; choose a new output folder to include later reviews or edits.
 
+If SQL replay validation fails, the package remains incomplete and the operational
+database is unchanged. Keep the output folder, install the exporter fix with
+`git pull --ff-only origin main`, and repeat `prepare-d1` with the same `--output`.
+It rebuilds the projection and SQL from the existing snapshot; history repair does
+not need repeating. A successful retry still represents that original snapshot.
+
 The package contains:
 
 - `source.sqlite3`: the untouched consistent operational snapshot.

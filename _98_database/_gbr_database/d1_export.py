@@ -23,7 +23,9 @@ def sql_value(value):
     if isinstance(value, bytes):
         return "X'" + value.hex() + "'"
     if isinstance(value, str):
-        if '\x00' in value:
+        # Readers may normalise the SQL file's line endings. Encode multiline
+        # values as UTF-8 hex so that transport cannot change the stored text.
+        if any(character in value for character in '\x00\r\n'):
             return "CAST(X'" + value.encode('utf-8').hex() + "' AS TEXT)"
         return "'" + value.replace("'", "''") + "'"
     if isinstance(value, float) and not math.isfinite(value):
@@ -170,6 +172,14 @@ def reconciled_fingerprints(conn, store):
     return result
 
 
+def require_reconciliation(actual, expected, stage):
+    mismatches = sorted(table for table in actual.keys() | expected.keys()
+                        if actual.get(table) != expected.get(table))
+    if mismatches:
+        # Report schema names only; lyrics, captions and other values stay local.
+        raise ValueError(stage + ' did not preserve the complete dataset; mismatched tables: ' + ', '.join(mismatches))
+
+
 def export_sql(conn, destination, progress=lambda message: None):
     count, largest = 0, 0
     with Path(destination).open('w', encoding='utf-8', newline='\n') as handle:
@@ -213,7 +223,7 @@ def import_check(sql_path, target):
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('BEGIN')
         statement = ''
-        with Path(sql_path).open(encoding='utf-8') as handle:
+        with Path(sql_path).open(encoding='utf-8', newline='') as handle:
             for line in handle:
                 statement += line
                 if sqlite3.complete_statement(statement):
@@ -228,7 +238,7 @@ def import_check(sql_path, target):
 
 def verify_package(folder, progress=lambda message: None):
     folder = Path(folder).resolve(strict=True)
-    manifest = json.loads((folder / 'manifest.json').read_text())
+    manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
     if manifest.get('format') != 'gbr-d1-package-v1' or manifest.get('state') != 'complete':
         raise ValueError('D1 package has not finished validation')
     store = PayloadStore(folder / 'objects')
@@ -252,7 +262,7 @@ def prepare_d1(database, folder, progress=lambda message: None):
         raise ValueError('D1 output must not contain the operational database')
     manifest_path = folder / 'manifest.json'
     if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         if manifest.get('format') != 'gbr-d1-package-v1' or manifest.get('source_database') != str(database):
             raise ValueError('Output is not a resumable package for this database')
         if manifest.get('state') == 'complete':
@@ -286,12 +296,10 @@ def prepare_d1(database, folder, progress=lambda message: None):
         conn.execute('BEGIN IMMEDIATE')
         manifest.update(transform(conn, store, progress))
         check_integrity(conn)
-        if reconciled_fingerprints(conn, store) != expected:
-            raise ValueError('D1 projection failed exact typed-value reconciliation')
+        require_reconciliation(reconciled_fingerprints(conn, store), expected, 'D1 projection')
         conn.commit()
-        conn.execute('VACUUM')
-        if projected_db.stat().st_size > MAX_DATABASE_BYTES:
-            raise ValueError('Projected database exceeds the paid D1 database limit')
+        # VACUUM can renumber implicit rowids, invalidating both fingerprints and
+        # payload references. The SQL replay below compacts while retaining IDs.
         manifest.update(export_sql(conn, folder / 'import.sql', progress))
     manifest['state'] = 'validating'
     write_json(manifest_path, manifest)
@@ -300,11 +308,12 @@ def prepare_d1(database, folder, progress=lambda message: None):
     progress('Replaying the import with D1 SQL, row, column and parameter limits')
     import_check(folder / 'import.sql', verification)
     with closing(connect_readonly(verification)) as conn:
-        if reconciled_fingerprints(conn, store) != expected:
-            raise ValueError('D1 SQL round trip did not preserve the complete dataset')
+        require_reconciliation(reconciled_fingerprints(conn, store), expected, 'D1 SQL round trip')
     if verification.stat().st_size > MAX_DATABASE_BYTES:
         raise ValueError('Replayed database exceeds the paid D1 database limit')
-    remove_working_database(verification)
+    # Promote only the verified replay; a failed run remains safely resumable.
+    remove_working_database(projected_db)
+    verification.replace(projected_db)
     objects = []
     for ref in payload_inventory(store):
         path = store.path(ref)

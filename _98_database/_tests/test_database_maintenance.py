@@ -19,7 +19,7 @@ from _gbr_payloads import (PayloadStore, bounded_audit, canonical, cleanup_audit
                           reference, references, restore_audit)
 from _gbr_database.initialize import initialize
 from _gbr_database.maintenance import fingerprints, inspect_database, repair_database
-from _gbr_database.d1_export import prepare_d1, verify_package, reconciled_fingerprints
+from _gbr_database.d1_export import import_check, prepare_d1, verify_package, reconciled_fingerprints
 from _review.__main__ import ProcessLock
 from _review.db import Database
 
@@ -145,6 +145,82 @@ def test_d1_exact_round_trip_and_package_validation(populated, tmp_path):
     sql.write_text(sql.read_text() + '\nSELECT 1;\n')
     with pytest.raises(ValueError, match='SQL changed'):
         verify_package(tmp_path / 'd1')
+
+
+@pytest.mark.parametrize('text', [
+    'Windows lyrics\r\nNext line\r\n',
+    'Carriage return\rNext line\r',
+    'Mixed\r\nline\nendings\rand an apostrophe: isn\'t it?',
+    'Unix lyrics\nNext line\n',
+    'héllo 曲\x00\r\nPreserve every byte',
+])
+def test_d1_preserves_inline_text_through_newline_normalising_readers(tmp_path, text):
+    path = tmp_path / 'source.sqlite3'
+    with closing(sqlite3.connect(path)) as c:
+        c.execute('CREATE TABLE lyrics(id TEXT PRIMARY KEY,body TEXT)')
+        c.execute('INSERT INTO lyrics VALUES(?,?)', ('verse\r\n1', text)); c.commit()
+    output = tmp_path / 'd1'
+    prepare_d1(path, output)
+    # Import tools may read SQL in universal-newline mode. Data must survive even
+    # when that transport replaces every literal CRLF/CR with LF.
+    transported = tmp_path / 'transport.sql'
+    transported.write_text((output / 'import.sql').read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
+    replay = tmp_path / 'transport.sqlite3'
+    import_check(transported, replay)
+    for database in (path, output / 'database.sqlite3', replay):
+        with closing(sqlite3.connect(database)) as c:
+            assert c.execute('SELECT id,body FROM lyrics').fetchone() == ('verse\r\n1', text)
+
+
+def test_import_check_preserves_literal_line_endings_in_existing_sql(tmp_path):
+    sql = tmp_path / 'old-import.sql'
+    sql.write_bytes(b"CREATE TABLE lyrics(body TEXT);\nINSERT INTO lyrics VALUES('first\r\nsecond\rthird\nfourth');\n")
+    database = tmp_path / 'replay.sqlite3'
+    import_check(sql, database)
+    with closing(sqlite3.connect(database)) as c:
+        assert c.execute('SELECT body FROM lyrics').fetchone()[0] == 'first\r\nsecond\rthird\nfourth'
+
+
+def test_d1_keeps_sparse_implicit_rowids_and_their_payload_references(tmp_path):
+    path = tmp_path / 'source.sqlite3'
+    with closing(sqlite3.connect(path)) as c:
+        c.execute('CREATE TABLE notes(body TEXT)')
+        c.executemany('INSERT INTO notes(rowid,body) VALUES(?,?)', [(17, 'small'), (91, 'large\r\n' * 10000)])
+        c.commit()
+    output = tmp_path / 'd1'
+    report = prepare_d1(path, output)
+    with closing(sqlite3.connect(output / 'database.sqlite3')) as c:
+        assert [r[0] for r in c.execute('SELECT rowid FROM notes ORDER BY rowid')] == [17, 91]
+        assert c.execute("SELECT row_id FROM _gbr_payload_refs WHERE table_name='notes'").fetchone()[0] == 91
+        assert reconciled_fingerprints(c, PayloadStore(output / 'objects')) == report['reconciliation']
+
+
+def test_replay_mismatch_names_tables_and_can_resume_without_touching_source(tmp_path, monkeypatch):
+    import _gbr_database.d1_export as exporter
+    path = tmp_path / 'source.sqlite3'
+    with closing(sqlite3.connect(path)) as c:
+        c.execute('CREATE TABLE lyrics(id TEXT PRIMARY KEY,body TEXT)')
+        c.execute("INSERT INTO lyrics VALUES('verse','keep private original')"); c.commit()
+    original_import = exporter.import_check
+    def corrupt_replay(sql, database):
+        original_import(sql, database)
+        with closing(sqlite3.connect(database)) as c:
+            c.execute("UPDATE lyrics SET body='different private text'"); c.commit()
+    monkeypatch.setattr(exporter, 'import_check', corrupt_replay)
+    output = tmp_path / 'd1'
+    with pytest.raises(ValueError, match='lyrics') as failure:
+        prepare_d1(path, output)
+    assert 'private' not in str(failure.value)
+    assert json.loads((output / 'manifest.json').read_text(encoding='utf-8'))['state'] == 'validating'
+    with closing(sqlite3.connect(path)) as c:
+        assert c.execute('SELECT body FROM lyrics').fetchone()[0] == 'keep private original'
+        c.execute("UPDATE lyrics SET body='later desktop edit'"); c.commit()
+    monkeypatch.setattr(exporter, 'import_check', original_import)
+    assert prepare_d1(path, output)['state'] == 'complete'
+    with closing(sqlite3.connect(output / 'database.sqlite3')) as c:
+        assert c.execute('SELECT body FROM lyrics').fetchone()[0] == 'keep private original'
+    with closing(sqlite3.connect(path)) as c:
+        assert c.execute('SELECT body FROM lyrics').fetchone()[0] == 'later desktop edit'
 
 
 def test_interrupted_package_resumes_the_same_snapshot(populated, tmp_path):
