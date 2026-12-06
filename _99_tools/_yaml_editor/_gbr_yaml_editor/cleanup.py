@@ -28,6 +28,7 @@ from _review.indexer import audio_identity, number, as_text, parse_embedded
 from _review.metadata_identity import worker_intermediate, title as metadata_title
 from _review.song_names import SongNames, identifier
 from _review.util import digest, dumps, now, slug
+from _gbr_payloads import PayloadStore, cleanup_audit
 
 RENAMES = {'song_title': 'title', 'steps': 'sampler_steps',
            'text_encoder_model': 'text_encoder', 'diffusion_model': 'dit'}
@@ -718,8 +719,7 @@ def _apply_plan(plan_path, skip_errors=False):
             for group in plan['groups']:
                 conn.execute('INSERT INTO review_history(audio_id,generation_id,action,details_json,created_at) VALUES(?,?,?,?,?)',
                              (group['audio_id'], group['generation_ids'][0], 'generation_cleanup',
-                              dumps({'cleanup_id': plan['id'], 'plan_path': str(plan_path), 'notes': group['notes'],
-                                     'updates': group['updates'], 'files': [{k:v for k,v in item.items() if k not in {'content', 'diff'}} for item in group['files']]}), now()))
+                              cleanup_audit(group, plan['id'], plan_path, PayloadStore.for_database(plan['database'])), now()))
             conn.commit()
         plan['state'] = 'applied';persist(plan_path, plan)
     except Exception as exc:

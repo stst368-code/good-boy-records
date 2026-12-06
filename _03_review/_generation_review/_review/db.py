@@ -141,6 +141,8 @@ class Database:
                     conn.backup(snapshot)
                     if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         raise RuntimeError("Database backup failed verification; reviewer migration was not attempted")
+                from _gbr_payloads import PayloadStore, bundle_snapshot
+                self.migration_backup = bundle_snapshot(self.migration_backup, PayloadStore.for_database(self.path))
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             migration.migrate(conn, ANALYTICS_SQL)
@@ -182,3 +184,10 @@ class Database:
     def backup(self, destination):
         with closing(self.connect()) as source, closing(sqlite3.connect(destination)) as target:
             source.backup(target)
+
+    def backup_bundle(self, destination):
+        from _gbr_payloads import PayloadStore, bundle_snapshot
+        if Path(destination).exists():
+            raise FileExistsError(destination)
+        self.backup(destination)
+        return bundle_snapshot(destination, PayloadStore.for_database(self.path))

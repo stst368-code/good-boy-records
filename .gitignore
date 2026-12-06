@@ -219,6 +219,9 @@ _Reviewed/
 /_98_database/*.sqlite*
 /_98_database/*.db
 /_98_database/backups/
+/_98_database/_payloads/
+/_98_database/_exports/
+/_98_database/_maintenance/
 /_98_database/gbr-migration-*/
 !/_98_database/_tests/
 !/_98_database/_tests/test_*.py

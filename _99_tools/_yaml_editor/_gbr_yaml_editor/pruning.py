@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 
 from _review.util import digest, now, dumps
+from _gbr_payloads import PayloadStore, bounded_audit
 
 
 def quoted(name):
@@ -314,9 +315,10 @@ def apply(plan_path, plan):
                 if conn.execute('PRAGMA foreign_key_check').fetchone():
                     raise ValueError('Pruning would leave broken database relationships; no deletion committed')
                 conn.execute('INSERT INTO review_history(action,details_json,created_at) VALUES(?,?,?)',
-                             ('generation_cleanup_prune', dumps({'cleanup_id': plan['id'], 'recordings': len(removal['audio_ids']),
+                             ('generation_cleanup_prune', bounded_audit({'cleanup_id': plan['id'], 'recordings': len(removal['audio_ids']),
                                                                  'files': len(removal['files']), 'removed_recordings': removal['recordings'],
-                                                                 'removed_files': removal['files'], 'retained': removal['retained']}), now()))
+                                                                 'removed_files': removal['files'], 'retained': removal['retained']},
+                                                                      PayloadStore.for_database(plan['database'])), now()))
                 conn.commit()
             else:
                 conn.rollback()

@@ -101,8 +101,7 @@ def main(argv=None):
         db = Database(config.database)
         path = config.data / "backups" / ("review-" + now().replace(":", "-") + ".sqlite")
         path.parent.mkdir(parents=True, exist_ok=True)
-        db.backup(path)
-        print(path)
+        print(db.backup_bundle(path))
         return
     if args.command == "export":
         from .exports import dataset

@@ -702,8 +702,9 @@ def create_app(config_path, start_worker=True, database_path=None):
     def backup():
         path = config.data / "backups" / ("gbr-review-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6] + ".sqlite")
         path.parent.mkdir(parents=True, exist_ok=True)
-        service.db.backup(path)
-        return FileResponse(path, filename=path.name, media_type="application/vnd.sqlite3")
+        path = service.db.backup_bundle(path)
+        return FileResponse(path, filename=path.name,
+                            media_type="application/zip" if path.suffix == '.zip' else "application/vnd.sqlite3")
 
     @app.get("/api/export/{format}")
     def export(format: Literal["csv", "json", "parquet"], kind: str = "generations"):

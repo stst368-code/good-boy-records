@@ -1,5 +1,9 @@
 # Shared GBR database
 
+For oversized history repair and a verified private D1/R2 export, see
+[D1 preparation](D1_PREPARATION.md). These use the normal GBR launcher and preserve
+the operational database's records, IDs and original archived payloads.
+
 This directory owns the shared SQLite database. `_97_app` launches the platform;
 `_03_review` retains its existing review interface and services. The generation
 controller lives in `_02_generation`, with native execution workers in `_99_tools`.

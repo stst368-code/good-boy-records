@@ -10,14 +10,19 @@ from .util import now
 
 
 def bundle(db):
+    from _gbr_payloads import PayloadStore, restore_audit
     with closing(db.connect()) as c:
         c.execute('BEGIN')
         rows = lambda sql: [dict(r) for r in c.execute(sql)]
+        history = rows('SELECT * FROM review_history WHERE review_id IS NOT NULL')
+        store = PayloadStore.for_database(db.path)
+        for item in history:
+            item['details_json'] = restore_audit(item['details_json'], store)
         return {'schema_version': 4, 'format': 'gbr-reviews', 'exported_at': now(),
                 'reviews': rows('SELECT * FROM review_dataset ORDER BY audio_id,revision'),
                 'reviewers': rows('SELECT * FROM reviewers'),
                 'assessments': rows('SELECT * FROM assessments WHERE id IN (SELECT assessment_id FROM reviews)'),
-                'review_history': rows('SELECT * FROM review_history WHERE review_id IS NOT NULL'),
+                'review_history': history,
                 'tag_definitions': rows('SELECT * FROM review_tag_definitions')}
 
 
