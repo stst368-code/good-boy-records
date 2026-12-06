@@ -361,6 +361,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             if not count:raw=key+': '+text+'\n'+raw
         document.update(yaml=raw,sha256=sha(raw.encode()),metadata={**document['metadata'],'song_id':int(sid),'variant_id':int(vid)})
         choices.update(song_id=sid,variant_id=vid,sha256=document['sha256'])
+        manifest.setdefault('cloud_overrides',{}).update(yaml=True,identity=True)
         await s.update_manifest(gid,head,manifest)
         return {**document,'cloud':True}
 

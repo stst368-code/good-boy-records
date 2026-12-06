@@ -20,16 +20,17 @@ DEVICE=RUNTIME/'cloud-device.json'
 def build(destination=None):
     destination=Path(destination or RUNTIME/'cloud-build')
     destination.mkdir(parents=True,exist_ok=True)
-    package=destination/'_gbr_cloud';package.mkdir(exist_ok=True)
+    code=destination/'_src';code.mkdir(exist_ok=True)
+    package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
     for name in ['__init__.py','api.py','auth.py','codec.py','core.py','dictionary.py','runtime.py','publication.py','images.py','video.py']:
         shutil.copyfile(SOURCE/name,package/name)
-    shutil.copyfile(SOURCE/'entry.py',destination/'entry.py')
+    shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
     for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py']:
-        shutil.copyfile(ROOT/name,destination/name)
-    prep=destination/'_gbr_preparation';prep.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT/name,code/name)
+    prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_annotations.py','mastering.py','editorial.py','censorship.py','artwork.py','release_catalogue.py','video_model.py']:
         shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)
     public=destination/'public';public.mkdir(exist_ok=True)
@@ -47,11 +48,9 @@ def build(destination=None):
     (public/'static/sw.js').unlink(missing_ok=True)
     shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
     shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
-    config={'name':'gbr-studio','main':'entry.py','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',
+    config={'name':'gbr-studio','main':'_src/entry.py','base_dir':'_src','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',
             'compatibility_date':'2026-12-06','compatibility_flags':['python_workers'],
             'limits':{'cpu_ms':300000},'workers_dev':True,
-            'rules':[{'type':'PythonModule','globs':['entry.py','_gbr_*.py','_gbr_cloud/*.py','_gbr_preparation/*.py'],'fallthrough':False},
-                     {'type':'Text','globs':['__no_text_modules__'],'fallthrough':False}],
             'assets':{'directory':'public','binding':'ASSETS','run_worker_first':True},
             'd1_databases':[{'binding':'DB','database_name':'gbr-studio','database_id':'a253e478-0f25-49c4-9773-885fb1dd55aa'}],
             'r2_buckets':[{'binding':'PRIVATE','bucket_name':'gbr-studio-data'}, {'binding':'PUBLIC','bucket_name':'good-boy-records'}]}

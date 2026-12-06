@@ -401,6 +401,14 @@ class CloudStudio:
         song={**song,'project':clean}
         manifest={k:v for k,v in body.items() if k not in {'records','assets','expected_head_id'}}
         manifest['song']=song
+        if existing:
+            previous=await get_json(self.bucket,json.loads(existing['manifest_key']))
+            overrides=previous.get('cloud_overrides',{})
+            for field in ('yaml','identity'):
+                if overrides.get(field) and field in previous:manifest[field]=previous[field]
+            if overrides:manifest['cloud_overrides']=overrides
+            supplied={task['id'] for task in manifest.get('task_summaries',[])}
+            manifest['task_summaries']=[*manifest.get('task_summaries',[]),*[task for task in previous.get('task_summaries',[]) if task['id'] not in supplied]]
         ref=await put_json(self.bucket,manifest)
         head=body.get('initial_revision_id')
         if head and not await self.one("SELECT 1 FROM processing_tasks WHERE id=? AND generation_id=? AND kind='song_project'",(head,gid)):head=None
@@ -414,12 +422,15 @@ class CloudStudio:
                                (asset['id'],None if asset['kind']=='sound_clip' else gid,asset['kind'],asset['sha256'],metadata)))
         for offset in range(0,len(statements),60):await self.db.batch(statements[offset:offset+60])
         stamp=now()
-        statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'))),
+        statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
                     ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
                      (gid,source['sha256'],source_id,canonical({**source,'recording':body['recording']}),head,canonical(ref),stamp)),
                     ('DELETE FROM gbr_cloud_guards',())]
         if not existing:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
-        await self.db.batch(statements)
+        try:await self.db.batch(statements)
+        except Exception as exc:
+            if 'CHECK constraint' in str(exc):raise Conflict('Cloud metadata changed during sync; reload its latest version before retrying') from exc
+            raise
         return {'generation_id':gid,'ready':True,'revision_id':head}
 
     async def processing(self):

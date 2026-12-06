@@ -344,5 +344,55 @@ def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,t
     assert not any(key in config for key in ['containers','queues','durable_objects'])
     assert config['d1_databases'][0]['database_name']=='gbr-studio'
     assert [r['bucket_name'] for r in config['r2_buckets']]==['gbr-studio-data','good-boy-records']
-    assert config['rules'][0]['globs']==['entry.py','_gbr_*.py','_gbr_cloud/*.py','_gbr_preparation/*.py']
-    assert not (built/'_gbr_cloud/worker.py').exists() and not (built/'_gbr_cloud/native_video.py').exists()
+    assert config['main']=='_src/entry.py' and config['base_dir']=='_src'
+    assert 'rules' not in config
+    assert (built/'_src/_gbr_cloud/api.py').is_file()
+    assert not (built/'_src/_gbr_cloud/worker.py').exists() and not (built/'_src/_gbr_cloud/native_video.py').exists()
+
+
+def test_native_media_refresh_retains_cloud_identity_and_artwork_notes(cloud):
+    from fastapi.testclient import TestClient
+    core,payload=cloud;current=save(core);_,token=device(core)
+    head,manifest=run(core.manifest('generation'))
+    manifest['identity']={'songs':[{'id':'98','title':'Example'}],'variants':[],'song_id':None,'variant_id':None,'sha256':manifest['yaml']['sha256']}
+    run(core.update_manifest('generation',head,manifest))
+    app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'))
+    with TestClient(app,base_url='https://studio.test',headers={'Authorization':'Bearer '+token}) as client:
+        updated=client.post('/api/preparation/projects/generation/identity',json={'song_id':98,'variant_id':1,'expected_sha256':manifest['yaml']['sha256']})
+        assert updated.status_code==200,updated.text
+        brief=client.post('/api/preparation/projects/generation/artwork',json={'family':'comfyui','direction':'Keep this hand-written visual direction','references':[],'seed':0})
+        assert brief.status_code==200,brief.text
+    refreshed=deepcopy(payload);refreshed.update(expected_head_id=current['revision_id'],initial_revision_id=current['revision_id'])
+    run(core.ingest(refreshed))
+    _,retained=run(core.manifest('generation'))
+    assert retained['yaml']['metadata']['song_id']==98
+    assert retained['identity']['song_id']=='98'
+    assert any(t['recipe'].get('direction')=='Keep this hand-written visual direction' for t in retained['task_summaries'])
+
+
+@pytest.mark.parametrize('change',['local','remote','both'])
+def test_sync_distinguishes_one_sided_changes_from_a_real_conflict(cloud,tmp_path,monkeypatch,change):
+    from types import SimpleNamespace
+    from _gbr_cloud import bridge as module,sync
+    core,_=cloud;original=save(core);old=original['revision_id'];local=deepcopy(original);remote=deepcopy(original)
+    if change in {'local','both'}:local['revision_id']='local-new-version'
+    if change in {'remote','both'}:remote['revision_id']='remote-new-version'
+    rows=[{'generation_id':'generation','status':'selected','head':local['revision_id'],'last_task':3,'tasks':3}]
+    inserted=[];uploaded=[]
+    def one(sql,args):return None if 'SELECT 1' in sql else {'n':4,'total':4}
+    prep=SimpleNamespace(db=SimpleNamespace(all=lambda *args:deepcopy(rows),one=one,execute=lambda *args:inserted.append(args)),song_projects=SimpleNamespace(get=lambda gid:deepcopy(local)))
+    class Transport:
+        def request(self,path,body=None):
+            if path=='/api/cloud/sync-state':return {'projects':[{'generation_id':'generation','head_id':remote['revision_id'],'status':'selected'}]}
+            if path.endswith('/song-project'):return deepcopy(remote)
+            raise AssertionError(path)
+    monkeypatch.setattr(module.Client,'load',lambda path:Transport())
+    def upload(prep,client,gid,*,expected_head):
+        uploaded.append(expected_head);return {'revision_id':local['revision_id']}
+    monkeypatch.setattr(sync,'sync_recording',upload)
+    bridge=module.Bridge(tmp_path,prep);bridge.config.parent.mkdir(parents=True);bridge.config.write_text('{}')
+    bridge.state={'generation':{'head':old,'marker':[old,1,1]}}
+    bridge.sync_once()
+    if change=='local':assert uploaded==[old] and not inserted and not bridge.error
+    elif change=='remote':assert not uploaded and len(inserted)==1 and not bridge.error
+    else:assert not uploaded and not inserted and 'Both machines' in bridge.error

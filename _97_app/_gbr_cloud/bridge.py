@@ -104,7 +104,7 @@ class Bridge:
                 except CloudError as error:
                     if error.status!=404:raise
                     remote=None
-                if remote and remote['revision_id']!=local['revision_id']:
+                if remote and remote['revision_id']!=local['revision_id'] and remote['revision_id']!=previous.get('head'):
                     if previous.get('head')!=local['revision_id']:
                         raise ValueError('Both machines have unsynchronised versions of '+gid[:12]+'. Local and cloud versions were retained')
                     if remote['source_sha256']!=local['source_sha256']:raise ValueError('Cloud source differs; original local files were retained')
