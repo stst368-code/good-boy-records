@@ -69,8 +69,15 @@ def main():
                 page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()
                 page.locator('#cloudDeviceDialog [data-close]').click()
-                # A browser outage retains the exact unsaved document; returning online uses CAS.
+                # Download once, then reopen the complete editor with no network.
+                page.locator('#offlineDownload').click()
+                page.wait_for_function("()=>document.getElementById('toast')?.textContent.includes('downloaded for offline')")
                 context.set_offline(True)
+                page.reload()
+                page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
+                assert page.locator('#songTimeline').is_visible()
+                page.locator('#workbenchTab-lyrics').click()
+                page.locator('#songLyricText button').first.click()
                 page.locator('#songInspector [data-key=start]').fill('.2');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.includes('Offline')")
                 assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length")==1

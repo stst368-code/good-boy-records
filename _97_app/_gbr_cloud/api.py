@@ -157,7 +157,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if not re.fullmatch('[a-f0-9]{64}',digest):raise ValueError('Invalid object checksum')
         if not request.state.device:raise HTTPException(403,'A paired machine is required for bulk transfers')
         s=studio(request);size=int(request.headers.get('content-length','0'))
-        if not 0<size<=2*1024**3:raise ValueError('Upload an object between 1 byte and 2 GiB')
+        if not 0<size<=8*1024**2:raise ValueError('Use multipart uploads for objects larger than 8 MiB')
         existing=await s.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(digest,))
         if existing:
             if existing['size_bytes']!=size:raise Conflict('Immutable object size differs')
@@ -187,7 +187,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         s=studio(request);value=await body(request)
         digest=value.get('sha256') or '';size=value.get('size');owner='owner' if request.state.owner else request.state.device
         if (digest and not re.fullmatch('[a-f0-9]{64}',digest)) or type(size) is not int or not 0<size<=(2*1024**3 if request.state.device else 128*1024**2):raise ValueError('Invalid multipart upload')
-        identifier=uuid.uuid4().hex;key='gbr/studio/objects/'+digest[:2]+'/'+digest if digest else 'gbr/studio/uploads/'+identifier
+        # Stage privately until verified; a bad retry must never overwrite an
+        # already registered source with the same declared checksum.
+        identifier=uuid.uuid4().hex;key='gbr/studio/uploads/'+identifier
         mime=str(value.get('mime') or 'application/octet-stream')[:100]
         upload=await s.bucket.begin_upload(key,mime,digest)
         await s.db.batch([('INSERT INTO gbr_cloud_uploads(id,device_id,sha256,size_bytes,mime,key,upload_id,created) VALUES(?,?,?,?,?,?,?,?)',

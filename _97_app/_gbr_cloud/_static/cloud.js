@@ -5,9 +5,12 @@ const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&
 let toastTimer,prep,published=false;
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
 function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
+function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
 async function send(path,body){
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
- const value=await response.json();if(!response.ok){const error=Error(value.detail||'Studio request failed');error.status=response.status;throw error;}return value;
+ const value=await response.json();if(!response.ok){const error=Error(value.detail||'Studio request failed');error.status=response.status;throw error;}
+ if(body===undefined&&!navigator.onLine&&path.startsWith('/preparation/projects?'))value.projects=value.projects.filter(p=>offlineRecordings().includes(p.generation_id));
+ return value;
 }
 async function api(path,body){
  if(body!==undefined&&processingKind(path,body)){
@@ -50,17 +53,22 @@ async function devices(){
 q('cloudSettings').onclick=async()=>{q('cloudDeviceDialog').showModal();await devices().catch(e=>toast(e.message));};
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
-q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');await caches.delete('gbr-cloud-offline-v1');location.reload();};
+q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');await caches.delete('gbr-cloud-offline-v1');location.reload();};
 q('offlineDownload').onclick=async()=>{
  const gid=q('prepProject')?.value;if(!gid)return toast('Choose a recording first.');
  const button=q('offlineDownload');button.disabled=true;
  try{
-  await navigator.storage?.persist?.();const cache=await caches.open('gbr-cloud-offline-v1');
+  if(!('serviceWorker'in navigator))throw Error('Offline editing needs a browser with installed app support.');
+  await navigator.serviceWorker.ready;await navigator.storage?.persist?.();const cache=await caches.open('gbr-cloud-offline-v1');
   const value=await send('/cloud/projects/'+gid+'/assets');
-  const paths=[...['song-project','waveform','yaml','editorial'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
+  const paths=['/api/releases/library/settings','/api/preparation/effects','/api/preparation/references','/api/preparation/sounds','/api/censorship/runtime',
+   '/api/releases/projects/'+gid+'/display-name',
+   ...['song-project','waveform','yaml','editorial','identity'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
    ...value.assets.filter(a=>a.kind!=='source_audio').map(a=>'/api/preparation/artifacts/'+encodeURIComponent(a.id)),
    ...value.assets.filter(a=>a.kind==='sound_clip').map(a=>'/api/preparation/sounds/'+encodeURIComponent(a.id)+'/audio')];
+  for(const isPublished of [false,true])for(const flagged of [false,true])for(const focused of ['',gid])paths.push('/api/preparation/projects?'+new URLSearchParams({focused,published:String(isPublished),flagged_only:String(flagged)}));
   let done=0;for(const path of paths){button.textContent=`Downloading ${++done}/${paths.length}`;const response=await fetch(path);if(!response.ok)throw Error('A required file could not be downloaded');await cache.put(path,response);}
+  localStorage.setItem('gbr-cloud-offline-recordings',JSON.stringify([...new Set([...offlineRecordings(),gid])]));
   toast('Recording downloaded for offline editing on this device.');
  }catch(error){toast(error.message);}finally{button.disabled=false;button.textContent='Download for offline';}
 };

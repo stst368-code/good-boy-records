@@ -46,6 +46,10 @@ def build(destination=None):
     (public/'manifest.webmanifest').write_text(json.dumps(manifest),encoding='utf-8')
     # Keep a distinct app shell; the local server's worker is not deployed here.
     (public/'static/sw.js').unlink(missing_ok=True)
+    shell=['/']+['/'+path.relative_to(public).as_posix() for path in sorted(public.rglob('*'))
+        if path.is_file() and path.suffix in {'.js','.css','.svg','.png','.webmanifest'} and path.name!='sw.js']
+    shell+=['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css']
+    (public/'shell-assets.json').write_text(json.dumps(shell),encoding='utf-8')
     shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
     shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
     config={'name':'gbr-studio','main':'_src/entry.py','base_dir':'_src','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',

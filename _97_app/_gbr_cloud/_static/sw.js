@@ -1,9 +1,16 @@
-const SHELL='gbr-cloud-shell-v1',DATA='gbr-cloud-offline-v1';
-self.addEventListener('install',event=>event.waitUntil(caches.open(SHELL).then(cache=>cache.addAll(['/','/cloud.js','/cloud.css','/manifest.webmanifest','/static/icon-192.png']))));
-self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+const SHELL='gbr-cloud-shell-v2',DATA='gbr-cloud-offline-v1';
+const PUBLIC_ASSETS=new Set(['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css']);
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const response=await fetch('/shell-assets.json',{cache:'no-store'});if(!response.ok)throw Error('Offline app files are unavailable');
+ const paths=await response.json(),cache=await caches.open(SHELL);await cache.addAll(paths);
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ for(const key of await caches.keys())if(key.startsWith('gbr-cloud-shell-')&&key!==SHELL)await caches.delete(key);
+ await self.clients.claim();
+})()));
 self.addEventListener('fetch',event=>{
  const request=event.request,url=new URL(request.url);if(request.method!=='GET'||url.origin!==location.origin)return;
- const api=url.pathname.startsWith('/api/');
+ const api=url.pathname.startsWith('/api/')&&!PUBLIC_ASSETS.has(url.pathname);
  const never=/^\/api\/cloud\/(session|login|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing(?:\?|$)/.test(url.pathname)||url.pathname==='/api/releases/activity';
  if(never)return;
  event.respondWith((async()=>{

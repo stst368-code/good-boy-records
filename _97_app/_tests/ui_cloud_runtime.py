@@ -66,6 +66,11 @@ def check(folder,url):
     transfer=client.request('/api/cloud/uploads',{'sha256':digest,'size':len(clip),'mime':'audio/flac'})
     client.request('/api/cloud/uploads/'+transfer['id']+'/1',clip,method='PUT',headers={'Content-Type':'application/octet-stream'})
     assert client.request('/api/cloud/uploads/'+transfer['id']+'/complete',{})['sha256']==digest
+    bad=client.request('/api/cloud/uploads',{'sha256':payload['source']['sha256'],'size':len(raw),'mime':'audio/flac'})
+    client.request('/api/cloud/uploads/'+bad['id']+'/1',b'x'*len(raw),method='PUT')
+    try:client.request('/api/cloud/uploads/'+bad['id']+'/complete',{})
+    except CloudError as error:assert error.status==400
+    else:raise AssertionError('An incorrect checksum was registered')
     client.request('/api/cloud/sync',payload)
     current=client.request('/api/preparation/projects/generation/song-project')
     saved=client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':current['revision_id'],

@@ -67,7 +67,7 @@ class Client:
             if known['size']!=size:raise ValueError('Cloud object size differs')
             return {'sha256':checksum,'size':size}
         mime=mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
-        if size<=64*1024**2:
+        if size<=8*1024**2:
             with path.open('rb') as stream:
                 self.request('/api/cloud/objects/'+checksum,stream,method='PUT',headers={'Content-Length':str(size),'Content-Type':mime})
         else:
