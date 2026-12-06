@@ -205,6 +205,7 @@ def test_inspection_reports_actions_without_exposing_payloads(populated):
     entry = next(r for r in report['history'] if r['action'] == 'generation_cleanup')
     assert entry['max_payload_bytes'] == len(history.encode())
     assert 'updates' not in json.dumps(report)
+    assert report['review_inventory']['unreviewed_audio'] == 1
 
 
 def test_repair_handles_a_history_record_above_the_old_editor_limit(tmp_path):
@@ -322,3 +323,16 @@ def test_d1_does_not_advertise_a_package_with_an_unusable_view(tmp_path):
     with pytest.raises(sqlite3.OperationalError, match='no such function'):
         prepare_d1(path, output)
     assert json.loads((output / 'manifest.json').read_text())['state'] != 'complete'
+
+
+@pytest.mark.parametrize('command', ['inspect-database','repair-database','prepare-d1','verify-d1'])
+def test_database_commands_never_run_layout_migrations(command, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / '_97_app'))
+    import run_gbr
+    import platform_commands
+    import _gbr_layout
+    def forbidden(*args):
+        raise AssertionError('Database care must not move files through a layout migration')
+    monkeypatch.setattr(_gbr_layout, 'migrate', forbidden)
+    monkeypatch.setattr(platform_commands, 'dispatch', lambda arguments: 0)
+    assert run_gbr.main([command]) == 0

@@ -140,6 +140,14 @@ def inspect_database(database):
                   'database_bytes': conn.execute('PRAGMA page_count').fetchone()[0] * conn.execute('PRAGMA page_size').fetchone()[0],
                   'foreign_key_violations': sum(1 for _ in conn.execute('PRAGMA foreign_key_check')),
                   'history': []}
+        if {'audio', 'generations', 'reviews', 'media_files'} <= set(names):
+            report['review_inventory'] = {
+                'audio_total': conn.execute('SELECT COUNT(*) FROM audio').fetchone()[0],
+                'generations_total': conn.execute('SELECT COUNT(*) FROM generations').fetchone()[0],
+                'reviews_total': conn.execute('SELECT COUNT(*) FROM reviews').fetchone()[0],
+                'unreviewed_audio': conn.execute('''SELECT COUNT(*) FROM audio a
+                    WHERE NOT EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=a.id)''').fetchone()[0],
+                'media_marked_missing': conn.execute("SELECT COUNT(*) FROM media_files WHERE storage_state='missing'").fetchone()[0]}
         if 'review_history' in names:
             report['history'] = [{'action': r[0], 'rows': r[1], 'payload_bytes': r[2], 'max_payload_bytes': r[3]}
                 for r in conn.execute('''SELECT action,COUNT(*),COALESCE(SUM(length(CAST(details_json AS BLOB))),0),

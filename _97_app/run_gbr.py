@@ -34,7 +34,8 @@ def prepare_configuration(root, path):
 def main(argv=None):
     from platform_commands import COMMANDS, dispatch
     argv = list(sys.argv[1:] if argv is None else argv)
-    if '--help' not in argv and '-h' not in argv:
+    database_command = bool(argv) and argv[0] in {'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1'}
+    if not database_command and '--help' not in argv and '-h' not in argv:
         from _gbr_layout import migrate
         try:
             migrate(ROOT)
