@@ -1,0 +1,183 @@
+"""User-owned processor for the cloud queue; never creates or rents a worker."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from .client import Client,CloudError
+
+ROOT=Path(__file__).resolve().parents[2]
+_speed=None
+
+
+def alignment_python():
+    candidates=[ROOT/'_99_tools/_workers_processing/.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')]
+    for candidate in candidates:
+        if candidate.is_file():return candidate
+    if all(importlib.util.find_spec(n) for n in ['torch','demucs','whisperx']):return Path(sys.executable)
+    return None
+
+
+def benchmark(directory):
+    """A short local encode measures CPU speed; it is advice, not a render guarantee."""
+    global _speed
+    if _speed is not None:return _speed or None
+    _speed=0
+    try:
+        with tempfile.TemporaryDirectory(prefix='.cpu-check-',dir=directory) as temporary:
+            started=time.monotonic()
+            result=subprocess.run([shutil.which('ffmpeg'),'-nostdin','-v','error','-f','lavfi','-i',
+                'anoisesrc=duration=10:sample_rate=48000:amplitude=0.1','-ac','2','-af',
+                'equalizer=f=500:t=q:w=1:g=2,acompressor=threshold=0.2:ratio=2,alimiter=limit=0.89',
+                '-c:a','flac','-sample_fmt','s32',str(Path(temporary)/'test.flac')],capture_output=True,timeout=30)
+            if result.returncode==0:_speed=10/max(.05,time.monotonic()-started)
+    except (OSError,subprocess.TimeoutExpired):pass
+    return _speed or None
+
+
+def capabilities(directory,alignment=False,comfy=None):
+    import psutil
+    ffmpeg=shutil.which('ffmpeg')
+    audio=bool(ffmpeg and all(importlib.util.find_spec(n) for n in ['numpy','soundfile']))
+    supported=['audio_render'] if audio else []
+    if alignment and alignment_python():supported.append('lyric_alignment')
+    if audio and shutil.which('ffprobe') and importlib.util.find_spec('PIL'):supported.append('video_render')
+    if comfy and 'video_render' in supported:supported.append('video_generate')
+    try:battery=psutil.sensors_battery()
+    except (OSError,NotImplementedError):battery=None
+    return {'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
+            'scratch_available_bytes':shutil.disk_usage(directory).free,
+            'on_battery':bool(battery and not battery.power_plugged),'busy':False,
+            'audio_realtime_factor':benchmark(directory) if audio else None}
+
+
+def execute(client,task,cache,stop=None,comfy=None):
+    stop=stop or threading.Event();directory=Path(cache);directory.mkdir(parents=True,exist_ok=True)
+    assets={a['id']:a for a in task['assets']}
+    source_id=task['source_asset'];source=client.download(assets[source_id],directory)
+    project=task['recipe']['song_project']
+    from _gbr_preparation.project_model import validate
+    from _gbr_render_policy import requirements,assess
+    validate(project,task['source']['duration'],project['words'])
+    advice=assess({**capabilities(directory,task['kind']=='lyric_alignment',comfy),'id':task.get('worker_id')},task['requirements'])
+    if not advice['eligible']:raise ValueError('; '.join(advice['reasons']))
+    recipe={**task['recipe'],'clips':{}}
+    stems={}
+    for identifier in {s['clip_id'] for s in project['sounds']}:
+        asset=assets.get(identifier)
+        if not asset:raise ValueError('A sound clip is unavailable')
+        path=client.download(asset,directory)
+        import soundfile as sf
+        try:info=sf.info(path)
+        except RuntimeError:
+            normalized=directory/(asset['sha256']+'-decoded.flac')
+            reply=subprocess.run([shutil.which('ffmpeg'),'-nostdin','-v','error','-y','-i',str(path),'-t','121','-ar','48000','-ac','2',str(normalized)],capture_output=True,timeout=180)
+            if reply.returncode:raise ValueError('Cannot decode imported sound')
+            path=normalized;info=sf.info(path)
+        if not 0<info.duration<=120.001:raise ValueError('Sound clip is outside its allowed duration')
+        from .client import digest
+        recipe['clips'][identifier]={'path':str(path),'sha256':digest(path),'duration':info.duration}
+    if project.get('stem_task_id'):
+        for kind,label in [('stem_vocals','vocals'),('stem_accompaniment','accompaniment')]:
+            asset=next((a for a in assets.values() if a['kind']==kind and json.loads(a['metadata_json']).get('processing_task_id')==project['stem_task_id']),None)
+            if not asset:raise ValueError('A selected stem has not finished uploading')
+            stems[label]=str(client.download(asset,directory))
+    with tempfile.TemporaryDirectory(prefix='.cloud-render-',dir=directory) as temporary:
+        folder=Path(temporary);progress=folder/'progress.json'
+        request={'kind':task['kind'],'source':str(source),'source_sha256':task['input_sha256'],
+                 'duration':task['source']['duration'],'recipe':recipe,'output':str(folder/'result'),
+                 'progress_file':str(progress),'stems':stems or None}
+        interpreter=sys.executable
+        if task['kind']=='lyric_alignment':
+            request['recipe']={**recipe,'words':project['words'],'language':project['language']}
+            script=ROOT/'_99_tools/_workers_processing/alignment.py'
+            interpreter=str(alignment_python() or sys.executable)
+            # Cloud preparation uses CPU alignment so a paired desktop may keep diffusing.
+            request['_device']='cpu'
+        elif task['kind'].startswith('video_'):
+            from .native_video import execute as render_video
+            result=render_video(client,task,assets,folder,directory,stop,comfy)
+            return upload_result(client,task,result,folder)
+        elif task['kind']=='release_prepare':
+            from .release import prepare
+            request['context']=task['manifest']
+            result=prepare(request,client,assets,folder)
+            return upload_result(client,task,result,folder)
+        else:script=ROOT/'_99_tools/_workers_processing/worker.py'
+        environment=os.environ.copy();environment.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
+        with (folder/'stdout.json').open('w+b') as stdout,(folder/'stderr.log').open('w+b') as stderr:
+            environment['PYTHONPATH']=os.pathsep.join([str(ROOT),str(ROOT/'_04_preparation'),environment.get('PYTHONPATH','')])
+            process=subprocess.Popen([interpreter,str(script)],stdin=subprocess.PIPE,stdout=stdout,stderr=stderr,env=environment)
+            process.stdin.write(json.dumps(request,ensure_ascii=False).encode());process.stdin.close()
+            started=time.monotonic();next_report=0
+            try:
+                while process.poll() is None:
+                    if stop.wait(.5):raise InterruptedError('Processor stopped')
+                    if time.monotonic()-started>max(900,min(21600,task['source']['duration']*12+300)):
+                        raise RuntimeError('Processing exceeded the project runtime limit. The saved project is retained; retry on another machine')
+                    if time.monotonic()>=next_report:
+                        values={'phase':'processing','message':'Processing on this machine','elapsed_seconds':round(time.monotonic()-started,1)}
+                        if progress.is_file():
+                            try:values.update(json.loads(progress.read_text(encoding='utf-8')))
+                            except (OSError,ValueError):pass
+                        client.request('/api/cloud/tasks/'+task['id']+'/progress',{'lease':task['lease'],'progress':values})
+                        next_report=time.monotonic()+5
+                if process.returncode:
+                    stderr.seek(0);raise RuntimeError(stderr.read()[-3000:].decode('utf-8',errors='replace'))
+                stdout.seek(0);result=json.load(stdout)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:process.kill();process.wait()
+        return upload_result(client,task,result,folder)
+
+
+def upload_result(client,task,result,folder):
+    assets=[]
+    for item in [{'output':result['output'],'artifact_kind':result['artifact_kind'],'metadata':result.get('metadata',{})},*result.get('additional_outputs',[])]:
+        path=Path(item['output']).resolve()
+        if not path.is_file() or not path.is_relative_to(Path(folder).resolve()):raise ValueError('Processor returned an invalid output')
+        uploaded=client.upload(path)
+        assets.append({**uploaded,'kind':item['artifact_kind'],'metadata':item.get('metadata',{})})
+    payload={'lease':task['lease'],'assets':assets,'measurements':result.get('measurements',{})}
+    if result.get('release'):payload['release']=result['release']
+    return client.request('/api/cloud/tasks/'+task['id']+'/complete',payload)
+
+
+def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None):
+    stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
+    client=Client.load(config)
+    comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
+    while not stop.is_set():
+        values=capabilities(cache,alignment,comfy)
+        client.request('/api/cloud/heartbeat',values)
+        task=client.request('/api/cloud/claim',{}).get('task')
+        if not task:
+            if once:return
+            stop.wait(3);continue
+        heartbeat_stop=threading.Event()
+        def heartbeat():
+            while not heartbeat_stop.wait(8):
+                try:
+                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy),'busy':True})
+                    client.request('/api/cloud/tasks/'+task['id']+'/progress',{'lease':task['lease'],'progress':{}})
+                except (OSError,CloudError):pass
+        reporter=threading.Thread(target=heartbeat,daemon=True);reporter.start()
+        try:
+            print('Processing '+task['kind']+' · '+task['generation_id'][:12],flush=True)
+            execute(client,task,cache,stop,comfy)
+            print('Completed and verified upload.',flush=True)
+        except (OSError,ValueError,RuntimeError) as error:
+            if not stop.is_set():
+                try:client.request('/api/cloud/tasks/'+task['id']+'/fail',{'lease':task['lease'],'error':str(error)[:3000]})
+                except (OSError,CloudError):pass
+            print(str(error),file=sys.stderr,flush=True)
+        finally:heartbeat_stop.set();reporter.join(timeout=2)
+        if once:return

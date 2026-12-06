@@ -62,7 +62,7 @@ def warp(segment):
 def validate(project, source_duration, baseline):
     from .editorial import validate_lyrics
     from .mastering import validate_effects
-    from .service import mix_recipe
+    from .mastering import mix_recipe
     if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id'}:
         raise ValueError('Invalid song project')
     if project.get('version') != 1:

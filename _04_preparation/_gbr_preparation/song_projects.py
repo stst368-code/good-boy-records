@@ -91,11 +91,8 @@ class SongProjects:
 
     @staticmethod
     def audio_key(project,source_sha,clip_hashes):
-        from .service import canonical
-        music=[{k:v for k,v in section.items() if k!='label'} for section in project['segments']]
-        sounds=[{k:v for k,v in clip.items() if k not in {'id','label'}} for clip in project['sounds']]
-        return hashlib.sha256(canonical([source_sha,music,sounds,project['mix'],
-            project.get('stem_task_id'),clip_hashes]).encode()).hexdigest()
+        from .project_annotations import audio_key
+        return audio_key(project,source_sha,clip_hashes)
 
     def reuse_audio(self,gid,revision_id):
         """Rebind new annotations to a verified master without another DSP pass."""

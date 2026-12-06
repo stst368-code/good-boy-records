@@ -9,11 +9,15 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / '_99_tools' / '_workers_infdit'
 COMMANDS = {'setup-generation', 'doctor-generation', 'test-generation', 'setup-runpod', 'doctor-runpod',
             'migrate', 'init-db', 'check-references', 'plan-r2', 'check-comfy', 'doctor-processing', 'setup-processing', 'processing-worker', 'cleanup-generations', 'backfill-vocals',
-            'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1'}
+            'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1',
+            'cloud-build','cloud-deploy','cloud-connect','cloud-sync','cloud-worker'}
 
 
 def dispatch(arguments):
     command, *tail = arguments
+    if command.startswith('cloud-'):
+        from cloud_commands import main
+        return main(command,tail)
     if command in {'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1'}:
         from database_commands import main
         return main(command, tail)

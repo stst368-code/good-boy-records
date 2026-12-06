@@ -29,6 +29,9 @@ jobs:
       - run: python -m pip install -r _03_review/_generation_review/requirements-dev.txt
       - run: python -m pytest _98_database/_tests -q
       - run: python -m pytest _01_writing/_tests _04_preparation/_tests _02_generation/_tests/test_layout.py -q
+      - run: python -m pytest _97_app/_tests -q
+      - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/cloud-controls.js
+      - run: node --input-type=module --check < _97_app/_gbr_cloud/_static/cloud.js
       - run: node --input-type=module --check < _01_writing/_static/writing.js
       - run: node --input-type=module --check < _01_writing/_static/authoring.js
       - run: node --input-type=module --check < _01_writing/_static/lyric-editor.js
@@ -66,6 +69,8 @@ jobs:
         run: |
           GBR_TEST_BROWSER="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           python _04_preparation/_tests/ui_song_player_switch.py --browser "$GBR_TEST_BROWSER"
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER"
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390
           python _04_preparation/_tests/ui_song_alignment.py --browser "$GBR_TEST_BROWSER"
           python _04_preparation/_tests/ui_song_alignment.py --browser "$GBR_TEST_BROWSER" --width 390
           python _04_preparation/_tests/ui_preparation_navigation.py --browser "$GBR_TEST_BROWSER"

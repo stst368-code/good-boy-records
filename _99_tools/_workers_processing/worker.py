@@ -7,9 +7,30 @@ import shutil
 import re
 import subprocess
 import sys
+import time
 
 # Shared lyric presentation rules are also used by rendered master sidecars.
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from _gbr_render_progress import report
+
+
+def render_process(command,request,duration):
+    """Report encoded audio time. A healthy slow processor is allowed to finish."""
+    folder=Path(request['output']).parent
+    with (folder/'ffmpeg-render.log').open('w+b') as errors:
+        process=subprocess.Popen(command[:-1]+['-progress','pipe:1','-nostats',command[-1]],stdout=subprocess.PIPE,stderr=errors)
+        try:
+            for raw in iter(process.stdout.readline,b''):
+                key,_,value=raw.decode('utf-8',errors='replace').strip().partition('=')
+                if key=='out_time_us':
+                    try:report(request,'effects','Applying effects and encoding audio',.45+.4*min(1,int(value)/1e6/max(.01,duration)))
+                    except ValueError:pass
+            process.wait()
+            if process.returncode:
+                errors.seek(0);raise RuntimeError(errors.read()[-5000:].decode('utf-8',errors='replace'))
+        finally:
+            if process.poll() is None:process.terminate();process.wait()
+            process.stdout.close()
 
 
 def limiter_filters(ffmpeg, limit_db, sample_rate):
@@ -55,6 +76,7 @@ def render(request):
     if not ffmpeg:raise RuntimeError('FFmpeg is required for previews and master candidates')
     version=subprocess.run([ffmpeg,'-version'],capture_output=True,text=True,check=True, encoding="utf-8", errors="replace").stdout.splitlines()[0]
     recipe=request['recipe'];mix=recipe['mix'];duration=float(request['duration'])
+    report(request,'preparing','Preparing the saved arrangement',0)
     original_request=request
     if recipe.get('song_project'):
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_04_preparation'))
@@ -124,8 +146,8 @@ def render(request):
         try:os.link(request['source'],output)
         except OSError:shutil.copyfile(request['source'],output)
     else:
-        process=subprocess.run(command,capture_output=True,text=True,timeout=550, encoding="utf-8", errors="replace")
-        if process.returncode:raise RuntimeError(process.stderr[-5000:])
+        render_process(command,request,float(recipe['seconds']) if request['kind']=='mix_preview' else duration)
+    report(request,'verifying','Checking rendered audio and measuring loudness',.9)
     info=sf.info(output)
     peak=0.;squares=0.;samples=0
     for block in sf.blocks(output,blocksize=65536,dtype='float64',always_2d=True):
@@ -143,6 +165,7 @@ def render(request):
         features=visuals({**request,'source':str(output),'source_sha256':checksum(output),
                           'output':str(output.parent/'song-features')})
         result['additional_outputs']=sidecars(original_request,output,features)
+    report(request,'complete','Render complete',1)
     return result
 
 

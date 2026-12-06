@@ -21,9 +21,10 @@ from conftest import complete,archive_all
 @pytest.fixture
 def prepared(tmp_path):
     root=tmp_path/'repo'
-    for relative in ['_gbr_alignment.py','_gbr_censorship.py','_gbr_vocals.py','_gbr_censor_words.json','_98_database/_gbr_database/processing.sql','_99_tools/_workers_processing/worker.py',
+    for relative in ['_gbr_alignment.py','_gbr_censorship.py','_gbr_vocals.py','_gbr_render_progress.py','_gbr_censor_words.json','_98_database/_gbr_database/processing.sql','_99_tools/_workers_processing/worker.py',
                      '_04_preparation/_gbr_preparation/mastering.py',
                      '_04_preparation/_gbr_preparation/project_audio.py',
+                     '_04_preparation/_gbr_preparation/project_annotations.py',
                      '_04_preparation/_gbr_preparation/project_model.py',
                      '_04_preparation/_gbr_preparation/editorial.py']:
         path=root/relative;path.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/relative,path)

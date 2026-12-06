@@ -20,10 +20,7 @@ import uuid
 import zlib
 from .artwork import brief
 from .editorial import lyric_words,position_lyrics,validate_lyrics,lighting
-from .mastering import validate_effects
-
-DEFAULT_MIX = {'gain_db':0., 'bass_db':0., 'mid_db':0., 'treble_db':0.,
-               'vocal_db':0., 'accompaniment_db':0., 'reverb':0., 'room_seconds':1.2, 'fade_in':0., 'fade_out':0., 'limiter_db':None}
+from .mastering import validate_effects, DEFAULT_MIX, mix_recipe
 
 
 def canonical(value):
@@ -41,22 +38,6 @@ def now():
     from datetime import datetime, timezone
     return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
 
-
-def mix_recipe(value):
-    if not isinstance(value,dict) or set(value)-set(DEFAULT_MIX)-{'effects'}:
-        raise ValueError('Unknown mixing control')
-    effects = validate_effects(value.get('effects', []))
-    result = {key: value.get(key, default) for key, default in DEFAULT_MIX.items()}
-    limits={'gain_db':(-24,12),'bass_db':(-12,12),'mid_db':(-12,12),'treble_db':(-12,12),
-            'vocal_db':(-24,12),'accompaniment_db':(-24,12),'reverb':(0,1),'room_seconds':(.1,4),'fade_in':(0,30),'fade_out':(0,60),'limiter_db':(-12,0)}
-    for key,(low,high) in limits.items():
-        v=result[key]
-        if key=='limiter_db' and v is None:continue
-        if isinstance(v,bool) or not isinstance(v,(float,int)) or not math.isfinite(v) or not low<=v<=high:
-            raise ValueError('Invalid '+key)
-    if effects:
-        return {'version': 2, **result, 'effects': effects}
-    return {'version': 1, **result}
 
 
 class Preparation:
@@ -468,7 +449,7 @@ class Preparation:
                     stems=self.stems(task['generation_id'],recipe['stem_task_id'],task['input_sha256'])
                     if {key:value['sha256'] for key,value in stems.items()}!=recipe['stem_hashes']:raise ValueError('Stem identities changed')
                     request['stems']={key:value['path'] for key,value in stems.items()}
-                timeout=600
+                timeout=max(600,min(21600,math.ceil(row['duration']*12+300)))
                 if task['kind']=='lyric_alignment':
                     request['recipe']['words']=recipe.get('words',lyric_words(json.loads(row['parsed_json']).get('lyrics','')))
                     if recipe.get('reuse_stem_task_id'):request['vocal_source']=self.stems(task['generation_id'],recipe['reuse_stem_task_id'],task['input_sha256'])['vocals']['path']

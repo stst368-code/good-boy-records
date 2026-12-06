@@ -248,3 +248,11 @@ _03_review/_generation_review/config.json
 _03_review/_generation_review/config.json
 
 .caption-history/
+
+# Cloud builds, credentials and tests
+.dev.vars
+.wrangler/
+node_modules/
+!/_97_app/_tests/
+!/_97_app/_tests/test_*.py
+!/_97_app/_tests/ui_*.py

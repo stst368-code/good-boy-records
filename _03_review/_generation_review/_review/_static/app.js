@@ -2,6 +2,7 @@ import {toggleChoices,selectChoices} from "/static/choices.js";
 import {ReviewTags, savedTags} from "/static/tags.js";
 import {formatTime as fmt, initPlayer} from "/static/player.js";
 import {initActivity} from "/static/studio-ui.js";
+import {renderChoice,initCloudConnection,processingKind} from '/static/cloud-controls.js';
 const $=id=>document.getElementById(id);
 const reviewTags=new ReviewTags($("tagGroups"),$("clearTags"));
 const studioActivity=initActivity({api,toast,navigate:view=>navigate(view)});
@@ -12,6 +13,9 @@ let toastTimer, loadSequence=0, prefetchTimer, heartbeatTimer, reviewerChanging=
 let reviewAudio = null;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500);}
 async function api(path,body){
+  if(state.cloud&&body&&processingKind(path,body)){
+    const choice=await renderChoice(api,path,{...body,kind:processingKind(path,body)});if(!choice)throw Error('Processing request cancelled');body={...body,...choice};
+  }
   const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify(body)};
   options.headers={...(options.headers||{}),...(state.reviewerId?{'X-GBR-Reviewer':state.reviewerId}:{})};
   const response=await fetch('/api'+path,options);
@@ -1355,6 +1359,9 @@ async function boot(){
   const b=await api('/bootstrap?include_directories=false');if(!b.authenticated){if(!$('loginDialog').open)$('loginDialog').showModal();return;}
   reviewTags.configure(b.review_tags||[]);
   state.canConfigure=b.can_configure;
+  state.cloud=Boolean(b.cloud?.configured);
+  if(!state.cloudSettings)state.cloudSettings=initCloudConnection(api,toast);
+  state.cloudSettings?.refresh();
   studioActivity.enable(state.canConfigure);
   state.canManageHost=b.can_manage_host;
   $('workspaceMenu').hidden=!state.canConfigure;

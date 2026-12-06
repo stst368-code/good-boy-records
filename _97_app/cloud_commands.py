@@ -1,0 +1,135 @@
+"""Build/deploy Studio and connect user-owned machines through the normal launcher."""
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+
+ROOT=Path(__file__).resolve().parents[1]
+SOURCE=ROOT/'_97_app/_gbr_cloud'
+RUNTIME=ROOT/'_97_app/_runtime'
+DEVICE=RUNTIME/'cloud-device.json'
+
+
+def build(destination=None):
+    destination=Path(destination or RUNTIME/'cloud-build')
+    destination.mkdir(parents=True,exist_ok=True)
+    package=destination/'_gbr_cloud';package.mkdir(exist_ok=True)
+    for name in ['__init__.py','api.py','auth.py','codec.py','core.py','dictionary.py','runtime.py','publication.py','images.py','video.py']:
+        shutil.copyfile(SOURCE/name,package/name)
+    shutil.copyfile(SOURCE/'entry.py',destination/'entry.py')
+    sys.path.insert(0,str(ROOT))
+    from _gbr_censorship import baseline
+    (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py']:
+        shutil.copyfile(ROOT/name,destination/name)
+    prep=destination/'_gbr_preparation';prep.mkdir(exist_ok=True)
+    for name in ['__init__.py','project_model.py','project_annotations.py','mastering.py','editorial.py','censorship.py','artwork.py','release_catalogue.py','video_model.py']:
+        shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)
+    public=destination/'public';public.mkdir(exist_ok=True)
+    for path in (SOURCE/'_static').iterdir():shutil.copyfile(path,public/path.name)
+    shutil.copytree(ROOT/'_03_review/_generation_review/_review/_static',public/'static',dirs_exist_ok=True)
+    shutil.copytree(ROOT/'_04_preparation/_static',public/'tools/preparation',dirs_exist_ok=True)
+    (public/'tools/generation').mkdir(exist_ok=True)
+    shutil.copyfile(ROOT/'_02_generation/_static/selection.js',public/'tools/generation/selection.js')
+    shared=public/'shared';shared.mkdir(exist_ok=True)
+    for name in ['vocal-censor.js','lyric-presentation.js','lyric-view.css']:shutil.copyfile(ROOT/'_96_website'/name,shared/name)
+    manifest=json.loads((public/'static/manifest.webmanifest').read_text())
+    manifest.update(name='Good Boy Records Studio',short_name='GBR Studio')
+    (public/'manifest.webmanifest').write_text(json.dumps(manifest),encoding='utf-8')
+    # Keep a distinct app shell; the local server's worker is not deployed here.
+    (public/'static/sw.js').unlink(missing_ok=True)
+    shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
+    shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
+    config={'name':'gbr-studio','main':'entry.py','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',
+            'compatibility_date':'2026-12-06','compatibility_flags':['python_workers'],
+            'limits':{'cpu_ms':300000},'workers_dev':True,
+            'rules':[{'type':'PythonModule','globs':['entry.py','_gbr_*.py','_gbr_cloud/*.py','_gbr_preparation/*.py'],'fallthrough':False},
+                     {'type':'Text','globs':['__no_text_modules__'],'fallthrough':False}],
+            'assets':{'directory':'public','binding':'ASSETS','run_worker_first':True},
+            'd1_databases':[{'binding':'DB','database_name':'gbr-studio','database_id':'a253e478-0f25-49c4-9773-885fb1dd55aa'}],
+            'r2_buckets':[{'binding':'PRIVATE','bucket_name':'gbr-studio-data'}, {'binding':'PUBLIC','bucket_name':'good-boy-records'}]}
+    (destination/'wrangler.jsonc').write_text(json.dumps(config,indent=2)+'\n',encoding='utf-8')
+    return destination
+
+
+def uv_command():
+    if shutil.which('uv'):return ['uv']
+    tooling=RUNTIME/'cloud-tooling';tooling.mkdir(parents=True,exist_ok=True)
+    env=os.environ.copy();env['PYTHONPATH']=str(tooling)
+    check=subprocess.run([sys.executable,'-m','uv','--version'],env=env,capture_output=True)
+    if check.returncode:subprocess.run([sys.executable,'-m','pip','install','--target',str(tooling),'uv'],check=True)
+    return [sys.executable,'-m','uv']
+
+
+def deploy():
+    from _gbr_cloud.auth import password_hash
+    password=getpass.getpass('Choose the Cloud Studio sign-in password (at least 12 characters): ')
+    if password!=getpass.getpass('Repeat password: '):raise ValueError('Passwords do not match')
+    encoded=password_hash(password);password=None
+    folder=build();command=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13','pywrangler']
+    environment=os.environ.copy()
+    tooling=RUNTIME/'cloud-tooling'
+    if tooling.is_dir():environment['PYTHONPATH']=str(tooling)
+    subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,check=True)
+    # Deploy fails closed until both secrets are installed; never embeds credentials in assets.
+    subprocess.run(command+['deploy'],env=environment,check=True)
+    payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
+    subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,check=True)
+    print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
+    print('In Settings, create a pairing code, then connect this machine. The local database remains your rollback backup.')
+    return 0
+
+
+def main(command,arguments):
+    sys.path[:0]=[str(ROOT),str(ROOT/'_97_app'),str(ROOT/'_04_preparation')]
+    if command=='cloud-build':
+        parser=argparse.ArgumentParser(description='Build the authenticated D1/R2 Studio package without deploying or reading the local database.')
+        parser.add_argument('--output',type=Path)
+        args=parser.parse_args(arguments);print(build(args.output));return 0
+    if command=='cloud-deploy':
+        argparse.ArgumentParser(description='Deploy Studio on the existing Cloudflare account, D1 database and R2 buckets. Never provisions render compute.').parse_args(arguments)
+        return deploy()
+    if command=='cloud-connect':
+        parser=argparse.ArgumentParser(description='Pair this installation with Cloud Studio. Keys are saved only on this machine.')
+        parser.add_argument('url');parser.add_argument('--code',required=True);parser.add_argument('--name',default=socket.gethostname())
+        parser.add_argument('--render',action='store_true',help='Allow this machine to pick up automatic CPU renders while GBR is open.')
+        args=parser.parse_args(arguments)
+        from _gbr_cloud.client import enrol
+        result=enrol(args.url,args.code,DEVICE,args.name)
+        value=json.loads(DEVICE.read_text());value['render']=args.render;DEVICE.write_text(json.dumps(value),encoding='utf-8')
+        try:DEVICE.chmod(0o600)
+        except OSError:pass
+        print(json.dumps(result));return 0
+    if command=='cloud-worker':
+        parser=argparse.ArgumentParser(description='Run only the paired-machine processor. Does not require a local copy of the database or model weights for audio renders.')
+        parser.add_argument('--once',action='store_true');parser.add_argument('--alignment',action='store_true',help='Also accept alignment when its model environment is installed.')
+        parser.add_argument('--comfy-url',help='Use an existing ComfyUI instance on this machine for crop animations; never creates a pod.')
+        args=parser.parse_args(arguments)
+        from _gbr_cloud.worker import run
+        if args.comfy_url:
+            from urllib.parse import urlsplit
+            parsed=urlsplit(args.comfy_url)
+            if parsed.scheme not in {'http','https'} or parsed.hostname not in {'127.0.0.1','localhost','::1'} or parsed.username or parsed.password:raise ValueError('Use a loopback ComfyUI URL on this paired machine')
+        try:run(DEVICE,RUNTIME/'cloud-media',alignment=args.alignment,once=args.once,comfy=args.comfy_url)
+        except KeyboardInterrupt:return 130
+        return 0
+    if command=='cloud-sync':
+        parser=argparse.ArgumentParser(description='Upload verified Preparation bundles without moving/deleting local files.')
+        parser.add_argument('--include-waiting',action='store_true',help='Also upload recordings whose automated alignment is still waiting.')
+        args=parser.parse_args(arguments)
+        sys.path.insert(0,str(ROOT/'_03_review/_generation_review'))
+        from _review.app import create_app
+        from _gbr_cloud.bridge import Bridge
+        app=create_app(ROOT/'_03_review/_generation_review/config.json',start_worker=False,database_path=ROOT/'_98_database/gbr.sqlite3')
+        bridge=Bridge(ROOT,app.state.preparation)
+        try:bridge.sync_once(force=args.include_waiting)
+        finally:app.state.service.close();app.state.publisher.close()
+        status=bridge.status();print(json.dumps(status));return int(bool(status.get('error')))
+    raise ValueError('Unknown cloud command')

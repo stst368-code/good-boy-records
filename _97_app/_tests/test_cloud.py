@@ -1,0 +1,348 @@
+"""Cloud edits, atomic pickup, disconnected processors and private media access."""
+import asyncio
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import time
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[2]
+for directory in [ROOT,ROOT/'_97_app',ROOT/'_04_preparation',ROOT/'_98_database',ROOT/'_03_review/_generation_review']:
+    sys.path.insert(0,str(directory))
+from _gbr_cloud.api import create_app
+from _gbr_cloud.auth import password_hash
+from _gbr_cloud.core import CloudStudio,Conflict
+from _gbr_cloud.codec import canonical,pack,unpack
+from _gbr_render_policy import requirements,assess
+from _gbr_preparation.editorial import lyric_words,position_lyrics
+from _gbr_preparation.mastering import DEFAULT_MIX
+
+
+class Database:
+    def __init__(self,path):
+        self.connection=sqlite3.connect(path,check_same_thread=False)
+        self.connection.row_factory=sqlite3.Row
+        self.connection.execute('PRAGMA foreign_keys=ON')
+    async def all(self,sql,args=()):return [dict(r) for r in self.connection.execute(sql,args)]
+    async def batch(self,statements):
+        with self.connection:
+            for sql,args in statements:self.connection.execute(sql,args)
+
+
+class Bucket:
+    def __init__(self):self.files={}
+    async def put(self,key,raw,mime):self.files[key]=bytes(raw)
+    async def read(self,key,limit):
+        raw=self.files[key]
+        if len(raw)>limit:raise ValueError('Object too large')
+        return raw
+    async def chunks(self,key,start,length):yield self.files[key][start:start+length]
+    async def write_stream(self,key,stream,size,digest,mime):
+        raw=b''.join([block async for block in stream])
+        if len(raw)!=size or digest is not None and hashlib.sha256(raw).hexdigest()!=digest:raise ValueError('Upload checksum or size mismatch')
+        self.files[key]=raw
+        return hashlib.sha256(raw).hexdigest()
+    async def copy_from(self,source,source_key,key,mime,digest):self.files[key]=source.files[source_key]
+    async def read_version(self,key,limit):
+        raw=self.files.get(key)
+        return (raw,hashlib.sha256(raw).hexdigest()) if raw else (None,None)
+    async def compare_put(self,key,raw,etag):
+        _,previous=await self.read_version(key,10000000)
+        if previous!=etag:return False
+        self.files[key]=raw;return True
+
+
+def run(awaitable):return asyncio.run(awaitable)
+
+
+@pytest.fixture
+def cloud(tmp_path):
+    from _gbr_database.initialize import initialize
+    path=tmp_path/'cache.sqlite3';initialize(path)
+    db=Database(path)
+    db.connection.executescript((ROOT/'_04_preparation/../_98_database/_gbr_database/processing.sql').read_text())
+    db.connection.executescript('CREATE TABLE _gbr_payload_refs(table_name TEXT,row_id INTEGER,column_name TEXT,reference_json TEXT,PRIMARY KEY(table_name,row_id,column_name));')
+    db.connection.executescript((ROOT/'_97_app/_gbr_cloud/schema.sql').read_text())
+    bucket=Bucket();core=CloudStudio(db,bucket)
+    now='2026-12-06T19:00:00Z'
+    db.connection.execute("INSERT INTO songs VALUES('song','Example','Rock',NULL)")
+    db.connection.execute("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) VALUES('audio',?,10,48000,2,?)",('b'*64,now))
+    db.connection.execute("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) VALUES('generation','audio','song','meta','source.flac','original',?)",(now,))
+    db.connection.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('generation','selected',?)",(now,));db.connection.commit()
+    words=position_lyrics(lyric_words('hello world\n(backing vocal)'),10)
+    document={'version':1,'segments':[{'id':'a'*32,'kind':'audio','start':0,'end':10,'mode':'normal','gain_db':0,'effects':[],'label':'Original'}],
+              'sounds':[],'words':words,'approved':True,'language':'en','artwork_id':None,'stem_task_id':None,
+              'mix':{**DEFAULT_MIX,'limiter_db':-1},'lighting':{'sensitivity':1,'cues':[]}}
+    raw=b'example audio bytes';digest=hashlib.sha256(raw).hexdigest()
+    run(bucket.put('source',raw,'audio/flac'));run(core.register_object(digest,'source',len(raw),'audio/flac'))
+    payload={'recording':{'generation_id':'generation','audio_id':'audio','title':'Example'},
+             'source':{'sha256':digest,'size':len(raw),'duration':10,'sample_rate':48000,'channels':2},
+             'song':{'project':document,'input_artifact_id':None,'lyrics_sha256':'c'*64},
+             'assets':[],'records':[],'waveform':{'format':'gbr-waveform-v2','source_sha256':digest,'duration':10,'sample_rate':48000,'channels':2,'peak_step':1,'peaks':[[[-.1,.1],[-.1,.1]]]*10,'snap_points':[]},
+             'editorial':{'words':words,'approved':True,'language':'en','duration':10,'sensitivity':1,'sections':[],'features':None,'lyric_task_id':None},
+             'yaml':{'metadata':{'title':'Example','language':'en','lyrics':'hello world\n(backing vocal)'},'yaml':'title: Example\nlanguage: en\n','sha256':'c'*64}}
+    run(core.ingest(payload))
+    yield core,payload
+    db.connection.close()
+
+
+def save(core):
+    value=run(core.project('generation'))
+    return run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':value['project']}))
+
+
+def device(core,name='Laptop',low=False):
+    token=name+'-secret';identifier=name.lower()
+    capabilities={'capabilities':['audio_render'],'memory_available_bytes':1024**3 if low else 8*1024**3,
+                  'scratch_available_bytes':10*1024**3,'audio_realtime_factor':.5 if low else 4}
+    run(core.db.batch([('INSERT INTO gbr_cloud_devices(id,name,token_sha256,capabilities_json,last_seen) VALUES(?,?,?,?,?)',
+                        (identifier,name,hashlib.sha256(token.encode()).hexdigest(),canonical(capabilities),time.time()))]))
+    return identifier,token
+
+
+def test_shared_project_conflict_preserves_word_attributes_and_original(cloud):
+    core,payload=cloud;original=deepcopy(payload['song']['project']);value=save(core)
+    before=deepcopy(value['project']);changed=deepcopy(before)
+    changed['words'][0]['parts']=[{'text':'hel','start':0,'end':.7},{'text':'lo','start':.7,'end':1}]
+    changed['words'][0]['censor_override']='never';changed['words'][0]['start']+=.01
+    result=run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':changed}))
+    assert result['project']['words'][0]['parts']==changed['words'][0]['parts']
+    assert result['project']['words'][0]['censor_override']=='never'
+    assert all(w['backing'] for w in result['project']['words'][2:])
+    with pytest.raises(Conflict):run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':before}))
+    assert run(core.project('generation',value['revision_id']))['project']==before
+    assert 'parts' not in payload['song']['project']['words'][0]
+    assert payload['song']['project']==original
+
+
+def test_deferred_manual_work_never_starts_until_explicit_start(cloud):
+    core,_=cloud;value=save(core);identifier,_=device(core)
+    queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id'],'pickup':'manual'}))
+    assert run(core.claim(identifier))['task'] is None
+    assert run(core.task(queued['id']))['status']=='waiting'
+    run(core.dispatch_action(queued['id'],'start',{}))
+    assert run(core.claim(identifier))['task']['id']==queued['id']
+
+
+def test_low_power_machine_is_advised_not_silently_used(cloud):
+    core,_=cloud;value=save(core);identifier,_=device(core,low=True)
+    queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    assert run(core.claim(identifier))['task'] is None
+    run(core.dispatch_action(queued['id'],'start',{'allow_low_power':True}))
+    assert run(core.claim(identifier))['task']['id']==queued['id']
+
+
+def test_claim_is_exclusive_and_expired_worker_cannot_complete(cloud):
+    core,_=cloud;value=save(core);first,_=device(core);second,_=device(core,'Desktop')
+    queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    task=run(core.claim(first))['task'];assert run(core.claim(second))['task'] is None
+    run(core.db.batch([('UPDATE gbr_cloud_dispatch SET lease_until=0 WHERE task_id=?',(task['id'],))]))
+    retry=run(core.claim(second))['task'];assert retry['id']==task['id'] and retry['lease']!=task['lease']
+    with pytest.raises(Conflict):run(core.complete(task['id'],first,task['lease'],{'assets':[]}))
+    assert run(core.task(queued['id']))['status']=='running'
+
+
+def test_new_edit_blocks_old_render_from_becoming_current_master(cloud):
+    core,_=cloud;value=save(core);identifier,_=device(core)
+    queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    task=run(core.claim(identifier))['task']
+    changed=deepcopy(value['project']);changed['mix']['gain_db']=-3
+    run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':changed}))
+    with pytest.raises(Conflict):run(core.complete(task['id'],identifier,task['lease'],{'assets':[]}))
+    assert run(core.task(task['id']))['status']=='cancelled'
+
+
+def test_payload_corruption_and_size_bombs_are_rejected():
+    ref,data=pack(b'lyrics'*1000)
+    assert unpack(data,ref)=='lyrics'*1000
+    with pytest.raises(ValueError):unpack(data,{**ref,'sha256':'0'*64})
+    with pytest.raises(ValueError):unpack(data,{**ref,'size_bytes':10})
+
+
+def test_media_auth_ranges_and_revoked_device(cloud):
+    from fastapi.testclient import TestClient
+    core,payload=cloud;identifier,token=device(core)
+    app=create_app(core.db,core.bucket,secret='test-secret',password=password_hash('test-password-only'))
+    with TestClient(app,base_url='https://studio.test') as client:
+        assert client.get('/api/preparation/audio/generation').status_code==401
+        headers={'Authorization':'Bearer '+token,'Range':'bytes=0-6'}
+        response=client.get('/api/preparation/audio/generation',headers=headers)
+        assert response.status_code==206 and response.content==b'example'
+        assert response.headers['content-range'].startswith('bytes 0-6/')
+        run(core.db.batch([('UPDATE gbr_cloud_devices SET revoked=1 WHERE id=?',(identifier,))]))
+        assert client.get('/api/preparation/audio/generation',headers=headers).status_code==401
+
+
+def test_pair_code_is_single_use_and_worker_cannot_pair_others(cloud):
+    from fastapi.testclient import TestClient
+    core,_=cloud;app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'))
+    with TestClient(app,base_url='https://studio.test') as client:
+        assert client.post('/api/cloud/login',json={'password':'test-password-only'}).status_code==403
+        assert client.post('/api/cloud/login',json={'password':'test-password-only'},headers={'Origin':'https://studio.test'}).status_code==200
+        code=client.post('/api/cloud/admin/pair',json={},headers={'Origin':'https://studio.test'}).json()['code']
+        client.cookies.clear()
+        enrolled=client.post('/api/cloud/enrol',json={'code':code,'name':'Laptop'})
+        assert enrolled.status_code==200
+        assert client.post('/api/cloud/enrol',json={'code':code}).status_code==403
+        assert client.post('/api/cloud/admin/pair',json={},headers={'Authorization':'Bearer '+enrolled.json()['token']}).status_code==403
+
+
+def test_gpu_is_not_a_requirement_and_scratch_estimate_scales():
+    project={'segments':[{'kind':'audio','start':0,'end':360}],'mix':{},'sounds':[]}
+    needed=requirements('mix_master',project,{'duration':360,'sample_rate':48000,'channels':2})
+    assert not needed['gpu_required'] and needed['memory_bytes']<1024**3
+    good=assess({'capabilities':['audio_render'],'memory_available_bytes':4*1024**3,'scratch_available_bytes':10*1024**3},needed)
+    assert good['eligible']
+    assert not assess({'capabilities':['audio_render'],'memory_available_bytes':10,'scratch_available_bytes':10},needed)['eligible']
+
+
+def test_ingest_keeps_existing_payloads_and_source_identity(cloud):
+    core,payload=cloud
+    raw='original data '*2000;ref,zipped=pack(raw.encode())
+    row=run(core.one("SELECT rowid FROM generations WHERE id='generation'"))
+    run(core.bucket.put(ref['key'],zipped,'application/gzip'))
+    run(core.db.batch([("INSERT INTO _gbr_payload_refs VALUES('generations',?,'original_filename',?)",(row['rowid'],canonical(ref)))]))
+    update=deepcopy(payload);update['records']=[{'table':'generations','values':{'id':'generation','original_filename':'stale local filename'}}]
+    run(core.ingest(update))
+    stored=run(core.hydrate('generations',run(core.one("SELECT rowid __rid,* FROM generations WHERE id='generation'"))))
+    assert stored['original_filename']==raw
+    update['source']['sha256']='0'*64
+    with pytest.raises(Conflict):run(core.ingest(update))
+
+
+def test_ended_tasks_cannot_be_changed_or_restarted(cloud):
+    core,_=cloud;value=save(core)
+    with pytest.raises(KeyError):run(core.dispatch_action(value['revision_id'],'retry',{}))
+    identifier,_=device(core)
+    first=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    second=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id'],'pickup':'manual'}))
+    assert first['id']==second['id']
+    assert run(core.claim(identifier))['task']['id']==first['id']
+
+
+def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path):
+    import io
+    import numpy as np
+    import soundfile as sf
+    from fastapi.testclient import TestClient
+    from _gbr_cloud.worker import execute
+    from _gbr_cloud.client import Client
+    core,payload=cloud
+    raw=io.BytesIO();sf.write(raw,.1*np.sin(2*np.pi*330*np.arange(480000)/48000),48000,format='FLAC',subtype='PCM_24')
+    data=raw.getvalue();digest=hashlib.sha256(data).hexdigest()
+    run(core.db.batch([('DELETE FROM gbr_cloud_projects',()),('DELETE FROM gbr_cloud_assets',())]))
+    run(core.bucket.put('real-source',data,'audio/flac'));run(core.register_object(digest,'real-source',len(data),'audio/flac'))
+    payload=deepcopy(payload);payload['source'].update(sha256=digest,size=len(data),channels=1)
+    payload['yaml']['metadata'].update(song_id=98,variant_id=1,cluster='Rock')
+    run(core.ingest(payload));value=save(core)
+    identifier,token=device(core);public=Bucket();core.public=public
+    app=create_app(core.db,core.bucket,public=public,secret='test',password=password_hash('test-password-only'))
+    with TestClient(app,base_url='https://studio.test') as web:
+        class Transport(Client):
+            def request(self,path,body=None,*,method=None,headers=None,raw=False):
+                supplied={'Authorization':'Bearer '+token,**(headers or {})}
+                data=body.read() if hasattr(body,'read') else body
+                response=web.request(method or ('POST' if data is not None else 'GET'),path,
+                    headers=supplied,**({'json':data} if isinstance(data,(dict,list)) else {'content':data}))
+                if not response.is_success:raise RuntimeError(response.text)
+                return response.content if raw else response.json()
+            def download(self,asset,directory):
+                path=Path(directory)/(asset['sha256']+('.flac' if asset['mime']=='audio/flac' else '.json'))
+                content=self.request('/api/preparation/artifacts/'+asset['id'],raw=True)
+                assert len(content)==asset['size'] and hashlib.sha256(content).hexdigest()==asset['sha256']
+                path.write_bytes(content);return path
+        client=Transport('https://studio.test',token)
+        job=client.request('/api/preparation/projects/generation/jobs',{'kind':'mix_master','song_project_id':value['revision_id'],'pickup':'manual'})
+        assert run(core.claim(identifier))['task'] is None and not public.files
+        client.request('/api/cloud/tasks/'+job['id']+'/start',{})
+        task=run(core.claim(identifier))['task'];execute(client,task,tmp_path)
+        result=run(core.task(task['id']));assert result['status']=='done'
+        master=next(a for a in result['artifacts'] if a['kind']=='master_candidate')
+        lyrics=run(core.sidecar(task['id'],'project_lyrics'))
+        assert lyrics['approved'] and [w['text'] for w in lyrics['words']]==[w['text'] for w in value['project']['words']]
+        assert all(w['backing'] for w in lyrics['words'][2:])
+        assert run(core.processing())['items'][0]['progress']['phase']=='complete'
+        assert not public.files
+        changed=deepcopy(value['project']);changed['words'][0]['start']+=.02
+        for word in changed['words']:word['estimated']=False
+        saved=run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':changed}))
+        assert saved['reused_master_id']
+        reused=run(core.one('SELECT sha256 FROM gbr_cloud_assets WHERE id=?',(saved['reused_master_id'],)))
+        assert reused['sha256']==master['sha256']
+        # No DSP task was queued for the lyric-only save; output audio stays byte-identical.
+        assert run(core.claim(identifier))['task'] is None
+        # The video tab uses the same master/lyrics and a user-owned CPU compositor.
+        from PIL import Image
+        image=io.BytesIO();Image.new('RGB',(64,64),'navy').save(image,format='PNG')
+        import base64
+        art=client.request('/api/preparation/projects/generation/artwork/import',{'content':base64.b64encode(image.getvalue()).decode()})
+        video=client.request('/api/preparation/projects/generation/video')
+        assert not video['eligible']
+        video=client.request('/api/preparation/projects/generation/video',{'parent_revision_id':None,'input_artifact_id':saved['reused_master_id'],'artwork_id':art['id'],'project':video['project']})
+        assert video['eligible']
+        queued_video=client.request('/api/preparation/projects/generation/video/render',{'preview':True,'start':0,'seconds':1})
+        run(core.heartbeat(identifier,{'capabilities':['audio_render','video_render'],'memory_available_bytes':16*1024**3,'scratch_available_bytes':20*1024**3}))
+        task=run(core.claim(identifier))['task'];assert task['id']==queued_video['id']
+        execute(client,task,tmp_path)
+        assert run(core.task(task['id']))['status']=='done'
+        assert any(a['kind']=='video_preview' for a in run(core.task(task['id']))['artifacts'])
+        release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
+        assert not public.files
+        task=run(core.claim(identifier))['task'];assert task['id']==release['id']
+        execute(client,task,tmp_path)
+        catalogue=json.loads(public.files['gbr/v2/catalogue.json'])
+        assert len(catalogue['tracks'])==1
+        track=catalogue['tracks'][0]
+        assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
+        assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='published'
+        assert run(core.projects(published=True))['projects'][0]['generation_id']=='generation'
+
+
+def test_wrong_or_out_of_order_alignment_cannot_corrupt_source_words(cloud):
+    core,_=cloud;value=save(core);identifier,_=device(core)
+    run(core.heartbeat(identifier,{'capabilities':['lyric_alignment'],'memory_available_bytes':16*1024**3,'scratch_available_bytes':20*1024**3}))
+    queued=run(core.enqueue('generation','lyric_alignment',{'language':'en','song_project_id':value['revision_id']}))
+    task=run(core.claim(identifier))['task'];data={'format':'gbr-lyrics-v1','source_sha256':task['input_sha256'],'language':'en','words':deepcopy(value['project']['words'])}
+    data['words'][0]['text']='different'
+    raw=canonical(data).encode();digest=hashlib.sha256(raw).hexdigest()
+    run(core.bucket.put('bad-alignment',raw,'application/json'));run(core.register_object(digest,'bad-alignment',len(raw),'application/json'))
+    with pytest.raises(ValueError,match='differ'):
+        run(core.complete(task['id'],identifier,task['lease'],{'assets':[{'kind':'lyric_alignment','sha256':digest,'size':len(raw)}]}))
+    assert run(core.project('generation'))['project']==value['project']
+
+
+def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,tmp_path):
+    import re
+    from urllib.parse import urljoin,urlsplit
+    from fastapi.testclient import TestClient
+    from fastapi.responses import FileResponse,Response
+    from cloud_commands import build
+    core,_=cloud;built=build(tmp_path/'build');public=built/'public'
+    async def assets(path):
+        file=(public/path).resolve()
+        if not file.is_relative_to(public.resolve()) or not file.is_file():return Response(status_code=404)
+        return FileResponse(file)
+    app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'),assets=assets)
+    with TestClient(app,base_url='https://studio.test') as client:
+        assert client.get('/api/preparation/projects').status_code==401
+        queue=['/cloud.js','/static/censorship.js'];seen=set()
+        while queue:
+            path=queue.pop()
+            if path in seen:continue
+            seen.add(path);response=client.get(path)
+            assert response.status_code==200,path
+            if path.endswith('.js'):
+                for reference in re.findall(r'(?:from\s*|import\s*\(?)[\'\"]([^\'\"]+)[\'\"]',response.text):
+                    if not reference.startswith(('.','/')):continue
+                    queue.append(urlsplit(urljoin('https://studio.test'+path,reference)).path)
+        assert '/api/preparation/lyric-assets/lyric-presentation.js' in seen
+    config=json.loads((built/'wrangler.jsonc').read_text())
+    assert not any(key in config for key in ['containers','queues','durable_objects'])
+    assert config['d1_databases'][0]['database_name']=='gbr-studio'
+    assert [r['bucket_name'] for r in config['r2_buckets']]==['gbr-studio-data','good-boy-records']
+    assert config['rules'][0]['globs']==['entry.py','_gbr_*.py','_gbr_cloud/*.py','_gbr_preparation/*.py']
+    assert not (built/'_gbr_cloud/worker.py').exists() and not (built/'_gbr_cloud/native_video.py').exists()

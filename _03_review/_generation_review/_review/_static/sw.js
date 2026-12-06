@@ -1,5 +1,5 @@
-const CACHE='gbr-shell-v1.19.0';
-const SHELL=['/','/static/style.css','/static/base.css','/static/app.js','/static/player.js','/static/listening.css','/static/workspace.css','/static/mobile.css','/static/tags.js','/static/choices.js','/static/icon.svg','/static/manifest.webmanifest'];
+const CACHE='gbr-shell-v1.20.0';
+const SHELL=['/','/static/style.css','/static/base.css','/static/app.js','/static/cloud-controls.js','/static/player.js','/static/listening.css','/static/workspace.css','/static/mobile.css','/static/tags.js','/static/choices.js','/static/icon.svg','/static/manifest.webmanifest'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('gbr-shell-')&&k!==CACHE).map(k=>caches.delete(k))))));
 self.addEventListener('fetch',event=>{

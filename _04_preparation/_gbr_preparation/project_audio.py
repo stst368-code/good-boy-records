@@ -5,6 +5,7 @@ import math
 import shutil
 import subprocess
 from .project_model import spans,warp,sound_positions
+from _gbr_render_progress import report
 
 BLOCK=65536
 
@@ -98,6 +99,7 @@ def assemble(request):
     limit=round((request['recipe']['start']+request['recipe']['seconds']+1)*rate) if request['kind']=='mix_preview' else None
     with sf.SoundFile(request['source']) as source,sf.SoundFile(music,'w',samplerate=rate,channels=info.channels,subtype='FLOAT') as target:
         for index,segment in enumerate(timeline):
+            report(request,'arranging','Assembling music sections',.35*segment['at']/max(.01,sum(s['until']-s['at'] for s in timeline)))
             if limit is not None and round(segment['at']*rate)>=limit:break
             if segment.get('effects'):
                 path=folder/('music-'+str(index)+'.wav')
@@ -133,6 +135,7 @@ def assemble(request):
         at=0
         with sf.SoundFile(output,'w',samplerate=rate,channels=info.channels,subtype='FLOAT') as target:
             for block in sf.blocks(music,blocksize=BLOCK,dtype='float32',always_2d=True):
+                if at%(BLOCK*16)==0:report(request,'sounds','Mixing sound clips',.35+.1*at/max(1,sf.info(music).frames))
                 additions=np.zeros_like(block)
                 for event in events:
                     start=round(event['position']*rate);count=round(event['duration']*rate)
@@ -166,28 +169,15 @@ def assemble(request):
 def sidecars(request,audio,features):
     """All published sidecars refer to the final rendered audio's checksum."""
     import json
-    from .project_model import projected_words,raw_lyrics,spans
-    from .editorial import lighting
+    from .project_annotations import annotations
     project=request['recipe']['song_project'];sha=checksum(audio)
-    words=projected_words(project)
     import soundfile as sf
     final_duration=sf.info(audio).duration
-    words=[{**word,'start':max(0,min(final_duration,word['start'])),'end':min(final_duration,word['end'])} for word in words]
-    words=[word for word in words if word['end']>word['start']]
-    payload={'format':'gbr-lyrics-v1','source_sha256':sha,'language':project['language'],
-             'words':words,'raw_lyrics':raw_lyrics(words),'approved':project['approved'],
-             'song_project_id':request['recipe']['song_project_id']}
+    data=json.loads(Path(features['output']).read_text(encoding='utf-8'))
+    payload,lights=annotations(project,sha,request['recipe']['song_project_id'],data,final_duration)
     output=Path(request['output']).parent/'song-lyrics.json'
     output.write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf-8')
     outputs=[{'output':str(output),'artifact_kind':'project_lyrics'}]
-    data=json.loads(Path(features['output']).read_text(encoding='utf-8'))
-    offsets={s['id']:s['at'] for s in spans(project)}
-    sections=[]
-    for cue in project['lighting']['cues']:
-        at=offsets[cue['segment_id']]+cue['offset'] if cue.get('segment_id') else cue['at']
-        end=min(data['duration'],at+cue['duration'])
-        if end>at:sections.append({'start':at,'end':end,'boost':cue['boost'],'label':cue['label']})
-    lights=lighting({'sensitivity':project['lighting']['sensitivity'],'sections':sections},data)
     light_path=output.with_name('song-lighting.json')
     light_path.write_text(json.dumps(lights,allow_nan=False),encoding='utf-8')
     outputs.extend([{'output':features['output'],'artifact_kind':'project_visuals'},

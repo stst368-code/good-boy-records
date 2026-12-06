@@ -158,7 +158,9 @@ def create_app(config_path, start_worker=True, database_path=None):
             app.state.generation.dispatcher.start()
             app.state.generation.runpod.start()
             app.state.generation.submissions.start()
+            app.state.cloud.start()
         yield
+        app.state.cloud.close()
         app.state.generation.submissions.close()
         app.state.publisher.close()
         app.state.generation.runpod.close()
@@ -234,17 +236,23 @@ def create_app(config_path, start_worker=True, database_path=None):
                     limit = 8 * 1024 * 1024
                 elif request.url.path.startswith('/api/processing-worker/tasks/') and request.url.path.endswith('/result'):
                     limit = 1024 ** 3
+                elif request.url.path.startswith('/api/cloud/uploads/') and request.method=='PUT':
+                    limit = 8 * 1024**2
                 elif request.url.path in ('/api/censorship','/api/censorship/import-preview','/api/censorship/analyse'):
                     limit = 20 * 1024 * 1024
                 if int(request.headers.get("content-length", "0")) > limit:
                     return JSONResponse({"detail": "Request too large"}, status_code=413)
             if request.url.path not in ("/api/bootstrap", "/api/login") and not request.url.path.startswith('/api/processing-worker/') and not authenticated(request):
                 return JSONResponse({"detail": "Sign in required"}, status_code=401)
-        response = await call_next(request)
+        cloud=getattr(app.state,'cloud',None)
+        if cloud and cloud.handles(request.url.path):
+            if not studio_access(request):return JSONResponse({'detail':'Pair this device for Studio access'},status_code=403)
+            response=await cloud.proxy(request)
+        else:response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path == "/" or request.url.path.startswith(("/static/", "/tools/")):
@@ -286,6 +294,7 @@ def create_app(config_path, start_worker=True, database_path=None):
         queue_directories = sorted(queue_directories)
         return {"authenticated": signed_in, "can_configure": studio_access(request),
                 "can_manage_host": signed_in and local(request), "queue": session,
+                "cloud": app.state.cloud.status() if studio_access(request) else {'configured':False},
                 "reviewer": reviewer, "reviewers": service.queues.names() if signed_in else [],
                 "library_available": studio_access(request) and app.state.preparation.enabled,
                 "heartbeat_seconds": min(10, config.values["reservation_seconds"] // 3),
@@ -772,6 +781,38 @@ def create_app(config_path, start_worker=True, database_path=None):
     censorship_routes,censorship=censorship_router(repo_root,service,preparation,publisher,studio_access)
     app.include_router(censorship_routes)
     app.state.censorship=censorship
+    sys.path.insert(0,str(repo_root/'_97_app'))
+    from _gbr_cloud.bridge import Bridge
+    app.state.cloud=Bridge(repo_root,preparation)
+
+    @app.get('/api/cloud-connection')
+    def cloud_connection(request:Request):
+        if not studio_access(request):raise HTTPException(403,'Studio access required')
+        return app.state.cloud.status()
+
+    @app.post('/api/cloud-connection')
+    def connect_cloud(body:dict,request:Request):
+        if not authenticated(request) or not local(request):raise HTTPException(403,'Connect Cloud Studio from this computer')
+        from _gbr_cloud.client import enrol
+        result=enrol(body.get('url',''),str(body.get('code','')),app.state.cloud.config,socket.gethostname())
+        path=app.state.cloud.config
+        values=json.loads(path.read_text(encoding='utf-8'));values['render']=body.get('render') is True
+        atomic_text(path,json.dumps(values))
+        try:path.chmod(0o600)
+        except OSError:pass
+        app.state.cloud.start()
+        return app.state.cloud.status()
+
+    @app.post('/api/cloud-connection/sync')
+    def sync_cloud(request:Request):
+        if not authenticated(request) or not local(request):raise HTTPException(403,'Start sync from this computer')
+        app.state.cloud.request_sync()
+        return {'requested':True}
+
+    @app.post('/api/cloud-connection/processing')
+    def cloud_processing(body:dict,request:Request):
+        if not authenticated(request) or not local(request):raise HTTPException(403,'Configure processing from this computer')
+        return app.state.cloud.processing(body.get('enabled') is True)
     from _gbr_generation.experiment_publishing import ExperimentPublisher
     generation.experiment_publisher=ExperimentPublisher(generation,publisher)
     app.mount('/tools/preparation', StaticFiles(directory=preparation_root / '_static'), name='preparation')

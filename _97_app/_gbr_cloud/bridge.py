@@ -1,0 +1,162 @@
+"""Desktop cache/sync and authenticated streaming proxy for the existing Studio UI."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import threading
+from urllib.error import HTTPError
+from urllib.request import Request,build_opener
+
+from .client import Client,CloudError,NoRedirect
+
+
+class Bridge:
+    def __init__(self,root,prep):
+        self.root,self.prep=Path(root),prep
+        self.config=self.root/'_97_app/_runtime/cloud-device.json'
+        self.state_path=self.config.with_name('cloud-sync-state.json')
+        self.state=json.loads(self.state_path.read_text(encoding='utf-8')) if self.state_path.is_file() else {}
+        self.stop=threading.Event();self.processor_stop=threading.Event();self.wake=threading.Event();self.thread=None;self.worker=None;self.error='';self.last_sync=None;self.active=''
+    @property
+    def configured(self):return self.config.is_file()
+    def settings(self):return json.loads(self.config.read_text(encoding='utf-8')) if self.configured else {}
+    def status(self):
+        config=self.settings()
+        return {'configured':bool(config),'url':config.get('url'),'name':config.get('name'),
+                'render':config.get('render',False),'syncing':self.active,'last_sync':self.last_sync,'error':self.error}
+    def start(self):
+        if not self.configured:return
+        def loop():
+            while not self.stop.is_set():
+                try:self.sync_once()
+                except (OSError,ValueError,RuntimeError) as error:self.error=str(error)
+                self.wake.wait(10);self.wake.clear()
+        if not self.thread or not self.thread.is_alive():
+            self.stop.clear();self.thread=threading.Thread(target=loop,daemon=True,name='gbr-cloud-sync');self.thread.start()
+        if self.settings().get('render') and (not self.worker or not self.worker.is_alive()):
+            self.processor_stop=threading.Event();worker_stop=self.processor_stop
+            def process():
+                from .worker import run
+                while not worker_stop.is_set():
+                    try:run(self.config,self.root/'_97_app/_runtime/cloud-media',alignment=True,stop=worker_stop)
+                    except (OSError,ValueError,RuntimeError) as error:self.error=str(error);worker_stop.wait(10)
+            self.worker=threading.Thread(target=process,daemon=True,name='gbr-cloud-processor');self.worker.start()
+    def close(self):
+        self.stop.set();self.processor_stop.set();self.wake.set()
+        if self.thread:self.thread.join(timeout=1)
+        if self.worker:self.worker.join(timeout=1)
+
+    def processing(self,enabled):
+        if not self.configured:raise ValueError('Connect Cloud Studio first')
+        from _review.util import atomic_text
+        config=self.settings();config['render']=enabled is True;atomic_text(self.config,json.dumps(config))
+        try:self.config.chmod(0o600)
+        except OSError:pass
+        if not enabled:self.processor_stop.set()
+        else:self.start()
+        return self.status()
+
+    def request_sync(self):
+        if not self.configured:raise ValueError('Connect Cloud Studio first')
+        self.start();self.wake.set()
+
+    def save_state(self):
+        from .codec import canonical
+        self.state_path.parent.mkdir(parents=True,exist_ok=True)
+        temporary=self.state_path.with_suffix('.tmp');temporary.write_text(canonical(self.state),encoding='utf-8');temporary.replace(self.state_path)
+
+    def sync_once(self,*,force=False):
+        from .sync import sync_recording
+        from .codec import canonical
+        from .core import now
+        if not self.configured:return
+        client=Client.load(self.config)
+        cloud={r['generation_id']:r for r in client.request('/api/cloud/sync-state')['projects']}
+        rows=self.prep.db.all("""SELECT p.generation_id,p.status,
+            (SELECT id FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='song_project' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) head,
+            (SELECT COALESCE(MAX(rowid),0) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') last_task,
+            (SELECT COUNT(*) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') tasks
+            FROM publishing_selection p JOIN generations g ON g.id=p.generation_id
+            WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
+            ORDER BY p.selected_at DESC""")
+        errors=[]
+        for row in rows:
+            if self.stop.is_set():return
+            gid=row['generation_id'];self.active=gid
+            try:
+                previous=self.state.get(gid,{});known=cloud.get(gid)
+                if row['status'] not in {'selected','published'}:
+                    if known and previous.get('status')!=row['status']:
+                        client.request('/api/cloud/selection/'+gid,{'status':'not_selected'})
+                        self.state[gid]={**previous,'status':row['status']};self.save_state()
+                    continue
+                if known and known['status']=='published' and row['status']!='published':
+                    self.prep.db.execute("UPDATE publishing_selection SET status='published',updated_at=? WHERE generation_id=?",(now(),gid));row['status']='published'
+                if known and row['status']=='selected' and known['status'] not in {'selected','published'}:
+                    client.request('/api/cloud/selection/'+gid,{'status':'selected'})
+                marker=[row['head'],row['last_task'],row['tasks']]
+                if known and known['head_id']==row['head'] and previous.get('marker')==marker:continue
+                if not force and self.prep.db.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status IN ('waiting','queued','running')",(gid,)):continue
+                local=self.prep.song_projects.get(gid)
+                signature=self.prep.db.one("SELECT COALESCE(MAX(rowid),0) n,COUNT(*) total FROM processing_tasks WHERE generation_id=? AND status='done'",(gid,))
+                marker=[local['revision_id'],signature['n'],signature['total']]
+                try:remote=client.request('/api/preparation/projects/'+gid+'/song-project')
+                except CloudError as error:
+                    if error.status!=404:raise
+                    remote=None
+                if remote and remote['revision_id']!=local['revision_id']:
+                    if previous.get('head')!=local['revision_id']:
+                        raise ValueError('Both machines have unsynchronised versions of '+gid[:12]+'. Local and cloud versions were retained')
+                    if remote['source_sha256']!=local['source_sha256']:raise ValueError('Cloud source differs; original local files were retained')
+                    from _gbr_preparation.project_model import validate
+                    clean=validate(remote['project'],remote['source_duration'],local['project']['words'])
+                    recipe={'version':1,'project':clean,'input_artifact_id':remote.get('source_artifact_id'),
+                            'source_duration':remote['source_duration'],'lyrics_sha256':remote['lyrics_sha256'],
+                            'lyric_task_id':remote.get('lyric_task_id'),'label':'Cloud edit','parent_revision_id':local['revision_id'],'clip_hashes':{}}
+                    identifier=remote['revision_id']
+                    if identifier:
+                        self.prep.db.execute("INSERT OR IGNORE INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at,completed_at) VALUES(?,?,'song_project','done',?,?,?,?,?)",
+                            (identifier,gid,identifier,canonical(recipe),remote['source_sha256'],now(),now()))
+                    local=remote;marker[0]=identifier
+                    signature=self.prep.db.one("SELECT COALESCE(MAX(rowid),0) n,COUNT(*) total FROM processing_tasks WHERE generation_id=? AND status='done'",(gid,))
+                    marker=[identifier,signature['n'],signature['total']]
+                    self.state[gid]={'head':identifier,'marker':marker,'status':row['status']}
+                    self.save_state()
+                    self.last_sync=now();self.error=''
+                    continue
+                if remote and previous.get('marker')==marker:continue
+                result=sync_recording(self.prep,client,gid,expected_head=remote['revision_id'] if remote else None)
+                self.state[gid]={'head':result['revision_id'],'marker':marker,'status':row['status']}
+                self.save_state()
+                self.last_sync=now();self.error=''
+            except (OSError,ValueError,RuntimeError) as error:errors.append(gid[:12]+': '+str(error))
+            finally:self.active=''
+        self.error='; '.join(errors[:3])+(f'; {len(errors)-3} more recordings need attention' if len(errors)>3 else '')
+
+    def handles(self,path):
+        return self.configured and (path.startswith('/api/preparation/') or path.startswith('/api/censorship') or
+              path.startswith('/api/releases/projects/') or path.startswith('/api/releases/activity') or
+              path.startswith('/api/releases/library/recordings/') and path.endswith('/prepare') or
+              path in {'/api/releases/library/settings'} or path.startswith('/api/cloud/'))
+
+    async def proxy(self,request):
+        from fastapi.responses import StreamingResponse,JSONResponse
+        from starlette.concurrency import run_in_threadpool
+        from starlette.background import BackgroundTask
+        client=Client.load(self.config)
+        # The outer Studio middleware has already checked its login, CSRF and pairing.
+        headers={'Authorization':'Bearer '+client.token,'X-GBR-Request':'1'}
+        for name in ['Range','Content-Type','If-None-Match']:
+            if name in request.headers:headers[name]=request.headers[name]
+        data=await request.body() if request.method not in {'GET','HEAD'} else None
+        def connect():
+            try:return build_opener(NoRedirect()).open(Request(client.url+request.url.path+('?' + request.url.query if request.url.query else ''),data=data,method=request.method,headers=headers),timeout=90)
+            except HTTPError as error:return error
+        try:response=await run_in_threadpool(connect)
+        except OSError:return JSONResponse({'detail':'Cloud Studio is unavailable. Your local files and saved edits are retained.'},status_code=503)
+        def chunks():
+            try:
+                while block:=response.read(256*1024):yield block
+            finally:response.close()
+        allowed={'content-type','content-length','content-range','accept-ranges','etag','cache-control'}
+        return StreamingResponse(chunks(),status_code=response.status,headers={k:v for k,v in response.headers.items() if k.lower() in allowed},background=BackgroundTask(response.close))

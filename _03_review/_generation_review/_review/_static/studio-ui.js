@@ -7,10 +7,10 @@ export function initActivity({api,toast,navigate}){
   async function refresh(){
     if(!enabled||pending||document.hidden)return;pending=true;
     try{
-      const data=await api('/releases/activity');badge.textContent=data.issues?'! '+data.issues:data.running?String(data.running):'';
+      const data=await api('/releases/activity'),active=data.running+(data.cloud?data.waiting||0:0);badge.textContent=data.issues?'! '+data.issues:active?String(active):'';
       button.classList.toggle('activity-problem',data.issues>0);button.title=data.issues?data.issues+' activities need attention':data.running+' queued or running';
       if(!dialog.open)return;
-      status.textContent=`${data.running} queued / running · ${data.issues} need attention`;list.replaceChildren();
+      status.textContent=data.cloud?`${data.running} running · ${data.waiting} waiting · ${data.issues} need attention`:`${data.running} queued / running · ${data.issues} need attention`;list.replaceChildren();
       for(const group of data.groups){
         const row=el('article',null,'activity-row'),title=el('strong','Generation · '+group.id.slice(0,8)),progress=el('progress');
         progress.max=group.total;progress.value=group.completed;progress.setAttribute('aria-label','Generation batch progress');
@@ -22,6 +22,16 @@ export function initActivity({api,toast,navigate}){
         row.append(el('strong',(task.title||'Recording')+' · '+task.kind.replaceAll('_',' ')+' · '+task.status),
           el('p',progress.message||progress.phase||''),el('small',[task.started_at&&'Started '+time(task.started_at),task.completed_at&&'Finished '+time(task.completed_at)].filter(Boolean).join(' · ')));
         if(task.error)row.append(el('p',task.error,'error'));
+        if(task.status==='running'&&Number.isFinite(progress.fraction)){const bar=el('progress');bar.max=1;bar.value=Math.max(0,Math.min(1,progress.fraction));bar.setAttribute('aria-label','Processing progress');row.append(bar);}
+        if(task.pickup&&task.status==='waiting'){
+          const start=el('button','Start when a suitable machine is online'),hold=el('button','Keep deferred · manual start');
+          start.onclick=async()=>{try{await api('/cloud/tasks/'+task.id+'/start',{});await refresh();}catch(error){toast(error.message);}};
+          hold.onclick=async()=>{try{await api('/cloud/tasks/'+task.id+'/defer',{pickup:'manual'});await refresh();}catch(error){toast(error.message);}};
+          row.append(start,hold);
+        }
+        if(task.pickup&&['waiting','running'].includes(task.status)){
+          const cancel=el('button','Cancel request');cancel.onclick=async()=>{try{await api('/cloud/tasks/'+task.id+'/cancel',{});await refresh();}catch(error){toast(error.message);}};row.append(cancel);
+        }
         if(task.retry){const retry=el('button','Retry');retry.type='button';retry.onclick=async()=>{retry.disabled=true;try{await api('/releases/activity/'+task.id+'/retry',{});await refresh();}catch(e){toast(e.message);}finally{retry.disabled=false;}};row.append(retry);}
         if(task.can_return){const edit=el('button','Edit preparation');edit.type='button';edit.onclick=async()=>{edit.disabled=true;try{await api('/releases/'+task.prepared_id+'/discard',{});dialog.close();navigate('preparation');}catch(e){toast(e.message);}finally{edit.disabled=false;}};row.append(edit);}
         list.append(row);

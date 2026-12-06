@@ -137,6 +137,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   const signature=JSON.stringify(items);if(signature===knownVersions)return;knownVersions=signature;
   q('songVersions').replaceChildren(...items.map((v,i)=>new Option(`${i===0?'Latest · ':''}${new Date(v.created_at).toLocaleString()} · ${v.label||'Song edit'}`,v.id)));q('songRestore').disabled=!items.length;
  }
+ window.addEventListener('gbr:cloud-saved',event=>{
+  const value=event.detail;
+  if(!data||value.generation_id!==gid||renderBusy)return;
+  if(JSON.stringify(document)!==JSON.stringify(value.submitted))return;
+  data=value.result;revision=data.revision_id;document=clone(data.project);dirty=false;
+  cache();versions(data.versions);state();draw();inspect();lyricText();renders();
+ });
  function rangeInputs(){
   q('songRangeStart').value=range.start.toFixed(2);q('songRangeEnd').value=range.end.toFixed(2);q('songScroll').max=Math.max(0,duration(document)-viewSpan);q('songScroll').value=viewStart;q('songZoomLabel').value=viewSpan>=duration(document)-.01?'Fit':stamp(viewSpan);
  }

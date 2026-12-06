@@ -1,0 +1,104 @@
+"""Explicit publication copies verified assets; private preparation never enters a catalogue."""
+import json
+from .codec import canonical,sha,MAX_JSON
+from .core import Conflict,now
+from _gbr_preparation.release_catalogue import destination,display_title,release_genre,share_token
+from _gbr_preparation.project_model import projected_words,raw_lyrics,duration
+
+PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
+
+
+async def options(studio,gid,value):
+    current=await studio.project(gid);head,manifest=await studio.manifest(gid)
+    master=await studio.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='master_candidate'",(value.get('master_id'),gid))
+    if not master:raise ValueError('Render and select a master for the latest saved timeline')
+    task=await studio.task(json.loads(master['metadata_json']).get('processing_task_id'))
+    if not task or task['status']!='done' or task['recipe'].get('song_project_id')!=current['revision_id']:raise Conflict('Render and select the latest saved timeline before publishing')
+    art=value.get('artwork_id') or current['project'].get('artwork_id')
+    if art and not await studio.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind IN ('cover_artwork','album_artwork')",(art,gid)):raise ValueError('Choose this recording’s artwork')
+    visibility=value.get('visibility','public');destination(visibility)
+    if value.get('timed_lyrics') and not current['project']['approved']:raise ValueError('Approve saved lyric timings before publishing')
+    meta=manifest['yaml']['metadata']
+    if not all(str(meta.get(k,'')).isdigit() and int(meta[k])>0 for k in ('song_id','variant_id')):raise ValueError('Set the master song and variant IDs in Track details before publishing')
+    return {'master_id':master['id'],'artwork_id':art,'include_flac':value.get('include_flac',True) is True,
+        'timed_lyrics':value.get('timed_lyrics') is True,'visibility':visibility,'metadata':meta,
+        'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id']}
+
+
+async def publish(studio,public,task,assets,device,token):
+    recipe=task['recipe'];settings=recipe['release_options'];gid=task['generation_id'];project=recipe['song_project']
+    roles={};types={'audio.mp3':'audio/mpeg','audio.flac':'audio/flac','cover.jpg':'image/jpeg'}
+    for asset in assets:
+        logical=asset.get('metadata',{}).get('logical')
+        if logical not in types or logical in roles:raise ValueError('Unexpected or duplicate public asset')
+        if (logical=='audio.flac' and not settings['include_flac']) or (logical=='cover.jpg' and not settings['artwork_id']):raise ValueError('Unrequested public asset')
+        roles[logical]=asset
+    required={'audio.mp3'}|({'audio.flac'} if settings['include_flac'] else set())|({'cover.jpg'} if settings['artwork_id'] else set())
+    if roles.keys()!=required:raise ValueError('Public encoding is incomplete')
+    urls={}
+    for logical,asset in roles.items():
+        obj=await studio.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(asset['sha256'],))
+        suffix='.'+logical.rsplit('.',1)[-1];key='gbr/v2/objects/'+asset['sha256'][:2]+'/'+asset['sha256']+suffix
+        await public.copy_from(studio.bucket,obj['key'],key,types[logical],asset['sha256'])
+        await studio.progress(task['id'],device,token,{'phase':'publishing','message':'Verified public '+logical})
+        urls[logical]=PUBLIC_BASE+'/'+key
+    words=projected_words(project)
+    async def sidecar(logical,data):
+        raw=(canonical(data)+'\n').encode();digest=sha(raw);key='gbr/v2/objects/'+digest[:2]+'/'+digest+'.json'
+        await public.put(key,raw,'application/json');urls[logical]=PUBLIC_BASE+'/'+key
+    if settings['timed_lyrics']:
+        from _gbr_vocals import public_lines
+        await sidecar('lyrics.json',{'format':'gbr-lyrics-public-v1','language':project['language'],'vocal_version':1,'lines':public_lines(words)})
+    try:
+        lights=await studio.sidecar(settings['master_task_id'],'project_lighting')
+        await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})
+    except KeyError:pass
+    meta=settings['metadata'];recording=settings['recording'];title=display_title(meta.get('title') or recording.get('title'))
+    identifier='gbr-'+str(meta['song_id'])+'-'+str(meta['variant_id'])+'-'+str(recording['audio_id'])[:16]
+    previous=await studio.one("SELECT rowid __rid,* FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
+    previous=await studio.hydrate('processing_tasks',previous)
+    old=json.loads(previous['recipe_json']).get('track',{}) if previous else {}
+    if old.get('id'):identifier=old['id']
+    name=await studio.one("SELECT recipe_json FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
+    display=json.loads(name['recipe_json']).get('display_name') if name else None
+    track={'id':identifier,'displayTitle':display or title,'title':display or title,'group_title':old.get('group_title') or title,
+        'composition':str(meta['song_id']),'song_id':meta['song_id'],'variant_id':meta['variant_id'],
+        'shareToken':old.get('shareToken') or share_token(identifier,'release'),'variant':str(meta.get('style') or meta.get('style_primary') or ''),
+        'version':str(meta.get('style') or meta.get('style_primary') or ''),'language':project['language'],'explicit':meta.get('explicit'),
+        'duration':duration(project),'album':{'name':meta.get('album_name'),'position':meta.get('album_position')},'genre':release_genre(meta),
+        'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
+        'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
+        'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
+    for key in ('legacy_id','story','provenance','model','generation'):
+        if key in old:track[key]=old[key]
+    if 'model' not in track:
+        checkpoint=lambda value:str(value or '').replace('\\','/').rsplit('/',1)[-1]
+        track['model']={'name':checkpoint(meta.get('model')),'dit':checkpoint(meta.get('dit')),'textEncoder':checkpoint(meta.get('text_encoder'))}
+        track['generation']={key:meta.get(field) for key,field in [('encoderCfg','encoder_cfg'),('topK','top_k'),('samplerCfg','sampler_cfg'),('steps','sampler_steps')]}
+        track['generation'].update({key:str(meta[field]) if meta.get(field) is not None else None for key,field in [('encoderSeed','encoder_seed'),('samplerSeed','sampler_seed'),('sampler','sampler'),('scheduler','scheduler')]})
+    target=settings['visibility'];pointer,format_name=destination(target)
+    # Assets are present before the catalogue changes. Conditional writes preserve unrelated concurrent releases.
+    async def change(room,include):
+        await studio.lease(task['id'],device,token)
+        path,fmt=destination(room)
+        for attempt in range(5):
+            await studio.lease(task['id'],device,token)
+            raw,etag=await public.read_version(path,MAX_JSON)
+            catalogue=json.loads(raw) if raw else {'format':fmt,'tracks':[],'withdrawn':[]}
+            if catalogue.get('format')!=fmt or not isinstance(catalogue.get('tracks'),list):raise ValueError('Unknown website catalogue format; retained it')
+            present=next((t for t in catalogue['tracks'] if t['id']==identifier),None)
+            if present and present.get('release_id') not in {None,task['id'],old.get('release_id')}:raise Conflict('Another release replaced this public recording; reload before retrying')
+            catalogue['tracks']=[t for t in catalogue['tracks'] if t['id']!=identifier]
+            if include:catalogue['tracks'].append(track)
+            withdrawn=set(catalogue.get('withdrawn',[]));withdrawn.discard(identifier) if include else withdrawn.add(identifier)
+            catalogue.update(withdrawn=sorted(withdrawn),generated_at=now())
+            encoded=(canonical(catalogue)+'\n').encode();snapshot=path.rsplit('/',1)[0]+'/catalogues/'+sha(encoded)+'.json'
+            await public.put(snapshot,encoded,'application/json')
+            if await public.compare_put(path,encoded,etag):return
+        raise Conflict('Website catalogue changed repeatedly; retry publication. Saved recordings are retained')
+    # Preserve the existing room unless the owner explicitly chose to move it.
+    old_room=old.get('visibility')
+    if old_room and old_room!=target:await change(old_room,False)
+    if target not in {'public','easter'} and old_room!='public':await change('public',False)
+    await change(target,True)
+    return track

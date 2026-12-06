@@ -1,0 +1,134 @@
+# Cloud Studio: portable Preparation
+
+D1 holds metadata, saved timeline versions and task leases. Private R2 holds the
+existing exported payloads plus verified audio, stems, artwork and clips. The
+hosted app reuses Studio's timeline and validators. Phones use the installed web
+app; they do not need a repository clone or an R2 key.
+
+**No cloud renderer is created.** Audio renders, CPU alignment and video exports
+run only on paired user-owned machines. Animation diffusion can use an existing
+loopback ComfyUI instance explicitly supplied to a paired processor.
+
+## First deployment after the completed D1 import
+
+Keep GBR closed during the initial connection/sync. Keep `gbr.sqlite3`, its
+backup and `_98_database/_payloads`. Do not import the SQL again.
+
+From PowerShell:
+
+```powershell
+git -C E:\good-boy-records pull --ff-only origin main
+Set-Location E:\good-boy-records
+py -3 _97_app/run_gbr.py cloud-deploy
+```
+
+This builds the app, installs the pinned Workers toolchain, adds coordination
+tables to the existing `gbr-studio` D1 database, and deploys `gbr-studio` using
+the existing Wrangler login. It binds the existing private `gbr-studio-data`
+and public `good-boy-records` buckets. It never reimports or deletes recordings.
+Choose a Studio password at the hidden prompt; no credentials belong in Git.
+The API rejects requests until both sign-in secrets are configured.
+
+Open the HTTPS `workers.dev` URL printed by deployment. Sign in, open Settings,
+and create a ten-minute pairing code. Pair the desktop:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-connect "https://YOUR-STUDIO.workers.dev" --code 123456 --render
+py -3 _97_app/run_gbr.py cloud-sync
+```
+
+Use the actual URL and new code. Pairing keys stay in the ignored local runtime
+folder. The first sync uploads ready, distribution-flagged, reviewed recordings
+and their required media. It verifies checksums and does not move/delete files.
+It normally waits for pending automatic alignment to finish. `cloud-sync
+--include-waiting` explicitly makes unfinished recordings available as well.
+
+The previously uploaded 15,920 database payloads are separate from working audio:
+their verification does **not** mean the Preparation audio/stems were uploaded.
+Initial media sync must finish before travelling.
+
+Start GBR normally after connection. Preparation uses the hosted APIs. Its
+background bridge uploads new ready recordings and caches remote project edits.
+The desktop's Generation/Review/Writing implementation and original SQLite
+history remain local in this release. This is not a replacement SQLite driver
+that redirects arbitrary SQL to D1. Do not remove the local database.
+
+## Laptop and mobile
+
+Open the same HTTPS Studio URL and sign in. On Android/desktop Chrome choose
+Install app; on iOS use Share → Add to Home Screen. Preparation and Published
+open the existing editor, including artwork, sound imports, effects, lyric
+lanes, emphasis, censorship overrides, versions and video tools.
+
+“Download for offline” saves the chosen recording's media and data on that
+device. Open the recording online once before leaving. Timeline edits are
+retained locally and queued for sync after reconnection. A conflicting remote
+save is never silently overwritten; keep the offline draft and review the newer
+version. Render requests require connectivity. Global dictionary/video edits
+currently require connectivity; offline outbox support covers song timelines.
+Signing out removes downloaded private cache data, but preserves pending edits.
+
+The public showcase is not a directory listing. A private sync never adds a
+recording to any public catalogue. Only Finish & publish (or an explicit update
+of a published recording) copies approved web assets into the public bucket and
+changes the relevant room's catalogue.
+
+## Processing choices
+
+The render dialog reports paired machines, measured free memory/disk, battery
+state and a rough CPU encode estimate. Streaming audio does not require a GPU.
+The estimate comes from a short local FFmpeg benchmark; complicated effects or
+video can take longer. Insufficient hard resources prevent pickup. Low available
+memory, slower-than-playback encoding and battery operation require an explicit
+low-power override before automatic pickup.
+
+- **Automatic pickup:** waits for a suitable online paired machine.
+- **Manual start:** stays deferred even when a suitable machine comes online.
+- **Cancel:** removes the request without changing the saved project.
+
+Activity shows start/finish times, real processing stages and FFmpeg progress.
+No machine online means “waiting”, never “running”. A stopped machine's lease
+expires after two minutes and eligible automatic work becomes available again.
+Only one native processor may own a request; old leases cannot commit results.
+Renders are tied to immutable saved versions. New edits cannot acquire an older
+render as their current master. Lyric/light-only changes reuse unchanged audio.
+
+The desktop checkbox in Settings controls pickup while GBR is open. A machine
+can instead run only the processor, without a database copy:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-worker
+```
+
+CPU alignment additionally needs the existing processing model environment:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-worker --alignment
+```
+
+Cloud-queued alignment uses the CPU so it can coexist with desktop diffusion.
+No model environment or weights are installed automatically by this command.
+For crop animation on an already running local ComfyUI instance:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-worker --alignment --comfy-url http://127.0.0.1:8189
+```
+
+The same existing Wan workflow and compositor are reused. The supplied ComfyUI
+address must be loopback; no pod or cloud compute is created. With that processor
+offline, new animation requests stay queued. Imported video and final exports
+use available paired CPU processors.
+
+## Verification and rollback
+
+`cloud-build` builds files only; it does not contact Cloudflare or open SQLite.
+Backend tests include real native FFmpeg renders, annotation-only audio reuse,
+video preview, manual deferral, stale leases, private media ranges, source
+identity, revision conflicts and explicit public publication. Browser CI runs
+the actual hosted shell at desktop and mobile widths and tests offline recovery.
+
+The deployment must still pass a live sign-in/media/save check on the actual
+Cloudflare account before treating it as the only working copy. The original
+SQLite database, payload store, source media and repair backup are retained.
+Cloud project edits and registered media are immutable. No cleanup or history
+rewrite is part of connection, sync or deployment.

@@ -380,13 +380,15 @@ export function initPreparation({api,toast}){
  }
  async function processingQueue(){
   const onlyFlagged=flaggedOnly();
-  const status=await api('/preparation/processing?'+new URLSearchParams({flagged_only:String(onlyFlagged)}));
+  let status;try{status=await api('/preparation/processing?'+new URLSearchParams({flagged_only:String(onlyFlagged)}));}
+  catch(error){if(!navigator.onLine){q('prepQueueStatus').textContent='Offline · processing status unavailable';return;}throw error;}
   if(onlyFlagged!==flaggedOnly())return;
   q('prepQueueStatus').textContent=(status.running||0)+' running · '+(status.pending||0)+' waiting'+(status.failed?' · '+status.failed+' need attention':'');
   timeline.processingStatus(status);
-  q('prepWorkerStatus').textContent=status.controller_error||((status.workers||[]).length?'Connected preparation PCs':'No other preparation PCs connected · pair one below, or use the local processing environment.');
+  q('prepWorkerStatus').textContent=status.controller_error||((status.workers||[]).length?'Connected preparation PCs':status.cloud?'No processing machine is online. Requests can wait for automatic pickup or manual start.':'No other preparation PCs connected · pair one below, or use the local processing environment.');
   q('prepWorkers').innerHTML=(status.workers||[]).map(worker=>'<div class="workbench-worker"><strong>'+esc(worker.name)+'</strong><span>'+esc(worker.device)+' · '+(worker.available?'Ready':'Busy / paused')+'</span></div>').join('');
   q('prepPairWorker').textContent=status.paired?'Replace pairing key':'Pair another PC';q('prepUnpairWorker').hidden=!status.paired;
+  q('prepPairWorker').hidden=!!status.cloud;if(status.cloud){q('prepUnpairWorker').hidden=true;q('prepPairGuide').hidden=true;}
   const opened=new Set([...q('prepQueueJobs').querySelectorAll('details[open]')].map(e=>e.dataset.log));
   q('prepQueueJobs').innerHTML=status.items.map(job=>{const p=job.progress||{},elapsed=p.wall_seconds==null?'':Math.floor(p.wall_seconds/60)+'m '+Math.floor(p.wall_seconds%60)+'s',stage=p.stage_started_at?Math.max(0,Math.floor(Date.now()/1000-p.stage_started_at)):null;return `<article class="prep-task"><strong>${esc(job.title)} · ${esc(job.kind.replaceAll('_',' '))} · ${esc(job.status)}${job.position?' · queue '+job.position:''}</strong><span>${esc(job.reason||p.message||job.error||(job.status==='running'?'Running local processing':'Waiting for worker'))}${elapsed?' · '+elapsed:''}${stage!=null&&job.status==='running'?' · current stage '+stage+'s':''}</span>${p.device?`<span>${esc(p.device.toUpperCase())}${p.gpu_name?' · '+esc(p.gpu_name):''}${p.vram_bytes?' · '+(p.vram_bytes/1024**3).toFixed(1)+' GiB VRAM':''}</span>`:''}${p.measurements?.matched_words!=null?`<span>${p.measurements.matched_words} / ${p.measurements.total_words} words aligned; remaining positions are estimates.</span>`:''}${job.error&&job.status!=='waiting'?`<p>${esc(job.error)}</p>`:''}${['failed','interrupted'].includes(job.status)?`<button data-process-retry="${esc(job.id)}">Retry task</button>`:''}${p.log_tail?`<details data-log="${esc(job.id)}" ${opened.has(job.id)?'open':''}><summary>Worker log · ${esc(p.last_update||'')}</summary><pre>${esc(p.log_tail)}</pre></details>`:''}</article>`;}).join('')||'<p>No local processing jobs.</p>';
   for(const button of q('prepQueueJobs').querySelectorAll('[data-process-retry]'))button.onclick=handle(async()=>{await api(`/preparation/tasks/${button.dataset.processRetry}/retry`,{});await processingQueue();});
@@ -420,7 +422,7 @@ export function initPreparation({api,toast}){
   if(yamlFor===key)return;
   const request=++yamlSequence,value=await api(`/preparation/projects/${encodeURIComponent(id)}/yaml`);
   if(request!==yamlSequence||id!==selected)return;
-  q('prepYamlSource').textContent=(value.path||'Stored generation YAML')+(value.revision_id?' · saved Preparation revision':' · original metadata')+(value.editable?'. File edits are picked up automatically.':'. Published metadata is edited through Library.');
+  q('prepYamlSource').textContent=value.cloud?'Cloud project metadata · original generation YAML retained':(value.path||'Stored generation YAML')+(value.revision_id?' · saved Preparation revision':' · original metadata')+(value.editable?'. File edits are picked up automatically.':'. Published metadata is edited through Library.');
   q('prepYamlOriginal').textContent=value.original_yaml||'';
   q('prepYamlMetadata').innerHTML=Object.entries(value.metadata).filter(([key])=>!['lyrics','caption'].includes(key)).map(([key,value])=>`<div><dt>${esc(key)}</dt><dd>${esc(typeof value==='object'?JSON.stringify(value):value??'—')}</dd></div>`).join('');
   q('prepYamlCaption').textContent=value.metadata.caption||'No caption stored';
@@ -625,7 +627,7 @@ export function initPreparation({api,toast}){
    configured=false;
    q('prepWorkspace').inert=true;q('prepProject').disabled=true;
    startPolling();
-   libraryMode=Boolean(options.published);
+   libraryMode=Boolean(options.published||options.library);
    back=options.onBack||null;
    if(options.published)selected=options.published;
    if (options.artwork_id && !coverChoices.has(selected)) coverChoices.set(selected, options.artwork_id);

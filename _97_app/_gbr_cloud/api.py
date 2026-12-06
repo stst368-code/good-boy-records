@@ -1,0 +1,572 @@
+"""Hosted Preparation using the existing timeline and shared Python validators."""
+import base64
+from contextlib import contextmanager
+import hashlib
+import json
+import mimetypes
+import secrets
+import time
+import uuid
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI,HTTPException,Request
+from fastapi.responses import JSONResponse,Response,StreamingResponse
+
+from .auth import session,session_ok,password_ok
+from .codec import canonical,sha,put_json,get_json,MAX_JSON
+from .core import CloudStudio,Conflict,now
+from _gbr_preparation.mastering import preset_catalogue
+
+COOKIE='gbr_cloud_session'
+PUBLIC_ASSETS={'/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css'}
+
+
+def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,public=None):
+    app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+
+    def bindings(request):
+        if db is not None:return db,bucket,secret,password
+        from .runtime import Database,Objects
+        env=request.scope['env']
+        return Database(env.DB),Objects(env.PRIVATE),str(getattr(env,'SESSION_SECRET','')),str(getattr(env,'OWNER_PASSWORD_HASH',''))
+
+    def studio(request):
+        database,objects,_,_=bindings(request)
+        if db is not None:return CloudStudio(database,objects,public)
+        from .runtime import Objects
+        return CloudStudio(database,objects,Objects(request.scope['env'].PUBLIC))
+
+    async def body(request,limit=MAX_JSON):
+        raw=bytearray()
+        async for block in request.stream():
+            if len(raw)+len(block)>limit:raise HTTPException(413,'Request exceeds its size limit')
+            raw.extend(block)
+        return json.loads(raw or b'{}')
+
+    @app.middleware('http')
+    async def authenticate(request,call_next):
+        path=request.url.path
+        if not path.startswith('/api/') or path in PUBLIC_ASSETS:
+            response=await call_next(request)
+            response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
+            response.headers['X-Content-Type-Options']='nosniff'
+            response.headers['X-Frame-Options']='DENY'
+            response.headers['Referrer-Policy']='same-origin'
+            response.headers['Cache-Control']='no-cache'
+            return response
+        database,objects,key,encoded=bindings(request)
+        if not key or not encoded:return JSONResponse({'detail':'Studio sign-in has not been configured'},status_code=503)
+        public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol'}
+        request.state.device=None;request.state.owner=False
+        token=request.headers.get('authorization','')
+        if token.startswith('Bearer '):
+            row=await CloudStudio(database,objects).one('SELECT id FROM gbr_cloud_devices WHERE token_sha256=? AND revoked=0',(sha(token[7:].encode()),))
+            if row:request.state.device=row['id']
+        request.state.owner=session_ok(request.cookies.get(COOKIE,''),key,encoded)
+        if not public and not request.state.owner and not request.state.device:
+            return JSONResponse({'detail':'Sign in required'},status_code=401)
+        if request.method not in {'GET','HEAD','OPTIONS'} and not request.state.device:
+            origin=request.headers.get('origin')
+            expected=str(request.url).split('/api/',1)[0]
+            if origin!=expected and not (path=='/api/cloud/enrol' and origin is None):return JSONResponse({'detail':'Same-origin request required'},status_code=403)
+        # A processor key cannot change authentication or approve new processors.
+        if path.startswith('/api/cloud/admin/') and not request.state.owner:
+            return JSONResponse({'detail':'Owner sign-in required'},status_code=403)
+        response=await call_next(request)
+        response.headers['Cache-Control']='private, no-store'
+        response.headers['X-Content-Type-Options']='nosniff'
+        return response
+
+    @app.exception_handler(Conflict)
+    async def conflict(request,error):return JSONResponse({'detail':str(error)},status_code=409)
+    @app.exception_handler(ValueError)
+    async def invalid(request,error):return JSONResponse({'detail':str(error)},status_code=400)
+    @app.exception_handler(KeyError)
+    async def missing(request,error):return JSONResponse({'detail':str(error).strip("'")},status_code=404)
+
+    @app.get('/api/cloud/health')
+    async def health(request:Request):
+        s=studio(request)
+        await s.one('SELECT generation_id FROM gbr_cloud_projects LIMIT 1')
+        await s.one('SELECT table_name FROM _gbr_payload_refs LIMIT 1')
+        return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1}
+
+    @app.post('/api/cloud/login')
+    async def login(request:Request):
+        database,_,key,encoded=bindings(request)
+        identifier=sha(request.headers.get('cf-connecting-ip',request.client.host if request.client else 'unknown').encode())
+        window=int(time.time()//300)
+        await database.batch([('INSERT INTO gbr_cloud_login_limits VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window',(identifier,window))])
+        limit=await studio(request).one('SELECT attempts FROM gbr_cloud_login_limits WHERE id=?',(identifier,))
+        if limit['attempts']>10:raise HTTPException(429,'Too many attempts; wait five minutes')
+        value=await body(request)
+        supplied=value.get('password','')
+        if not isinstance(supplied,str) or len(supplied)>512 or not password_ok(supplied,encoded):raise HTTPException(401,'Incorrect Studio password')
+        response=JSONResponse({'signed_in':True})
+        response.set_cookie(COOKIE,session(key,encoded),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
+        return response
+
+    @app.get('/api/cloud/session')
+    async def current_session(request:Request):return {'signed_in':request.state.owner,'device':request.state.device}
+
+    @app.post('/api/cloud/logout')
+    async def logout():
+        response=JSONResponse({'signed_in':False});response.delete_cookie(COOKIE,path='/');return response
+
+    @app.post('/api/cloud/admin/pair')
+    async def pair(request:Request):
+        code=str(secrets.randbelow(900000)+100000)
+        await studio(request).db.batch([('DELETE FROM gbr_cloud_pairs WHERE expires<? OR used=1',(time.time(),)),
+                                       ('INSERT INTO gbr_cloud_pairs VALUES(?,?,0)',(sha(code.encode()),time.time()+600))])
+        return {'code':code,'expires_in':600}
+
+    @app.post('/api/cloud/enrol')
+    async def enrol(request:Request):
+        s=studio(request);value=await body(request)
+        code=str(value.get('code',''));name=str(value.get('name') or 'Preparation machine').strip()[:100]
+        # Enrolment keys contain six decimal digits; attempts are counted durably by source IP.
+        if len(code)!=6 or not code.isdecimal():raise HTTPException(403,'Invalid or expired pairing code')
+        ip=sha(('pair:'+request.headers.get('cf-connecting-ip',request.client.host if request.client else 'unknown')).encode())
+        await s.db.batch([('INSERT INTO gbr_cloud_login_limits VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window',(ip,int(time.time()//300)))])
+        attempts=await s.one('SELECT attempts FROM gbr_cloud_login_limits WHERE id=?',(ip,))
+        if attempts['attempts']>10:raise HTTPException(429,'Too many pairing attempts; wait five minutes')
+        identifier=uuid.uuid4().hex;token=secrets.token_urlsafe(32);stamp=time.time()
+        try:
+            await s.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_pairs WHERE code_sha256=? AND used=0 AND expires>?) THEN 1 ELSE 0 END',(sha(code.encode()),stamp)),
+                              ('UPDATE gbr_cloud_pairs SET used=1 WHERE code_sha256=?',(sha(code.encode()),)),
+                              ('INSERT INTO gbr_cloud_devices(id,name,token_sha256) VALUES(?,?,?)',(identifier,name,sha(token.encode()))),('DELETE FROM gbr_cloud_guards',())])
+        except Exception as exc:
+            if 'CHECK constraint' in str(exc):raise HTTPException(403,'Invalid or expired pairing code') from exc
+            raise
+        return {'id':identifier,'token':token,'name':name}
+
+    @app.get('/api/cloud/devices')
+    async def devices(request:Request):return {'devices':await studio(request).devices()}
+
+    @app.post('/api/cloud/admin/devices/{identifier}/revoke')
+    async def revoke(identifier:str,request:Request):
+        await studio(request).db.batch([('UPDATE gbr_cloud_devices SET revoked=1 WHERE id=?',(identifier,))]);return {'revoked':True}
+
+    @app.get('/api/cloud/objects/{digest}')
+    async def object_info(digest:str,request:Request):
+        return await studio(request).one('SELECT sha256,size_bytes size,mime FROM gbr_cloud_objects WHERE sha256=?',(digest,)) or {}
+
+    @app.put('/api/cloud/objects/{digest}')
+    async def upload(digest:str,request:Request):
+        import re
+        if not re.fullmatch('[a-f0-9]{64}',digest):raise ValueError('Invalid object checksum')
+        if not request.state.device:raise HTTPException(403,'A paired machine is required for bulk transfers')
+        s=studio(request);size=int(request.headers.get('content-length','0'))
+        if not 0<size<=2*1024**3:raise ValueError('Upload an object between 1 byte and 2 GiB')
+        existing=await s.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(digest,))
+        if existing:
+            if existing['size_bytes']!=size:raise Conflict('Immutable object size differs')
+            return {'sha256':digest,'size':size,'reused':True}
+        key='gbr/studio/objects/'+digest[:2]+'/'+digest
+        mime=request.headers.get('content-type','application/octet-stream')
+        await s.bucket.write_stream(key,request.stream(),size,digest,mime)
+        return await s.register_object(digest,key,size,mime)
+
+    @app.post('/api/cloud/sync')
+    async def sync(request:Request):
+        if not request.state.device:raise HTTPException(403,'Sync from a paired machine')
+        return await studio(request).ingest(await body(request))
+    @app.get('/api/cloud/sync-state')
+    async def sync_state(request:Request):
+        return {'projects':await studio(request).db.all('SELECT c.generation_id,c.head_id,c.updated_at,p.status FROM gbr_cloud_projects c JOIN publishing_selection p ON p.generation_id=c.generation_id')}
+    @app.post('/api/cloud/selection/{gid}')
+    async def select_recording(gid:str,request:Request):
+        s=studio(request);await s.manifest(gid);value=await body(request);status=value.get('status')
+        if status not in {'selected','not_selected'}:raise ValueError('Choose selected or not selected')
+        await s.db.batch([("UPDATE publishing_selection SET status=?,updated_at=? WHERE generation_id=? AND status!='published'",(status,now(),gid))])
+        return {'updated':True}
+
+    @app.post('/api/cloud/uploads')
+    async def begin_upload(request:Request):
+        import re
+        s=studio(request);value=await body(request)
+        digest=value.get('sha256') or '';size=value.get('size');owner='owner' if request.state.owner else request.state.device
+        if (digest and not re.fullmatch('[a-f0-9]{64}',digest)) or type(size) is not int or not 0<size<=(2*1024**3 if request.state.device else 128*1024**2):raise ValueError('Invalid multipart upload')
+        identifier=uuid.uuid4().hex;key='gbr/studio/objects/'+digest[:2]+'/'+digest if digest else 'gbr/studio/uploads/'+identifier
+        mime=str(value.get('mime') or 'application/octet-stream')[:100]
+        upload=await s.bucket.begin_upload(key,mime,digest)
+        await s.db.batch([('INSERT INTO gbr_cloud_uploads(id,device_id,sha256,size_bytes,mime,key,upload_id,created) VALUES(?,?,?,?,?,?,?,?)',
+                           (identifier,owner,digest,size,mime,key,upload,time.time()))])
+        return {'id':identifier}
+
+    @app.put('/api/cloud/uploads/{identifier}/{part}')
+    async def upload_part(identifier:str,part:int,request:Request):
+        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.owner else request.state.device))
+        if not row or row['created']<time.time()-86400:raise KeyError('Multipart upload expired')
+        if not 1<=part<=256:raise ValueError('Invalid upload part')
+        raw=bytearray()
+        async for block in request.stream():
+            if len(raw)+len(block)>8*1024**2:raise HTTPException(413,'Upload parts must be at most 8 MiB')
+            raw.extend(block)
+        saved=await s.bucket.upload_part(row['key'],row['upload_id'],part,bytes(raw))
+        parts=[p for p in json.loads(row['parts_json']) if p['partNumber']!=part]+[saved]
+        await s.db.batch([('UPDATE gbr_cloud_uploads SET parts_json=? WHERE id=?',(canonical(sorted(parts,key=lambda p:p['partNumber'])),identifier))])
+        return {'part':part}
+
+    @app.post('/api/cloud/uploads/{identifier}/complete')
+    async def end_upload(identifier:str,request:Request):
+        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.owner else request.state.device))
+        if not row:raise KeyError('Multipart upload not found')
+        parts=json.loads(row['parts_json'])
+        if [p['partNumber'] for p in parts]!=list(range(1,len(parts)+1)):raise ValueError('Multipart upload has missing parts')
+        await s.bucket.complete_upload(row['key'],row['upload_id'],parts)
+        received=0;check=hashlib.sha256()
+        async for block in s.bucket.chunks(row['key'],0,row['size_bytes']):received+=len(block);check.update(block)
+        if received!=row['size_bytes'] or row['sha256'] and check.hexdigest()!=row['sha256']:raise ValueError('Multipart object failed verification')
+        result=await s.register_object(check.hexdigest(),row['key'],received,row['mime'])
+        await s.db.batch([('DELETE FROM gbr_cloud_uploads WHERE id=?',(identifier,))])
+        return result
+
+    @app.post('/api/cloud/heartbeat')
+    async def heartbeat(request:Request):
+        if not request.state.device:raise HTTPException(403,'Use a paired machine')
+        return await studio(request).heartbeat(request.state.device,await body(request))
+
+    @app.post('/api/cloud/claim')
+    async def claim(request:Request):
+        if not request.state.device:raise HTTPException(403,'Use a paired machine')
+        return await studio(request).claim(request.state.device)
+
+    @app.post('/api/cloud/tasks/{identifier}/{action}')
+    async def task_update(identifier:str,action:str,request:Request):
+        s=studio(request);value=await body(request)
+        if action in {'progress','complete','fail'}:
+            if not request.state.device:raise HTTPException(403,'Use a paired machine')
+            if action=='progress':return await s.progress(identifier,request.state.device,value['lease'],value.get('progress',{}))
+            if action=='complete':return await s.complete(identifier,request.state.device,value['lease'],value)
+            return await s.fail(identifier,request.state.device,value['lease'],value.get('error','Processing failed'))
+        return await s.dispatch_action(identifier,action,value)
+
+    @app.get('/api/preparation/projects')
+    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):return await studio(request).projects(focused,published)
+    @app.post('/api/preparation/sync')
+    async def refresh(request:Request):return await studio(request).projects()
+    @app.get('/api/preparation/effects')
+    async def effects():return preset_catalogue()
+    @app.get('/api/releases/library/settings')
+    async def library_settings(request:Request):
+        s=studio(request)
+        current=await s.hydrate('platform_settings',await s.one("SELECT rowid __rid,* FROM platform_settings WHERE key='library'"))
+        settings=json.loads(current['value_json']) if current else {'revision':0,'sensitivity':1,'default_room':'public','include_flac':True,'timed_lyrics':True,
+            'rooms':[{'id':'public','name':'Main player','enabled':True},{'id':'easter','name':'Easter eggs','enabled':True},{'id':'hidden','name':'Secret room','enabled':True}]}
+        return {'settings':settings,'covers':[],'genres':[]}
+    @app.get('/api/censorship')
+    async def dictionary(request:Request):
+        from .dictionary import load
+        instance,_=await load(studio(request));return instance.get()
+    @app.get('/api/censorship/runtime')
+    async def dictionary_runtime(request:Request):
+        from .dictionary import load
+        from _gbr_preparation.censorship import runtime
+        instance,_=await load(studio(request));return runtime(instance.get())
+    @app.get('/api/censorship/export/{kind}')
+    async def export_dictionary(kind:str,request:Request):
+        from .dictionary import load
+        instance,_=await load(studio(request));raw,mime=instance.export(kind)
+        return Response(raw,media_type=mime,headers={'Content-Disposition':'attachment; filename="gbr-censorship.'+kind+'"'})
+    @app.post('/api/censorship/import-preview')
+    async def import_dictionary(request:Request):
+        from .dictionary import load
+        instance,_=await load(studio(request));return instance.import_preview(await body(request))
+    @app.post('/api/censorship/publish')
+    async def publish_dictionary(request:Request):
+        from .dictionary import load
+        from _gbr_preparation.censorship import runtime
+        s=studio(request);value=await body(request);instance,_=await load(s);data=instance.get()
+        if value.get('revision')!=data['revision']:raise Conflict('Dictionary changed; reload before publishing')
+        raw=canonical(runtime(data)).encode();digest=sha(raw);key='gbr/v2/censorship/'+digest+'.json'
+        await s.public.put(key,raw,'application/json')
+        pointer='gbr/v2/censorship.json';_,etag=await s.public.read_version(pointer,MAX_JSON)
+        latest,_=await load(s)
+        if latest.get()['revision']!=data['revision']:raise Conflict('Dictionary changed during publication; publish its newest version')
+        if not await s.public.compare_put(pointer,canonical({'version':3,'revision':data['revision'],'sha256':digest,'key':key}).encode(),etag):raise Conflict('Dictionary publication changed elsewhere; reload')
+        return {'revision':data['revision'],'published':True}
+    @app.post('/api/censorship')
+    async def update_dictionary(request:Request):
+        from .dictionary import mutate
+        return await mutate(studio(request),await body(request))
+    @app.post('/api/censorship/preview')
+    async def dictionary_preview(request:Request):
+        from .dictionary import load
+        instance,_=await load(studio(request));return instance.preview(await body(request))
+    @app.post('/api/censorship/analyse')
+    async def dictionary_analyse(request:Request):
+        from .dictionary import load
+        instance,_=await load(studio(request));value=await body(request)
+        return {'words':instance.matcher().annotate(value['words']),'revision':instance.get()['revision']}
+
+    @app.get('/api/cloud/projects/{gid}/assets')
+    async def project_assets(gid:str,request:Request):
+        s=studio(request);await s.manifest(gid)
+        return {'assets':await s.db.all('SELECT a.id,a.kind,a.sha256,o.size_bytes size,o.mime FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE generation_id=? OR kind=\'sound_clip\'',(gid,))}
+    @app.get('/api/preparation/references')
+    async def references():return {'references':[]}
+    @app.get('/api/preparation/processing')
+    @app.get('/api/releases/activity')
+    async def processing(request:Request):return await studio(request).processing()
+    @app.post('/api/preparation/processing/resume')
+    async def resume(request:Request):return await studio(request).processing()
+    @app.post('/api/preparation/tasks/{identifier}/retry')
+    @app.post('/api/releases/activity/{identifier}/retry')
+    async def retry(identifier:str,request:Request):return await studio(request).dispatch_action(identifier,'retry',{})
+    @app.get('/api/preparation/projects/{gid}/song-project')
+    async def project(gid:str,request:Request,revision:str|None=None,artifact:str|None=None):return await studio(request).project(gid,revision)
+    @app.post('/api/preparation/projects/{gid}/song-project')
+    async def save(gid:str,request:Request):return await studio(request).save_project(gid,await body(request))
+    @app.post('/api/preparation/projects/{gid}/jobs')
+    async def submit(gid:str,request:Request):
+        value=await body(request);kind=value.pop('kind')
+        if kind not in {'mix_master','mix_preview','visuals','lyric_alignment'}:raise ValueError('Use the dedicated release or video controls')
+        return await studio(request).enqueue(gid,kind,value)
+
+    @app.post('/api/releases/projects/{gid}/finish')
+    @app.post('/api/releases/library/recordings/{gid}/prepare')
+    async def finish(gid:str,request:Request):
+        from .publication import options
+        s=studio(request);value=await body(request);checked=await options(s,gid,value)
+        return await s.enqueue(gid,'release_prepare',{'release_options':checked,'pickup':value.get('pickup','automatic'),'allow_low_power':value.get('allow_low_power') is True})
+    @app.get('/api/preparation/projects/{gid}/render-advice')
+    async def render_advice(gid:str,request:Request,kind:str='mix_master'):
+        from _gbr_render_policy import requirements,assess
+        s=studio(request);head,_=await s.manifest(gid);project=await s.project(gid)
+        required=requirements(kind,project['project'],json.loads(head['source_json']))
+        return {'requirements':required,'devices':[{**d,'assessment':assess(d,required)} for d in await s.devices()]}
+    @app.get('/api/preparation/projects/{gid}/waveform')
+    async def waveform(gid:str,request:Request,artifact:str|None=None):return (await studio(request).manifest(gid))[1]['waveform']
+    @app.get('/api/preparation/projects/{gid}/yaml')
+    async def yaml(gid:str,request:Request):return {**(await studio(request).manifest(gid))[1]['yaml'],'cloud':True}
+    @app.get('/api/preparation/projects/{gid}/identity')
+    async def identity(gid:str,request:Request):
+        manifest=(await studio(request).manifest(gid))[1]
+        return manifest.get('identity',{'songs':[],'variants':[],'song_id':None,'variant_id':None,'sha256':manifest['yaml'].get('sha256')})
+
+    @app.post('/api/preparation/projects/{gid}/identity')
+    async def save_identity(gid:str,request:Request):
+        import re
+        s=studio(request);head,manifest=await s.manifest(gid);value=await body(request);choices=manifest.get('identity',{})
+        if value.get('expected_sha256')!=manifest['yaml'].get('sha256'):raise Conflict('YAML metadata changed; reload before saving')
+        sid,vid=str(value.get('song_id')),str(value.get('variant_id'))
+        if sid not in {r['id'] for r in choices.get('songs',[])}:raise ValueError('Choose a registered master song')
+        valid={'1'}|{r['id'] for r in choices.get('variants',[]) if r['song_id']==sid}
+        if sid==choices.get('song_id') and choices.get('variant_id'):valid.add(choices['variant_id'])
+        if vid not in valid:raise ValueError('Choose a registered variant')
+        document=manifest['yaml'];raw=document.get('yaml') or ''
+        for key,text in [('song_id',sid),('variant_id',vid)]:
+            raw,count=re.subn(r'(?m)^'+key+r':[^\r\n]*(?:\r?\n|$)',key+': '+text+'\n',raw,count=1)
+            if not count:raw=key+': '+text+'\n'+raw
+        document.update(yaml=raw,sha256=sha(raw.encode()),metadata={**document['metadata'],'song_id':int(sid),'variant_id':int(vid)})
+        choices.update(song_id=sid,variant_id=vid,sha256=document['sha256'])
+        await s.update_manifest(gid,head,manifest)
+        return {**document,'cloud':True}
+
+    @app.post('/api/preparation/projects/{gid}/artwork')
+    async def artwork_brief(gid:str,request:Request):
+        from _gbr_preparation.artwork import brief
+        s=studio(request);head,manifest=await s.manifest(gid);value=await body(request)
+        recipe=brief(manifest['yaml']['metadata'],**value);identifier=uuid.uuid4().hex;stamp=now()
+        await s.db.batch([("INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at,completed_at) VALUES(?,?,'artwork_brief','done',?,?,?,?,?)",(identifier,gid,identifier,canonical(recipe),head['source_sha256'],stamp,stamp))])
+        manifest.setdefault('task_summaries',[]).insert(0,{'id':identifier,'kind':'artwork_brief','status':'done','recipe':recipe,'created_at':stamp,'artifacts':[]})
+        await s.update_manifest(gid,head,manifest);return recipe
+
+    @app.get('/api/preparation/projects/{gid}/editorial')
+    async def editorial(gid:str,request:Request,artifact:str|None=None,alignment_only:bool=False,language:str|None=None,task:str|None=None):
+        s=studio(request);_,manifest=await s.manifest(gid);project=await s.project(gid)
+        if alignment_only:return await s.alignment(gid,language,task)
+        if artifact:
+            asset=await s.one('SELECT * FROM gbr_cloud_assets WHERE id=? AND generation_id=?',(artifact,gid))
+            if not asset:raise KeyError('Working audio does not belong to this recording')
+            meta=json.loads(asset['metadata_json'])
+            try:
+                lyrics=await s.sidecar(meta['processing_task_id'],'project_lyrics')
+                return {**manifest['editorial'],**lyrics,'duration':project['duration'],'lyric_task_id':meta['processing_task_id'],'lyrics_sha256':project['lyrics_sha256']}
+            except (KeyError,ValueError):pass
+        return {**manifest['editorial'],'words':project['project']['words'],'approved':project['project']['approved'],
+                'source_sha256':project['source_sha256'],'song_project_id':project['revision_id']}
+
+    @app.post('/api/preparation/projects/{gid}/alignment-preview')
+    async def alignment_preview(gid:str,request:Request):
+        from _gbr_alignment import merge_alignment
+        from _gbr_preparation.editorial import validate_lyrics
+        value=await body(request);result=await studio(request).alignment(gid,value.get('language'),value.get('task_id'))
+        if value.get('source_sha256')!=result['source_sha256']:raise Conflict('Alignment belongs to different audio')
+        current=validate_lyrics({'words':value.get('words')},result['words'],result['duration'])
+        words,order=merge_alignment(current,result['words'],result['duration'])
+        warnings=list(result.get('alignment_warnings',[]))
+        if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting timings retained as source-ordered estimates')
+        return {**result,'words':words,'approved':False,'alignment_warnings':warnings,'timed_words':sum(w.get('start') is not None and not w.get('estimated') and not w.get('omitted') for w in words)}
+
+    async def media(request,identifier):
+        s=studio(request)
+        asset=await s.one('SELECT a.*,o.key,o.mime,o.size_bytes FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE a.id=?',(identifier,))
+        if not asset:raise KeyError('Asset has not finished uploading')
+        start=0;end=asset['size_bytes']-1;status=200
+        header=request.headers.get('range')
+        if header:
+            import re
+            match=re.fullmatch(r'bytes=(\d*)-(\d*)',header)
+            if not match:raise HTTPException(416,'Unsupported byte range')
+            left,right=match.groups()
+            if not left and right:start=max(0,asset['size_bytes']-int(right))
+            elif left:
+                start=int(left);end=min(end,int(right)) if right else end
+            else:raise HTTPException(416,'Invalid byte range')
+            if start>end or start>=asset['size_bytes']:raise HTTPException(416,'Range exceeds asset')
+            status=206
+        headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1),'ETag':'"'+asset['sha256']+'"'}
+        if status==206:headers['Content-Range']=f"bytes {start}-{end}/{asset['size_bytes']}"
+        return StreamingResponse(s.bucket.chunks(asset['key'],start,end-start+1),status_code=status,media_type=asset['mime'],headers=headers)
+
+    @app.get('/api/preparation/audio/{gid}')
+    async def audio(gid:str,request:Request,artifact:str|None=None):
+        head,_=await studio(request).manifest(gid)
+        if artifact:
+            asset=await studio(request).one('SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=?',(artifact,gid))
+            if not asset:raise KeyError('Working audio does not belong to this recording')
+        return await media(request,artifact or head['source_asset'])
+    @app.get('/api/preparation/artifacts/{identifier}')
+    async def artifact(identifier:str,request:Request):return await media(request,identifier)
+    @app.get('/api/preparation/sounds/{identifier}/audio')
+    async def sound_audio(identifier:str,request:Request):return await media(request,identifier)
+    @app.get('/api/preparation/sounds')
+    async def sounds(request:Request):
+        rows=await studio(request).db.all("SELECT id,metadata_json FROM gbr_cloud_assets WHERE kind='sound_clip' ORDER BY rowid")
+        return {'sounds':[{'id':r['id'],**json.loads(r['metadata_json'])} for r in rows]}
+
+    @app.post('/api/preparation/projects/{gid}/artwork/import')
+    async def import_art(gid:str,request:Request):
+        s=studio(request);await s.manifest(gid)
+        value=await body(request,20*1024**2)
+        raw=base64.b64decode(value.get('content',''),validate=True)
+        if not 0<len(raw)<=14*1024**2:raise ValueError('Import an image up to 14 MiB')
+        mime='image/png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if raw.startswith(b'\xff\xd8\xff') else 'image/webp' if raw[:4]==b'RIFF' and raw[8:12]==b'WEBP' else None
+        if not mime:raise ValueError('Import a PNG, JPEG or WebP image')
+        from .images import dimensions
+        width,height=dimensions(raw)
+        digest=sha(raw);key='gbr/studio/objects/'+digest[:2]+'/'+digest;identifier=uuid.uuid4().hex
+        await s.bucket.put(key,raw,mime);await s.register_object(digest,key,len(raw),mime)
+        meta=canonical({'source_generation_id':gid,'width':width,'height':height})
+        await s.db.batch([('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?)',(identifier,gid,'cover_artwork',digest,meta)),
+                          ('INSERT INTO generation_artifacts VALUES(?,NULL,?,?,?,?,NULL,?)',(identifier,'cover_artwork',digest,'r2://gbr-studio-data/'+key,len(raw),meta))])
+        return {'id':identifier}
+
+    @app.post('/api/preparation/sounds/import')
+    async def import_sound(request:Request,name:str='Imported sound',category:str='Imported'):
+        import io
+        import mutagen
+        s=studio(request);size=int(request.headers.get('content-length','0'))
+        if not 0<size<=32*1024**2:raise ValueError('Import an audio clip up to 32 MiB')
+        key='gbr/studio/uploads/'+uuid.uuid4().hex
+        digest=await s.bucket.write_stream(key,request.stream(),size,None,'application/octet-stream')
+        raw=await s.bucket.read(key,32*1024**2)
+        parsed=mutagen.File(io.BytesIO(raw))
+        if not parsed or not 0<parsed.info.length<=120:raise ValueError('Import an audio clip between 0 and 120 seconds')
+        mime=parsed.mime[0] if parsed.mime else 'audio/wav'
+        await s.register_object(digest,key,size,mime)
+        identifier='sound-'+digest
+        meta={'name':name.strip()[:160] or 'Imported sound','category':category.strip()[:80] or 'Imported','duration':parsed.info.length,
+              'sample_rate':getattr(parsed.info,'sample_rate',48000),'channels':getattr(parsed.info,'channels',2),'imported_at':now(),'peaks':[],'builtin':False}
+        await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_assets VALUES(?,NULL,?,?,?)',(identifier,'sound_clip',digest,canonical(meta)))])
+        return {'id':identifier,**meta}
+
+    @app.post('/api/preparation/sounds/{identifier}/details')
+    async def sound_details(identifier:str,request:Request):
+        s=studio(request);value=await body(request);row=await s.one("SELECT metadata_json FROM gbr_cloud_assets WHERE id=? AND kind='sound_clip'",(identifier,))
+        if not row:raise KeyError('Sound clip not found')
+        meta={**json.loads(row['metadata_json']),'name':str(value.get('name',''))[:160],'category':str(value.get('category','Imported'))[:80]}
+        await s.db.batch([('UPDATE gbr_cloud_assets SET metadata_json=? WHERE id=?',(canonical(meta),identifier))]);return {'id':identifier,**meta}
+
+    @app.post('/api/preparation/projects/{gid}/cleanup-previews')
+    async def cleanup_previews(gid:str,request:Request):
+        await studio(request).manifest(gid)
+        return {'removed':0,'in_use':0,'message':'Cloud previews are immutable; no source files were removed'}
+
+    def video(request):
+        from .video import Video
+        return Video(studio(request))
+
+    @app.get('/api/preparation/projects/{gid}/video')
+    async def get_video(gid:str,request:Request,artifact:str|None=None,artwork:str|None=None):return await video(request).get(gid,artifact,artwork)
+    @app.post('/api/preparation/projects/{gid}/video')
+    async def save_video(gid:str,request:Request):return await video(request).save(gid,await body(request))
+    @app.get('/api/preparation/projects/{gid}/video/status')
+    async def video_status(gid:str,request:Request):return {'jobs':await video(request).jobs(gid)}
+    @app.post('/api/preparation/projects/{gid}/video/generate')
+    async def generate_video(gid:str,request:Request):
+        value=await body(request);v=video(request);worker=value.get('worker_id')
+        if value.get('prompt_reviewed') is not True:raise ValueError('Review the crop prompt first')
+        if not any(d['id']==worker and 'video_generate' in d.get('capabilities',[]) for d in await v.s.devices()):raise ValueError('Pair a machine configured with its existing ComfyUI address')
+        ids=value.get('zone_ids',[])
+        if not isinstance(ids,list) or not 1<=len(ids)<=200:raise ValueError('Choose up to 200 zones')
+        result=None
+        for zid in ids:result=await v.queue_clip(gid,zid,value)
+        return result
+    @app.post('/api/preparation/projects/{gid}/video/zones/{zid}/review')
+    async def review_video(gid:str,zid:str,request:Request):
+        value=await body(request)
+        if type(value.get('approved')) is not bool:raise ValueError('Choose approve or reject')
+        return await video(request).review(gid,zid,value['approved'])
+    @app.post('/api/preparation/projects/{gid}/video/zones/{zid}/import')
+    async def import_video(gid:str,zid:str,request:Request):
+        value=await body(request);s=studio(request);obj=await s.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(value.get('sha256'),))
+        if not obj or not 0<obj['size_bytes']<=128*1024**2:raise ValueError('Upload a video up to 128 MiB first')
+        identifier=uuid.uuid4().hex
+        await s.db.batch([('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?)',(identifier,gid,'video_input',obj['sha256'],'{}'))])
+        return await video(request).queue_clip(gid,zid,value,identifier)
+    @app.post('/api/preparation/projects/{gid}/video/render')
+    async def render_video(gid:str,request:Request):return await video(request).render(gid,await body(request))
+    @app.post('/api/preparation/projects/{gid}/video/resume')
+    async def resume_video(gid:str,request:Request):return await video(request).get(gid)
+    @app.post('/api/preparation/projects/{gid}/video/tasks/{identifier}/cancel')
+    async def cancel_video(gid:str,identifier:str,request:Request):
+        task=await studio(request).task(identifier)
+        if not task or task['generation_id']!=gid or not task['kind'].startswith('video_'):raise KeyError('Video request does not belong to this recording')
+        return await studio(request).dispatch_action(identifier,'cancel',{})
+    @app.get('/api/preparation/projects/{gid}/video/download/{identifier}')
+    async def download_video(gid:str,identifier:str,request:Request):
+        asset=await studio(request).one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind IN ('video_clip','video_render','video_preview','video_export')",(identifier,gid))
+        if not asset:raise KeyError('Video file is unavailable')
+        return await media(request,identifier)
+    @app.get('/api/preparation/projects/{gid}/video/manifest')
+    async def video_manifest(gid:str,request:Request):
+        latest=await video(request).latest(gid)
+        if not latest:raise KeyError('Save the video project first')
+        return Response(canonical(latest['recipe']),media_type='application/json',headers={'Content-Disposition':'attachment; filename="gbr-video-project.json"'})
+
+    @app.get('/api/releases/projects/{gid}/display-name')
+    async def name(gid:str,request:Request):
+        _,manifest=await studio(request).manifest(gid);recording=manifest['recording']
+        row=await studio(request).one("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
+        return {'id':row['id'] if row else None,'display_name':json.loads(row['recipe_json']).get('display_name','') if row else '',
+                'parent_title':recording.get('parent_title') or recording['title'],'song_id':recording.get('song_id'),'variant_id':recording.get('variant_id')}
+
+    @app.post('/api/releases/projects/{gid}/display-name')
+    async def save_name(gid:str,request:Request):
+        s=studio(request);value=await body(request);current=await name(gid,request)
+        if value.get('parent_id')!=current['id']:raise Conflict('Name changed elsewhere; reload before saving')
+        display=str(value.get('display_name','')).strip()
+        if len(display)>200:raise ValueError('Use a display name up to 200 characters')
+        head,_=await s.manifest(gid);identifier=uuid.uuid4().hex;stamp=now()
+        await s.db.batch([("INSERT INTO gbr_cloud_guards SELECT CASE WHEN (SELECT id FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1) IS ? THEN 1 ELSE 0 END",(gid,current['id'])),
+                          ("INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at,completed_at) VALUES(?,?,'recording_metadata','done',?,?,?,?,?)",(identifier,gid,identifier,canonical({'display_name':display}),head['source_sha256'],stamp,stamp)),('DELETE FROM gbr_cloud_guards',())])
+        return await name(gid,request)
+
+    @app.get('/{path:path}')
+    async def frontend(path:str,request:Request):
+        mapping={
+            'api/censorship/matcher.js':'shared/vocal-censor.js',
+            'api/preparation/lyric-assets/lyric-presentation.js':'shared/lyric-presentation.js',
+            'api/preparation/lyric-assets/lyric-view.css':'shared/lyric-view.css'}
+        if path.startswith('api/') and path not in mapping:raise HTTPException(404,'Unknown Studio endpoint')
+        if assets is not None:return await assets(mapping.get(path,path or 'index.html'))
+        env=request.scope['env']
+        target=mapping.get(path,path or 'index.html')
+        response=await env.ASSETS.fetch('https://assets.local/'+target)
+        content=await response.bytes()
+        return Response(content=bytes(content.to_py()),status_code=response.status,media_type=mimetypes.guess_type(target)[0])
+
+    return app

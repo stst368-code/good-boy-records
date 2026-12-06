@@ -47,7 +47,7 @@ class Dictionary:
         with self.lock,self.db.transaction() as connection:
             current=self.get()
             if body.get('revision')!=current['revision']:raise ValueError('Dictionary changed elsewhere. Reload before saving.')
-            state=self._read();base={e['id']:e for e in baseline(self.path)['entries']};effective={e['id']:e for e in current['entries']}
+            state=self._read();base={e['id']:e for e in self._base['entries']};effective={e['id']:e for e in current['entries']}
             def override(identifier,clean):
                 patch={k:clean[k] for k in ('categories','severity','ambiguous','modes','enabled','notes') if clean[k]!=base[identifier][k]}
                 if patch:state['overrides'][identifier]=patch

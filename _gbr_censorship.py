@@ -80,7 +80,12 @@ def document(value):
 
 @lru_cache(maxsize=8)
 def _baseline(path,stamp):
-    path=Path(path);raw=json.loads(path.read_text(encoding='utf-8'))
+    path=Path(path)
+    if path==BASELINE and not path.is_file():
+        # The Python Worker includes this same licensed baseline as a generated module.
+        from _gbr_cloud._bundled_data import BASELINE as bundled
+        return deepcopy(bundled)
+    raw=json.loads(path.read_text(encoding='utf-8'))
     parts=raw.get('parts',[])
     if not isinstance(parts,list) or len(parts)>1024:raise ValueError('Invalid baseline dictionary parts')
     if parts:
@@ -100,7 +105,7 @@ def _baseline(path,stamp):
     return document(raw)
 def baseline(path=None):
     path=Path(path or BASELINE)
-    return deepcopy(_baseline(str(path),path.stat().st_mtime_ns))
+    return deepcopy(_baseline(str(path),path.stat().st_mtime_ns if path.is_file() else 0))
 
 
 class Matcher:
@@ -180,4 +185,4 @@ def runtime(data):
 
 @lru_cache(maxsize=8)
 def _matcher(path,stamp):return Matcher(baseline(path))
-def default_matcher():return _matcher(str(BASELINE),BASELINE.stat().st_mtime_ns)
+def default_matcher():return _matcher(str(BASELINE),BASELINE.stat().st_mtime_ns if BASELINE.is_file() else 0)

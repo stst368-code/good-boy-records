@@ -1,0 +1,71 @@
+import {initPreparation} from '/tools/preparation/preparation.js';
+import {initActivity} from '/static/studio-ui.js';
+import {renderChoice,processingKind} from '/static/cloud-controls.js';
+const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let toastTimer,prep,published=false;
+function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
+function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
+async function send(path,body){
+ const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ const value=await response.json();if(!response.ok){const error=Error(value.detail||'Studio request failed');error.status=response.status;throw error;}return value;
+}
+async function api(path,body){
+ if(body!==undefined&&processingKind(path,body)){
+  const kind=processingKind(path,body);const choice=await renderChoice(send,path,{...body,kind});if(!choice)throw Error('Processing request cancelled');body={...body,...choice};
+ }
+ try{return await send(path,body);}
+ catch(error){
+  if(error.status===401){q('cloudLogin').hidden=false;throw error;}
+  if(body!==undefined&&/\/song-project$/.test(path)&&!error.status){
+   const pending=queued();pending[path]=body;localStorage.setItem('gbr-cloud-outbox',JSON.stringify(pending));
+   throw Error('Offline: this version is saved on this device and will sync after reconnection.');
+  }
+  throw error;
+ }
+}
+async function flush(){
+ if(!navigator.onLine)return;
+ const pending=queued();
+ for(const [path,body] of Object.entries(pending)){
+  try{const result=await send(path,body);delete pending[path];localStorage.setItem('gbr-cloud-outbox',JSON.stringify(pending));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],submitted:body.project,result}}));toast('Offline edits synced.');}
+  catch(error){toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':error.message);break;}
+ }
+}
+async function show(){
+ localStorage.setItem('gbr-cloud-offline-access','1');
+ q('cloudLogin').hidden=true;q('preparationView').hidden=false;
+ prep||=initPreparation({api,toast});
+ await prep.open(published?{library:true}:{});
+ activity.enable(true);await flush();
+}
+const activity=initActivity({api,toast,navigate:()=>q('preparationTab').click()});
+q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
+q('preparationTab').onclick=async()=>{published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
+q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
+async function devices(){
+ const value=await send('/cloud/devices');
+ q('cloudDevices').innerHTML=value.devices.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?'Online':'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
+ for(const button of q('cloudDevices').querySelectorAll('[data-revoke]'))button.onclick=async()=>{await send('/cloud/admin/devices/'+button.dataset.revoke+'/revoke',{});await devices();};
+}
+q('cloudSettings').onclick=async()=>{q('cloudDeviceDialog').showModal();await devices().catch(e=>toast(e.message));};
+q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
+q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
+q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');await caches.delete('gbr-cloud-offline-v1');location.reload();};
+q('offlineDownload').onclick=async()=>{
+ const gid=q('prepProject')?.value;if(!gid)return toast('Choose a recording first.');
+ const button=q('offlineDownload');button.disabled=true;
+ try{
+  await navigator.storage?.persist?.();const cache=await caches.open('gbr-cloud-offline-v1');
+  const value=await send('/cloud/projects/'+gid+'/assets');
+  const paths=[...['song-project','waveform','yaml','editorial'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
+   ...value.assets.filter(a=>a.kind!=='source_audio').map(a=>'/api/preparation/artifacts/'+encodeURIComponent(a.id)),
+   ...value.assets.filter(a=>a.kind==='sound_clip').map(a=>'/api/preparation/sounds/'+encodeURIComponent(a.id)+'/audio')];
+  let done=0;for(const path of paths){button.textContent=`Downloading ${++done}/${paths.length}`;const response=await fetch(path);if(!response.ok)throw Error('A required file could not be downloaded');await cache.put(path,response);}
+  toast('Recording downloaded for offline editing on this device.');
+ }catch(error){toast(error.message);}finally{button.disabled=false;button.textContent='Download for offline';}
+};
+function network(){q('cloudNetwork').textContent=navigator.onLine?'':'Offline · edits stay on this device';}
+window.addEventListener('online',()=>{network();flush();});window.addEventListener('offline',network);network();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(e=>toast(e.message));
+q('cloudDictionary').onclick=async()=>{try{const {openCensorship}=await import('/static/censorship.js');await openCensorship({api,toast});}catch(error){toast(error.message);}};
+try{await send('/cloud/session');await show();}catch(error){if(!navigator.onLine&&localStorage.getItem('gbr-cloud-offline-access'))await show().catch(e=>toast(e.message));else if(error.status!==401)q('loginMessage').textContent=error.message;}
