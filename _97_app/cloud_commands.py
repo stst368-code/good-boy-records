@@ -82,7 +82,7 @@ def deploy():
     payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
     subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,check=True)
     print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
-    print('In Settings, create a pairing code, then connect this machine. The local database remains your rollback backup.')
+    print('In Settings, create a pairing code, then connect this machine. Keep the local database: Generation, Writing and Review still use it.')
     return 0
 
 

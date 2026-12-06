@@ -568,6 +568,6 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         target=mapping.get(path,path or 'index.html')
         response=await env.ASSETS.fetch('https://assets.local/'+target)
         content=await response.bytes()
-        return Response(content=bytes(content.to_py()),status_code=response.status,media_type=mimetypes.guess_type(target)[0])
+        return Response(content=bytes(content),status_code=response.status,media_type=mimetypes.guess_type(target)[0])
 
     return app
