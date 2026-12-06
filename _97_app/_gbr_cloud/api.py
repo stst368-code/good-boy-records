@@ -101,7 +101,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if limit['attempts']>10:raise HTTPException(429,'Too many attempts; wait five minutes')
         value=await body(request)
         supplied=value.get('password','')
-        if not isinstance(supplied,str) or len(supplied)>512 or not password_ok(supplied,encoded):raise HTTPException(401,'Incorrect Studio password')
+        if not isinstance(supplied,str) or len(supplied)>512 or not await password_ok(supplied,encoded):raise HTTPException(401,'Incorrect Studio password')
         response=JSONResponse({'signed_in':True})
         response.set_cookie(COOKIE,session(key,encoded),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
         return response

@@ -51,6 +51,11 @@ def check(folder,url):
     try:Client(url).request('/api/preparation/projects')
     except CloudError as error:assert error.status==401
     else:raise AssertionError('Private metadata was accessible before sign-in')
+    incorrect=Request(url+'/api/cloud/login',data=json.dumps({'password':'incorrect'}).encode(),headers={'Origin':url,'Content-Type':'application/json'})
+    from urllib.error import HTTPError
+    try:urlopen(incorrect,timeout=30)
+    except HTTPError as error:assert error.code==401
+    else:raise AssertionError('Incorrect password was accepted')
     login=Request(url+'/api/cloud/login',data=json.dumps({'password':'local-runtime-password-only'}).encode(),
         headers={'Origin':url,'Content-Type':'application/json'})
     with urlopen(login,timeout=30) as response:assert json.load(response)['signed_in']

@@ -6,17 +6,30 @@ import json
 import secrets
 import time
 
+PASSWORD_ITERATIONS=100000  # Workers Web Crypto's per-derivation ceiling.
+
 
 def password_hash(password):
     if len(password)<12:raise ValueError('Use a Studio password of at least 12 characters')
-    salt=secrets.token_hex(16);iterations=600000
+    salt=secrets.token_hex(16);iterations=PASSWORD_ITERATIONS
     return f'{iterations}:{salt}:'+hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),iterations).hex()
 
 
-def password_ok(password,encoded):
+async def password_ok(password,encoded):
     try:
         iterations,salt,expected=encoded.split(':')
-        return hmac.compare_digest(hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),int(iterations)).hex(),expected)
+        iterations=int(iterations);salt=bytes.fromhex(salt)
+        if not 1<=iterations<=PASSWORD_ITERATIONS or len(salt)!=16 or len(expected)!=64:return False
+        if hasattr(hashlib,'pbkdf2_hmac'):
+            actual=hashlib.pbkdf2_hmac('sha256',password.encode(),salt,iterations)
+        else:
+            # Pyodide omits OpenSSL's PBKDF2; use the platform's native primitive.
+            from js import crypto,Object
+            from pyodide.ffi import to_js
+            key=await crypto.subtle.importKey('raw',to_js(password.encode()),'PBKDF2',False,to_js(['deriveBits']))
+            parameters=to_js({'name':'PBKDF2','hash':'SHA-256','salt':salt,'iterations':iterations},dict_converter=Object.fromEntries)
+            actual=(await crypto.subtle.deriveBits(parameters,key,256)).to_bytes()
+        return hmac.compare_digest(actual.hex(),expected)
     except (ValueError,TypeError):return False
 
 
