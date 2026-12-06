@@ -1,0 +1,92 @@
+"""Exercise the real Workers Python/D1/R2 bindings with synthetic local data only."""
+import argparse
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+from urllib.request import Request,urlopen
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent)]
+from test_cloud import cloud,device
+from cloud_commands import build
+from _gbr_cloud.auth import password_hash
+from _gbr_cloud.client import Client,CloudError
+
+
+def prepare(folder):
+    from _gbr_database.d1_export import export_sql
+    folder=build(folder)
+    with tempfile.TemporaryDirectory(prefix='gbr-runtime-fixture-') as temporary:
+        fixture=cloud.__wrapped__(Path(temporary));core,payload=next(fixture)
+        try:
+            _,token=device(core)
+            source=core.bucket.files['source']
+            with core.db.connection:
+                for table in ['gbr_cloud_projects','gbr_cloud_assets','gbr_cloud_objects']:core.db.connection.execute('DELETE FROM '+table)
+            export_sql(core.db.connection,folder/'local-fixture.sql')
+        finally:fixture.close()
+    (folder/'.dev.vars').write_text('SESSION_SECRET="local-runtime-fixture-only"\nOWNER_PASSWORD_HASH='+json.dumps(password_hash('local-runtime-password-only'))+'\n',encoding='utf-8')
+    (folder/'local-fixture.json').write_text(json.dumps({'payload':payload,'source':source.decode(),'token':token}),encoding='utf-8')
+    print('Prepared synthetic local Workers fixture; no remote resources were changed.')
+
+
+def check(folder,url):
+    value=json.loads((folder/'local-fixture.json').read_text(encoding='utf-8'))
+    client=Client(url,value['token']);deadline=time.monotonic()+120
+    while True:
+        try:
+            response=client.request('/api/cloud/health')
+            assert response['rendering']=='paired-devices-only'
+            break
+        except (OSError,RuntimeError):
+            if time.monotonic()>=deadline:raise
+            time.sleep(.5)
+    with urlopen(url,timeout=20) as response:
+        assert b'GBR Studio' in response.read()
+        assert response.headers['content-type'].startswith('text/html')
+    try:Client(url).request('/api/preparation/projects')
+    except CloudError as error:assert error.status==401
+    else:raise AssertionError('Private metadata was accessible before sign-in')
+    login=Request(url+'/api/cloud/login',data=json.dumps({'password':'local-runtime-password-only'}).encode(),
+        headers={'Origin':url,'Content-Type':'application/json'})
+    with urlopen(login,timeout=30) as response:assert json.load(response)['signed_in']
+    payload=value['payload'];raw=value['source'].encode()
+    client.request('/api/cloud/objects/'+payload['source']['sha256'],raw,method='PUT',headers={'Content-Length':str(len(raw)),'Content-Type':'audio/flac'})
+    client.request('/api/cloud/sync',payload)
+    current=client.request('/api/preparation/projects/generation/song-project')
+    saved=client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':current['revision_id'],
+        'source_sha256':current['source_sha256'],'input_artifact_id':None,'project':current['project']})
+    assert saved['revision_id'] and saved['project']['words'][2]['backing']
+    # An actual failed D1 batch must roll back the competing revision.
+    changed=deepcopy(saved['project']);changed['words'][0]['start']+=.01
+    newest=client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':saved['revision_id'],
+        'source_sha256':saved['source_sha256'],'input_artifact_id':None,'project':changed})
+    try:client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':saved['revision_id'],
+        'source_sha256':saved['source_sha256'],'input_artifact_id':None,'project':saved['project']})
+    except CloudError as error:assert error.status==409
+    else:raise AssertionError('Stale edits overwrote a saved version')
+    ranged=Request(url+'/api/preparation/audio/generation',headers={'Authorization':'Bearer '+value['token'],'Range':'bytes=0-6'})
+    with urlopen(ranged,timeout=20) as response:assert response.status==206 and response.read()==b'example'
+    dictionary=client.request('/api/censorship');assert len(dictionary['entries'])>100
+    client.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*1024**3,'scratch_available_bytes':16*1024**3})
+    queued=client.request('/api/preparation/projects/generation/jobs',{'kind':'mix_master','song_project_id':newest['revision_id'],'pickup':'manual'})
+    assert client.request('/api/cloud/claim',{})['task'] is None
+    client.request('/api/cloud/tasks/'+queued['id']+'/start',{})
+    claimed=client.request('/api/cloud/claim',{})['task'];assert claimed['id']==queued['id']
+    client.request('/api/cloud/tasks/'+queued['id']+'/progress',{'lease':claimed['lease'],'progress':{'phase':'checking','fraction':.25}})
+    assert client.request('/api/preparation/processing')['running']==1
+    client.request('/api/cloud/tasks/'+queued['id']+'/cancel',{})
+    print('Real Workers ASGI, sign-in, D1 revisions/leases, private R2 uploads, gzip manifests and streaming ranges passed.')
+
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--prepare',action='store_true');parser.add_argument('--folder',type=Path,default=ROOT/'_97_app/_runtime/cloud-runtime-test');parser.add_argument('--url',default='http://127.0.0.1:8787')
+    args=parser.parse_args()
+    if args.prepare:prepare(args.folder)
+    else:check(args.folder,args.url)
+
+
+if __name__=='__main__':main()

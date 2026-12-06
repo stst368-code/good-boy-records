@@ -8,6 +8,42 @@ on:
 permissions:
   contents: read
 jobs:
+  cloud-browser:
+    name: Check portable Studio desktop and mobile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r _03_review/_generation_review/requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          GBR_TEST_BROWSER="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER"
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390
+  cloud-runtime:
+    name: Check real local Cloudflare Python runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install pytest uv fastapi==0.143.0
+      - run: python _97_app/_tests/ui_cloud_runtime.py --prepare
+      - name: Run D1/R2 binding smoke checks without remote access
+        run: |
+          GBR_CLOUD_TEST_DIR="$PWD/_97_app/_runtime/cloud-runtime-test"
+          uv run --project "$GBR_CLOUD_TEST_DIR" --directory "$GBR_CLOUD_TEST_DIR" --python 3.13 pywrangler d1 execute gbr-studio --local --file "$GBR_CLOUD_TEST_DIR/local-fixture.sql"
+          uv run --project "$GBR_CLOUD_TEST_DIR" --directory "$GBR_CLOUD_TEST_DIR" --python 3.13 pywrangler dev --ip 127.0.0.1 --port 8787 > "$GBR_CLOUD_TEST_DIR/runtime.log" 2>&1 &
+          GBR_CLOUD_TEST_PID=$!
+          trap 'kill "$GBR_CLOUD_TEST_PID" 2>/dev/null || true' EXIT
+          python _97_app/_tests/ui_cloud_runtime.py || { tail -n 120 "$GBR_CLOUD_TEST_DIR/runtime.log"; exit 1; }
   database-windows:
     name: Check database repair and D1 export on Windows
     runs-on: windows-latest

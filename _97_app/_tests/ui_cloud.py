@@ -12,6 +12,7 @@ sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent)]
 from test_cloud import cloud,run,save,device,Bucket
 from _gbr_cloud.api import create_app
 from _gbr_cloud.auth import password_hash
+from _gbr_cloud.client import Client
 from cloud_commands import build
 
 
@@ -37,6 +38,7 @@ def main():
             until=time.monotonic()+15
             while not server.started and time.monotonic()<until:time.sleep(.05)
             assert server.started
+            transport=Client(f'http://127.0.0.1:{port}',token)
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
                 context=browser.new_context(viewport={'width':args.width,'height':1050})
@@ -55,13 +57,13 @@ def main():
                 page.locator('#songInspector [data-key=start]').fill('.15');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
-                saved=run(core.project('generation'));assert saved['project']['words'][0]['start']==.15
+                saved=transport.request('/api/preparation/projects/generation/song-project');assert saved['project']['words'][0]['start']==.15
                 page.locator('#songMaster').click()
                 page.get_by_role('button',name='Defer · manual start',exact=True).click()
                 page.wait_for_function("()=>document.getElementById('toast')?.textContent.includes('queued')||document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 until=time.monotonic()+10
-                while not run(core.processing())['waiting'] and time.monotonic()<until:time.sleep(.05)
-                assert run(core.processing())['waiting']==1 and run(core.claim(identifier))['task'] is None
+                while not transport.request('/api/preparation/processing')['waiting'] and time.monotonic()<until:time.sleep(.05)
+                assert transport.request('/api/preparation/processing')['waiting']==1 and transport.request('/api/cloud/claim',{})['task'] is None
                 page.locator('#activityButton').click();page.get_by_text('Deferred — manual start required',exact=True).wait_for()
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
                 page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
@@ -75,7 +77,7 @@ def main():
                 context.set_offline(False)
                 page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
-                assert run(core.project('generation'))['project']['words'][0]['start']==.2
+                assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']==.2
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()
