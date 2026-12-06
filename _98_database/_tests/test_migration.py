@@ -233,7 +233,8 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_legacy_and_shared_paths_share_database_lock(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # Config canonicalises paths, including Windows' short temp aliases.
+            root = Path(directory).resolve()
             original = Config(root / "review" / "config.json")
             self.assertEqual(original.database, original.data / "review.sqlite")
             original.values["database_path"] = "../../shared.sqlite3"
