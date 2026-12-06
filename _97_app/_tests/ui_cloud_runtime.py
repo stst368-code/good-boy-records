@@ -1,6 +1,7 @@
 """Exercise the real Workers Python/D1/R2 bindings with synthetic local data only."""
 import argparse
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -55,6 +56,11 @@ def check(folder,url):
     with urlopen(login,timeout=30) as response:assert json.load(response)['signed_in']
     payload=value['payload'];raw=value['source'].encode()
     client.request('/api/cloud/objects/'+payload['source']['sha256'],raw,method='PUT',headers={'Content-Length':str(len(raw)),'Content-Type':'audio/flac'})
+    # The SDK must preserve multipart handles and convert part dictionaries.
+    clip=b'local multipart sound fixture';digest=hashlib.sha256(clip).hexdigest()
+    transfer=client.request('/api/cloud/uploads',{'sha256':digest,'size':len(clip),'mime':'audio/flac'})
+    client.request('/api/cloud/uploads/'+transfer['id']+'/1',clip,method='PUT',headers={'Content-Type':'application/octet-stream'})
+    assert client.request('/api/cloud/uploads/'+transfer['id']+'/complete',{})['sha256']==digest
     client.request('/api/cloud/sync',payload)
     current=client.request('/api/preparation/projects/generation/song-project')
     saved=client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':current['revision_id'],
@@ -71,6 +77,10 @@ def check(folder,url):
     ranged=Request(url+'/api/preparation/audio/generation',headers={'Authorization':'Bearer '+value['token'],'Range':'bytes=0-6'})
     with urlopen(ranged,timeout=20) as response:assert response.status==206 and response.read()==b'example'
     dictionary=client.request('/api/censorship');assert len(dictionary['entries'])>100
+    dictionary=client.request('/api/censorship',{'revision':dictionary['revision'],'entries':[{'term':'runtime fixture phrase','modes':['corporate'],'categories':['custom']}]})
+    assert any(e['term']=='runtime fixture phrase' for e in client.request('/api/censorship')['entries'])
+    # Both a missing and an existing ETag exercise the actual public R2 binding.
+    for _ in range(2):assert client.request('/api/censorship/publish',{'revision':dictionary['revision']})['published']
     client.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*1024**3,'scratch_available_bytes':16*1024**3})
     queued=client.request('/api/preparation/projects/generation/jobs',{'kind':'mix_master','song_project_id':newest['revision_id'],'pickup':'manual'})
     assert client.request('/api/cloud/claim',{})['task'] is None

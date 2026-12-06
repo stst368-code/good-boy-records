@@ -2,12 +2,6 @@
 import hashlib
 
 
-def js(value):
-    from js import Object
-    from pyodide.ffi import to_js
-    return to_js(value,dict_converter=Object.fromEntries)
-
-
 def py(value):return value.to_py() if hasattr(value,'to_py') else value
 
 
@@ -16,13 +10,15 @@ class Database:
     def prepare(self,sql,args):
         # D1 INTEGERs can exceed JavaScript's safe Number range. Bind them as exact SQL text.
         values=[str(v) if type(v) is int and abs(v)>2**53-1 else v for v in args]
-        return self.binding.prepare(sql).bind(*[js(v) if isinstance(v,(bytes,bytearray,list,dict)) else v for v in values])
+        return self.binding.prepare(sql).bind(*[bytes(v) if isinstance(v,bytearray) else v for v in values])
     async def all(self,sql,args=()):
         response=await self.prepare(sql,args).all()
         if not response.success:raise RuntimeError(str(response.error))
         return py(response.results)
     async def batch(self,statements):
-        response=await self.binding.batch(js([self.prepare(sql,args) for sql,args in statements]))
+        # The Workers SDK unwraps prepared statements. Pre-converting this list
+        # creates borrowed Python proxies which expire before D1 consumes them.
+        response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
         return py(response)
 
 
@@ -34,7 +30,7 @@ class Objects:
         if value.size>limit:raise ValueError('Cloud object exceeds its read limit')
         return bytes(py(await value.arrayBuffer()))
     async def put(self,key,raw,mime):
-        await self.binding.put(key,js(raw),js({'httpMetadata':{'contentType':mime}}))
+        await self.binding.put(key,bytes(raw),{'httpMetadata':{'contentType':mime}})
     async def read_version(self,key,limit):
         value=await self.binding.get(key)
         if value is None:return None,None
@@ -42,14 +38,14 @@ class Objects:
         return bytes(py(await value.arrayBuffer())),str(value.etag)
     async def compare_put(self,key,raw,etag):
         condition={'etagMatches':etag} if etag else {'etagDoesNotMatch':'*'}
-        value=await self.binding.put(key,js(raw),js({'onlyIf':condition,'httpMetadata':{'contentType':'application/json'}}))
+        value=await self.binding.put(key,bytes(raw),{'onlyIf':condition,'httpMetadata':{'contentType':'application/json'}})
         return value is not None
     async def copy_from(self,source,source_key,key,mime,digest):
         value=await source.binding.get(source_key)
         if value is None:raise ValueError('Verified private asset is unavailable')
-        await self.binding.put(key,value.body,js({'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest}}))
+        await self.binding.put(key,value.body,{'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest}})
     async def chunks(self,key,start,length):
-        value=await self.binding.get(key,js({'range':{'offset':start,'length':length}}))
+        value=await self.binding.get(key,{'range':{'offset':start,'length':length}})
         if value is None:raise ValueError('Cloud asset is unavailable')
         reader=value.body.getReader()
         try:
@@ -59,7 +55,7 @@ class Objects:
                 yield bytes(py(part.value))
         finally:reader.releaseLock()
     async def write_stream(self,key,stream,size,digest,mime):
-        upload=await self.binding.createMultipartUpload(key,js({'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest or ''}}))
+        upload=await self.binding.createMultipartUpload(key,{'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest or ''}})
         parts=[];buffer=bytearray();hasher=hashlib.sha256();received=0
         try:
             async for block in stream:
@@ -68,20 +64,20 @@ class Objects:
                 hasher.update(block);buffer.extend(block)
                 while len(buffer)>=8*1024**2:
                     raw=bytes(buffer[:8*1024**2]);del buffer[:8*1024**2]
-                    parts.append(await upload.uploadPart(len(parts)+1,js(raw)))
+                    parts.append(await upload.uploadPart(len(parts)+1,raw))
             if received!=size or (digest is not None and hasher.hexdigest()!=digest):raise ValueError('Upload checksum or size mismatch')
-            if buffer:parts.append(await upload.uploadPart(len(parts)+1,js(bytes(buffer))))
-            await upload.complete(js(parts))
+            if buffer:parts.append(await upload.uploadPart(len(parts)+1,bytes(buffer)))
+            await upload.complete(parts)
             return hasher.hexdigest()
         except BaseException:
             await upload.abort()
             raise
     async def begin_upload(self,key,mime,digest):
-        upload=await self.binding.createMultipartUpload(key,js({'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest}}))
+        upload=await self.binding.createMultipartUpload(key,{'httpMetadata':{'contentType':mime},'customMetadata':{'sha256':digest}})
         return str(upload.uploadId)
     async def upload_part(self,key,identifier,number,raw):
         upload=self.binding.resumeMultipartUpload(key,identifier)
-        return py(await upload.uploadPart(number,js(raw)))
+        return py(await upload.uploadPart(number,bytes(raw)))
     async def complete_upload(self,key,identifier,parts):
         upload=self.binding.resumeMultipartUpload(key,identifier)
-        await upload.complete(js(parts))
+        await upload.complete(parts)
