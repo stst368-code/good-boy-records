@@ -3,9 +3,6 @@
 <head>
 <style id="lyric-part-highlighting">
 .lyrics .word-part{display:inline-block;background:linear-gradient(to right,rgb(var(--accent-rgb)) var(--part-progress,0%),#b8ab98 var(--part-progress,0%));background-clip:text;-webkit-background-clip:text;color:transparent!important;text-shadow:none!important}
-
-.dj-kristoff.hw-button{width:auto!important;min-width:6.5rem!important;max-width:none!important;margin-top:.35rem;font-size:.64rem;}
-.dj-kristoff[aria-pressed=true]{color:var(--accent,#deb66e);}
 </style>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -4795,8 +4792,6 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 #lyric .lyric-row{position:relative;height:48px;min-height:48px;overflow:hidden;width:100%;transition:opacity 60ms linear}
 #lyric .lyric-row.secondary{font-size:.76em;font-style:italic;color:#c6bba9}
 #lyric .lyric-row .karaoke-current{position:absolute!important;top:50%!important;left:14px!important;font-size:inherit!important;line-height:1.2!important;max-height:none!important}
-.censor-control{display:grid;justify-items:center;gap:4px;margin-top:24px}
-#mobileCensor[aria-pressed=true]{color:#f6c376;border-color:#c79b53;box-shadow:inset 0 0 10px #b774252b}
 @media(max-width:900px){#lyric.lyrics{height:78px!important;min-height:78px!important;max-height:78px!important;flex-basis:78px!important}#lyric .lyric-row{height:39px;min-height:39px}}
 </style>
 </head>
@@ -4867,8 +4862,14 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
             </button>
           </div>
           <div class="toggle-state"><span>OFF</span><span>ON</span></div>
-          <div class="censor-control"><span class="desktop-switch-label">CENSOR</span>
-            <button class="censor-rotary" id="deskCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="None"><span aria-hidden="true" class="censor-ticks">· · ·</span></button><output id="deskCensorValue">None</output>
+          <div class="listening-controls">
+            <div class="censor-dial" role="group" aria-label="Censorship">
+              <button class="censor-rotary" id="deskCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
+              <button class="censor-detent" type="button" data-censor-detent="none" aria-pressed="true">Off</button>
+              <button class="censor-detent" type="button" data-censor-detent="profanity" aria-pressed="false">Profanity</button>
+              <button class="censor-detent" type="button" data-censor-detent="corporate" aria-pressed="false">Corporate</button>
+            </div>
+            <button id="djKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false">DJ Kristoff</button>
           </div>
         </div>
 
@@ -4938,10 +4939,19 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       <div class="master-controls mobile-master-controls">
 
         <div class="power-format-stack">
-          <button class="power" id="power" aria-pressed="true">POWER</button><div class="mobile-censor-control"><span>CENSOR<output id="mobileCensorValue">None</output></span><button class="censor-rotary" id="mobileCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="None"></button></div>
+          <button class="power" id="power" aria-pressed="true">POWER</button>
           <div class="format-row" aria-label="Audio format">
             <button class="format-button active" id="fmtFlac" title="Prefer FLAC when available">FLAC</button>
             <button class="format-button" id="fmtMp3" title="Prefer MP3 when available">MP3</button>
+          </div>
+          <div class="listening-controls">
+            <div class="censor-dial" role="group" aria-label="Censorship">
+              <button class="censor-rotary" id="mobileCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
+              <button class="censor-detent" type="button" data-censor-detent="none" aria-pressed="true">Off</button>
+              <button class="censor-detent" type="button" data-censor-detent="profanity" aria-pressed="false">Profanity</button>
+              <button class="censor-detent" type="button" data-censor-detent="corporate" aria-pressed="false">Corporate</button>
+            </div>
+            <button id="mobileDjKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false">DJ Kristoff</button>
           </div>
         </div>
         <label class="slider-control" for="volumeKnob">
@@ -4977,7 +4987,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       </div>
     </section>
     <section class="module now-playing-module"><span class="legend">Now playing</span><div class="meta"><strong id="metaTitle">—</strong><span id="metaSub">—</span></div></section>
-    <section class="module transport-module"><span class="legend">Transport</span><div class="transport"><button class="hw-button" id="prev" title="Previous" aria-label="Previous">◀◀</button><button class="hw-button main" id="play" title="Play / Pause">▶</button><button class="hw-button" id="next" title="Next" aria-label="Next">▶▶</button><button class="hw-button shuffle-button" id="shuffle" title="Shuffle">Shuffle</button><button class="hw-button wake-button" id="wakeLock" type="button" aria-pressed="false" title="Keep screen awake">AWAKE OFF</button></div><button id="djKristoff" class="hw-button dj-kristoff" type="button" aria-pressed="false">DJ Kristoff</button><div class="seek-rack">
+    <section class="module transport-module"><span class="legend">Transport</span><div class="transport"><button class="hw-button" id="prev" title="Previous" aria-label="Previous">◀◀</button><button class="hw-button main" id="play" title="Play / Pause">▶</button><button class="hw-button" id="next" title="Next" aria-label="Next">▶▶</button><button class="hw-button shuffle-button" id="shuffle" title="Shuffle">Shuffle</button><button class="hw-button wake-button" id="wakeLock" type="button" aria-pressed="false" title="Keep screen awake">AWAKE OFF</button></div><div class="seek-rack">
   <div class="seek-segments" id="seekSegments" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
   <input class="seek" id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Track position">
 </div></section>
@@ -5215,7 +5225,8 @@ function trackThumbnail(track){
 }
 function lyricOf(t){const l=t?.lyrics,raw=typeof l==='string'?l:l?.raw||t?.lyric||'';if(!raw)return' ';return raw.split(/\r?\n/).map(x=>x.trim()).find(x=>x&&!x.startsWith('['))||' '}
 let lyricsRequest,lyricTimeline=[],lyricLanes=GBRLyrics.lanes([]),liveCensor=null;
-const censorModes=['none','profanity','corporate'],censorLabels=['None','Profanity','Corporate'];
+const censorModes=['none','profanity','corporate'],censorLabels=['Off','Profanity','Corporate'];
+const censorDials=[$('deskCensor'),$('mobileCensor')],censorDetents=document.querySelectorAll('[data-censor-detent]');
 let censorMode=GBRCensor.mode(localStorage.getItem('gbr-censor-mode')||(localStorage.getItem('gbr-censor')==='true'?'profanity':'none'));
 let censorEnabled=censorMode!=='none';
 let djSongGain=null;
@@ -5223,13 +5234,13 @@ const kristoff=GBRKristoff.player({audio,context:()=>ac,volume:()=>volume,
   catalogueUrl:new URL('soundbites/catalogue.json',window.GBR_RELEASE_CATALOGUE),
   permitted:clip=>!GBRCensor.analyse(clip.text.split(/\s+/).map(text=>({text})),censorMode).matched.length,
   duck:active=>{if(djSongGain)djSongGain.gain.setTargetAtTime(active ? .36 : 1,ac.currentTime,.025);}});
-const djToggle=$('djKristoff');
+const djToggles=document.querySelectorAll('[data-dj-kristoff]');
 function setKristoff(active){
-  djToggle.setAttribute('aria-pressed',String(active));djToggle.classList.toggle('active',active);
+  for(const toggle of djToggles)toggle.setAttribute('aria-pressed',String(active));
   kristoff.set(active);localStorage.setItem('gbr-dj-kristoff',String(active));
 }
 setKristoff(localStorage.getItem('gbr-dj-kristoff')==='true');
-djToggle.onclick=()=>setKristoff(djToggle.getAttribute('aria-pressed')!=='true');
+for(const toggle of djToggles)toggle.onclick=()=>setKristoff(toggle.getAttribute('aria-pressed')!=='true');
 async function loadLyrics(t){
   lyricsRequest?.abort();
   const request=new AbortController();
@@ -5266,13 +5277,11 @@ function updateLyrics(force=false){
 window.addEventListener('gbr:censorship',()=>{liveCensor?.setWords(lyricLines.flatMap(line=>line.words||[]));updateLyrics(true);});
 function syncCensor(){
   censorEnabled=censorMode!=='none';const position=censorModes.indexOf(censorMode);
-  for(const id of ['deskCensor','mobileCensor']){
-    const dial=$(id);if(!dial)continue;
+  for(const dial of censorDials){
     dial.setAttribute('aria-valuenow',String(position));dial.setAttribute('aria-valuetext',censorLabels[position]);
     dial.style.setProperty('--censor-angle',(-120+position*120)+'deg');dial.dataset.mode=censorMode;
-    dial.title='Censorship: '+censorLabels[position]+' · None / Profanity / Corporate · click, drag, scroll or use arrow keys';
-    $(id+'Value').textContent=censorLabels[position];
   }
+  for(const detent of censorDetents)detent.setAttribute('aria-pressed',String(detent.dataset.censorDetent===censorMode));
   liveCensor?.setMode(censorMode);kristoff.censorChanged();updateLyrics(true);
 }
 async function setCensorMode(value){
@@ -5298,7 +5307,8 @@ function bindCensorDial(dial){
     event.preventDefault();commit(position);
   });
 }
-for(const id of ['deskCensor','mobileCensor'])bindCensorDial($(id));
+for(const dial of censorDials)bindCensorDial(dial);
+for(const detent of censorDetents)detent.onclick=()=>setCensorMode(detent.dataset.censorDetent).catch(console.error);
 syncCensor();
 async function loadPlaybackVisuals(t){
   const token=++playbackVisualToken;

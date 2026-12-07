@@ -94,9 +94,35 @@ def main():
                 assert metrics['lyrics']['y'] >= 0 and metrics['lyrics']['bottom'] <= height
                 if metrics['mobile']:
                     assert metrics['lyrics']['bottom'] <= metrics['rack']['y'], metrics
-                    assert page.locator('#mobileCensor').is_visible()
                 else:
                     assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
+
+                dial = page.locator('#mobileCensor' if metrics['mobile'] else '#deskCensor')
+                controls = dial.locator('../..')
+                dj = controls.get_by_role('button', name='DJ Kristoff')
+                off = controls.get_by_role('button', name='Off', exact=True)
+                profanity = controls.get_by_role('button', name='Profanity', exact=True)
+                corporate = controls.get_by_role('button', name='Corporate', exact=True)
+                assert all(control.is_visible() for control in (dial, dj, off, profanity, corporate)), metrics
+                zone, switch, knob = dial.locator('..').bounding_box(), dj.bounding_box(), dial.bounding_box()
+                assert zone['x'] + zone['width'] <= switch['x'] + 1, (width, zone, switch)
+                assert profanity.bounding_box()['y'] < knob['y'] < off.bounding_box()['y']
+                assert off.bounding_box()['x'] < corporate.bounding_box()['x']
+                for control in (dj, dial, off, profanity, corporate):
+                    rect = control.bounding_box()
+                    rack = metrics['rack']
+                    assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
+                    assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
+                if width in (1440, 390, 844):
+                    for option, label in ((profanity, 'Profanity'), (corporate, 'Corporate'), (off, 'Off')):
+                        option.click()
+                        assert option.get_attribute('aria-pressed') == 'true'
+                        assert dial.get_attribute('aria-valuetext') == label
+                        assert all(control.is_visible() for control in (off, profanity, corporate))
+                    dj.click()
+                    assert page.locator('[data-dj-kristoff][aria-pressed=true]').count() == 2
+                    dj.click()
+                    assert page.locator('[data-dj-kristoff][aria-pressed=false]').count() == 2
                 # Rapid words stay on one fitted presentation, with no horizontal
                 # chasing; even exceptional lines page only at visual line breaks.
                 page.evaluate('()=>{window.fittedTime=.4;Object.defineProperty(audio,"currentTime",{configurable:true,get:()=>fittedTime})}')
