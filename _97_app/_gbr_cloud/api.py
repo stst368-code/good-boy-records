@@ -12,12 +12,13 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.responses import JSONResponse,Response,StreamingResponse
 
-from .auth import session,session_ok,password_ok
+from .auth import session,session_ok,password_ok,account_password_hash
 from .codec import canonical,sha,put_json,get_json,MAX_JSON
 from .core import CloudStudio,Conflict,now
 from _gbr_preparation.mastering import preset_catalogue
 
 COOKIE='gbr_cloud_session'
+ACCOUNTS={'simon':'Simon','alex':'Alex'}
 PUBLIC_ASSETS={'/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css'}
 
 
@@ -56,13 +57,18 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             return response
         database,objects,key,encoded=bindings(request)
         if not key or not encoded:return JSONResponse({'detail':'Studio sign-in has not been configured'},status_code=503)
-        public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol'}
-        request.state.device=None;request.state.owner=False
+        public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol','/api/cloud/setup-account'}
+        request.state.device=None;request.state.owner=False;request.state.user=None
         token=request.headers.get('authorization','')
         if token.startswith('Bearer '):
             row=await CloudStudio(database,objects).one('SELECT id FROM gbr_cloud_devices WHERE token_sha256=? AND revoked=0',(sha(token[7:].encode()),))
             if row:request.state.device=row['id']
-        request.state.owner=session_ok(request.cookies.get(COOKIE,''),key,encoded)
+        cookie=request.cookies.get(COOKIE,'')
+        if cookie and session_ok(cookie,key,encoded):request.state.user='simon'
+        elif cookie:
+            alex=await CloudStudio(database,objects).one("SELECT password_hash FROM gbr_cloud_accounts WHERE username='alex'")
+            if alex and session_ok(cookie,key,alex['password_hash'],'alex'):request.state.user='alex'
+        request.state.owner=request.state.user is not None
         if not public and not request.state.owner and not request.state.device:
             return JSONResponse({'detail':'Sign in required'},status_code=401)
         if request.method not in {'GET','HEAD','OPTIONS'} and not request.state.device:
@@ -91,6 +97,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         await s.one('SELECT table_name FROM _gbr_payload_refs LIMIT 1')
         return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1}
 
+    from .controller_api import router as controller_router
+    app.include_router(controller_router(studio,body))
+
     @app.post('/api/cloud/login')
     async def login(request:Request):
         database,_,key,encoded=bindings(request)
@@ -101,13 +110,47 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if limit['attempts']>10:raise HTTPException(429,'Too many attempts; wait five minutes')
         value=await body(request)
         supplied=value.get('password','')
-        if not isinstance(supplied,str) or len(supplied)>512 or not await password_ok(supplied,encoded):raise HTTPException(401,'Incorrect Studio password')
-        response=JSONResponse({'signed_in':True})
-        response.set_cookie(COOKIE,session(key,encoded),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
+        username=str(value.get('username','simon')).strip().casefold()
+        if username=='alex':
+            row=await studio(request).one("SELECT password_hash FROM gbr_cloud_accounts WHERE username='alex'")
+            encoded=row['password_hash'] if row else None
+        if username not in ACCOUNTS or not encoded or not isinstance(supplied,str) or len(supplied)>512 or not await password_ok(supplied,encoded):
+            raise HTTPException(401,'Incorrect Studio username or password')
+        response=JSONResponse({'signed_in':True,'username':ACCOUNTS[username]})
+        response.set_cookie(COOKIE,session(key,encoded,username),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
         return response
 
     @app.get('/api/cloud/session')
-    async def current_session(request:Request):return {'signed_in':request.state.owner,'device':request.state.device}
+    async def current_session(request:Request):return {'signed_in':request.state.owner,'device':request.state.device,'username':ACCOUNTS.get(request.state.user)}
+
+    @app.post('/api/cloud/admin/invite-alex')
+    async def invite_alex(request:Request):
+        s=studio(request)
+        if await s.one("SELECT 1 FROM gbr_cloud_accounts WHERE username='alex'"):
+            raise Conflict('Alex already has a Studio sign-in')
+        code=secrets.token_urlsafe(24)
+        await s.db.batch([("INSERT INTO gbr_cloud_account_invites VALUES('alex',?,?) ON CONFLICT(username) DO UPDATE SET code_sha256=excluded.code_sha256,expires=excluded.expires",
+                           (sha(code.encode()),time.time()+900))])
+        return {'code':code,'expires_in':900}
+
+    @app.post('/api/cloud/setup-account')
+    async def setup_account(request:Request):
+        s=studio(request);value=await body(request,4096)
+        code,password=value.get('code'),value.get('password')
+        if not isinstance(password,str) or not 12<=len(password)<=512:raise ValueError('Use a password of 12–512 characters')
+        if not isinstance(code,str) or len(code)!=32:raise HTTPException(403,'Invalid or expired setup code')
+        code_hash=sha(code.encode())
+        match="SELECT 1 FROM gbr_cloud_account_invites WHERE username='alex' AND code_sha256=? AND expires>?"
+        if not await s.one(match,(code_hash,time.time())):raise HTTPException(403,'Invalid or expired setup code')
+        hashed=await account_password_hash(password)
+        try:
+            await s.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS('+match+") AND NOT EXISTS(SELECT 1 FROM gbr_cloud_accounts WHERE username='alex') THEN 1 ELSE 0 END",(code_hash,time.time())),
+                              ("INSERT INTO gbr_cloud_accounts VALUES('alex',?)",(hashed,)),
+                              ("DELETE FROM gbr_cloud_account_invites WHERE username='alex'",()),('DELETE FROM gbr_cloud_guards',())])
+        except Exception as error:
+            if 'CHECK constraint' in str(error):raise HTTPException(403,'Invalid or expired setup code') from error
+            raise
+        return {'username':'Alex','configured':True}
 
     @app.post('/api/cloud/logout')
     async def logout():

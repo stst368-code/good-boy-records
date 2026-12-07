@@ -198,17 +198,22 @@ def router(root, review_service, local):
 
     @routes.get('/templates')
     def templates():
+        import hashlib
+        from _gbr_database.caption_notes import notes
         root, catalogue = service.styles()
+        version_notes=notes(review_service.db)
         rows=[]
         for row in catalogue.rows:
             path=(root/row['template'].replace('\\','/')).resolve()
             if not path.is_relative_to(root.resolve()) or not row['cluster'] or not row['style_primary']:continue
             try:
-                if not path.is_file() or not path.read_text(encoding='utf-8-sig').strip():continue
+                raw=path.read_bytes()
+                if not raw.decode('utf-8-sig').strip():continue
             except (OSError,UnicodeError):continue
             rows.append({'id':row['ID'],'cluster':row['cluster'],'style':row['style_primary'],
                          'source':row.get('template_source'),'version':row.get('version') or row.get('template_version'),
-                         'song_id':row.get('song_id') or None})
+                         'song_id':row.get('song_id') or None,
+                         'note':version_notes.get((row['ID'],hashlib.sha256(raw).hexdigest()),'')})
         from .caption_selection import caption_statistics
         stats=caption_statistics(review_service.db,catalogue,root)
         for row in rows:

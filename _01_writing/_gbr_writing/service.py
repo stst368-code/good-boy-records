@@ -372,13 +372,21 @@ class WritingService:
                 if snapshot is None:
                     raise ValueError('Caption revision was not found')
                 raw = snapshot.read_bytes()
+            from _gbr_database.caption_notes import notes
             return {'id':identifier,'current':current,'revision':revision or current,
-                    'caption':raw.decode('utf-8-sig'),
+                    'caption':raw.decode('utf-8-sig'),'note':notes(self.review.db).get((identifier,revision or current),''),
                     'metadata':{'cluster':row['cluster'],'version':row.get('version') or row.get('template_version') or
                                 ('' if row.get('template_source')=='custom' and row['style_primary']==row['cluster'] else row['style_primary']),
                                 'song_id':row.get('song_id') or ''},
                     'versions':[{'id':item.stem,'saved_at':item.stat().st_mtime}
                                 for item in versions if item.stem != current]}
+
+    def save_caption_note(self, identifier, revision, note, expected):
+        from _gbr_database.caption_notes import save
+        self.caption_revision(identifier,revision)
+        if not save(self.review.db,identifier,revision,note.strip(),expected):
+            raise Conflict('This caption note changed. Reload the version before saving.')
+        return {'id':identifier,'revision':revision,'note':note.strip()}
 
     def save_caption_template(self, identifier, template_id, source='llm', extra=None):
         if not re.fullmatch('[a-z0-9][a-z0-9_-]{1,119}',template_id):raise ValueError('Use a unique lowercase template ID with letters, digits, underscores or hyphens')

@@ -2,6 +2,7 @@ import {initPreparation} from '/tools/preparation/preparation.js';
 import {initActivity} from '/static/studio-ui.js';
 import {initWorkerStatus} from '/static/worker-status.js';
 import {renderChoice,processingKind} from '/static/cloud-controls.js';
+import {initDesktop} from '/desktop.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let toastTimer,prep,published=false;
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
@@ -52,15 +53,27 @@ async function flush(){
 }
 async function show(){
  localStorage.setItem('gbr-cloud-offline-access','1');
+ desktop.close();q('desktopTab').hidden=false;q('desktopTab').removeAttribute('aria-current');
  q('cloudLogin').hidden=true;q('preparationView').hidden=false;
  prep||=initPreparation({api,toast});
  await prep.open(published?{library:true}:{});
  activity.enable(true);workerStatus.enable(true);await flush();
 }
 const activity=initActivity({api,toast,navigate:()=>q('preparationTab').click()});
+const desktop=initDesktop({send,toast});
 const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=> (await send('/cloud/devices')).devices,
  open:async()=>{q('cloudWorkersDialog').showModal();await devices();},onSnapshot:rows=>{if(q('cloudWorkersDialog').open)paintDevices(rows);}});
-q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
+q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{username:q('loginUsername').value,password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
+q('alexSetup').onsubmit=async event=>{event.preventDefault();const form=event.target;try{
+ const {code,password}=Object.fromEntries(new FormData(form));await send('/cloud/setup-account',{code:code.trim(),password});
+ form.reset();q('loginUsername').value='Alex';q('alexSetupMessage').textContent='Alex can now sign in.';
+}catch(error){q('alexSetupMessage').textContent=error.message;}};
+q('cloudInviteAlex').onclick=async()=>{try{const value=await send('/cloud/admin/invite-alex',{});q('cloudInviteMessage').textContent=`Alex setup code ${value.code} expires in 15 minutes.`;}catch(error){q('cloudInviteMessage').textContent=error.message;}};
+q('desktopTab').onclick=()=>{
+ for(const audio of q('preparationView').querySelectorAll('audio'))audio.pause();
+ q('preparationView').hidden=true;q('preparationTab').removeAttribute('aria-current');q('publishedTab').removeAttribute('aria-current');
+ q('desktopTab').setAttribute('aria-current','page');desktop.open();
+};
 q('preparationTab').onclick=async()=>{published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 async function devices(){

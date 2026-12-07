@@ -1,6 +1,18 @@
 body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#e4e8e9;font:15px system-ui,sans-serif}main{width:100%;max-width:none;margin:0}.cloud-nav{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid #2a3842;position:sticky;top:0;z-index:30;background:#10171def;backdrop-filter:blur(12px)}.cloud-brand{font-weight:800;color:#e8bd69;text-decoration:none;white-space:nowrap}.cloud-brand span{color:#e4e8e9;margin-left:8px}.cloud-nav nav{display:flex;gap:8px;flex:1}.cloud-nav button{min-height:40px}.cloud-nav [aria-current=page]{background:#3b3020;color:#efc572}.cloud-login{min-height:75vh;display:grid;place-items:center}.cloud-login form{display:grid;gap:20px;width:min(420px,90vw);padding:30px;border:1px solid #2a3842;border-radius:16px}.cloud-login h1{font-size:25px}.cloud-login label{display:grid;gap:10px}.cloud-login input{min-height:44px}dialog{max-width:min(760px,94vw);max-height:85vh;overflow:auto;background:#14212b;color:inherit;border:1px solid #42545f;border-radius:14px;padding:24px}dialog::backdrop{background:#0009}dialog header{display:flex;justify-content:space-between;align-items:center}.cloud-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.cloud-device{border-top:1px solid #35434e;padding:14px 0}.cloud-device p{margin:8px 0}#toast{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);max-width:90vw;background:#e8bd69;color:#111;padding:14px 20px;border-radius:8px;z-index:1000}#cloudNetwork{font-size:12px;color:#9db8bf}#cloudPairCommand{white-space:pre-wrap;overflow-wrap:anywhere}.cloud-queue-controls{display:flex;gap:8px;margin-top:8px}.cloud-low{color:#efc572}
 @media(max-width:760px){.cloud-nav{padding:8px;gap:6px;flex-wrap:wrap}.cloud-nav nav{order:2;width:100%;overflow:auto}.cloud-nav nav button{white-space:nowrap}.cloud-brand{flex:1}.cloud-nav button{padding:8px 10px}#cloudNetwork{width:100%;order:3}#preparationView{padding:0 6px}.cloud-login form{padding:20px}.cloud-actions{display:grid}dialog{padding:16px}}
 #cloudNetwork:empty{display:none}
+.cloud-account-setup{margin:1rem auto;max-width:94vw}.cloud-account-setup summary{cursor:pointer}
+#cloudDesktop{width:min(900px,100%);margin-inline:auto;padding:1rem;box-sizing:border-box}
+#cloudDesktop>header,.desktop-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+#cloudDesktop>header{justify-content:space-between}
+#cloudDesktop>section{border-top:1px solid #35434e;margin-top:1rem;padding-top:.6rem}
+#cloudDesktop h1,#cloudDesktop h2,#cloudDesktop h3{margin:.4rem 0}
+#cloudDesktop label{display:grid;gap:.3rem;min-width:0}
+.desktop-controls select{max-width:min(22rem,82vw)}
+.desktop-controls input[type=number]{width:5rem}
+#desktopAudio,#desktopReview textarea{width:100%}
+#desktopMessage:empty,#desktopPending:empty,#desktopRuns:empty,#desktopRequests:empty{display:none}
+#cloudInviteMessage{overflow-wrap:anywhere}
 @media(max-width:760px),(pointer:coarse) and (max-width:1079px){
  .cloud-nav{flex-wrap:nowrap;padding:6px 8px;gap:6px;min-height:48px;box-sizing:border-box}
  .cloud-brand{flex:none;font-size:16px}.cloud-brand span{display:none}

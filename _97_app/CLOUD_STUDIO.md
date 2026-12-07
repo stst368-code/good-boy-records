@@ -89,6 +89,21 @@ to load Python changes. No GitHub-to-Cloudflare deployment token is configured.
 
 ## Laptop and mobile editing
 
+Sign in as **Simon** using the existing Studio password. To set up **Alex**, use
+**Settings → Create Alex setup code**, then enter the code and a new password in
+**Set up Alex** on the sign-in screen. The code expires after 15 minutes and Alex
+has the same Studio access with a separate review identity.
+
+Open **Desktop** while GBR is running on the paired PC. The phone can queue
+catalogue tracks, stream a review take and submit ratings and flags to the PC.
+A publishing flag uses the desktop's existing Preparation and sync workflows.
+Local ComfyUI start and restart controls use the worker's saved launcher.
+
+**Capture** imports bookmarked takes by song, including `good-boy-records`.
+Queue vocal separation, audition and trim the proposed lines, then approve the
+clips to send to DJ Kristoff. Each clip retains the original generation and
+genre. The public player takes approved clips from the soundbite catalogue.
+
 Open the same HTTPS Studio URL and sign in. On Android/desktop Chrome choose
 Install app; on iOS use Share → Add to Home Screen. Preparation and Published
 open the existing editor, including artwork, sound imports, effects, lyric

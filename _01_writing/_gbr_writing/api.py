@@ -68,6 +68,12 @@ class CaptionRevision(Body):
     expected: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
+class CaptionNote(Body):
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    note: str = Field(max_length=2000)
+    expected: str = Field(max_length=2000)
+
+
 def router(root, review, local, reviewer_id):
     service = WritingService(root,review)
     authoring = Authoring(service)
@@ -98,6 +104,10 @@ def router(root, review, local, reviewer_id):
     @routes.post('/caption-library/{identifier}')
     def save_caption_revision(identifier:str,body:CaptionRevision):
         return service.caption_revision(identifier,replacement=body.caption,expected=body.expected)
+
+    @routes.post('/caption-library/{identifier}/note')
+    def save_caption_note(identifier:str,body:CaptionNote):
+        return service.save_caption_note(identifier,**body.model_dump())
 
     @routes.get('/settings')
     def settings():return service.settings()

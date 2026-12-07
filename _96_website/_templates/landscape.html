@@ -3,6 +3,9 @@
 <head>
 <style id="lyric-part-highlighting">
 .lyrics .word-part{display:inline-block;background:linear-gradient(to right,rgb(var(--accent-rgb)) var(--part-progress,0%),#b8ab98 var(--part-progress,0%));background-clip:text;-webkit-background-clip:text;color:transparent!important;text-shadow:none!important}
+
+.dj-kristoff.hw-button{width:auto!important;min-width:6.5rem!important;max-width:none!important;margin-top:.35rem;font-size:.64rem;}
+.dj-kristoff[aria-pressed=true]{color:var(--accent,#deb66e);}
 </style>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -4974,7 +4977,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       </div>
     </section>
     <section class="module now-playing-module"><span class="legend">Now playing</span><div class="meta"><strong id="metaTitle">—</strong><span id="metaSub">—</span></div></section>
-    <section class="module transport-module"><span class="legend">Transport</span><div class="transport"><button class="hw-button" id="prev" title="Previous" aria-label="Previous">◀◀</button><button class="hw-button main" id="play" title="Play / Pause">▶</button><button class="hw-button" id="next" title="Next" aria-label="Next">▶▶</button><button class="hw-button shuffle-button" id="shuffle" title="Shuffle">Shuffle</button><button class="hw-button wake-button" id="wakeLock" type="button" aria-pressed="false" title="Keep screen awake">AWAKE OFF</button></div><div class="seek-rack">
+    <section class="module transport-module"><span class="legend">Transport</span><div class="transport"><button class="hw-button" id="prev" title="Previous" aria-label="Previous">◀◀</button><button class="hw-button main" id="play" title="Play / Pause">▶</button><button class="hw-button" id="next" title="Next" aria-label="Next">▶▶</button><button class="hw-button shuffle-button" id="shuffle" title="Shuffle">Shuffle</button><button class="hw-button wake-button" id="wakeLock" type="button" aria-pressed="false" title="Keep screen awake">AWAKE OFF</button></div><button id="djKristoff" class="hw-button dj-kristoff" type="button" aria-pressed="false">DJ Kristoff</button><div class="seek-rack">
   <div class="seek-segments" id="seekSegments" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
   <input class="seek" id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Track position">
 </div></section>
@@ -4996,6 +4999,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="censor-words.js?v=20261202-modes"></script>
 <script src="vocal-censor.js?v=20261202-expanded"></script>
 <script src="censor-loader.js?v=20261202-expanded"></script>
+<script src="dj-kristoff.js"></script>
 
 <script src="easter-egg.js"></script>
 <script>
@@ -5169,7 +5173,7 @@ function startPlaybackNow(){
     // Replacing the media source cancels any pending play request.
     if(error?.name!=='AbortError')console.warn('Playback failed',error);
   };
-  try{graph();if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});audio.play()?.catch(reportFailure)}
+  try{graph();if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});kristoff.start(()=>audio.play()).catch(reportFailure)}
   catch(error){reportFailure(error)}
 }
 const FALLBACK_ART='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#0a0b09"/><circle cx="512" cy="512" r="255" fill="none" stroke="#6f5b43" stroke-width="18"/><circle cx="512" cy="512" r="70" fill="#6f5b43"/><text x="512" y="830" text-anchor="middle" fill="#a78a65" font-family="monospace" font-size="48" letter-spacing="8">GOOD BOY RECORDS</text></svg>`);
@@ -5214,6 +5218,18 @@ let lyricsRequest,lyricTimeline=[],lyricLanes=GBRLyrics.lanes([]),liveCensor=nul
 const censorModes=['none','profanity','corporate'],censorLabels=['None','Profanity','Corporate'];
 let censorMode=GBRCensor.mode(localStorage.getItem('gbr-censor-mode')||(localStorage.getItem('gbr-censor')==='true'?'profanity':'none'));
 let censorEnabled=censorMode!=='none';
+let djSongGain=null;
+const kristoff=GBRKristoff.player({audio,context:()=>ac,volume:()=>volume,
+  catalogueUrl:new URL('soundbites/catalogue.json',window.GBR_RELEASE_CATALOGUE),
+  permitted:clip=>!GBRCensor.analyse(clip.text.split(/\s+/).map(text=>({text})),censorMode).matched.length,
+  duck:active=>{if(djSongGain)djSongGain.gain.setTargetAtTime(active ? .36 : 1,ac.currentTime,.025);}});
+const djToggle=$('djKristoff');
+function setKristoff(active){
+  djToggle.setAttribute('aria-pressed',String(active));djToggle.classList.toggle('active',active);
+  kristoff.set(active);localStorage.setItem('gbr-dj-kristoff',String(active));
+}
+setKristoff(localStorage.getItem('gbr-dj-kristoff')==='true');
+djToggle.onclick=()=>setKristoff(djToggle.getAttribute('aria-pressed')!=='true');
 async function loadLyrics(t){
   lyricsRequest?.abort();
   const request=new AbortController();
@@ -5235,7 +5251,7 @@ async function loadLyrics(t){
     if(!response.ok)return;
     const data=await response.json();
     if(request.signal.aborted||!Array.isArray(data?.lines)||!data.lines.length)return;
-    lyricLines=data.lines;
+    lyricLines=data.lines;kristoff.lyrics(t,lyricLines);
     lyricTimeline=GBRLyrics.timeline(lyricLines);lyricLanes=GBRLyrics.lanes(lyricLines);liveCensor?.setWords(lyricLines.flatMap(line=>line.words||[]));
     lyricState={line:-1,word:-2};
     updateLyrics(true);
@@ -5257,7 +5273,7 @@ function syncCensor(){
     dial.title='Censorship: '+censorLabels[position]+' · None / Profanity / Corporate · click, drag, scroll or use arrow keys';
     $(id+'Value').textContent=censorLabels[position];
   }
-  liveCensor?.setMode(censorMode);updateLyrics(true);
+  liveCensor?.setMode(censorMode);kristoff.censorChanged();updateLyrics(true);
 }
 async function setCensorMode(value){
   const next=GBRCensor.mode(value);if(next===censorMode)return;
@@ -5411,7 +5427,7 @@ function clickSound(kind='button'){
     }
   }catch{}
 }
-async function graph(){if(analyser)return;if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();analyser=ac.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.78;source=ac.createMediaElementSource(audio);liveCensor=GBRCensor.connect({audio,context:ac,source,output:analyser});liveCensor.setWords(lyricLines.flatMap(line=>line.words||[]));liveCensor.setMode(censorMode);analyser.connect(ac.destination);freq=new Uint8Array(analyser.frequencyBinCount);timeData=new Uint8Array(analyser.fftSize)}
+async function graph(){if(analyser)return;if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();analyser=ac.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.78;source=ac.createMediaElementSource(audio);liveCensor=GBRCensor.connect({audio,context:ac,source,output:analyser});liveCensor.setWords(lyricLines.flatMap(line=>line.words||[]));liveCensor.setMode(censorMode);djSongGain=ac.createGain();analyser.connect(djSongGain);djSongGain.connect(ac.destination);freq=new Uint8Array(analyser.frequencyBinCount);timeData=new Uint8Array(analyser.fftSize)}
 function updateFaderVisual(el){
   if(!el)return;
   const control=el.closest('.slider-control');
@@ -5852,7 +5868,7 @@ function setLyricTypography(t){
   const raw=[t?.genre?.cluster,t?.genre?.parent_genre,t?.genre?.child_genre,variantOf(t)].filter(Boolean).join(' ');
   document.body.dataset.lyricFont=ui.lyric.dataset.lyricFont=GBRLyrics.fontFor(raw);
 }
-function select(i,autoplay=true){window.GBRcoverEgg?.reset();if(!tracks.length)return;index=(i%tracks.length+tracks.length)%tracks.length;const t=tracks[index],candidates=audioCandidates(t),src=candidates[0]||'';audioCandidateIndex=0;loadPlaybackVisuals(t);accent(t);setLyricTypography(t);updateFormatButtons(t);ui.title.textContent=titleOf(t);ui.variant.textContent=variantOf(t);ui.mobileSongTitle.textContent=titleOf(t);const parentGenre=t.genre?.parent_genre||'',childGenre=t.genre?.child_genre||'';ui.genreParent.textContent=parentGenre;ui.genreChild.textContent=GBRGallery.titleKey(parentGenre)===GBRGallery.titleKey(childGenre)?'':childGenre;ui.metaTitle.textContent=titleOf(t);ui.metaSub.textContent=[variantOf(t),t.genre?.cluster].filter(Boolean).join(' · ');updateEasterStory(t);syncMediaSession(t);loadLyrics(t);ui.cover.onload=paintFixedCover;ui.cover.onerror=()=>{if(ui.cover.src!==FALLBACK_ART)ui.cover.src=FALLBACK_ART};ui.fixedCover.onerror=()=>{if(ui.fixedCover.src!==FALLBACK_ART)ui.fixedCover.src=FALLBACK_ART};if(ui.playingCoverScreen)ui.playingCoverScreen.onerror=()=>{if(ui.playingCoverScreen.src!==FALLBACK_ART)ui.playingCoverScreen.src=FALLBACK_ART};const artwork=artOf(t);ui.cover.src=artwork;ui.fixedCover.src=artwork;if(ui.playingCoverScreen)ui.playingCoverScreen.src=artwork;ui.cover.alt=`Album artwork for ${titleOf(t)}`;ui.fixedCover.alt=`Now playing artwork for ${titleOf(t)}`;if(ui.playingCoverScreen)ui.playingCoverScreen.alt=`Now playing artwork for ${titleOf(t)}`;if(src&&audio.src!==new URL(src,location.href).href){audio.src=src;audio.load()}if(autoplay&&src&&power)startPlaybackNow();if(openTab==='tracks')renderTrackRows();if(openTab==='story')renderStoryPanel()}
+function select(i,autoplay=true){window.GBRcoverEgg?.reset();if(!tracks.length)return;index=(i%tracks.length+tracks.length)%tracks.length;const t=tracks[index],candidates=audioCandidates(t),src=candidates[0]||'';audioCandidateIndex=0;loadPlaybackVisuals(t);accent(t);setLyricTypography(t);updateFormatButtons(t);ui.title.textContent=titleOf(t);ui.variant.textContent=variantOf(t);ui.mobileSongTitle.textContent=titleOf(t);const parentGenre=t.genre?.parent_genre||'',childGenre=t.genre?.child_genre||'';ui.genreParent.textContent=parentGenre;ui.genreChild.textContent=GBRGallery.titleKey(parentGenre)===GBRGallery.titleKey(childGenre)?'':childGenre;ui.metaTitle.textContent=titleOf(t);ui.metaSub.textContent=[variantOf(t),t.genre?.cluster].filter(Boolean).join(' · ');updateEasterStory(t);syncMediaSession(t);kristoff.sourceChanged(t);loadLyrics(t);ui.cover.onload=paintFixedCover;ui.cover.onerror=()=>{if(ui.cover.src!==FALLBACK_ART)ui.cover.src=FALLBACK_ART};ui.fixedCover.onerror=()=>{if(ui.fixedCover.src!==FALLBACK_ART)ui.fixedCover.src=FALLBACK_ART};if(ui.playingCoverScreen)ui.playingCoverScreen.onerror=()=>{if(ui.playingCoverScreen.src!==FALLBACK_ART)ui.playingCoverScreen.src=FALLBACK_ART};const artwork=artOf(t);ui.cover.src=artwork;ui.fixedCover.src=artwork;if(ui.playingCoverScreen)ui.playingCoverScreen.src=artwork;ui.cover.alt=`Album artwork for ${titleOf(t)}`;ui.fixedCover.alt=`Now playing artwork for ${titleOf(t)}`;if(ui.playingCoverScreen)ui.playingCoverScreen.alt=`Now playing artwork for ${titleOf(t)}`;if(src&&audio.src!==new URL(src,location.href).href){audio.src=src;audio.load()}if(autoplay&&src&&power)startPlaybackNow();if(openTab==='tracks')renderTrackRows();if(openTab==='story')renderStoryPanel()}
 function seededUnit(text){let h=2166136261;for(const ch of String(text)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return((h>>>0)%10000)/10000}
 
 const KNOWLEDGE_MANIFEST_URL='knowledge-manifest.json';
@@ -6975,7 +6991,7 @@ function wildShuffleIndex(){
 }
 function next(){const target=shuffle?wildShuffleIndex():nextEligibleIndex(1);if(target!==index)select(target,true)}
 function prev(){const target=shuffle?wildShuffleIndex():nextEligibleIndex(-1);if(target!==index)select(target,true)}
-function setPower(on){power=!!on;document.body.dataset.power=power?'on':'off';ui.power.setAttribute('aria-pressed',String(power));if(ui.deskPower)ui.deskPower.setAttribute('aria-pressed',String(power));ui.statusLed.classList.toggle('on',power);clickSound('toggle');if(!power)audio.pause();else if(audio.src){graph().then(()=>ac.resume())}}
+function setPower(on){power=!!on;document.body.dataset.power=power?'on':'off';ui.power.setAttribute('aria-pressed',String(power));if(ui.deskPower)ui.deskPower.setAttribute('aria-pressed',String(power));ui.statusLed.classList.toggle('on',power);clickSound('toggle');if(!power){kristoff.suspend();audio.pause()}else if(audio.src){graph().then(()=>ac.resume())}}
 ui.power.onclick=()=>{
   const wasOn=power;setPower(!power);
   // Count complete OFF -> ON cycles, not individual presses.
@@ -6997,7 +7013,7 @@ function updateSeekSegments(value){
     cells[i].classList.toggle('head',i===Math.max(0,lit-1)&&lit>0);
   }
 }
-ui.play.onclick=()=>{if(!power||!audio.src)return;clickSound('transport');audio.paused?startPlaybackNow():audio.pause()};ui.next.onclick=()=>{if(power){clickSound('transport');next()}};ui.prev.onclick=()=>{if(power){clickSound('transport');prev()}};ui.shuffle.onclick=()=>{if(!power)return;clickSound();shuffle=!shuffle;ui.shuffle.classList.toggle('active',shuffle);ui.shuffle.textContent=shuffle?'Shuffle ✓':'Shuffle';ui.shuffle.title=shuffle?'Shuffle on: wild genre jumps':'Shuffle off'};ui.seek.oninput=()=>{updateSeekSegments(ui.seek.value);if(Number.isFinite(audio.duration))audio.currentTime=Number(ui.seek.value)*audio.duration};audio.onplay=()=>{ui.play.textContent='❚❚';if(mediaSessionSupported()){try{navigator.mediaSession.playbackState='playing'}catch(_){ }}updateMediaPositionState();const actual=classifyAudioUrl(audio.currentSrc||audio.src);if(actual==='flac'||actual==='mp3'){ui.fmtFlac?.classList.toggle('active',actual==='flac');ui.fmtMp3?.classList.toggle('active',actual==='mp3');preferredAudioFormat=actual;syncDesktopFormat()}};audio.onpause=()=>{ui.play.textContent='▶';if(mediaSessionSupported()){try{navigator.mediaSession.playbackState='paused'}catch(_){ }}updateMediaPositionState()};audio.onended=next;audio.onerror=()=>{const t=tracks[index],c=audioCandidates(t);if(audioCandidateIndex+1<c.length){audioCandidateIndex+=1;audio.src=c[audioCandidateIndex];audio.load();if(power)startPlaybackNow()}else{console.warn('No playable audio source for',t?.id||titleOf(t));ui.metaSub.textContent='Audio unavailable'}};audio.ontimeupdate=()=>{updateLyrics();ui.time.textContent=`${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;ui.seek.value=audio.duration?audio.currentTime/audio.duration:0;updateSeekSegments(ui.seek.value);updateMediaPositionState()};audio.onloadedmetadata=updateMediaPositionState;audio.ondurationchange=updateMediaPositionState;
+ui.play.onclick=()=>{if(!power||!audio.src)return;clickSound('transport');audio.paused?startPlaybackNow():audio.pause()};ui.next.onclick=()=>{if(power){clickSound('transport');next()}};ui.prev.onclick=()=>{if(power){clickSound('transport');prev()}};ui.shuffle.onclick=()=>{if(!power)return;clickSound();shuffle=!shuffle;ui.shuffle.classList.toggle('active',shuffle);ui.shuffle.textContent=shuffle?'Shuffle ✓':'Shuffle';ui.shuffle.title=shuffle?'Shuffle on: wild genre jumps':'Shuffle off'};ui.seek.oninput=()=>{updateSeekSegments(ui.seek.value);if(Number.isFinite(audio.duration))audio.currentTime=Number(ui.seek.value)*audio.duration};audio.onplay=()=>{ui.play.textContent='❚❚';if(mediaSessionSupported()){try{navigator.mediaSession.playbackState='playing'}catch(_){ }}updateMediaPositionState();const actual=classifyAudioUrl(audio.currentSrc||audio.src);if(actual==='flac'||actual==='mp3'){ui.fmtFlac?.classList.toggle('active',actual==='flac');ui.fmtMp3?.classList.toggle('active',actual==='mp3');preferredAudioFormat=actual;syncDesktopFormat()}};audio.onpause=()=>{ui.play.textContent='▶';if(mediaSessionSupported()){try{navigator.mediaSession.playbackState='paused'}catch(_){ }}updateMediaPositionState()};audio.onended=()=>{void kristoff.ended(next);};audio.onerror=()=>{const t=tracks[index],c=audioCandidates(t);if(audioCandidateIndex+1<c.length){audioCandidateIndex+=1;audio.src=c[audioCandidateIndex];audio.load();if(power)startPlaybackNow()}else{console.warn('No playable audio source for',t?.id||titleOf(t));ui.metaSub.textContent='Audio unavailable'}};audio.ontimeupdate=()=>{updateLyrics();ui.time.textContent=`${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;ui.seek.value=audio.duration?audio.currentTime/audio.duration:0;updateSeekSegments(ui.seek.value);updateMediaPositionState()};audio.onloadedmetadata=updateMediaPositionState;audio.ondurationchange=updateMediaPositionState;
 updateSeekSegments(0);
 bindSlider(ui.volumeKnob,setVolume);bindSlider(ui.lampKnob,setLamp);
 try{

@@ -16,9 +16,9 @@ export function initCaptions({root,onChange,api}){
   const container=document.createElement('div'),preview=document.createElement('details'),pre=document.createElement('pre'),summary=document.createElement('summary');
   summary.textContent='Caption preview';preview.append(summary,pre);root.replaceChildren(tools,filterBar,container,preview);
   const eligible=t=>history(t.stats,filters.sets)&&history(t.group_stats,filters.groups);
-  const shown=()=>templates.filter(t=>eligible(t)&&[t.cluster,t.style,t.version,t.id].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+  const shown=()=>templates.filter(t=>eligible(t)&&[t.cluster,t.style,t.version,t.id,t.note].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
   const table=catalogueTable({root:container,label:'Caption roots and sets',itemLabel:'Root / caption set',groupNoun:'roots',leafNoun:'sets',selection:()=>selected,
-    columns:[['style','Style'],['version','Version'],['history','Generation history']],onChange:()=>{statusText();onChange();},
+    columns:[['style','Style'],['version','Version'],['note','Version note'],['history','Generation history']],onChange:()=>{statusText();onChange();},
     onOpen:async row=>{pre.textContent='Loading caption…';preview.open=true;pre.dataset.caption=row.id;
       try{const data=await api('/generation/templates/'+encodeURIComponent(row.id));if(pre.dataset.caption===row.id)pre.textContent=data.caption;}
       catch(error){if(pre.dataset.caption===row.id)pre.textContent=error.message;}}});

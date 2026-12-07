@@ -11,7 +11,7 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
  const request=event.request,url=new URL(request.url);if(request.method!=='GET'||url.origin!==location.origin)return;
  const api=url.pathname.startsWith('/api/')&&!PUBLIC_ASSETS.has(url.pathname);
- const never=/^\/api\/cloud\/(session|login|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing(?:\?|$)/.test(url.pathname)||url.pathname==='/api/releases/activity';
+ const never=url.pathname.startsWith('/api/controller/')||/^\/api\/cloud\/(session|login|setup-account|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing(?:\?|$)/.test(url.pathname)||url.pathname==='/api/releases/activity';
  if(never)return;
  event.respondWith((async()=>{
   try{

@@ -4,6 +4,7 @@ import {formatTime as fmt, initPlayer} from "/static/player.js";
 import {initActivity} from "/static/studio-ui.js";
 import {initWorkerStatus} from '/static/worker-status.js';
 import {renderChoice,initCloudConnection,processingKind} from '/static/cloud-controls.js';
+import {initCapture} from '/static/capture.js';
 const $=id=>document.getElementById(id);
 const reviewTags=new ReviewTags($("tagGroups"),$("clearTags"));
 const studioActivity=initActivity({api,toast,navigate:view=>navigate(view)});
@@ -25,6 +26,7 @@ async function api(path,body){
   return response.json();
 }
 function guarded(fn){return async (...args)=>{try{return await fn(...args);}catch(error){toast(error.message);}};}
+initCapture({api, current:()=>state.track?.id, pauseMain:()=>audio.pause()});
 function recordingURL(id, mode, format, extra = {}) {
   return `/api/playback/${encodeURIComponent(id)}?` + new URLSearchParams({mode, format, ...extra});
 }
@@ -1369,6 +1371,7 @@ async function boot(){
   state.canManageHost=b.can_manage_host;
   $('workspaceMenu').hidden=!state.canConfigure;
   $('libraryTab').hidden=!b.library_available;
+  $('captureButton').hidden=!b.library_available;
   $('reviewImportLabel').hidden=!state.canManageHost;
   for(const name of Object.keys(stages)) $(name+'Tab').hidden=name!=='listen'&&!state.canConfigure;
   state.reviewer=b.reviewer;

@@ -777,13 +777,15 @@ def create_app(config_path, start_worker=True, database_path=None):
     release_routes,publisher=publishing_router(repo_root,service,preparation,studio_access)
     app.include_router(release_routes)
     app.state.publisher=publisher
+    from _gbr_preparation.capture_api import router as capture_router
+    app.include_router(capture_router(preparation.capture,publisher,studio_access,reviewer_id))
     from _gbr_preparation.censorship_api import router as censorship_router
     censorship_routes,censorship=censorship_router(repo_root,service,preparation,publisher,studio_access)
     app.include_router(censorship_routes)
     app.state.censorship=censorship
     sys.path.insert(0,str(repo_root/'_97_app'))
     from _gbr_cloud.bridge import Bridge
-    app.state.cloud=Bridge(repo_root,preparation)
+    app.state.cloud=Bridge(repo_root,preparation,generation,publisher)
 
     @app.get('/api/cloud-connection')
     def cloud_connection(request:Request):

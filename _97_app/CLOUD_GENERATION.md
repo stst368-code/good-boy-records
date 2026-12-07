@@ -1,8 +1,11 @@
-# Remote generation and review: implementation boundary and next stage
+# Remote generation and review
 
-**Selected design:** desktop controller with streamed review audio. Full
-generated recordings stay on the desktop. Do not upload review-preview copies
-to R2. The desktop must be online for mobile review and remote generation
+**Desktop controller:** open **Desktop** in hosted Studio to queue generation,
+review recordings and control a configured local ComfyUI launcher. Full
+generated recordings stay on the desktop. Playback uses authenticated byte
+ranges buffered briefly in private R2 and removed after delivery. D1 holds the
+commands, progress and controller presence. The desktop must be online for
+mobile review and remote generation
 control. Promoted recordings retain the existing automated Preparation → D1/R2
 bundle sync, after which downloaded/manual phone Preparation can work offline.
 
@@ -29,7 +32,7 @@ Read template settings from RunPod when launching; do not copy stale container
 arguments into GBR. Stock and prices must be refreshed immediately before start.
 No pod is created or stopped by this implementation.
 
-## Phone workflow to implement
+## Phone workflow
 
 ### Desktop controller mode
 
@@ -45,23 +48,19 @@ show Waiting for controller rather than pretend that generation has started.
 Reconcile the same generation IDs across desktop and cloud review views.
 
 Mobile playback streams through the authenticated connection while the desktop
-is online, with HTTP Range requests and no R2 review copy. If it goes offline,
-show Desktop unavailable and retain queued commands. Keeping source audio on the
-desktop alone does not make that audio reachable from a phone without this
-streaming connection. The stream needs bounded buffering, cancellation on seek
-and authentication per request; do not spool entire recordings into D1.
+is online. Each browser request uses a bounded private R2 buffer. The controller
+checks the source file identity before reading bytes. The phone can reconnect
+and resume playback after the desktop returns. Queued commands remain in D1.
 
 On promotion, reuse the desktop's existing automated Preparation work, then
 upload verified audio/stems/lyrics/artwork to R2 and project state to D1. Manual
 phone lyric edits and paired-machine rendering continue through the current
 Preparation workflow.
 
-Expose named Start ComfyUI and Restart ComfyUI actions using only an installed,
-configured launcher and an app-owned process. Do not forward arbitrary shell
-commands or arbitrary local URLs. Recover a crashed process through that saved
-launcher; an intentional restart during active generation must explicitly
-resolve the affected attempt. This can reuse the current local ComfyUI launcher
-and auto-start settings.
+**Start** uses the selected local worker's saved launcher. **Restart** checks the
+worker queue and process identity before stopping the app-managed listener. Run
+queued work to completion before restarting. Start ComfyUI through GBR to
+register the process for future restarts.
 
 ### Remote power and unattended startup
 

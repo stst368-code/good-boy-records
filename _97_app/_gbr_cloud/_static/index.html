@@ -1,10 +1,71 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#11161b"><title>GBR Studio</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icon.svg">
-<link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/mobile.css"><link rel="stylesheet" href="/tools/preparation/preparation.css"><link rel="stylesheet" href="/cloud.css">
+<link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/listening.css"><link rel="stylesheet" href="/static/mobile.css"><link rel="stylesheet" href="/tools/preparation/preparation.css"><link rel="stylesheet" href="/cloud.css">
 </head><body>
-<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="preparationTab" aria-current="page">Preparation</button><button id="publishedTab">Published</button><button id="offlineDownload">Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="workersButton" hidden>Workers <span data-worker-count>—/—</span></button><button id="activityButton">Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings">Settings</button></header>
-<main id="preparationView" hidden></main><div id="toast" role="status" hidden></div>
-<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>Your studio, wherever you are</h1><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p id="loginMessage" role="status"></p></form></section>
-<dialog id="cloudDeviceDialog"><header><h2>Settings</h2><button data-close>Close</button></header><button id="cloudOfflineDownload">Download recording for offline</button><p>Playback and manual timeline editing work offline. Save a version to queue its sync. Alignment, rendering and publishing need a connection.</p><button id="cloudDictionary">Censorship dictionary</button><button id="cloudLogout">Sign out</button></dialog>
-<dialog id="cloudWorkersDialog" aria-label="Workers"><header><h2>Workers</h2><button data-close>Close</button></header><p>Connected Preparation machines. Rendering runs on these machines; no cloud CPU is provisioned.</p><button id="cloudWorkersRefresh">Refresh workers</button><div id="cloudDevices"></div><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre><p>Generation and RunPod management currently run in desktop Studio.</p></dialog>
+<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="preparationTab" aria-current="page">Preparation</button><button id="publishedTab">Published</button><button id="desktopTab" hidden>Desktop</button><button id="offlineDownload">Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="workersButton" hidden>Workers <span data-worker-count>—/—</span></button><button id="activityButton">Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings">Settings</button></header>
+<main id="preparationView" hidden></main>
+<main id="cloudDesktop" hidden>
+  <header><h1>Desktop Studio</h1><span id="desktopOnline" role="status">Connecting…</span></header>
+  <p id="desktopMessage" role="status"></p><p id="desktopPending"></p>
+  <section><h2>Generation</h2>
+    <form id="desktopGenerate" class="desktop-controls">
+      <label>Track<select id="desktopSong" name="file" required></select></label>
+      <label>Worker<select id="desktopWorker" name="worker_id" required></select></label>
+      <label>Repetitions<input type="number" name="repetitions" value="1" min="1" max="100" required></label>
+      <button type="submit">Queue generation</button>
+    </form>
+    <ul id="desktopRuns"></ul><ul id="desktopRequests"></ul>
+  </section>
+  <section><h2>Review</h2>
+    <div class="desktop-controls"><button id="desktopNext" type="button">Next in queue</button>
+      <label>Recent take<select id="desktopRecent"></select></label><button id="desktopOpen" type="button">Open take</button>
+      <button id="captureButton" type="button" aria-haspopup="dialog">Capture</button></div>
+    <form id="desktopReview" hidden>
+      <h3 id="desktopReviewTitle"></h3><p id="desktopReviewGenre"></p>
+      <audio id="desktopAudio" controls preload="metadata"></audio>
+      <div class="desktop-controls desktop-ratings">
+        <label>Audio quality<select name="audio_quality" required></select></label>
+        <label>Composition<select name="composition" required></select></label>
+        <label>Consistency<select name="consistency" required></select></label>
+        <label>Realism<select name="realism" required></select></label>
+      </div>
+      <label>Reason<textarea name="reason" maxlength="20000" rows="2"></textarea></label>
+      <div class="desktop-controls"><label><input name="distribution" type="checkbox"> Flag for publishing</label>
+        <label><input name="bookmarked" type="checkbox"> Bookmark</label>
+        <button type="submit">Save review</button><button id="desktopSkip" type="button">Skip</button></div>
+    </form>
+  </section>
+  <section><h2>Local ComfyUI</h2><div class="desktop-controls">
+    <label>Launcher<select id="desktopComfy"></select></label><button id="desktopStart" type="button">Start</button>
+    <button id="desktopRestart" type="button">Restart</button>
+  </div></section>
+</main>
+<dialog id="captureDialog" class="capture-dialog" aria-labelledby="captureTitle">
+  <header class="capture-header">
+    <h2 id="captureTitle">Capture</h2>
+    <form method="dialog"><button type="submit" class="quiet-button">Close</button></form>
+  </header>
+  <form id="captureImport" class="capture-actions">
+    <label>Song <input name="title" type="text" maxlength="240" value="good-boy-records" required></label>
+    <button type="submit">Import bookmarked takes</button>
+    <button id="captureFlag" type="button" class="quiet-button">Flag current review take</button>
+  </form>
+  <div class="capture-actions">
+    <label>Recording <select id="captureRecordings"></select></label>
+    <label><input id="captureCpu" type="checkbox"> Use CPU</label>
+    <button id="captureQueue" type="button" class="quiet-button">Queue all unprocessed takes</button>
+  </div>
+  <p id="captureMessage" role="status" aria-live="polite"></p>
+  <div id="captureDetails"></div>
+  <audio id="captureAudio" controls preload="none" hidden></audio>
+  <div id="captureClips"></div>
+</dialog><div id="toast" role="status" hidden></div>
+<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>Your studio, wherever you are</h1><label>Account<select id="loginUsername" autocomplete="username"><option>Simon</option><option>Alex</option></select></label><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p id="loginMessage" role="status"></p></form>
+<details class="cloud-account-setup"><summary>Set up Alex</summary><form id="alexSetup">
+  <label>Setup code<input name="code" maxlength="32" required></label>
+  <label>Choose password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required></label>
+  <button type="submit">Set up sign-in</button><p id="alexSetupMessage" role="status"></p>
+</form></details></section>
+<dialog id="cloudDeviceDialog"><header><h2>Settings</h2><button data-close>Close</button></header><button id="cloudOfflineDownload">Download recording for offline</button><p>Playback and manual timeline editing work offline. Save a version to queue its sync. Alignment, rendering and publishing need a connection.</p><button id="cloudDictionary">Censorship dictionary</button><button id="cloudInviteAlex">Create Alex setup code</button><p id="cloudInviteMessage" role="status"></p><button id="cloudLogout">Sign out</button></dialog>
+<dialog id="cloudWorkersDialog" aria-label="Workers"><header><h2>Workers</h2><button data-close>Close</button></header><p>Connected Preparation machines. Rendering runs on these machines; no cloud CPU is provisioned.</p><button id="cloudWorkersRefresh">Refresh workers</button><div id="cloudDevices"></div><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre><p>Use Desktop to queue generation or control your local ComfyUI launcher.</p></dialog>
 <script type="module" src="/cloud.js"></script></body></html>

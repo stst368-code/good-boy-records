@@ -26,6 +26,8 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     <label hidden>Caption<select id="captionLibraryPick"></select></label>
     <label hidden>Revision<select id="captionLibraryRevision"></select></label>
     <label>Caption text<textarea id="captionLibraryText" rows="16" spellcheck="false"></textarea></label>
+<label>Version note <textarea id="captionLibraryNote" rows="2" maxlength="2000" disabled></textarea></label>
+<button id="captionNoteSave" type="button" disabled>Save note</button>
     <button id="captionLibrarySave" type="button" class="primary" disabled>Save as current revision</button>
     <p id="captionLibraryStatus" role="status"></p>`;
   caption.prepend(library);
@@ -120,6 +122,8 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   function paintRevision(data,preserveDraft=false){
     loadedCaption=data;
     sections();
+    $('captionLibraryNote').value=data.note||'';
+    $('captionLibraryNote').disabled=false;$('captionNoteSave').disabled=false;
     if(!preserveDraft){
       $('captionLibraryText').value=data.caption;loadCaptionText();
       const metadata=data.metadata||libraryRows?.find(row=>row.id===data.id)||{};
@@ -137,6 +141,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   async function loadRevision(revision=''){
     const sequence=++revisionSequence,id=$('captionLibraryPick').value;
     loadedCaption=null;$('captionLibrarySave').disabled=true;
+    $('captionLibraryNote').value='';$('captionLibraryNote').disabled=true;$('captionNoteSave').disabled=true;
     $('captionSaveRevision').hidden=true;$('captionSave').textContent='Save custom caption';
     if(!id){captionLoading(false);$('captionLibraryText').value='';loadCaptionText();$('captionLibraryRevision').replaceChildren();return;}
     captionLoading(true);
@@ -148,14 +153,27 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   }
   $('captionLibraryPick').onchange=()=>loadRevision();
   $('captionLibraryRevision').onchange=()=>loadRevision($('captionLibraryRevision').value);
+  $('captionNoteSave').onclick=async()=>{
+    if(!loadedCaption)return;
+    const {id,revision,note}=loadedCaption, sequence=revisionSequence;
+    const field=$('captionLibraryNote'), button=$('captionNoteSave'), submitted=field.value;
+    button.disabled=true;
+    try{
+      const saved=await api('/writing/caption-library/'+encodeURIComponent(id)+'/note',{revision,note:submitted,expected:note||''});
+      if(sequence===revisionSequence){loadedCaption.note=saved.note;if(field.value===submitted)field.value=saved.note;$('captionLibraryStatus').textContent='Version note saved.';}
+      onPublished?.('template');
+    }catch(error){if(sequence===revisionSequence)$('captionLibraryStatus').textContent=error.message;}
+    finally{if(sequence===revisionSequence)button.disabled=false;}
+  };
   $('captionLibrarySave').onclick=async()=>{
     if(!loadedCaption||revisionSaving)return;
     const {id,current}=loadedCaption,sequence=revisionSequence,save=$('captionLibrarySave');
+    const previousNote=loadedCaption.note||'';
     const text=$('captionLibraryText').value;revisionSaving=true;save.disabled=$('captionSaveRevision').disabled=true;
     $('captionStatus').textContent='Saving caption revision…';
     try{
       const data=await api('/writing/caption-library/'+encodeURIComponent(id),{expected:current,caption:text});
-      if(sequence===revisionSequence){const changed=$('captionLibraryText').value!==text;paintRevision(data,changed);$('captionStatus').textContent=$('captionLibraryStatus').textContent=changed?'Revision saved. Newer edits are still unsaved.':'Saved revision.';await loadLibrary();}
+      if(sequence===revisionSequence){const changed=$('captionLibraryText').value!==text,noteDraft=$('captionLibraryNote').value;paintRevision(data,changed);if(noteDraft!==previousNote)$('captionLibraryNote').value=noteDraft;$('captionStatus').textContent=$('captionLibraryStatus').textContent=changed?'Revision saved. Newer edits are still unsaved.':'Saved revision.';await loadLibrary();}
       onPublished?.('template');
     }catch(error){if(sequence===revisionSequence)$('captionStatus').textContent=$('captionLibraryStatus').textContent=error.message;}
     finally{revisionSaving=false;if(sequence===revisionSequence)save.disabled=$('captionSaveRevision').disabled=false;}

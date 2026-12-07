@@ -75,6 +75,8 @@ class Preparation:
         self.song_projects=SongProjects(self)
         from .video import VideoStudio
         self.video=VideoStudio(self)
+        from .capture import Capture
+        self.capture=Capture(self)
         self.review.archiver.on_preparation_ready=self.auto_align
 
     def metadata_row(self,gid):
@@ -239,7 +241,7 @@ class Preparation:
         return row,source
 
     def tasks(self,gid):
-        rows=self.db.all("SELECT * FROM processing_tasks WHERE generation_id=? AND kind NOT LIKE 'video_%' ORDER BY created_at DESC,id DESC LIMIT 100",(gid,))
+        rows=self.db.all("SELECT * FROM processing_tasks WHERE generation_id=? AND kind NOT LIKE 'video_%' AND kind<>'capture_alignment' ORDER BY created_at DESC,id DESC LIMIT 100",(gid,))
         for row in rows:
             row['recipe']=json.loads(row.pop('recipe_json'));row['telemetry']=json.loads(row.pop('telemetry_json'))
             if row['kind']=='preparation_yaml':
@@ -429,6 +431,8 @@ class Preparation:
 
     def _run(self,identifier):
         task=self.db.one('SELECT * FROM processing_tasks WHERE id=?',(identifier,))
+        capturing=task['kind']=='capture_alignment'
+        aligning=task['kind']=='lyric_alignment' or capturing
         clock=time.perf_counter();failure_telemetry={}
         try:
             import psutil
@@ -437,9 +441,13 @@ class Preparation:
                 claimed=c.execute("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=? WHERE id=? AND status='queued'",(now(),canonical({'owner':owner}),identifier)).rowcount
                 if not claimed:return
             recipe=json.loads(task['recipe_json'])
-            row,source=self.source(task['generation_id'],artifact_id=recipe.get('input_artifact_id'))
+            if capturing:
+                row,source=self.capture.source(task['generation_id'])
+                destination=self.capture.directory/'derived'
+            else:
+                row,source=self.source(task['generation_id'],artifact_id=recipe.get('input_artifact_id'))
+                destination=self.bundle(task['generation_id'])/'_derived'
             if digest(source)!=task['input_sha256']:raise ValueError('Source bytes changed after job creation')
-            recipe=json.loads(task['recipe_json']);destination=self.bundle(task['generation_id'])/'_derived'
             destination.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='.gbr-processing-',dir=destination) as temporary:
                 request={'kind':task['kind'],'source':str(source),'source_sha256':task['input_sha256'],'duration':row['duration'],'recipe':recipe,'output':str(Path(temporary)/'result')}
@@ -450,7 +458,7 @@ class Preparation:
                     if {key:value['sha256'] for key,value in stems.items()}!=recipe['stem_hashes']:raise ValueError('Stem identities changed')
                     request['stems']={key:value['path'] for key,value in stems.items()}
                 timeout=max(600,min(21600,math.ceil(row['duration']*12+300)))
-                if task['kind']=='lyric_alignment':
+                if aligning:
                     request['recipe']['words']=recipe.get('words',lyric_words(json.loads(row['parsed_json']).get('lyrics','')))
                     if recipe.get('reuse_stem_task_id'):request['vocal_source']=self.stems(task['generation_id'],recipe['reuse_stem_task_id'],task['input_sha256'])['vocals']['path']
                     command=[str(self.alignment_python()),str(self.worker.with_name('alignment.py'))];timeout=7200
@@ -459,7 +467,7 @@ class Preparation:
                 if recipe.get('execution_device')=='cpu':environment['GBR_PROCESSING_DEVICE']='cpu'
                 environment.setdefault('HF_HOME',str(self.worker.parent/'_runtime/huggingface'))
                 environment.setdefault('TORCH_HOME',str(self.worker.parent/'_runtime/torch'))
-                process=self.processing.execute(identifier,command,request,environment,temporary,timeout) if task['kind']=='lyric_alignment' else subprocess.run(command,input=canonical(request).encode('utf-8'),capture_output=True,timeout=timeout,env=environment)
+                process=self.processing.execute(identifier,command,request,environment,temporary,timeout) if aligning else subprocess.run(command,input=canonical(request).encode('utf-8'),capture_output=True,timeout=timeout,env=environment)
                 if process.returncode:
                     tail = process.stderr.decode('utf-8', errors='replace')[-6000:]
                     failure_telemetry = {'log_tail': tail} if tail else {}
@@ -472,7 +480,7 @@ class Preparation:
                     raise RuntimeError(worker_error(tail))
                 result=json.loads(process.stdout.decode('utf-8'));output=Path(result['output'])
                 if not output.resolve().is_relative_to(Path(temporary).resolve()) or not output.is_file():raise ValueError('Invalid worker output')
-                if task['kind']=='lyric_alignment':
+                if aligning:
                     from _gbr_alignment import alignment_result
                     payload=json.loads(output.read_text(encoding='utf-8'))
                     if payload.get('source_sha256')!=task['input_sha256'] or payload.get('language')!=recipe['language']:raise ValueError('Alignment belongs to different audio or language')
@@ -502,7 +510,10 @@ class Preparation:
                         c.execute('INSERT OR IGNORE INTO generation_artifacts VALUES(?,NULL,?,?,?,?,NULL,?)',
                             (identifier+('-output' if index==0 else '-'+str(index)),kind,sha,str(target),target.stat().st_size,canonical({'processing_task_id':identifier,'source_generation_id':task['generation_id']})))
                     c.execute("UPDATE processing_tasks SET worker_session_id=? WHERE id=?",(session,identifier))
-                self.song_projects.attach_render(task,published)
+                    if capturing:
+                        self.capture.register(c,task,published,row['duration'])
+                if not capturing:
+                    self.song_projects.attach_render(task,published)
             cleanup={}
             if task['kind']=='mix_preview':
                 try:cleanup=self.clean_previews(task['generation_id'],keep=identifier)
@@ -510,9 +521,9 @@ class Preparation:
             previous=json.loads(self.db.one('SELECT telemetry_json FROM processing_tasks WHERE id=?',(identifier,))['telemetry_json'])
             self.db.execute("UPDATE processing_tasks SET status='done',completed_at=?,telemetry_json=? WHERE id=?",(now(),canonical({**previous,'phase':'complete','message':'Processing complete','wall_seconds':time.perf_counter()-clock,'measurements':result.get('measurements',{}),'cleanup':cleanup}),identifier))
         except Exception as error:
-            waiting=task['kind']=='lyric_alignment' and 'Another GBR worker is already using this GPU' in str(error)
+            waiting=aligning and 'Another GBR worker is already using this GPU' in str(error)
             previous=json.loads(self.db.one('SELECT telemetry_json FROM processing_tasks WHERE id=?',(identifier,))['telemetry_json'])
-            status='waiting' if waiting else 'interrupted' if self.closed and task['kind']=='lyric_alignment' else 'failed'
+            status='waiting' if waiting else 'interrupted' if self.closed and aligning else 'failed'
             self.db.execute("UPDATE processing_tasks SET status=?,completed_at=?,error=?,telemetry_json=? WHERE id=?",(status,None if waiting else now(),str(error),canonical({**previous,'phase':'waiting_gpu' if waiting else status,'wall_seconds':time.perf_counter()-clock,**failure_telemetry,**({'retry_after':time.time()+15} if waiting else {})}),identifier))
 
     def retry(self,identifier):

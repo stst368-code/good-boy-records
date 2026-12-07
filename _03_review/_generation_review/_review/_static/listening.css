@@ -305,3 +305,14 @@ body { padding-bottom: var(--player-height); }
   .playing-timeline { grid-column: 1 / -1; grid-row: 2; }
   .playing-options { grid-column: 3; grid-row: 1; }
 }
+
+.capture-dialog { width: min(55rem, calc(100% - 1rem)); }
+.capture-header, .capture-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+.capture-header { justify-content: space-between; }
+.capture-actions { margin: .55rem 0; }
+.capture-actions label { display: flex; gap: .35rem; align-items: center; min-width: 0; }
+#captureRecordings { max-width: min(32rem, 73vw); }
+#captureAudio { width: 100%; }
+.capture-clip { padding: .7rem 0; border-bottom: 1px solid #ffffff22; }
+.capture-clip small { display: block; margin-top: .2rem; }
+.capture-clip input { width: 6rem; }

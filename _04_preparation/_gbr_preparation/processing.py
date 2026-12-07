@@ -78,19 +78,23 @@ class ProcessingQueue:
 
     def reason(self,task):
         stored=task.get('recipe_json')
-        if stored is None:stored=self.db.one('SELECT recipe_json FROM processing_tasks WHERE id=?',(task['id'],))['recipe_json']
+        if stored is None:
+            task={**task,**self.db.one('SELECT recipe_json,kind FROM processing_tasks WHERE id=?',(task['id'],))}
+            stored=task['recipe_json']
         cpu=json.loads(stored).get('execution_device')=='cpu'
-        remote=next((worker for worker in self.prep.remote.online() if worker['available']),None)
+        capturing=task.get('kind')=='capture_alignment'
+        remote=None if capturing else next((worker for worker in self.prep.remote.online() if worker['available']),None)
         if not self.prep.alignment_python().is_file():
             if remote and not cpu:return 'Waiting for '+remote['name']+' to collect this recording.'
-            if self.prep.remote.configured() and not cpu:return 'Waiting for a paired preparation PC to connect, or install processing on this PC.'
+            if not capturing and self.prep.remote.configured() and not cpu:return 'Waiting for a paired preparation PC to connect, or install processing on this PC.'
             return 'Processing environment is missing. Run py -3.12 _97_app/run_gbr.py setup-processing on this PC.'
         if not cpu and self.prep.local_generation_busy():
             if remote:return 'Main PC is generating songs · waiting for '+remote['name']+' to collect this recording.'
+            if capturing:return 'Main PC is generating songs. Capture is waiting for its GPU.'
             return 'Main PC is generating songs. Waiting for its GPU, or an available preparation PC. You can also run this alignment here on CPU.'
-        active=self.db.one("SELECT id FROM processing_tasks WHERE id<>? AND kind IN ('lyric_alignment','mix_master','mix_preview','visuals') AND status IN ('queued','running') AND json_extract(telemetry_json,'$.remote.id') IS NULL ORDER BY rowid LIMIT 1",(task['id'],))
+        active=self.db.one("SELECT id FROM processing_tasks WHERE id<>? AND kind IN ('lyric_alignment','capture_alignment','mix_master','mix_preview','visuals') AND status IN ('queued','running') AND json_extract(telemetry_json,'$.remote.id') IS NULL ORDER BY rowid LIMIT 1",(task['id'],))
         if active:return 'Queued behind another local processing task; songs run one at a time.'
-        earlier=self.db.one("SELECT 1 FROM processing_tasks WHERE kind='lyric_alignment' AND status='waiting' AND rowid<(SELECT rowid FROM processing_tasks WHERE id=?) LIMIT 1",(task['id'],))
+        earlier=self.db.one("SELECT 1 FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment') AND status='waiting' AND rowid<(SELECT rowid FROM processing_tasks WHERE id=?) LIMIT 1",(task['id'],))
         if earlier and not cpu:return 'Queued behind an earlier alignment; songs run one at a time on each worker.'
         telemetry=json.loads(task.get('telemetry_json') or '{}')
         if telemetry.get('retry_after',0)>time.time():return 'The worker reported a GPU lock in use; automatically retrying shortly.'
@@ -100,7 +104,7 @@ class ProcessingQueue:
         import psutil
         from .service import now
         self.prep.remote.recover()
-        rows=self.db.all("SELECT id,telemetry_json FROM processing_tasks WHERE kind IN ('lyric_alignment','mix_preview','mix_master','visuals') AND status IN ('queued','running')")
+        rows=self.db.all("SELECT id,telemetry_json FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment','mix_preview','mix_master','visuals') AND status IN ('queued','running')")
         for row in rows:
             data=json.loads(row['telemetry_json']);owner=data.get('owner',{})
             if not owner and not data.get('remote') and row['id'] not in self.prep.submitted and not self.alive(data.get('child',{})):
@@ -138,7 +142,10 @@ class ProcessingQueue:
 
     def resume(self):
         self.recover()
-        for row in self.db.all("SELECT * FROM processing_tasks WHERE kind='lyric_alignment' AND status='waiting' ORDER BY rowid"):
+        for row in self.db.all("SELECT * FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment') AND status='waiting' ORDER BY rowid"):
+            if row['kind']=='capture_alignment':
+                if self.prep.launch_waiting(row).get('status')=='queued':break
+                continue
             selection=self.db.one('SELECT status,COALESCE(published_at,updated_at) AS published_at FROM publishing_selection WHERE generation_id=?',(row['generation_id'],))
             if not selection or selection['status'] not in {'selected','published'} or (selection['status']=='published' and selection['published_at'] and row['created_at']<=selection['published_at']):
                 self.db.execute("UPDATE processing_tasks SET status='cancelled',error='Publication was completed or deselected after this alignment was queued' WHERE id=?",(row['id'],));continue

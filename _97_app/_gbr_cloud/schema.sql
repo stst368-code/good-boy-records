@@ -32,6 +32,28 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_guards (ok INTEGER NOT NULL CHECK(ok=1));
 CREATE TABLE IF NOT EXISTS gbr_cloud_login_limits (
  id TEXT PRIMARY KEY,window INTEGER NOT NULL,attempts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_accounts (
+ username TEXT PRIMARY KEY,password_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_account_invites (
+ username TEXT PRIMARY KEY,code_sha256 TEXT NOT NULL,expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_desktop_host (
+ slot INTEGER PRIMARY KEY CHECK(slot=1),device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
+ last_seen REAL NOT NULL,snapshot_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS gbr_desktop_commands (
+ id TEXT PRIMARY KEY,username TEXT NOT NULL,action TEXT NOT NULL,payload_json TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'waiting',created REAL NOT NULL,updated REAL NOT NULL,
+ device_id TEXT,lease TEXT,lease_until REAL,result_json TEXT,error TEXT
+);
+CREATE INDEX IF NOT EXISTS gbr_desktop_pending ON gbr_desktop_commands(state,lease_until,created);
+CREATE INDEX IF NOT EXISTS gbr_desktop_by_user ON gbr_desktop_commands(username,created);
+CREATE TABLE IF NOT EXISTS gbr_desktop_ranges (
+ id TEXT PRIMARY KEY,device_id TEXT NOT NULL,media_json TEXT NOT NULL,byte_start INTEGER NOT NULL,
+ byte_count INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'waiting',expires REAL NOT NULL,lease TEXT
+);
+CREATE INDEX IF NOT EXISTS gbr_desktop_range_queue ON gbr_desktop_ranges(device_id,state,expires);
 CREATE INDEX IF NOT EXISTS idx_cloud_dispatch_worker ON gbr_cloud_dispatch(worker_id,lease_until);
 CREATE INDEX IF NOT EXISTS idx_cloud_assets_generation ON gbr_cloud_assets(generation_id,kind);
 CREATE TABLE IF NOT EXISTS gbr_cloud_uploads (

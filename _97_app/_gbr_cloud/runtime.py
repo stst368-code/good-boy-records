@@ -24,6 +24,7 @@ class Database:
 
 class Objects:
     def __init__(self,binding):self.binding=binding
+    async def delete(self,key):await self.binding.delete(key)
     async def read(self,key,limit):
         value=await self.binding.get(key)
         if value is None:raise ValueError('Required cloud object is unavailable')

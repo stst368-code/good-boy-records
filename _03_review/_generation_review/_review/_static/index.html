@@ -52,6 +52,7 @@
   <section id="listenView" aria-label="Listen">
     <header class="listen-heading">
       <button id="jumpQueue" class="quiet-button" type="button" aria-controls="queueView" aria-expanded="false">Queue</button>
+      <button id="captureButton" class="quiet-button" type="button" aria-haspopup="dialog" hidden>Capture</button>
       <div id="reviewerBar" class="reviewer-bar" hidden><button id="changeUser" class="quiet-button" title="Change reviewer" aria-label="Change reviewer"><strong id="reviewerName"></strong><span aria-hidden="true">⌄</span></button></div>
     </header>
     <div class="listen-content" data-source="review">
@@ -192,6 +193,26 @@
 <dialog id="directoryDialog"><div class="dialog-heading"><h2>Choose a server folder</h2><button class="close" data-close="directoryDialog" aria-label="Close">×</button></div><form id="directoryPathForm"><label>Folder path <input id="directoryPath" placeholder="Full path on the server"></label><button type="submit" class="secondary">Open path</button></form><div id="directoryRoots" class="directory-roots"></div><button id="directoryUp" class="quiet-button">↑ Parent folder</button><div id="directoryList" class="directory-list"></div><p id="directoryError" class="error" role="alert"></p><button id="useDirectory" class="primary">Use this folder</button></dialog>
 <dialog id="reviewsDialog"><div class="dialog-heading"><h2>Saved reviews</h2><button class="close" data-close="reviewsDialog" aria-label="Close">×</button></div><div id="reviewDetails"></div></dialog>
 <dialog id="compareDialog"><div class="dialog-heading"><h2>Blind comparison</h2><button class="close" data-close="compareDialog" aria-label="Close">×</button></div><p id="compareTitle"></p><p class="subtle">Both versions use the same measured loudness and peak headroom.</p><div class="compare-buttons"><button id="playA">Play A</button><button id="playB">Play B</button><button id="comparePause" class="secondary">Pause</button></div><div class="compare-buttons"><button data-prefer="a">Prefer A</button><button data-prefer="tie" class="secondary">No preference</button><button data-prefer="b">Prefer B</button></div><p id="compareResult" role="status"></p></dialog>
+<dialog id="captureDialog" class="capture-dialog" aria-labelledby="captureTitle">
+  <header class="capture-header">
+    <h2 id="captureTitle">Capture</h2>
+    <form method="dialog"><button type="submit" class="quiet-button">Close</button></form>
+  </header>
+  <form id="captureImport" class="capture-actions">
+    <label>Song <input name="title" type="text" maxlength="240" value="good-boy-records" required></label>
+    <button type="submit">Import bookmarked takes</button>
+    <button id="captureFlag" type="button" class="quiet-button">Flag current review take</button>
+  </form>
+  <div class="capture-actions">
+    <label>Recording <select id="captureRecordings"></select></label>
+    <label><input id="captureCpu" type="checkbox"> Use CPU</label>
+    <button id="captureQueue" type="button" class="quiet-button">Queue all unprocessed takes</button>
+  </div>
+  <p id="captureMessage" role="status" aria-live="polite"></p>
+  <div id="captureDetails"></div>
+  <audio id="captureAudio" controls preload="none" hidden></audio>
+  <div id="captureClips"></div>
+</dialog>
 <script type="module" src="/static/app.js"></script>
 </body></html>
 

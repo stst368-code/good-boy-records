@@ -45,7 +45,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','api.py','auth.py','codec.py','core.py','dictionary.py','runtime.py','publication.py','images.py','video.py']:
+    for name in ['__init__.py','api.py','auth.py','codec.py','controller_api.py','core.py','dictionary.py','runtime.py','publication.py','images.py','video.py']:
         shutil.copyfile(SOURCE/name,package/name)
     shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))

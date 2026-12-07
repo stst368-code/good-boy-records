@@ -85,6 +85,60 @@ def launch_command(settings):
     return [str(path), *args]
 
 
+def launcher_folder(connection,runtime):
+    return Path(runtime)/'workers'/hashlib.sha256(connection_key(connection).encode()).hexdigest()[:24]
+
+
+def managed_listener(connection, record):
+    """Locate the saved launch process or its verified listening child."""
+    import psutil
+    port=urlsplit(connection['address']).port or (443 if connection['address'].startswith('https:') else 80)
+    candidates=[]
+    for pid_key,time_key in [('server_pid','server_created'),('pid','created')]:
+        if not record.get(pid_key) or record.get(time_key) is None:continue
+        try:
+            process=psutil.Process(record[pid_key])
+            if abs(process.create_time()-record[time_key])<.01:
+                candidates.extend([process,*process.children(recursive=True)])
+        except psutil.Error:continue
+    for process in candidates:
+        try:
+            if any(socket.status==psutil.CONN_LISTEN and socket.laddr.port==port for socket in process.net_connections(kind='tcp')):
+                return process
+        except psutil.Error:continue
+    return None
+
+
+def restart_comfy(connection, launcher, runtime):
+    """Restart only a GBR-launched local listener, with the generation controller locked."""
+    import psutil
+    from client import Client
+    settings=launcher_settings(launcher,connection)
+    if not settings['path'] or not is_local(connection['address']):raise ValueError('Choose a configured local ComfyUI launcher')
+    launch_command(settings)
+    record_path=launcher_folder(connection,runtime)/'process.json'
+    with gpu_lock('gbr-controller:comfyui:'+connection['address']):
+        try:queue=Client(connection['address']).request('/queue',timeout=3)
+        except (OSError,ValueError):queue=None
+        if queue is not None and (queue.get('queue_running') or queue.get('queue_pending')):
+            raise ValueError('ComfyUI has active or queued work. Wait for it to finish before restarting.')
+        with gpu_lock('gbr-launch:'+connection_key(connection)):
+            try:record=json.loads(record_path.read_text(encoding='utf-8'))
+            except (OSError,ValueError):record={}
+            listener=managed_listener(connection,record)
+            if listener:
+                owned=[*listener.children(recursive=True),listener]
+                for process in owned:
+                    try:process.terminate()
+                    except psutil.NoSuchProcess:pass
+                _,live=psutil.wait_procs(owned,timeout=8)
+                if live:raise ValueError('The managed ComfyUI process is still stopping. Retry when it has exited.')
+                record_path.unlink(missing_ok=True)
+            elif queue is not None:
+                raise ValueError('ComfyUI is running outside the GBR launcher. Start it from GBR to enable remote restarts.')
+        ensure_comfy(connection,{**settings,'auto_start':True},runtime)
+
+
 def ensure_comfy(connection, launcher, runtime, timeout=60):
     """Start an explicitly configured local file once, then wait for its API.
 
@@ -104,7 +158,7 @@ def ensure_comfy(connection, launcher, runtime, timeout=60):
     settings = launcher_settings(launcher, connection)
     if not settings['auto_start']:
         raise ValueError('ComfyUI is offline. Start it or enable local auto-start in Worker settings.')
-    folder = Path(runtime) / 'workers' / hashlib.sha256(connection_key(connection).encode()).hexdigest()[:24]
+    folder = launcher_folder(connection, runtime)
     folder.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
     while True:
@@ -146,6 +200,13 @@ def ensure_comfy(connection, launcher, runtime, timeout=60):
                 # spawn another launcher while a batch file hands off to Python.
                 while time.monotonic() < deadline:
                     if ready():
+                        try:
+                            saved=json.loads(record.read_text(encoding='utf-8'))
+                            listener=managed_listener(connection,saved)
+                            if listener:
+                                saved.update(server_pid=listener.pid,server_created=listener.create_time())
+                                record.write_text(json.dumps(saved),encoding='utf-8')
+                        except (ValueError,OSError,psutil.Error):pass
                         return
                     if child is not None and child.poll() not in (None, 0):
                         record.unlink(missing_ok=True)

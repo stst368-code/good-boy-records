@@ -20,28 +20,36 @@ async def password_ok(password,encoded):
         iterations,salt,expected=encoded.split(':')
         iterations=int(iterations);salt=bytes.fromhex(salt)
         if not 1<=iterations<=PASSWORD_ITERATIONS or len(salt)!=16 or len(expected)!=64:return False
-        if hasattr(hashlib,'pbkdf2_hmac'):
-            actual=hashlib.pbkdf2_hmac('sha256',password.encode(),salt,iterations)
-        else:
-            # Pyodide omits OpenSSL's PBKDF2; use the platform's native primitive.
-            from js import crypto,Object
-            from pyodide.ffi import to_js
-            key=await crypto.subtle.importKey('raw',to_js(password.encode()),'PBKDF2',False,to_js(['deriveBits']))
-            parameters=to_js({'name':'PBKDF2','hash':'SHA-256','salt':salt,'iterations':iterations},dict_converter=Object.fromEntries)
-            actual=(await crypto.subtle.deriveBits(parameters,key,256)).to_bytes()
+        actual=await derive(password,salt,iterations)
         return hmac.compare_digest(actual.hex(),expected)
     except (ValueError,TypeError):return False
 
 
-def session(secret,password):
-    payload=base64.urlsafe_b64encode(json.dumps({'expires':int(time.time())+14*86400,'password':hashlib.sha256(password.encode()).hexdigest()}).encode()).decode().rstrip('=')
+async def derive(password,salt,iterations):
+    if hasattr(hashlib,'pbkdf2_hmac'):
+        return hashlib.pbkdf2_hmac('sha256',password.encode(),salt,iterations)
+    from js import crypto,Object
+    from pyodide.ffi import to_js
+    key=await crypto.subtle.importKey('raw',to_js(password.encode()),'PBKDF2',False,to_js(['deriveBits']))
+    parameters=to_js({'name':'PBKDF2','hash':'SHA-256','salt':salt,'iterations':iterations},dict_converter=Object.fromEntries)
+    return (await crypto.subtle.deriveBits(parameters,key,256)).to_bytes()
+
+
+async def account_password_hash(password):
+    salt=secrets.token_bytes(16)
+    return f'{PASSWORD_ITERATIONS}:{salt.hex()}:'+(await derive(password,salt,PASSWORD_ITERATIONS)).hex()
+
+
+def session(secret,password,username='simon'):
+    payload=base64.urlsafe_b64encode(json.dumps({'expires':int(time.time())+14*86400,'password':hashlib.sha256(password.encode()).hexdigest(),'username':username}).encode()).decode().rstrip('=')
     return payload+'.'+hmac.new(secret.encode(),payload.encode(),'sha256').hexdigest()
 
 
-def session_ok(token,secret,password):
+def session_ok(token,secret,password,username='simon'):
     try:
         payload,signature=token.split('.')
         if not hmac.compare_digest(signature,hmac.new(secret.encode(),payload.encode(),'sha256').hexdigest()):return False
         value=json.loads(base64.urlsafe_b64decode(payload+'='*(-len(payload)%4)))
-        return value['expires']>time.time() and hmac.compare_digest(value['password'],hashlib.sha256(password.encode()).hexdigest())
+        return (value['expires']>time.time() and value.get('username','simon')==username and
+                hmac.compare_digest(value['password'],hashlib.sha256(password.encode()).hexdigest()))
     except (ValueError,TypeError,KeyError):return False

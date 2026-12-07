@@ -156,11 +156,13 @@ def run(request):
         audio=AudioFile(request['source']).read(streams=0,samplerate=model.samplerate,channels=model.audio_channels)
         reference=audio.mean(0);mean=reference.mean();std=reference.std()
         with torch.inference_mode():stems=apply_model(model,((audio-mean)/(std+1e-8))[None].to(device),device=device,shifts=0,split=True,overlap=.25)[0].cpu()*(std+1e-8)+mean
-        vocals=stems[model.sources.index('vocals')];accompaniment=stems.sum(0)-vocals
-        artifacts=[]
-        for name,wave in [('vocals',vocals),('accompaniment',accompaniment)]:
+        vocals=stems[model.sources.index('vocals')]
+        outputs=[('vocals',vocals)]
+        if not request['recipe'].get('vocals_only'):
+            outputs.append(('accompaniment',stems.sum(0)-vocals))
+        for name,wave in outputs:
             path=out/(name+'.wav');sf.write(path,wave.T.numpy(),model.samplerate,subtype='FLOAT');artifacts.append({'output':str(path),'artifact_kind':'stem_'+name})
-        del model,stems,audio;gc.collect()
+        del model,stems,audio,outputs,wave,vocals;gc.collect()
         if device=='cuda':torch.cuda.empty_cache()
         speech=whisperx.load_audio(str(out/'vocals.wav'))
     from copy import deepcopy
