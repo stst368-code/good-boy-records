@@ -7,7 +7,7 @@ import threading
 from urllib.error import HTTPError
 from urllib.request import Request,build_opener
 
-from .client import Client,CloudError,NoRedirect
+from .client import Client,CloudError,NoRedirect,request_headers
 
 
 class Bridge:
@@ -145,7 +145,7 @@ class Bridge:
         from starlette.background import BackgroundTask
         client=Client.load(self.config)
         # The outer Studio middleware has already checked its login, CSRF and pairing.
-        headers={'Authorization':'Bearer '+client.token,'X-GBR-Request':'1'}
+        headers=request_headers({'Authorization':'Bearer '+client.token,'Accept':'*/*'})
         for name in ['Range','Content-Type','If-None-Match']:
             if name in request.headers:headers[name]=request.headers[name]
         data=await request.body() if request.method not in {'GET','HEAD'} else None

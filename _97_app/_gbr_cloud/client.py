@@ -4,10 +4,28 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import tempfile
 from urllib.error import HTTPError
 from urllib.parse import urlsplit,quote
 from urllib.request import Request,build_opener,HTTPRedirectHandler
+
+USER_AGENT='GBR-Studio/0.1 (+https://github.com/stst368-code/good-boy-records)'
+
+
+def request_headers(headers=None):
+    # workers.dev rejects urllib's library-default identity before the Worker.
+    return {'User-Agent':USER_AGENT,'Accept':'application/json','X-GBR-Request':'1',**(headers or {})}
+
+
+def response_error(error):
+    raw=error.read(16000)
+    try:message=json.loads(raw).get('detail','Cloud request failed')
+    except (ValueError,AttributeError):
+        if error.code==403 and re.search(rb'error\s*(?:code\s*)?:?\s*1010\b',raw,re.IGNORECASE):
+            message='Cloudflare blocked the desktop request before it reached Studio (HTTP 403, error 1010). Update GBR on this machine and retry.'
+        else:message='Cloud request failed (HTTP '+str(error.code)+')'
+    return CloudError(error.code,str(message))
 
 
 class CloudError(RuntimeError):
@@ -46,7 +64,7 @@ class Client:
     def request(self,path,body=None,*,method=None,headers=None,raw=False):
         if not path.startswith('/api/') or '\\' in path or '..' in path.split('/'):
             raise ValueError('Invalid cloud endpoint')
-        supplied={'X-GBR-Request':'1',**(headers or {})}
+        supplied=request_headers(headers)
         if self.token:supplied['Authorization']='Bearer '+self.token
         if body is not None and isinstance(body,(dict,list)):
             body=json.dumps(body,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode();supplied['Content-Type']='application/json'
@@ -56,9 +74,7 @@ class Client:
                 data=response.read()
                 return data if raw else json.loads(data)
         except HTTPError as error:
-            try:message=json.loads(error.read(16000)).get('detail','Cloud request failed')
-            except (ValueError,AttributeError):message='Cloud request failed (HTTP '+str(error.code)+')'
-            raise CloudError(error.code,str(message)) from None
+            raise response_error(error) from None
 
     def upload(self,path):
         path=Path(path);checksum=digest(path);size=path.stat().st_size
@@ -85,7 +101,7 @@ class Client:
         suffix=mimetypes.guess_extension(asset.get('mime','')) or '.bin'
         destination=directory/(asset['sha256']+suffix)
         if destination.is_file() and digest(destination)==asset['sha256']:return destination
-        request=Request(self.url+'/api/preparation/artifacts/'+quote(asset['id'],safe=''),headers={'Authorization':'Bearer '+self.token})
+        request=Request(self.url+'/api/preparation/artifacts/'+quote(asset['id'],safe=''),headers=request_headers({'Authorization':'Bearer '+self.token,'Accept':'*/*'}))
         fd,name=tempfile.mkstemp(prefix='.download-',dir=directory)
         try:
             checksum=hashlib.sha256();received=0
@@ -98,6 +114,8 @@ class Client:
             if received!=asset['size'] or checksum.hexdigest()!=asset['sha256']:raise ValueError('Downloaded asset failed verification')
             Path(name).replace(destination)
             return destination
+        except HTTPError as error:
+            raise response_error(error) from None
         finally:Path(name).unlink(missing_ok=True)
 
 
