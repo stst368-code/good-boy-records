@@ -40,7 +40,7 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
   controls.hidden=!active;actions.hidden=!compact;transport.hidden=!active;
   for(const [node,placeholder] of moved){if(active)transport.append(node);else placeholder.after(node);}
   for(const [node,placeholder] of metadata){if(active)query('#workbenchPane-details').prepend(node);else placeholder.after(node);}
-  if(compact){workspace.dock.before(workspace.rail);workspace.rail.append(actions);}
+  if(compact){workspace.dock.before(workspace.rail);workspace.rail.append(actions);query('#songTouchMode').value='edit';}
   else workspace.stage.before(workspace.rail);
   layout(compact);show(index,compact);
   fitTransport();
@@ -69,7 +69,7 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
  return {
   mount(value){
    workspace=value;workspace.stage.prepend(controls);workspace.rail.append(actions);query('#prepWorkspace').append(transport);
-   for(const node of [query('#songPlay'),query('#songBack'),query('#songClock'),query('#songSpeed').closest('label'),query('#songSave')]){
+   for(const node of [query('#songPlay'),query('#songFollow'),query('#songBack'),query('#songClock'),query('#songSpeed').closest('label'),query('#songSave')]){
     const placeholder=doc.createComment('desktop control');node.before(placeholder);moved.push([node,placeholder]);
    }
    for(const node of [query('.song-heading .recording-display-form'),query('.song-heading .prep-header-actions')].filter(Boolean)){

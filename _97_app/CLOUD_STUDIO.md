@@ -102,6 +102,15 @@ Play/pause, back two seconds, playback speed and Save version stay fixed at the
 bottom in both views, including while scrolling through word controls.
 Desktop retains the full workspace.
 
+Follow sits beside Play/pause and moves the zoomed view with playback. Drag the
+music waveform to audition forward/backward at the speed of the drag; release
+to stop at that exact playhead position. Empty lanes still pan the view, and
+Shift-drag still selects a range. Alt-click music opens its section controls.
+Double-tap a lyric to fit its end to the stopped playhead, capped at the next
+word in the same vocal lane, and edit its spelling. If the playhead is before
+that word, the next word's start is used. The emphasis separator button inserts
+`|` at the text cursor; Set parts applies the split.
+
 “Download for offline” saves the chosen recording's media and data on that
 device. Open the recording online once before leaving. Timeline edits are
 retained locally and queued for sync after reconnection. A conflicting remote
@@ -109,6 +118,13 @@ save is never silently overwritten; keep the offline draft and review the newer
 version. Render requests require connectivity. Global dictionary/video edits
 currently require connectivity; offline outbox support covers song timelines.
 Signing out removes downloaded private cache data, but preserves pending edits.
+
+For a flight: download each recording on the device you will take and wait for
+the completion message. Playback, manual lyric timing/emphasis, per-track censor
+overrides and timeline edits work in airplane mode. Press Save version to queue
+an offline save; reconnecting syncs it automatically, subject to the conflict
+check above. Automatic alignment, new renders, publishing, global dictionary
+changes and new uploads require connectivity.
 
 The public showcase is not a directory listing. A private sync never adds a
 recording to any public catalogue. Only Finish & publish (or an explicit update

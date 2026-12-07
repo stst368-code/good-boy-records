@@ -1,6 +1,8 @@
 """Use the hosted app shell and real shared APIs on desktop/mobile, including offline saves."""
 import argparse
+from array import array
 import io
+import math
 from pathlib import Path
 import socket
 import sys
@@ -18,6 +20,42 @@ from _gbr_cloud.client import Client
 from cloud_commands import build
 
 
+def scrub_waveform(page,mobile):
+    """Real mouse/touch drags schedule non-silent Web Audio at the drag rate."""
+    page.locator('#songTimeline').scroll_into_view_if_needed()
+    page.locator('#songPlay').click()
+    page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
+    page.locator('#songPlay').click()
+    canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();rect=canvas.bounding_box()
+    start=float(page.locator('#songScroll').input_value());span=10-float(page.locator('#songScroll').get_attribute('max'))
+    height=float(canvas.get_attribute('data-logical-height'))
+    def point(at):return {'x':rect['x']+90+(rect['width']-100)*(at-start)/span,'y':rect['y']+75*rect['height']/height}
+    session=page.context.new_cdp_session(page) if mobile else None
+    def send(kind,at):
+        pos=point(at)
+        if session:session.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[] if kind=='touchEnd' else [dict(pos,id=1)]})
+        elif kind=='touchStart':page.mouse.move(**pos);page.mouse.down()
+        elif kind=='touchMove':page.mouse.move(**pos)
+        else:page.mouse.up()
+    rates=[]
+    try:
+        for first,last,seconds in [(.3,.4,.3),(.4,1.2,.08),(1.2,.9,.12)]:
+            send('touchStart',first)
+            for step in range(1,9):
+                page.wait_for_timeout(seconds/8*1000);send('touchMove',first+(last-first)*step/8)
+            rates.append(float(canvas.get_attribute('data-scrub-rate')))
+            page.wait_for_timeout(150)
+            assert page.evaluate('window.scrubProbe.context.currentTime>=Math.max(...window.scrubProbe.fragments.map(f=>f.until))')
+            send('touchEnd',last)
+            assert canvas.get_attribute('data-scrubbing') is None
+    finally:
+        if session:session.detach()
+    assert 0<rates[0]<1 and rates[1]>1 and rates[2]<0,rates
+    assert abs(float(page.locator('#songClock').get_attribute('data-time'))-.9)<.025
+    assert page.evaluate('window.scrubProbe.fragments.some(f=>f.energy>.001)')
+    assert page.locator('#songPlay').get_attribute('aria-label')=='Play song'
+
+
 def main():
     from fastapi.responses import FileResponse,Response
     import uvicorn
@@ -28,7 +66,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='gbr-cloud-ui-') as temporary:
         audio=io.BytesIO()
         with wave.open(audio,'wb') as wav:
-            wav.setnchannels(2);wav.setsampwidth(2);wav.setframerate(48000);wav.writeframes(b'\0'*(48000*10*4))
+            tone=array('h',(int(6000*math.sin(2*math.pi*220*(i//2)/48000)) for i in range(4800*2)))
+            wav.setnchannels(2);wav.setsampwidth(2);wav.setframerate(48000);wav.writeframes(tone.tobytes()*100)
         folder=Path(temporary);fixture=cloud.__wrapped__(folder,audio_bytes=audio.getvalue());core,_=next(fixture);save(core)
         core.db.connection.execute("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'waiting-upload',audio_id,song_id,'waiting-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'")
         core.db.connection.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('waiting-upload','selected','2026-12-07T00:00:00Z')");core.db.connection.commit()
@@ -51,6 +90,20 @@ def main():
                 browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
                 mobile=args.touch or args.width<=760
                 context=browser.new_context(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
+                context.add_init_script('''
+window.scrubProbe={fragments:[],context:null};
+const create=AudioContext.prototype.createBufferSource;
+AudioContext.prototype.createBufferSource=function(...args){
+ const context=this,node=create.apply(this,args),start=node.start;
+ node.start=function(...params){
+  if(document.getElementById('songTimeline')?.dataset.scrubbing==='true'){
+   scrubProbe.context=context;const samples=node.buffer.getChannelData(0);
+   scrubProbe.fragments.push({rate:node.playbackRate.value,until:params[0]+node.buffer.duration/node.playbackRate.value,energy:samples.reduce((sum,n)=>sum+Math.abs(n),0)/samples.length});
+  }
+  return start.apply(this,params);
+ };return node;
+};
+''')
                 page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
                 page.on('response',lambda response:failed.append((response.status,response.url)) if response.status>=400 and not response.url.endswith('/api/cloud/session') else None)
                 page.goto(f'http://127.0.0.1:{port}')
@@ -80,7 +133,7 @@ def main():
                     # The real Web Audio transport remains reachable after scrolling
                     # to the bottom and does not create a second player.
                     page.evaluate('window.scrollTo(0,document.body.scrollHeight)')
-                    for selector in ['#songPlay','#songBack','#songSpeed','#songSave']:
+                    for selector in ['#songPlay','#songFollow','#songBack','#songSpeed','#songSave']:
                         rect=page.locator(selector).bounding_box()
                         assert rect and rect['y']>=0 and rect['y']+rect['height']<=args.height+1,(selector,rect)
                     page.locator('#songSpeed').select_option('.25')
@@ -106,7 +159,28 @@ def main():
                     page.set_viewport_size(context_page_size)
                     page.wait_for_function("()=>document.getElementById('preparationView').classList.contains('song-mobile-focus')")
                     assert page.locator('.song-mobile-transport #songPlay').count()==1
+                    assert page.locator('.song-mobile-transport #songFollow').count()==1
+                scrub_waveform(page,mobile)
+                # A lyric click must not replace the scrubbed endpoint before
+                # the second click fits that word to the stopped playhead.
+                word=page.locator('#songLyricText button').first
+                if mobile:
+                    word.scroll_into_view_if_needed();rect=word.bounding_box();touch=context.new_cdp_session(page)
+                    for _ in range(2):
+                        touch.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':rect['x']+rect['width']/2,'y':rect['y']+rect['height']/2,'id':1}]})
+                        touch.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});page.wait_for_timeout(70)
+                    touch.detach()
+                else:word.dblclick()
+                page.locator('#songInlineWords').wait_for(state='visible')
+                assert abs(float(page.locator('#songInspector [data-key=end]').input_value())-.9)<.025
+                page.locator('#songInlineWords').press('Escape');page.locator('#songUndo').click()
                 page.locator('#songLyricText button').first.click()
+                part=page.locator('#songInspector [data-word-parts]');part.click();part.press('Home');part.press('ArrowRight');part.press('ArrowRight')
+                separator=page.get_by_role('button',name='Insert emphasis separator',exact=True)
+                if mobile:separator.tap()
+                else:separator.click()
+                assert part.input_value()=='he|llo' and part.evaluate('e=>document.activeElement===e&&e.selectionStart===3')
+                page.locator('#songInspector [data-object=splitParts]').click()
                 page.locator('#songInspector [data-key=start]').fill('.15');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
@@ -130,6 +204,7 @@ def main():
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 assert page.locator('#songTimeline').is_visible()
                 page.locator('#workbenchTab-lyrics').click()
+                scrub_waveform(page,mobile)
                 page.locator('#songLyricText button').first.click()
                 page.locator('#songInspector [data-key=start]').fill('.2');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.includes('Offline')")

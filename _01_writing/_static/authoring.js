@@ -1,6 +1,7 @@
 import {catalogueTable} from '/static/catalogue-table.js';
 import {lyricEditor} from './lyric-editor.js';
 import {selectChoices} from '/static/choices.js';
+import {captionDocument,replaceCaptionField} from './caption-text.js';
 
 export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   const assistant=root.querySelector('.writing-grid');
@@ -16,13 +17,14 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   caption.innerHTML=`<div class="generation-panel"><div class="writing-heading"><h2>Caption builder</h2><button id="captionClear" type="button">Clear caption</button></div>
     <div class="caption-meta"><label>Cluster<input id="captionCluster" list="writingClusters" autocomplete="off" required><datalist id="writingClusters"></datalist></label><label>Version (optional)<input id="captionVersion"></label><label>Song link<select id="captionSong"><option value="">Unlinked · available for any song</option></select></label></div>
     <p class="subtle small">Choose reference sections to copy into the editable boxes. Duplicate cluster/version names receive -2, -3, …</p></div>
-    <div id="captionSections" class="caption-sections"></div><div class="generation-panel writing-heading"><span id="captionStatus" role="status" class="small"></span><button id="captionSave" type="button" class="primary">Save custom caption</button></div>`;
+    <div id="captionSections" class="caption-sections"></div><div class="generation-panel writing-heading"><span id="captionStatus" role="status" class="small"></span><button id="captionSaveRevision" type="button" class="primary" hidden>Save caption revision</button><button id="captionSave" type="button" class="primary">Save custom caption</button></div>`;
   const library=document.createElement('details');
   library.className='generation-panel';
   library.innerHTML=`<summary>Caption library and versions</summary>
     <label>Search captions<input id="captionLibrarySearch" type="search"></label>
-    <label>Caption<select id="captionLibraryPick"></select></label>
-    <label>Revision<select id="captionLibraryRevision"></select></label>
+    <div id="captionLibraryTree"></div>
+    <label hidden>Caption<select id="captionLibraryPick"></select></label>
+    <label hidden>Revision<select id="captionLibraryRevision"></select></label>
     <label>Caption text<textarea id="captionLibraryText" rows="16" spellcheck="false"></textarea></label>
     <button id="captionLibrarySave" type="button" class="primary" disabled>Save as current revision</button>
     <p id="captionLibraryStatus" role="status"></p>`;
@@ -83,7 +85,20 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   for(const node of base.querySelectorAll('input,textarea'))node.addEventListener('input',changed);
   for(const node of caption.querySelectorAll('input,select'))node.addEventListener('input',captionChanged);
   function guard(button,status,fn){return async()=>{button.disabled=true;status.textContent='Saving…';try{await fn();}catch(error){status.textContent=error.message;toast(error.message);}finally{button.disabled=false;}};}
-  let libraryRows=null,loadedCaption=null,revisionSequence=0;
+  let libraryRows=null,loadedCaption=null,revisionSequence=0,revisionSaving=false;
+  const captionTree=catalogueTable({root:$('captionLibraryTree'),label:'Caption library and versions',itemLabel:'Caption / version',groupNoun:'caption roots',leafNoun:'captions',columns:[['history','Versions']],
+    onOpen:row=>{$('captionLibraryPick').value=row.caption_id||row.id;loadRevision(row.revision||'');},hasChildren:row=>row.version_count>1,
+    children:async row=>{
+      const data=await api('/writing/caption-library/'+encodeURIComponent(row.id));
+      return [{id:data.current,title:'Current version',current:true},...data.versions.map(version=>({id:version.id,title:'Saved '+new Date(version.saved_at*1000).toLocaleString()}))].map(version=>({...version,caption_id:row.id,revision:version.id,subtitle:version.id.slice(0,12)}));
+    }});
+  function fillCaptionFields(){
+    const parsed=captionDocument($('captionLibraryText').value,options.sections);
+    for(const node of caption.querySelectorAll('[data-caption-field]')){node.value=parsed.fields[node.dataset.captionField]||'';node.dispatchEvent(new Event('input',{bubbles:true}));}
+  }
+  let fillingCaption=false;
+  function loadCaptionText(){fillingCaption=true;try{fillCaptionFields();}finally{fillingCaption=false;}captionChanged();}
+  $('captionLibraryText').oninput=()=>{loadCaptionText();$('captionLibraryStatus').textContent=loadedCaption?'Unsaved caption changes.':'';};
   function paintLibrary(){
     const pick=$('captionLibraryPick'),current=pick.value;
     const query=$('captionLibrarySearch').value.trim().toLowerCase();
@@ -91,6 +106,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     pick.replaceChildren(new Option('Choose a caption',''),...choices.map(row=>
       new Option([...new Set([row.cluster,row.style,row.version].filter(Boolean))].join(' · ')+' — '+row.id,row.id)));
     if(choices.some(row=>row.id===current))pick.value=current;
+    captionTree.render(choices.map(row=>({...row,parent_id:row.cluster,parent_title:row.cluster,title:row.style||row.id,subtitle:row.id,history:(row.version_count||1)+' '+(row.version_count>1?'versions':'version')})),{reveal:Boolean(query)});
   }
   async function loadLibrary(){
     const data=await api('/writing/caption-library');
@@ -101,37 +117,50 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     try{await loadLibrary();}catch(error){$('captionLibraryStatus').textContent=error.message;}
   };
   $('captionLibrarySearch').oninput=paintLibrary;
-  function paintRevision(data){
+  function paintRevision(data,preserveDraft=false){
     loadedCaption=data;
-    $('captionLibraryText').value=data.caption;
+    sections();
+    if(!preserveDraft){
+      $('captionLibraryText').value=data.caption;loadCaptionText();
+      const metadata=data.metadata||libraryRows?.find(row=>row.id===data.id)||{};
+      $('captionCluster').value=metadata.cluster||'';$('captionVersion').value=metadata.version||'';$('captionSong').value=metadata.song_id||'';
+    }
     $('captionLibraryRevision').replaceChildren(new Option('Current',data.current),
       ...data.versions.map(version=>new Option(new Date(version.saved_at*1000).toLocaleString()+' · '+version.id.slice(0,8),version.id)));
     $('captionLibraryRevision').value=data.revision;
     $('captionLibrarySave').disabled=false;
+    $('captionSaveRevision').hidden=false;$('captionSave').textContent='Save as new custom caption';
     $('captionLibraryStatus').textContent=data.current===data.revision?'':'Viewing an older revision. Save to make this text current.';
+    $('captionStatus').textContent='Editing '+data.id+(data.current===data.revision?' · current version':' · saved version');
   }
+  function captionLoading(value){$('captionSections').inert=value;caption.querySelector('.caption-meta').inert=value;$('captionLibraryText').disabled=value;$('captionSave').disabled=value;}
   async function loadRevision(revision=''){
     const sequence=++revisionSequence,id=$('captionLibraryPick').value;
     loadedCaption=null;$('captionLibrarySave').disabled=true;
-    if(!id){$('captionLibraryText').value='';$('captionLibraryRevision').replaceChildren();return;}
+    $('captionSaveRevision').hidden=true;$('captionSave').textContent='Save custom caption';
+    if(!id){captionLoading(false);$('captionLibraryText').value='';loadCaptionText();$('captionLibraryRevision').replaceChildren();return;}
+    captionLoading(true);
     try{
       const data=await api('/writing/caption-library/'+encodeURIComponent(id)+(revision?'?revision='+encodeURIComponent(revision):''));
       if(sequence===revisionSequence)paintRevision(data);
     }catch(error){if(sequence===revisionSequence)$('captionLibraryStatus').textContent=error.message;}
+    finally{if(sequence===revisionSequence)captionLoading(false);}
   }
   $('captionLibraryPick').onchange=()=>loadRevision();
   $('captionLibraryRevision').onchange=()=>loadRevision($('captionLibraryRevision').value);
   $('captionLibrarySave').onclick=async()=>{
-    if(!loadedCaption)return;
+    if(!loadedCaption||revisionSaving)return;
     const {id,current}=loadedCaption,sequence=revisionSequence,save=$('captionLibrarySave');
-    save.disabled=true;
+    const text=$('captionLibraryText').value;revisionSaving=true;save.disabled=$('captionSaveRevision').disabled=true;
+    $('captionStatus').textContent='Saving caption revision…';
     try{
-      const data=await api('/writing/caption-library/'+encodeURIComponent(id),{expected:current,caption:$('captionLibraryText').value});
-      if(sequence===revisionSequence){paintRevision(data);$('captionLibraryStatus').textContent='Saved revision.';}
+      const data=await api('/writing/caption-library/'+encodeURIComponent(id),{expected:current,caption:text});
+      if(sequence===revisionSequence){const changed=$('captionLibraryText').value!==text;paintRevision(data,changed);$('captionStatus').textContent=$('captionLibraryStatus').textContent=changed?'Revision saved. Newer edits are still unsaved.':'Saved revision.';await loadLibrary();}
       onPublished?.('template');
-    }catch(error){if(sequence===revisionSequence)$('captionLibraryStatus').textContent=error.message;}
-    finally{if(sequence===revisionSequence)save.disabled=false;}
+    }catch(error){if(sequence===revisionSequence)$('captionStatus').textContent=$('captionLibraryStatus').textContent=error.message;}
+    finally{revisionSaving=false;if(sequence===revisionSequence)save.disabled=$('captionSaveRevision').disabled=false;}
   };
+  $('captionSaveRevision').onclick=()=>$('captionLibrarySave').click();
   function key(){return crypto.randomUUID().replaceAll('-','');}
   function tracks(){return (options?.tracks||[]).filter(r=>r.song_id);}
   function buildOptions(){
@@ -171,7 +200,11 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
       for(const field of section.fields){
         if(field.key==='primary'){const title=document.createElement('h4');title.textContent='Instrument Lifecycle Description (Primary/Secondary Layering)';panel.append(title);}
         const group=document.createElement('div');group.className='caption-field';const label=document.createElement('label');label.textContent=field.label;
-        const text=document.createElement('textarea');text.id='caption-'+field.key;text.rows=4;text.dataset.captionField=field.key;label.htmlFor=text.id;label.append(text);text.oninput=captionChanged;
+        const text=document.createElement('textarea');text.id='caption-'+field.key;text.rows=4;text.dataset.captionField=field.key;label.htmlFor=text.id;label.append(text);text.oninput=()=>{
+          captionChanged();if(fillingCaption)return;
+          $('captionLibraryText').value=replaceCaptionField($('captionLibraryText').value,field.key,text.value,options.sections,fields());
+          if(loadedCaption)$('captionLibraryStatus').textContent='Unsaved caption changes.';
+        };
         const references=document.createElement('div');references.className='caption-reference';
         const search=document.createElement('input');search.type='search';search.placeholder='Search reference examples';search.setAttribute('aria-label','Search '+field.label+' examples');
         const pick=document.createElement('select');pick.setAttribute('aria-label',field.label+' reference');pick.append(new Option('Load a reference…',''));
@@ -180,7 +213,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
         search.oninput=()=>{clearTimeout(timer);timer=setTimeout(query,300);};pick.onfocus=()=>{if(!choices.length)query();};
         const auditions=document.createElement('div');auditions.className='caption-auditions';auditions.setAttribute('role','group');auditions.setAttribute('aria-label',field.label+' listening examples');let auditionRequest=0;
         text.addEventListener('input',()=>{auditionRequest++;for(const audio of auditions.querySelectorAll('audio'))audio.pause();auditions.replaceChildren();});
-        pick.onchange=async()=>{if(pick.value==='')return;const chosen=choices[Number(pick.value)];text.value=chosen.text;captionChanged();pick.value='';text.focus();const id=++auditionRequest;auditions.textContent='Finding recordings rated 4–5…';
+        pick.onchange=async()=>{if(pick.value==='')return;const chosen=choices[Number(pick.value)];text.value=chosen.text;text.dispatchEvent(new Event('input',{bubbles:true}));pick.value='';text.focus();const id=++auditionRequest;auditions.textContent='Finding recordings rated 4–5…';
           try{const result=await api('/writing/caption-auditions?field='+field.key+'&template_id='+encodeURIComponent(chosen.id));if(id!==auditionRequest)return;auditions.replaceChildren();const note=document.createElement('span');note.className='subtle small';note.textContent=result.recordings.length?'Recordings using this element · latest overall rating 4–5':'No available recordings rated 4–5 using this element.';auditions.append(note);
             for(const recording of result.recordings){const row=document.createElement('div');row.className='caption-audition-row';const title=document.createElement('span');title.textContent=recording.title+' · '+recording.score.toFixed(1)+'/5';const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src=recording.playback_url;audio.setAttribute('aria-label','Play '+recording.title);audio.onplay=()=>{for(const other of root.querySelectorAll('audio'))if(other!==audio)other.pause();};audio.onerror=()=>{title.textContent=recording.title+' · playback unavailable';};row.append(title,audio);auditions.append(row);}
           }catch(error){if(id===auditionRequest)auditions.textContent=error.message;}
@@ -190,7 +223,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
       $('captionSections').append(panel);
     }
   }
-  $('captionClear').onclick=()=>{for(const audio of caption.querySelectorAll('audio'))audio.pause();for(const node of caption.querySelectorAll('[data-caption-field],input')){node.value='';node.dispatchEvent(new Event('input'));}$('captionSong').value='';captionChanged();$('captionStatus').textContent='';};
+  $('captionClear').onclick=()=>{++revisionSequence;captionLoading(false);loadedCaption=null;$('captionLibraryPick').value='';$('captionLibraryRevision').replaceChildren();$('captionLibrarySave').disabled=true;$('captionSaveRevision').hidden=true;$('captionSave').textContent='Save custom caption';for(const audio of caption.querySelectorAll('audio'))audio.pause();for(const node of caption.querySelectorAll('[data-caption-field],input')){node.value='';node.dispatchEvent(new Event('input'));}$('captionLibraryText').value='';$('captionLibraryStatus').textContent='';$('captionSong').value='';captionChanged();$('captionStatus').textContent='';paintLibrary();};
   $('captionSave').onclick=guard($('captionSave'),$('captionStatus'),async()=>{
     const request=captionRequest||{request_id:key(),cluster:$('captionCluster').value,version:$('captionVersion').value,song_id:$('captionSong').value,fields:fields()};captionRequest=request;
     const result=await api('/writing/captions',request);if(library.open)await loadLibrary();else libraryRows=null;options=await api('/writing/authoring');buildOptions();await refreshDrafts();onPublished?.('template');

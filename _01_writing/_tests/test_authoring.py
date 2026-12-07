@@ -242,6 +242,8 @@ def test_caption_library_keeps_previous_text_and_rejects_stale_saves(app):
     created = post(f, 'captions', caption())
     route = '/api/writing/caption-library/' + created['id']
     original = f.client.get(route).json()
+    assert original['metadata']['cluster']=='Rock'
+    assert next(row for row in f.client.get('/api/writing/caption-library').json()['captions'] if row['id']==created['id'])['version_count']==1
     edited = original['caption'] + '\nNew arrangement detail\n'
     saved = f.client.post(route, headers=f.headers,
                           json={'caption': edited, 'expected': original['current']})
@@ -252,3 +254,5 @@ def test_caption_library_keeps_previous_text_and_rejects_stale_saves(app):
     assert stale.status_code == 409
     older = f.client.get(route, params={'revision': original['current']}).json()
     assert older['caption'] == original['caption']
+    row=next(row for row in f.client.get('/api/writing/caption-library').json()['captions'] if row['id']==created['id'])
+    assert row['version_count']==2 and row['version_key']==saved.json()['current']

@@ -11,13 +11,15 @@
 #preparationView.song-mobile-active .song-mobile-lines button{padding:6px 9px}
 #preparationView.song-mobile-active #songMobileLine{text-align:center;font-size:12px;color:#c1d0da;line-height:1.4}
 #preparationView.song-mobile-active .song-mobile-navigation button{min-height:44px;font-size:14px;border-radius:6px}
-#preparationView.song-mobile-active .song-mobile-transport{display:grid;grid-template-columns:minmax(78px,1fr) 40px minmax(64px,1fr) 54px 60px;gap:5px;align-items:center;position:fixed;left:0;right:0;bottom:0;z-index:60;padding:10px max(8px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));border-top:1px solid #53616a;box-shadow:0 -5px 20px #0006;background:#14202afa;box-sizing:border-box}
+#preparationView.song-mobile-active .song-mobile-transport{display:grid;grid-template-columns:minmax(70px,1fr) 56px 40px minmax(54px,1fr) 48px 48px;gap:4px;align-items:center;position:fixed;left:0;right:0;bottom:0;z-index:60;padding:10px max(8px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));border-top:1px solid #53616a;box-shadow:0 -5px 20px #0006;background:#14202afa;box-sizing:border-box}
 #preparationView.song-mobile-active .song-mobile-transport button{min-height:46px;min-width:0;padding:6px;font-size:14px;margin:0;border-radius:7px}
 #preparationView.song-mobile-active .song-mobile-transport #songPlay{background:#e8bd69;color:#171b1d;font-weight:700}
 #preparationView.song-mobile-active .song-mobile-transport #songSave{font-size:12px;line-height:1.25}
+#preparationView.song-mobile-active .song-mobile-transport #songFollow{font-size:12px;padding-inline:4px}
+#preparationView.song-mobile-active #songFollow[aria-pressed=true]{background:#493b20;border-color:#b9924e;color:#ffdb98}
 #preparationView.song-mobile-active .song-mobile-transport #songClock{font:11px/1.5 ui-monospace,monospace;white-space:normal;margin:0;text-align:center;min-width:0}
 #preparationView.song-mobile-active .song-mobile-transport label{display:block;margin:0;gap:0;font-size:0}
-#preparationView.song-mobile-active .song-mobile-transport select{width:54px;min-height:46px;margin:0;padding:5px 2px;font-size:14px;box-sizing:border-box}
+#preparationView.song-mobile-active .song-mobile-transport select{width:48px;min-height:46px;margin:0;padding:5px 2px;font-size:14px;box-sizing:border-box}
 #preparationView.song-mobile-active .song-transport{position:static;flex-wrap:wrap;gap:6px;padding:6px}
 #preparationView.song-mobile-active .song-transport label{margin:0;font-size:12px}
 #preparationView.song-mobile-active .song-transport select{font-size:14px;min-height:40px}

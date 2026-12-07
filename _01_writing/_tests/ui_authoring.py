@@ -58,6 +58,30 @@ def main():
             assert 'rock-punk-2' in page.locator('#captionStatus').text_content()
             custom=f.root/'_01_writing/_references/_custom_templates/rock-punk-2.txt'
             assert 'edited' in custom.read_text() and f.source.read_bytes()==f.original
+            original_caption=custom.read_text()
+            page.get_by_text('Caption library and versions',exact=True).click()
+            page.locator('#captionLibraryTree .catalogue-parent[data-parent="Rock"] button').click()
+            row=page.locator('#captionLibraryTree [data-selection-key="rock-punk-2"]')
+            row.locator('td:nth-child(2) button').click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery, edited')")
+            assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery, edited'
+            assert page.locator('#captionSong').input_value()=='900000002'
+            page.locator('#caption-vocal_style').fill('Revised using the section box')
+            assert 'Vocal Style: Revised using the section box' in page.locator('#captionLibraryText').input_value()
+            full=page.locator('#captionLibraryText')
+            full.fill(full.input_value().replace('Revised using the section box','Revised in the full text'))
+            assert page.locator('#caption-vocal_style').input_value()=='Revised in the full text'
+            page.locator('#captionSaveRevision').click()
+            page.wait_for_function("()=>document.getElementById('captionStatus').textContent==='Saved revision.'")
+            assert 'Revised in the full text' in custom.read_text()
+            row.get_by_role('button',name='Versions of ',exact=False).click()
+            versions=page.locator('#captionLibraryTree [data-version-of="rock-punk-2"]')
+            page.wait_for_function('()=>document.querySelectorAll(\'#captionLibraryTree [data-version-of="rock-punk-2"]\').length===2')
+            assert versions.count()==2
+            versions.get_by_role('button',name='Saved ',exact=False).click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery, edited')")
+            assert page.locator('#captionLibraryText').input_value()==original_caption
+            assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery, edited'
             for width,height in [(1440,900),(3840,2160),(390,844)]:
                 page.set_viewport_size({'width':width,'height':height})
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width

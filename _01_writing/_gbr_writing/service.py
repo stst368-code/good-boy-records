@@ -325,9 +325,16 @@ class WritingService:
 
     def caption_library(self):
         folder = self.root/'_01_writing/_references'
-        return {'captions': [dict(id=row['ID'], cluster=row['cluster'], style=row['style_primary'],
-                                  version=row.get('version') or row.get('template_version'))
-                             for row in Styles(folder/'styles.csv').rows]}
+        captions=[]
+        for row in Styles(folder/'styles.csv').rows:
+            versions=list((folder/'.caption-history'/sha(row['ID'].encode())).glob('*.txt'));current=None
+            if versions:
+                path=(folder/row['template'].replace(chr(92),'/')).resolve()
+                if path.is_relative_to(folder.resolve()) and path.is_file():current=sha(path.read_bytes())
+            captions.append(dict(id=row['ID'],cluster=row['cluster'],style=row['style_primary'],
+                                 version=row.get('version') or row.get('template_version'),
+                                 version_count=1+sum(item.stem!=current for item in versions),version_key=current))
+        return {'captions':captions}
 
     def caption_revision(self, identifier, revision=None, replacement=None, expected=None):
         folder = (self.root/'_01_writing/_references').resolve()
@@ -367,6 +374,9 @@ class WritingService:
                 raw = snapshot.read_bytes()
             return {'id':identifier,'current':current,'revision':revision or current,
                     'caption':raw.decode('utf-8-sig'),
+                    'metadata':{'cluster':row['cluster'],'version':row.get('version') or row.get('template_version') or
+                                ('' if row.get('template_source')=='custom' and row['style_primary']==row['cluster'] else row['style_primary']),
+                                'song_id':row.get('song_id') or ''},
                     'versions':[{'id':item.stem,'saved_at':item.stat().st_mtime}
                                 for item in versions if item.stem != current]}
 

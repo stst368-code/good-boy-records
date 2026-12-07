@@ -1,4 +1,5 @@
 import {spans,warp,sounds,size,duration} from './song-model.js';
+import {createSongScrubber} from './song-scrub.js';
 
 // The draft player auditions arrangement edits and samples. FFmpeg renders the
 // complete mastering chain for the processed audition and release master.
@@ -8,6 +9,7 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
  const decoded=new Map(),pending=new Map();
  const processed=new Audio();processed.preload='metadata';
  let previewStart=0,previewEnd=0,previewKey='',mode='draft',loop=null,speed=1,stopAt=null;
+ const scrubber=createSongScrubber({getContext:()=>context||=new AudioContext(),getAudio:()=>buffer(sourceUrl()),getProject});
  const time=()=>mode==='processed'&&!processed.paused?previewStart+processed.currentTime:
   playing?Math.max(anchor,Math.min(duration(getProject()),anchor+(context.currentTime-position)*speed)):anchor;
  const active=()=>playing||!processed.paused;
@@ -28,7 +30,7 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   for(const node of nodes){try{node.stop?.();node.disconnect();}catch{}}
   nodes=[];scheduled.clear();if(timer)clearInterval(timer);timer=null;
  }
- function pause(){const at=time();++loading;playing=false;processed.pause();anchor=at;stopNodes();onTick?.();}
+ function pause(){const at=time();scrubber.stop();++loading;playing=false;processed.pause();anchor=at;stopNodes();onTick?.();}
  function curveAt(event,at){
   const local=at-event.position;if(local<0||local>=event.duration)return 0;
   return Math.min(1,event.fade_in?local/event.fade_in:1,event.fade_out?(event.duration-local)/event.fade_out:1);
@@ -111,6 +113,7 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
  }
  async function play(){
   if(active())return;
+  scrubber.stop();
   const ticket=++loading;
   document.getElementById('audio')?.pause();
   if(mode==='processed'){
@@ -141,6 +144,9 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   if(!processed.paused&&stopAt!=null&&previewStart+processed.currentTime>=stopAt){pause();anchor=stopAt;stopAt=null;}
  };
  return {time,active,pause,play,seek,
+  scrubStart(at,time){pause();mode='draft';anchor=Math.max(0,Math.min(duration(getProject()),at));onTick?.();return scrubber.start(anchor,time);},
+  scrubTo(at,time){anchor=Math.max(0,Math.min(duration(getProject()),at));const rate=scrubber.move(anchor,time);onTick?.();return rate;},
+  scrubEnd(){scrubber.stop();onTick?.();},scrubbing:scrubber.active,
   setMode(value){pause();mode=value;},
   setLoop(value){loop=value;},
   setStop(value){stopAt=value;},

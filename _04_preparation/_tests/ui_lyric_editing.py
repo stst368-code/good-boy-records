@@ -71,7 +71,7 @@ def main():
             page.mouse.move(rect['x']+90+(rect['width']-100)*fraction,rect['y']+50)
             page.mouse.wheel(0,-300);page.wait_for_timeout(100);after=view()
             assert after[1]<before[1] and abs(before[0]+fraction*before[1]-after[0]-fraction*after[1])<.02
-            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+100*rect['height']/580}
+            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+180*rect['height']/580}
             page.mouse.move(**p);page.mouse.down();page.mouse.move(p['x']+50,p['y'],steps=8);page.mouse.up()
             assert abs(view()[0]-(after[0]-50/(rect['width']-100)*after[1]))<.02
             assert page.locator('#songFollow').get_attribute('aria-pressed')=='false'

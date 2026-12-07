@@ -31,6 +31,13 @@ def phrase():
     return [{'id':text,'text':text,'start':i+1,'end':i+1.5} for i,text in enumerate('scared of the water fall'.split())]
 
 
+@pytest.mark.parametrize('cursor,next_start,expected',[(12.4,13,2.4),(14,13,3),(11,13,3),(12.5,None,2.5),(11,None,None),(30,None,8)])
+def test_double_click_fits_to_playhead_or_next_word_in_trimmed_and_repeated_sections(cursor,next_start,expected):
+    result=javascript('console.log(JSON.stringify(m.fitWordEnd(input)));',{'start':2,'at':12,'sectionEnd':8,'next':next_start,'cursor':cursor})
+    if expected is None:assert result is None
+    else:assert result==pytest.approx(expected)
+
+
 def test_global_censor_phrase_is_literal_lowercase_and_follows_source_selection_order():
     data={'words':[{'id':'a','text':'GREMLIN'}, {'id':'b','text':'Meeting?'}, {'id':'c','text':'elsewhere'}]}
     result=javascript("console.log(JSON.stringify(m.censorPhrase(input,new Set(['b','a']))));",data)

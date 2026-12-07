@@ -39,6 +39,7 @@ jobs:
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390 --screenshots _97_app/_runtime/ui-mobile
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 844 --height 390 --touch --screenshots _97_app/_runtime/ui-mobile
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 360 --height 800 --touch --screenshots _97_app/_runtime/ui-mobile
+          python _01_writing/_tests/ui_authoring.py --browser "$GBR_TEST_BROWSER"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -92,6 +93,7 @@ jobs:
       - run: node --input-type=module --check < _97_app/_gbr_cloud/_static/cloud.js
       - run: node --input-type=module --check < _01_writing/_static/writing.js
       - run: node --input-type=module --check < _01_writing/_static/authoring.js
+      - run: node --input-type=module --check < _01_writing/_static/caption-text.js
       - run: node --input-type=module --check < _01_writing/_static/lyric-editor.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/catalogue-table.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/studio-ui.js
@@ -114,6 +116,7 @@ jobs:
       - run: node --input-type=module --check < _04_preparation/_static/song-model.js
       - run: node --input-type=module --check < _04_preparation/_static/lyric-tools.js
       - run: node --input-type=module --check < _04_preparation/_static/song-player.js
+      - run: node --input-type=module --check < _04_preparation/_static/song-scrub.js
       - run: node --input-type=module --check < _04_preparation/_static/publishing.js
       - run: node --input-type=module --check < _04_preparation/_static/library.js
       - run: node --input-type=module --check < _04_preparation/_static/timeline.js

@@ -212,6 +212,13 @@ export function lyricBlocks(items,{includeOmitted=false}={}){
  return blocks.filter(block=>block.length);
 }
 
+export function fitWordEnd({start,at,sectionEnd,next,cursor}){
+ if(!Number.isFinite(next)&&!(Number.isFinite(cursor)&&cursor>at+.02))return null;
+ const limit=Math.min(sectionEnd,Number.isFinite(next)?start+next-at:Infinity);
+ const end=Number.isFinite(cursor)&&cursor>at+.02?Math.min(limit,start+cursor-at):limit;
+ return end>start+.01?end:null;
+}
+
 export function editLyricBlocks(project,ids,action){
  const items=project.words.filter(w=>ids.has(w.id)&&!w.omitted);if(!items.length)throw Error('Select lyric words first.');
  // Materialise inferred boundaries before changing any, so joining a source

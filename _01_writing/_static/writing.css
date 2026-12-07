@@ -10,3 +10,7 @@
 
 .writing-lyric-editor{display:grid;grid-template-columns:140px minmax(0,1fr);gap:12px;min-width:0;align-items:start}.writing-lyric-editor>label{min-width:0}.writing-shortcuts{position:sticky;top:120px;padding:8px;border:1px solid var(--line);border-radius:8px;min-width:0}.writing-shortcuts summary{font-size:13px;cursor:pointer}.writing-shortcuts strong{display:block;margin:12px 0 6px;color:var(--muted);font-size:11px}.writing-tag-buttons{display:grid;gap:5px}.writing-shortcuts button{font-size:12px;padding:7px 8px;text-align:left;min-height:34px}.writing-shortcuts>button{width:100%;margin-top:10px}.writing-shortcuts:not([open]){position:static}.writing-lyric-editor:has(.writing-shortcuts:not([open])){grid-template-columns:100px minmax(0,1fr)}
 @media(max-width:650px){.writing-lyric-editor{grid-template-columns:minmax(0,1fr)}.writing-shortcuts{position:static}.writing-tag-buttons{display:flex;gap:6px;flex-wrap:wrap}.writing-shortcuts button{min-height:44px}.writing-lyric-editor:has(.writing-shortcuts:not([open])){grid-template-columns:minmax(0,1fr)}}
+.catalogue-version td:nth-child(2){padding-left:36px}
+.catalogue-version small{display:block;font-size:12px;color:var(--muted,#94a9b6)}
+.catalogue-version [aria-current=true]{color:#f0c779;border-color:#aa8448}
+#captionLibraryTree{margin-block:12px;min-width:0}

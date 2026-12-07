@@ -1,6 +1,6 @@
 import {bindMultiSelect} from '/tools/generation/selection.js';
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
-export function catalogueTable({root,label='Catalogue',selection=null,onChange=()=>{},onOpen=null,columns=[],actions=null,pageSize=30,itemLabel='Song / variant',groupNoun='songs',leafNoun='variants'}){
+export function catalogueTable({root,label='Catalogue',selection=null,onChange=()=>{},onOpen=null,columns=[],actions=null,pageSize=30,itemLabel='Song / variant',groupNoun='songs',leafNoun='variants',children=null,hasChildren=()=>true}){
   root.classList.add('catalogue-browser');
   const scroll=node('div',null,'catalogue-scroll'),table=node('table',null,'catalogue-table'),head=node('thead'),body=node('tbody'),footer=node('div',null,'catalogue-pager');
   table.setAttribute('aria-label',label);table.append(head,body);scroll.append(table);
@@ -8,6 +8,18 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
   for(const button of [previous,next,expand,collapse])button.type='button';
   footer.append(count,expand,collapse,previous,next);root.replaceChildren(scroll,footer);
   let rows=[],page=0,sort='title',direction=1,opened=new Set(),groups=[];
+  const openedLeaves=new Set(),childCache=new Map();
+  async function fetchChildren(row){
+    const record={rows:null,error:null};childCache.set(row.id,record);paint();
+    try{record.rows=await children(row);}catch(error){record.error=error.message;}
+    if(openedLeaves.has(row.id)&&childCache.get(row.id)===record)paint();
+  }
+  async function toggleChildren(row){
+    if(openedLeaves.has(row.id)){openedLeaves.delete(row.id);paint();return;}
+    openedLeaves.add(row.id);
+    if(childCache.has(row.id)&&!childCache.get(row.id).error){paint();return;}
+    await fetchChildren(row);
+  }
   const selected=()=>selection?.()||new Set();
   const leafRows=()=>[...body.querySelectorAll('[data-selection-key]')];
   const multi=selection?bindMultiSelect({container:scroll,rows:leafRows,key:r=>r.dataset.selectionKey,
@@ -56,6 +68,9 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
         if(row.playKey)tr.dataset.playKey=row.playKey;
         const checkCell=node('td');
         if(selection){const check=node('input');check.type='checkbox';check.setAttribute('aria-label','Select '+row.title+' · '+(row.variant_id||row.id));checkCell.append(check);}
+        if(children&&hasChildren(row)){
+          const toggle=node('button',openedLeaves.has(row.id)?'▾':'▸');toggle.type='button';toggle.setAttribute('aria-label','Versions of '+row.title);toggle.setAttribute('aria-expanded',String(openedLeaves.has(row.id)));toggle.onclick=()=>toggleChildren(row);checkCell.append(toggle);
+        }
         tr.append(checkCell);
         const title=node('td'),name=onOpen?node('button',row.title):node('span',row.title);name.title=row.relative||row.file||row.title;
         if(row.artwork_url){const cover=node('img');cover.src=row.artwork_url;cover.loading='lazy';cover.alt='';cover.width=34;cover.height=34;cover.className='catalogue-cover';title.append(cover);}
@@ -63,6 +78,16 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
         title.append(name,node('small',row.subtitle||('Variant '+(row.variant_id||'1'))));tr.append(title);
         for(const [key] of columns)tr.append(node('td',String(row[key]??'')));
         if(actions){const td=node('td');td.append(actions(row));tr.append(td);}body.append(tr);
+        if(children&&openedLeaves.has(row.id)){
+          const cached=childCache.get(row.id);
+          if(!cached?.rows){const line=node('tr',null,'catalogue-child-status'),cell=node('td',cached?.error||'Loading versions…');cell.colSpan=columns.length+2+(actions?1:0);line.append(cell);body.append(line);}
+          for(const child of cached?.rows||[]){
+            const line=node('tr',null,'catalogue-version');line.dataset.versionOf=row.id;line.append(node('td'));
+            const cell=node('td'),button=node('button',child.title);button.type='button';button.onclick=()=>onOpen?.(child);if(child.current)button.setAttribute('aria-current','true');cell.append(button,node('small',child.subtitle||''));line.append(cell);
+            for(const [key] of columns)line.append(node('td',String(child[key]??'')));
+            if(actions)line.append(node('td'));body.append(line);
+          }
+        }
       }
     }
     if(!groups.length){const tr=node('tr'),td=node('td','No matching items.');td.colSpan=columns.length+2+(actions?1:0);tr.append(td);body.append(tr);}
@@ -72,6 +97,6 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
   previous.onclick=()=>{page--;paint();};next.onclick=()=>{page++;paint();};
   expand.onclick=()=>{for(const g of groups.slice(page*pageSize,(page+1)*pageSize))opened.add(g.id);paint();};
   collapse.onclick=()=>{opened.clear();paint();};
-  return {render(value,{reveal=false}={}){rows=value;page=0;if(reveal)for(const r of rows)opened.add(String(r.parent_id||r.song_id||r.parent_title||r.title||r.id));paint();},sync,
+  return {render(value,{reveal=false}={}){const reload=[];if(children)for(const row of value){const before=rows.find(r=>r.id===row.id);if(before&&(before.version_key!==row.version_key||before.version_count!==row.version_count)){childCache.delete(row.id);if(openedLeaves.has(row.id))reload.push(row);}}rows=value;page=0;if(reveal)for(const r of rows)opened.add(String(r.parent_id||r.song_id||r.parent_title||r.title||r.id));paint();for(const row of reload)fetchChildren(row);},sync,
     expand(id){opened.add(String(id));paint();}};
 }

@@ -201,6 +201,9 @@
 .timeline-workbench .song-censor-info ul{padding-left:17px;margin:8px 0;font-size:13px;overflow-wrap:anywhere}
 .timeline-workbench .song-censor-info strong{font-size:14px;color:#e1c18b}
 .timeline-workbench .song-word-selection .song-line-actions{padding-block:8px;border-block:1px solid #354754}
+.song-part-label{display:flex;gap:8px;align-items:center}
+#preparationView .song-inspector [data-insert-split]{min-width:44px;min-height:44px;font:22px ui-monospace,monospace;padding:3px 12px;touch-action:manipulation}
+.song-lyric-rail [data-source-word],.song-word-ribbon button{touch-action:manipulation}
 @media(min-width:1080px){
  .timeline-workbench .song-site-preview{position:relative;padding-block:10px}
  .timeline-workbench .song-site-preview header{position:absolute;left:16px;top:50%;transform:translateY(-50%);display:grid;justify-items:start;justify-content:start;gap:9px;max-width:195px}

@@ -27,12 +27,13 @@ window.player=createSongPlayer({getProject:()=>song,sourceUrl:()=>fixture.source
 window.ready=true;
 </script>'''
     model=(ROOT/'_04_preparation/_static/song-model.js').read_text()
+    scrub=(ROOT/'_04_preparation/_static/song-scrub.js').read_text()
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=browser_path,headless=True,args=['--no-sandbox'])
         page=browser.new_page()
         def route(request):
             url=request.request.url
-            source=module if url.endswith('/song-player.js') else model if url.endswith('/song-model.js') else html
+            source=module if url.endswith('/song-player.js') else model if url.endswith('/song-model.js') else scrub if url.endswith('/song-scrub.js') else html
             request.fulfill(body=source,content_type='text/javascript' if url.endswith('.js') else 'text/html')
         page.route('http://gbr.test/**',route);page.goto('http://gbr.test')
         page.wait_for_function('window.ready')
