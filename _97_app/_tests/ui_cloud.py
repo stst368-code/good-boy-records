@@ -218,7 +218,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 try:page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
                 except Exception:
                     pending=page.evaluate("Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).map(([path,body])=>[path,{parent:body.parent_revision_id,source:body.source_sha256}]))")
-                    print({'pending':pending,'server_revision':transport.request('/api/preparation/projects/generation/song-project')['revision_id'],'toast':page.locator('#toast').all_text_contents(),'failed':failed,'errors':errors},flush=True);raise
+                    print({'pending':pending,'online':page.evaluate('navigator.onLine'),'server_revision':transport.request('/api/preparation/projects/generation/song-project')['revision_id'],'toast':page.locator('#toast').all_text_contents(),'failed':failed,'errors':errors},flush=True);raise
                 assert float(page.locator('#songInspector [data-key=end]').input_value())==1.2
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")

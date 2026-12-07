@@ -22,6 +22,7 @@ async function api(path,body){
   if(error.status===401){q('cloudLogin').hidden=false;throw error;}
   if(body!==undefined&&/\/song-project$/.test(path)&&!error.status){
    const pending=queued();pending[path]=body;localStorage.setItem('gbr-cloud-outbox',JSON.stringify(pending));
+   clearTimeout(syncRetry);syncRetry=setTimeout(flush,15000);
    throw Error('Offline: this version is saved on this device and will sync after reconnection.');
   }
   throw error;
@@ -29,7 +30,9 @@ async function api(path,body){
 }
 let flushing=null,syncRetry=null;
 async function flush(){
- if(!navigator.onLine)return;if(flushing)return flushing;
+ // navigator.onLine is advisory: some mobile browsers miss the reconnect
+ // event. A queued save retries the actual request and keeps its CAS guard.
+ if(!Object.keys(queued()).length)return;if(flushing)return flushing;
  clearTimeout(syncRetry);
  flushing=(async()=>{
   for(const [path,body] of Object.entries(queued())){
@@ -39,8 +42,8 @@ async function flush(){
     else if(latest[path]?.parent_revision_id===body.parent_revision_id&&latest[path]?.source_sha256===body.source_sha256)latest[path].parent_revision_id=result.revision_id;
     localStorage.setItem('gbr-cloud-outbox',JSON.stringify(latest));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],parent_revision_id:body.parent_revision_id,submitted:body.project,result}}));toast('Offline edits synced.');
    }catch(error){
-    toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':error.message);
-    if(!error.status)syncRetry=setTimeout(flush,15000);return;
+    toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':!error.status?'Offline edits are queued. Sync will retry automatically.':error.message);
+    if(!error.status||error.status>=500||error.status===429)syncRetry=setTimeout(flush,15000);return;
    }
   }
   if(Object.keys(queued()).length)syncRetry=setTimeout(flush,100);
@@ -95,6 +98,7 @@ q('offlineDownload').onclick=async()=>{
 };
 function network(){q('cloudNetwork').textContent=navigator.onLine?'':'Offline · edits stay on this device';}
 window.addEventListener('online',()=>{network();flush();});window.addEventListener('offline',network);network();
+window.addEventListener('focus',flush);document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush();});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(e=>toast(e.message));
 q('cloudDictionary').onclick=async()=>{try{const {openCensorship}=await import('/static/censorship.js');await openCensorship({api,toast});}catch(error){toast(error.message);}};
 try{await send('/cloud/session');await show();}catch(error){if(!navigator.onLine&&localStorage.getItem('gbr-cloud-offline-access'))await show().catch(e=>toast(e.message));else if(error.status!==401)q('loginMessage').textContent=error.message;}
