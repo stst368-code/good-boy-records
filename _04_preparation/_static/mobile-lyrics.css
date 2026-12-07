@@ -23,7 +23,7 @@
 #preparationView.song-mobile-active .song-transport select{font-size:14px;min-height:40px}
 #preparationView.song-mobile-active .song-heading{gap:8px;min-width:0;margin-bottom:5px;padding:6px}
 #preparationView.song-mobile-active .song-save{gap:5px;flex-wrap:wrap}
-#preparationView.song-mobile-active #songSaveState{font-size:12px}
+#preparationView.song-mobile-active #songSaveState{font-size:12px;flex:1 1 auto;min-width:0}
 #preparationView.song-mobile-active #songUndo,#preparationView.song-mobile-active #songRedo{min-height:40px;min-width:40px;font-size:19px}
 #preparationView.song-mobile-active .workbench-art{width:40px;height:40px}
 #preparationView.song-mobile-active .song-site-preview{padding:6px 8px;gap:4px}
@@ -39,6 +39,7 @@
 #preparationView.song-mobile-active .workbench-tabs button{min-height:46px;font-size:14px;flex-shrink:0;padding:8px 12px}
 #preparationView.song-mobile-active .workbench-body{display:flex;flex-direction:column}
 #preparationView.song-mobile-active .workbench-inspector{max-height:none;overflow:visible;min-height:0;width:auto;padding:12px!important}
+#preparationView.song-mobile-active:is([data-prep-pane=details],[data-prep-pane=release],[data-prep-pane=video],[data-prep-pane=queue],[data-prep-pane=versions]) .workbench-inspector{display:none}
 #preparationView.song-mobile-active .song-inspector #songInspector{grid-template-columns:minmax(0,1fr);gap:12px}
 #preparationView.song-mobile-active .song-inspector input,#preparationView.song-mobile-active .song-inspector select{min-height:46px;font-size:16px}
 #preparationView.song-mobile-active .song-inspector button{min-height:44px;font-size:14px}

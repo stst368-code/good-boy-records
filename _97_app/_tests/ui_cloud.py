@@ -93,7 +93,17 @@ def main():
                     page.locator('#songTimeline').scroll_into_view_if_needed()
                     if args.screenshots:
                         args.screenshots.mkdir(parents=True,exist_ok=True)
-                        page.screenshot(path=str(args.screenshots/f'mobile-lyrics-{args.width}x{args.height}.png'),full_page=True)
+                        page.screenshot(path=str(args.screenshots/f'mobile-lyrics-{args.width}x{args.height}.png'))
+                    # Reflow between phone and desktop keeps exactly one live
+                    # transport and returns controls to their original toolbar.
+                    context_page_size={'width':args.width,'height':args.height}
+                    page.set_viewport_size({'width':1400,'height':900})
+                    page.wait_for_function("()=>!document.getElementById('preparationView').classList.contains('song-mobile-active')")
+                    assert page.locator('.song-editor .song-transport #songPlay').count()==1
+                    assert page.locator('#songPlay').count()==1
+                    page.set_viewport_size(context_page_size)
+                    page.wait_for_function("()=>document.getElementById('preparationView').classList.contains('song-mobile-focus')")
+                    assert page.locator('.song-mobile-transport #songPlay').count()==1
                 page.locator('#songLyricText button').first.click()
                 page.locator('#songInspector [data-key=start]').fill('.15');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click()

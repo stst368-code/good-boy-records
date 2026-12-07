@@ -8,7 +8,7 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
  const actions=doc.createElement('div');actions.className='song-mobile-word-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label','Lyric line controls');
  actions.innerHTML='<button id="songMobilePlayLine" type="button">▶ Play line</button><button id="songMobileEarlier" type="button" aria-label="Move selected words earlier by 50 milliseconds">−50ms</button><button id="songMobileLater" type="button" aria-label="Move selected words later by 50 milliseconds">+50ms</button><button id="songMobileEdit" type="button">Edit word</button>';
  const transport=doc.createElement('div');transport.className='song-mobile-transport';transport.setAttribute('role','group');transport.setAttribute('aria-label','Playback and save');
- const moved=[];
+ const moved=[],metadata=[];
  const focused=()=>media.matches&&mode==='lyrics';
  const lines=()=>[...query('#songLyricText').children];
  function occurrences(line){
@@ -39,9 +39,17 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
   const active=media.matches,compact=focused();root.classList.toggle('song-mobile-active',active);root.classList.toggle('song-mobile-focus',compact);
   controls.hidden=!active;actions.hidden=!compact;transport.hidden=!active;
   for(const [node,placeholder] of moved){if(active)transport.append(node);else placeholder.after(node);}
+  for(const [node,placeholder] of metadata){if(active)query('#workbenchPane-details').prepend(node);else placeholder.after(node);}
   if(compact){workspace.dock.before(workspace.rail);workspace.rail.append(actions);}
   else workspace.stage.before(workspace.rail);
   layout(compact);show(index,compact);
+  fitTransport();
+ }
+ function fitTransport(){
+  // Mobile keyboards can shrink only the visual viewport. Keep playback above
+  // the keyboard while entering a word instead of fixing it behind the keys.
+  const viewport=globalThis.visualViewport;
+  transport.style.bottom=Math.max(0,viewport?innerHeight-viewport.height-viewport.offsetTop:0)+'px';
  }
  function setMode(value){
   mode=value;for(const [id,name] of [['songMobileLyrics','lyrics'],['songMobileTimeline','timeline']])query('#'+id).setAttribute('aria-pressed',String(mode===name));
@@ -56,11 +64,16 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
  actions.querySelector('#songMobilePlayLine').onclick=()=>playLine(occurrences(lines()[index]));
  for(const [id,target] of [['songMobileEarlier','songTouchLeft'],['songMobileLater','songTouchRight'],['songMobileEdit','songTouchEdit']])actions.querySelector('#'+id).onclick=()=>query('#'+target).click();
  media.addEventListener('change',apply);
+ globalThis.visualViewport?.addEventListener('resize',fitTransport);
+ globalThis.visualViewport?.addEventListener('scroll',fitTransport);
  return {
   mount(value){
    workspace=value;workspace.stage.prepend(controls);workspace.rail.append(actions);root.append(transport);
    for(const node of [query('#songPlay'),query('#songBack'),query('#songClock'),query('#songSpeed').closest('label'),query('#songSave')]){
     const placeholder=doc.createComment('desktop control');node.before(placeholder);moved.push([node,placeholder]);
+   }
+   for(const node of [query('.song-heading .recording-display-form'),query('.song-heading .prep-header-actions')].filter(Boolean)){
+    const placeholder=doc.createComment('desktop recording details');node.before(placeholder);metadata.push([node,placeholder]);
    }
    apply();
    root.addEventListener('preppanechange',event=>{
@@ -91,6 +104,6 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
    lastSelection=id;const next=lines().findIndex(line=>[...line.querySelectorAll('[data-source-word]')].some(b=>b.dataset.sourceWord===id));
    if(next>=0)show(next);
   },
-  close(){media.removeEventListener('change',apply);}
+  close(){media.removeEventListener('change',apply);globalThis.visualViewport?.removeEventListener('resize',fitTransport);globalThis.visualViewport?.removeEventListener('scroll',fitTransport);}
  };
 }
