@@ -25,6 +25,42 @@ No pod is created or stopped by this implementation.
 
 ## Phone workflow to implement
 
+### Desktop controller mode
+
+When the desktop is online, prefer using its existing Generation and Review
+controllers. An authenticated outbound connection can let the phone submit
+generation jobs, view progress and record reviews without exposing Windows
+ports. The desktop can dispatch both its local GPU and its existing RunPod
+workers, receive their outputs and keep the complete source recordings locally.
+
+D1 holds durable commands/status/review changes; acknowledge commands only after
+their local action and idempotency key are recorded. If the desktop is offline,
+show Waiting for controller rather than pretend that generation has started.
+Reconcile the same generation IDs across desktop and cloud review views.
+
+For mobile playback, either stream audio through the authenticated connection
+while the desktop is online, or upload a small R2 review preview so review can
+continue while it is off. Keeping source audio on the desktop alone does not
+make that audio reachable from a phone without streaming. Review-preview storage
+is independent of the existing promoted-track Preparation bundle sync.
+
+On promotion, reuse the desktop's existing automated Preparation work, then
+upload verified audio/stems/lyrics/artwork to R2 and project state to D1. Manual
+phone lyric edits and paired-machine rendering continue through the current
+Preparation workflow.
+
+Expose named Start ComfyUI and Restart ComfyUI actions using only an installed,
+configured launcher and an app-owned process. Do not forward arbitrary shell
+commands or arbitrary local URLs. Recover a crashed process through that saved
+launcher; an intentional restart during active generation must explicitly
+resolve the affected attempt. This can reuse the current local ComfyUI launcher
+and auto-start settings.
+
+The controller path needs authenticated request/result relaying and a phone
+Generation/Review view. It avoids immediately porting the desktop's whole
+generation scheduler and file-based catalogue to the hosted runtime. Fully
+desktop-independent generation remains a separate optional mode:
+
 1. Authenticate in hosted Studio and open Workers → RunPod.
 2. Choose the saved template and one GPU from the current availability table.
    Show hourly compute cost plus storage and require the user's explicit Start.

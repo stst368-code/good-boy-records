@@ -191,7 +191,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 until=time.monotonic()+10
                 while not transport.request('/api/preparation/processing')['waiting'] and time.monotonic()<until:time.sleep(.05)
                 assert transport.request('/api/preparation/processing')['waiting']==1 and transport.request('/api/cloud/claim',{})['task'] is None
-                page.locator('#activityButton').click();page.get_by_text('Deferred — manual start required',exact=True).wait_for()
+                page.locator('#activityButton').click();page.locator('#activityDialog').get_by_text('Deferred — manual start required',exact=True).wait_for()
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
                 page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
                 page.locator('#cloudWorkersDialog [data-close]').click()
