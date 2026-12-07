@@ -352,7 +352,17 @@ class Workers:
         if refresh and entries:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(self.query, entries))
-        return [{**e, 'status': {k: v for k, v in self.reports.get(e['id'], {}).items() if not k.startswith('_')}} for e in entries]
+        # A healthy idle report can predate a long-running generation. Overlay
+        # the small live-controller state without reading historical run logs.
+        controllers=self.generation.tasks(include_logs=False,live_only=True)
+        active={t.get('worker_id') or connection_key(t['connection']) for t in controllers
+                if t.get('active') and t.get('run_id') and t.get('status') in {'starting','running','checking','preparing'}}
+        result=[]
+        for entry in entries:
+            status={k:v for k,v in self.reports.get(entry['id'],{}).items() if not k.startswith('_')}
+            if entry['id'] in active:status['busy']=True
+            result.append({**entry,'status':status})
+        return result
 
     def select(self, identifier, automatic=False):
         entries = [e for e in self.entries() if self.automatic(e)] if automatic else [self.get(identifier)]

@@ -1,5 +1,11 @@
 # Remote generation and review: implementation boundary and next stage
 
+**Selected design:** desktop controller with streamed review audio. Full
+generated recordings stay on the desktop. Do not upload review-preview copies
+to R2. The desktop must be online for mobile review and remote generation
+control. Promoted recordings retain the existing automated Preparation → D1/R2
+bundle sync, after which downloaded/manual phone Preparation can work offline.
+
 The current hosted app supports Preparation and Published, D1 project revisions,
 R2 media, offline manual editing and user-owned processing machines. Generation,
 Writing and Review still run on the desktop. Moving the Workers button does not
@@ -38,11 +44,12 @@ their local action and idempotency key are recorded. If the desktop is offline,
 show Waiting for controller rather than pretend that generation has started.
 Reconcile the same generation IDs across desktop and cloud review views.
 
-For mobile playback, either stream audio through the authenticated connection
-while the desktop is online, or upload a small R2 review preview so review can
-continue while it is off. Keeping source audio on the desktop alone does not
-make that audio reachable from a phone without streaming. Review-preview storage
-is independent of the existing promoted-track Preparation bundle sync.
+Mobile playback streams through the authenticated connection while the desktop
+is online, with HTTP Range requests and no R2 review copy. If it goes offline,
+show Desktop unavailable and retain queued commands. Keeping source audio on the
+desktop alone does not make that audio reachable from a phone without this
+streaming connection. The stream needs bounded buffering, cancellation on seek
+and authentication per request; do not spool entire recordings into D1.
 
 On promotion, reuse the desktop's existing automated Preparation work, then
 upload verified audio/stems/lyrics/artwork to R2 and project state to D1. Manual
@@ -56,10 +63,52 @@ launcher; an intentional restart during active generation must explicitly
 resolve the affected attempt. This can reuse the current local ComfyUI launcher
 and auto-start settings.
 
-The controller path needs authenticated request/result relaying and a phone
-Generation/Review view. It avoids immediately porting the desktop's whole
-generation scheduler and file-based catalogue to the hosted runtime. Fully
-desktop-independent generation remains a separate optional mode:
+### Remote power and unattended startup
+
+Remote wake also needs an always-on sender on the desktop's home LAN: a router
+with authenticated Wake-on-LAN support, or a separate NAS/small computer. The
+Cloudflare Worker and an offline desktop agent cannot themselves send a local
+Ethernet magic packet. Use a wired desktop connection and keep its mains power
+connected. Check the actual router and network adapter before selecting a relay.
+
+For the MSI desktop, follow the manufacturer's BIOS/Windows wake setup: disable
+ErP Ready, enable Resume By PCI-E/Networking Device (and onboard LAN wake where
+present), enable the adapter's magic-packet wake option and disable Windows Fast
+Startup. Verify waking from both sleep and full shutdown while still at home;
+shutdown wake depends on firmware/adapter support, so do not promise it before
+testing. References:
+
+- https://www.msi.com/support/technical_details/MB_Wake_On_LAN
+- https://learn.microsoft.com/en-us/windows/win32/power/system-power-states
+- https://tailscale.com/blog/wake-on-lan-tailscale-upsnap
+
+An installed boot-time controller task/service should reconnect without opening
+a browser or requiring Windows auto-login. Reuse the paired device identity and
+configured ComfyUI launcher under the correct Windows account. Its credentials,
+model paths and CUDA access must be verified in that unattended session.
+
+Expose Wake, Start/restart ComfyUI and Shut down when idle in Workers. Wake is a
+bounded, authenticated command to an allowlisted relay/MAC address, not arbitrary
+packet sending or public UDP port forwarding. Show Wake requested/Starting until
+the desktop's own heartbeat confirms that it is online; report a timeout instead
+of treating packet delivery as successful startup.
+
+Shutdown first stops admitting new work, waits for active generation/processing
+and output downloads, flushes queued review/project updates and verified uploads,
+then requests a normal Windows shutdown. Surface blockers and allow cancelling
+the pending shutdown. Do not force-close work or terminate paid pods as a side
+effect. If local unsaved work or an OS prompt blocks shutdown, report that state.
+These power controls are planned, not currently exposed by the Workers UI.
+
+The controller path is planned, not implemented by the interface changes. It
+needs authenticated request/result relaying and a phone Generation/Review view.
+It avoids immediately porting the desktop's whole generation scheduler and
+file-based catalogue to the hosted runtime.
+
+### Deferred alternative: desktop-independent generation
+
+This is not the selected streaming workflow. It would require its own R2
+generation outputs and hosted dispatcher:
 
 1. Authenticate in hosted Studio and open Workers → RunPod.
 2. Choose the saved template and one GPU from the current availability table.
@@ -80,16 +129,15 @@ desktop-independent generation remains a separate optional mode:
 
 ## Storage choices
 
-Provide Local only, Cloud only and Both per generation queue. Local only requires
-an online destination/controller; the UI must not claim a phone-only workflow
-works in that mode. Cloud only uses R2 as the output destination. Both also
-enables desktop inbox download when that machine reconnects. Desktop generation
-can keep its current local-first default; phone queues should default to R2.
+The selected controller workflow keeps recordings pending review on the desktop
+and streams them to authenticated phones. R2 receives promoted Preparation
+bundles; public showcase publication remains explicit. D1 holds metadata, queue
+state, review state and object references, not audio or a second SQLite file.
 
-Use the private `gbr-studio-data` bucket for generated recordings pending review,
-under a distinct generation prefix. Keep public showcase publication explicit.
-R2 holds audio/large files and D1 holds metadata, queue state, review state and
-object references. Do not put another SQLite database file in R2 for live use.
+If desktop-independent generation is added later, its full generated outputs
+would need a separate private R2 prefix with optional verified desktop delivery.
+That alternative must be an explicit choice, not a review-preview upload silently
+added to the selected desktop-streaming mode.
 
 ## Server and worker changes required
 
@@ -108,7 +156,8 @@ object references. Do not put another SQLite database file in R2 for live use.
   with unverified output uploads. Keep audio mastering/rendering on paired user
   machines; this proposal does not provision a cloud CPU renderer.
 
-Validate the full route with one explicit paid generation before opening bulk
-queues: phone enqueue → GPU result → R2 → phone review → desktop delivery →
-Preparation. Costs, pod identity, storage destination and completion state must
-be visible throughout.
+Validate the selected route with one generation before opening bulk queues:
+phone enqueue → desktop dispatch → GPU result saved on desktop → streamed phone
+review → desktop Preparation → R2/D1 sync. A paid pod launch requires an explicit
+Start with current cost and pod identity visible. Also test desktop disconnect,
+seek cancellation, duplicate commands and restart recovery.

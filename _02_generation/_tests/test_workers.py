@@ -75,6 +75,18 @@ def test_relevant_comfy_models_gpu_queue_and_default_settings(app):
         assert '_inventory' not in status
 
 
+def test_listing_overlays_live_generation_without_requerying_gpu_or_reading_history(app):
+    entry=save(app,{'backend':'comfyui','address':'http://127.0.0.1:8188'})
+    workers=app.generation.workers
+    workers.reports[entry['id']]={'online':True,'busy':False,'compatible':True}
+    controller={'worker_id':entry['id'],'connection':entry['connection'],'active':True,'run_id':'current-run','status':'running'}
+    with patch.object(app.generation,'tasks',return_value=[controller]) as tasks:
+        assert next(w for w in workers.list() if w['id']==entry['id'])['status']['busy'] is True
+        tasks.assert_called_once_with(include_logs=False,live_only=True)
+    with patch.object(app.generation,'tasks',return_value=[]):
+        assert next(w for w in workers.list() if w['id']==entry['id'])['status']['busy'] is False
+
+
 def test_automatic_prefers_online_idle_then_busy_skips_offline_disabled_and_incompatible(app):
     g = app.generation
     with server(busy=True) as (busy_url, _), server() as (idle_url, _):
