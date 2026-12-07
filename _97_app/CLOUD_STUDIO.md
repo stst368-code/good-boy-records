@@ -26,8 +26,17 @@ This builds the app, installs the pinned Workers toolchain, adds coordination
 tables to the existing `gbr-studio` D1 database, and deploys `gbr-studio` using
 the existing Wrangler login. It binds the existing private `gbr-studio-data`
 and public `good-boy-records` buckets. It never reimports or deletes recordings.
-Choose a Studio password at the hidden prompt; no credentials belong in Git.
+The deployment package is checked locally first. Choose a Studio password at
+the hidden prompt after that check; no credentials belong in Git.
 The API rejects requests until both sign-in secrets are configured.
+
+On Windows, temporary deployment files and their Python tool cache are placed
+under `%LOCALAPPDATA%\GoodBoyRecords\cloud-deploy`. This avoids Pyodide's
+cross-drive path failures when the repository is on `E:` and the normal tool
+cache is on `C:`. The recording database and media stay in their existing
+locations. A failed packaging attempt can be retried with the same command.
+`cloud-deploy --dry-run` runs the real package check without changing D1, R2,
+the deployed app or its sign-in secrets.
 
 Open the HTTPS `workers.dev` URL printed by deployment. Sign in, open Settings,
 and create a ten-minute pairing code. Pair the desktop:

@@ -1,0 +1,68 @@
+"""Deployment checks must finish before any remote changes or password prompts."""
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path[:0]=[str(ROOT),str(ROOT/'_97_app')]
+import cloud_commands as commands
+
+
+@pytest.fixture
+def deployment(tmp_path,monkeypatch):
+    folder=tmp_path/'deployment';folder.mkdir()
+    monkeypatch.setattr(commands,'build',lambda:folder)
+    monkeypatch.setattr(commands,'uv_command',lambda:['uv'])
+    calls=[]
+    monkeypatch.setattr(commands.subprocess,'run',lambda args,**kwargs:calls.append((args,kwargs)))
+    def unexpected_password(*args):raise AssertionError('A package check requested a password')
+    monkeypatch.setattr(commands.getpass,'getpass',unexpected_password)
+    return folder,calls
+
+
+def test_dry_run_cannot_change_remote_resources_or_secrets(deployment):
+    folder,calls=deployment
+    assert commands.main('cloud-deploy',['--dry-run'])==0
+    assert len(calls)==1
+    args,options=calls[0]
+    assert args[-4:]==['deploy','--dry-run','--outdir',str(folder/'bundle')]
+    assert options['cwd']==folder and options['check'] is True
+    assert 'input' not in options and '--remote' not in args
+
+
+def test_failed_package_check_stops_before_remote_changes(deployment,monkeypatch):
+    _,calls=deployment
+    def fail(args,**kwargs):
+        calls.append(args)
+        raise subprocess.CalledProcessError(1,args)
+    monkeypatch.setattr(commands.subprocess,'run',fail)
+    with pytest.raises(subprocess.CalledProcessError):commands.deploy()
+    assert len(calls)==1 and '--dry-run' in calls[0]
+
+
+def test_windows_build_and_tooling_share_one_cache_root(tmp_path,monkeypatch):
+    monkeypatch.setattr(commands,'WINDOWS',True)
+    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path/'local-app-data'))
+    for key in ('VIRTUAL_ENV','UV_PYTHON','UV_PROJECT_ENVIRONMENT','CONDA_PREFIX','PYTHONHOME','UV_CACHE_DIR','UV_PYTHON_INSTALL_DIR'):
+        monkeypatch.setenv(key,'different-drive')
+    original_root=commands.ROOT
+    folder=commands.build_directory();environment=commands.deployment_environment(folder)
+    assert folder.is_relative_to(tmp_path/'local-app-data')
+    assert commands.build_directory()==folder and commands.ROOT==original_root
+    assert all(Path(environment[k]).parent==folder.parent for k in ('UV_CACHE_DIR','UV_PYTHON_INSTALL_DIR'))
+    assert environment['UV_LINK_MODE']=='copy'
+    assert not any(k in environment for k in ('VIRTUAL_ENV','UV_PYTHON','UV_PROJECT_ENVIRONMENT','CONDA_PREFIX','PYTHONHOME'))
+
+
+def test_successful_deployment_applies_schema_only_after_package_check(deployment,monkeypatch):
+    folder,calls=deployment
+    monkeypatch.setattr(commands.getpass,'getpass',lambda *args:'deployment-test-password')
+    assert commands.deploy()==0
+    assert len(calls)==4
+    assert '--dry-run' in calls[0][0]
+    assert calls[1][0][-6:]==['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')]
+    assert calls[2][0][-1]=='deploy' and calls[3][0][-2:]==['secret','bulk']
+    assert 'OWNER_PASSWORD_HASH' in calls[3][1]['input']
+    assert all('deployment-test-password' not in str(call) for call in calls)

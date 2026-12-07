@@ -1,6 +1,7 @@
 """Build/deploy Studio and connect user-owned machines through the normal launcher."""
 import argparse
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,32 @@ ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'_97_app/_gbr_cloud'
 RUNTIME=ROOT/'_97_app/_runtime'
 DEVICE=RUNTIME/'cloud-device.json'
+WINDOWS=sys.platform=='win32'
+
+
+def build_directory():
+    if not WINDOWS:return RUNTIME/'cloud-build'
+    # Pyodide's Windows CLI cannot reliably access files across drive letters.
+    # Keep the project, its tool cache and its interpreters on the same drive.
+    local=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData/Local')
+    installation=hashlib.sha256(str(ROOT.resolve()).encode()).hexdigest()[:12]
+    return local/'GoodBoyRecords'/'cloud-deploy'/installation/'build'
+
+
+def deployment_environment(folder):
+    environment=os.environ.copy()
+    for key in ('VIRTUAL_ENV','CONDA_PREFIX','UV_PYTHON','UV_PROJECT_ENVIRONMENT','PYTHONHOME'):
+        environment.pop(key,None)
+    if WINDOWS:
+        environment.update(UV_CACHE_DIR=str(folder.parent/'uv-cache'),
+            UV_PYTHON_INSTALL_DIR=str(folder.parent/'python'),UV_LINK_MODE='copy')
+    tooling=RUNTIME/'cloud-tooling'
+    if tooling.is_dir():environment['PYTHONPATH']=str(tooling)
+    return environment
 
 
 def build(destination=None):
-    destination=Path(destination or RUNTIME/'cloud-build')
+    destination=Path(destination or build_directory()).resolve()
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
@@ -71,20 +94,24 @@ def uv_command():
     return [sys.executable,'-m','uv']
 
 
-def deploy():
+def deploy(*,dry_run=False):
+    folder=build();command=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13','pywrangler']
+    environment=deployment_environment(folder)
+    print('Checking Cloud Studio deployment package...',flush=True)
+    # Build and validate before requesting secrets or changing remote resources.
+    subprocess.run(command+['deploy','--dry-run','--outdir',str(folder/'bundle')],env=environment,cwd=folder,check=True)
+    if dry_run:
+        print('Deployment package checked. No Cloudflare resources or sign-in secrets were changed.')
+        return 0
     from _gbr_cloud.auth import password_hash
     password=getpass.getpass('Choose the Cloud Studio sign-in password (at least 12 characters): ')
     if password!=getpass.getpass('Repeat password: '):raise ValueError('Passwords do not match')
     encoded=password_hash(password);password=None
-    folder=build();command=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13','pywrangler']
-    environment=os.environ.copy()
-    tooling=RUNTIME/'cloud-tooling'
-    if tooling.is_dir():environment['PYTHONPATH']=str(tooling)
-    subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,check=True)
+    subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,cwd=folder,check=True)
     # Deploy fails closed until both secrets are installed; never embeds credentials in assets.
-    subprocess.run(command+['deploy'],env=environment,check=True)
+    subprocess.run(command+['deploy'],env=environment,cwd=folder,check=True)
     payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
-    subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,check=True)
+    subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,cwd=folder,check=True)
     print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
     print('In Settings, create a pairing code, then connect this machine. Keep the local database: Generation, Writing and Review still use it.')
     return 0
@@ -97,8 +124,10 @@ def main(command,arguments):
         parser.add_argument('--output',type=Path)
         args=parser.parse_args(arguments);print(build(args.output));return 0
     if command=='cloud-deploy':
-        argparse.ArgumentParser(description='Deploy Studio on the existing Cloudflare account, D1 database and R2 buckets. Never provisions render compute.').parse_args(arguments)
-        return deploy()
+        parser=argparse.ArgumentParser(description='Deploy Studio on the existing Cloudflare account, D1 database and R2 buckets. Never provisions render compute.')
+        parser.add_argument('--dry-run',action='store_true',help='Check the actual deployment package without signing in, deploying or changing D1/R2.')
+        args=parser.parse_args(arguments)
+        return deploy(dry_run=args.dry_run)
     if command=='cloud-connect':
         parser=argparse.ArgumentParser(description='Pair this installation with Cloud Studio. Keys are saved only on this machine.')
         parser.add_argument('url');parser.add_argument('--code',required=True);parser.add_argument('--name',default=socket.gethostname())

@@ -8,6 +8,21 @@ on:
 permissions:
   contents: read
 jobs:
+  cloud-package-windows:
+    name: Check actual Windows cloud deployment package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install uv
+      - name: Build from the checkout drive without remote changes
+        run: python _97_app/run_gbr.py cloud-deploy --dry-run
   cloud-browser:
     name: Check portable Studio desktop and mobile
     runs-on: ubuntu-latest
