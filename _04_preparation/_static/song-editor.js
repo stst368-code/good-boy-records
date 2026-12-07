@@ -142,10 +142,14 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  }
  window.addEventListener('gbr:cloud-saved',event=>{
   const value=event.detail;
-  if(!data||value.generation_id!==gid||renderBusy)return;
-  if(JSON.stringify(document)!==JSON.stringify(value.submitted))return;
-  data=value.result;revision=data.revision_id;document=clone(data.project);dirty=false;
-  cache();versions(data.versions);state();draw();inspect();lyricText();renders();
+  if(!data||value.generation_id!==gid||value.result.source_sha256!==data.source_sha256)return;
+  if(revision!==value.parent_revision_id&&revision!==value.result.revision_id)return;
+  const unchanged=JSON.stringify(document)===JSON.stringify(value.submitted);
+  data=value.result;revision=data.revision_id;
+  if(unchanged){document=clone(data.project);dirty=false;}else dirty=true;
+  lyricProjection=words(document);cache();versions(data.versions);state();draw();
+  if(unchanged&&!root.contains(globalThis.document.activeElement?.closest('input,textarea,select')))inspect();
+  lyricText();renders();
  });
  function rangeInputs(){
   q('songRangeStart').value=range.start.toFixed(2);q('songRangeEnd').value=range.end.toFixed(2);q('songScroll').max=Math.max(0,duration(document)-viewSpan);q('songScroll').value=viewStart;q('songZoomLabel').value=viewSpan>=duration(document)-.01?'Fit':stamp(viewSpan);

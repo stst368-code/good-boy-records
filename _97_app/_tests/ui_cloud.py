@@ -211,13 +211,19 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#songInspector [data-key=start]').fill('.2');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.includes('Offline')")
                 assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length")==1
+                # Keep editing after queuing the offline version. Its later
+                # acknowledgement advances the save base without losing edits.
+                page.locator('#songInspector [data-key=end]').fill('1.2');page.locator('#songInspector [data-key=end]').press('Tab')
                 context.set_offline(False)
                 try:page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
                 except Exception:
                     pending=page.evaluate("Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).map(([path,body])=>[path,{parent:body.parent_revision_id,source:body.source_sha256}]))")
                     print({'pending':pending,'server_revision':transport.request('/api/preparation/projects/generation/song-project')['revision_id'],'toast':page.locator('#toast').all_text_contents(),'failed':failed,'errors':errors},flush=True);raise
+                assert float(page.locator('#songInspector [data-key=end]').input_value())==1.2
+                page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
                 assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']==.2
+                assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['end']==1.2
                 if mobile:
                     # Selecting a recording not uploaded yet must not leave the
                     # previous recording's floating play/save controls active.

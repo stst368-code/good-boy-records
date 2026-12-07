@@ -37,7 +37,7 @@ async function flush(){
     const result=await send(path,body),latest=queued();
     if(JSON.stringify(latest[path])===JSON.stringify(body))delete latest[path];
     else if(latest[path]?.parent_revision_id===body.parent_revision_id&&latest[path]?.source_sha256===body.source_sha256)latest[path].parent_revision_id=result.revision_id;
-    localStorage.setItem('gbr-cloud-outbox',JSON.stringify(latest));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],submitted:body.project,result}}));toast('Offline edits synced.');
+    localStorage.setItem('gbr-cloud-outbox',JSON.stringify(latest));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],parent_revision_id:body.parent_revision_id,submitted:body.project,result}}));toast('Offline edits synced.');
    }catch(error){
     toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':error.message);
     if(!error.status)syncRetry=setTimeout(flush,15000);return;
