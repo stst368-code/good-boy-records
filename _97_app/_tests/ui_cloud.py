@@ -30,6 +30,8 @@ def main():
         with wave.open(audio,'wb') as wav:
             wav.setnchannels(2);wav.setsampwidth(2);wav.setframerate(48000);wav.writeframes(b'\0'*(48000*10*4))
         folder=Path(temporary);fixture=cloud.__wrapped__(folder,audio_bytes=audio.getvalue());core,_=next(fixture);save(core)
+        core.db.connection.execute("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'waiting-upload',audio_id,song_id,'waiting-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'")
+        core.db.connection.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('waiting-upload','selected','2026-12-07T00:00:00Z')");core.db.connection.commit()
         identifier,token=device(core,low=True)
         public=build(folder/'build')/'public'
         async def assets(path):
@@ -136,6 +138,16 @@ def main():
                 page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
                 assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']==.2
+                if mobile:
+                    # Selecting a recording not uploaded yet must not leave the
+                    # previous recording's floating play/save controls active.
+                    page.locator('#prepProject').select_option('waiting-upload')
+                    page.locator('#prepWorkspace').wait_for(state='hidden')
+                    assert page.locator('#songPlay').is_hidden() and page.locator('#songSave').is_hidden()
+                    page.locator('#prepProject').select_option('generation')
+                    page.locator('#prepWorkspace').wait_for(state='visible')
+                    page.wait_for_function("()=>!document.getElementById('prepWorkspace').inert")
+                    assert page.locator('#songPlay').is_visible()
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()

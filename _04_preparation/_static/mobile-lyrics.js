@@ -68,7 +68,7 @@ export function createMobileLyrics({root,getProject,getWords,getSelection,isPlay
  globalThis.visualViewport?.addEventListener('scroll',fitTransport);
  return {
   mount(value){
-   workspace=value;workspace.stage.prepend(controls);workspace.rail.append(actions);root.append(transport);
+   workspace=value;workspace.stage.prepend(controls);workspace.rail.append(actions);query('#prepWorkspace').append(transport);
    for(const node of [query('#songPlay'),query('#songBack'),query('#songClock'),query('#songSpeed').closest('label'),query('#songSave')]){
     const placeholder=doc.createComment('desktop control');node.before(placeholder);moved.push([node,placeholder]);
    }
