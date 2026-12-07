@@ -71,6 +71,17 @@ Cloudflare Worker and an offline desktop agent cannot themselves send a local
 Ethernet magic packet. Use a wired desktop connection and keep its mains power
 connected. Check the actual router and network adapter before selecting a relay.
 
+The user's current setup is a Plusnet Hub Two with the desktop on Wi-Fi. Do not
+assume that the Hub has a remote wake sender or that this desktop can wake from
+full shutdown over wireless. First inspect the actual adapter and supported
+Windows power states. Wireless wake from sleep may be an option after testing;
+prefer Ethernet plus an authenticated LAN relay for the shutdown/wake workflow.
+The existing Klipper/Mainsail host is a possible relay only if its hardware and
+continuous availability are confirmed. References:
+
+- https://www.plus.net/help/broadband/router-user-guides/hub-two/
+- https://community.intel.com/t/wake-on-wlan-from-soft-off/127932/15
+
 For the MSI desktop, follow the manufacturer's BIOS/Windows wake setup: disable
 ErP Ready, enable Resume By PCI-E/Networking Device (and onboard LAN wake where
 present), enable the adapter's magic-packet wake option and disable Windows Fast
