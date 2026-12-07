@@ -97,6 +97,7 @@ jobs:
       - run: node --input-type=module --check < _01_writing/_static/lyric-editor.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/catalogue-table.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/studio-ui.js
+      - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/worker-status.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/censorship.js
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/censorship-client.js
       - run: node --input-type=module --check < _02_generation/_static/expressions.js

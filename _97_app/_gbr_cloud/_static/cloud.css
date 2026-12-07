@@ -7,6 +7,11 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
  .cloud-nav nav{order:0;flex:1;min-width:0;width:auto;overflow-x:auto;scrollbar-width:none;gap:4px}
  .cloud-nav button{min-height:40px;font-size:13px;padding:6px 8px;white-space:nowrap;flex-shrink:0}
  .cloud-nav #offlineDownload{display:none}
+ .cloud-nav #workersButton{font-size:12px;padding-inline:6px}
+ .cloud-nav #cloudSettings{font-size:0;width:36px;min-width:36px;padding-inline:4px}
+ .cloud-nav #cloudSettings::after{content:'⚙';font-size:19px}
+ .cloud-nav #preparationTab{font-size:0}
+ .cloud-nav #preparationTab::after{content:'Prep';font-size:13px}
  #cloudNetwork:not(:empty){position:fixed;top:auto;bottom:calc(78px + env(safe-area-inset-bottom));left:8px;right:8px;width:auto;background:#14212bf5;border:1px solid #4b6574;border-radius:6px;padding:5px 8px;pointer-events:none}
  #toast{bottom:calc(85px + env(safe-area-inset-bottom));box-sizing:border-box}
 }

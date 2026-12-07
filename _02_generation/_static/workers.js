@@ -9,7 +9,7 @@ export function workerLabel(worker) {
 
 export function initWorkers({api, toast, onChange, configureWriting}) {
   const root = document.getElementById('workerSettingsDialog');
-  root.innerHTML = `<div class="dialog-heading"><h2>Worker settings</h2><button id="workersClose" class="close" aria-label="Close worker settings">×</button></div><button id="workerWritingSettings" type="button">Writing model · llama.cpp</button>
+  root.innerHTML = `<div class="dialog-heading"><h2>Workers</h2><button id="workersClose" class="close" aria-label="Close worker settings">×</button></div><button id="workerWritingSettings" type="button">Writing model · llama.cpp</button>
   <div class="generation-inline"><label class="flex">Saved worker<select id="workerSaved"></select></label><button id="workerNew" type="button">Add worker</button><button id="workersRefresh" type="button">Query all</button></div>
   <div class="generation-grid"><section class="generation-panel">
     <label>Worker type<select id="workerBackend"><option value="local">Native · this PC</option><option value="comfyui">ComfyUI · local or pod URL</option><option value="runpod_dedicated">RunPod dedicated · SSH</option><option value="runpod_serverless">RunPod Serverless</option></select></label>
@@ -93,6 +93,7 @@ export function initWorkers({api, toast, onChange, configureWriting}) {
     entries = (await api('/generation/workers'+(refresh ? '?refresh=true' : ''))).workers;
     $('workerSaved').replaceChildren(new Option('New worker', ''), ...entries.map(e => new Option(workerLabel(e), e.id)));
     $('workerSaved').value = current || '';
+    paintOverview();document.dispatchEvent(new CustomEvent('gbr:workers',{detail:entries}));
     await onChange?.();
   }
   function body() {
@@ -124,8 +125,32 @@ export function initWorkers({api, toast, onChange, configureWriting}) {
   $('workerPrepare').onclick = guarded(async () => {await save(); await api('/generation/workers/prepare', {worker_id:current}); toast('Worker preparation started. Progress appears in Generation jobs.');});
   $('workerDelete').onclick = guarded(async () => {if (!current) return; await api('/generation/workers/remove', {worker_id:current}); current = null; await load(); fill();});
   const runpod=initRunpod({root,api,toast,onChange:()=>load()});
+  const overview=document.createElement('section'),editor=document.createElement('section'),tabs=document.createElement('div');
+  overview.id='workerOverview';editor.id='workerEditor';tabs.className='worker-global-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Worker management');
+  overview.innerHTML='<div class="worker-overview-actions"><strong id="workerOverviewStatus"></strong></div><div class="worker-overview-scroll"><table class="worker-overview-table"><thead><tr><th>Worker</th><th>Status</th><th>GPU</th><th></th></tr></thead><tbody id="workerOverviewRows"></tbody></table></div>';
+  const account=root.querySelector('.runpod-account');account.id='workerRunpod';
+  editor.append($('workerSaved').closest('.generation-inline'),root.querySelector('.generation-grid'),$('workerWritingSettings'));
+  root.append(overview,editor);root.querySelector('.dialog-heading').after(tabs);
+  overview.querySelector('.worker-overview-actions').append($('workerNew'),$('workersRefresh'));
+  const panes=[['overview','All workers',overview],['editor','Worker setup',editor],['runpod','RunPod',account]];
+  function setPane(name){for(const [key,,panel] of panes){panel.hidden=key!==name;tabs.querySelector('[data-worker-pane='+key+']').setAttribute('aria-selected',String(key===name));}if(name==='runpod')$('runpodAccount').open=true;}
+  for(const [name,label,panel] of panes){const tab=document.createElement('button');tab.type='button';tab.role='tab';tab.textContent=label;tab.dataset.workerPane=name;tab.setAttribute('aria-controls',panel.id);tab.onclick=()=>setPane(name);tabs.append(tab);panel.setAttribute('role','tabpanel');}
+  $('workerNew').addEventListener('click',()=>setPane('editor'));
+  function paintOverview(){
+    const rows=$('workerOverviewRows');if(!rows)return;rows.replaceChildren();
+    const online=entries.filter(w=>w.enabled!==false&&w.status?.online&&w.status?.compatible!==false&&(!w.runpod||w.runpod.eligible));
+    $('workerOverviewStatus').textContent=online.filter(w=>w.status.busy).length+' active / '+online.length+' available';
+    for(const entry of entries){
+      const row=document.createElement('tr'),status=entry.status||{};
+      for(const text of [entry.runpod?.name||entry.connection?.address||'Native · this PC',entry.enabled===false?'Disabled':status.online?(status.busy?'Processing':'Ready'):'Offline / unchecked',status.hardware?.gpu_name||entry.runpod?.gpu_name||'—']){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}
+      const cell=document.createElement('td'),edit=document.createElement('button');edit.type='button';edit.textContent='Edit';edit.onclick=()=>{fill(entry);setPane('editor');};cell.append(edit);row.append(cell);rows.append(row);
+    }
+    if(!entries.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4;cell.textContent='No workers configured. Add a worker or connect RunPod.';row.append(cell);rows.append(row);}
+  }
+  setPane('overview');
   return {async open() {
     root.showModal();
+    setPane('overview');
     const controls=[...root.querySelectorAll('input,select,button:not(#workersClose)')];controls.forEach(node=>node.disabled=true);$('workerStatus').textContent='Loading workers…';
     try {
     const prefs = await api('/generation/preferences');

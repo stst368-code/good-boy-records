@@ -1,5 +1,20 @@
 #publishingTab{display:none!important}
 #activityButton{margin-left:auto;white-space:nowrap;min-height:38px}
+#workersButton{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;min-height:38px}
+#workersButton:not([hidden])+#activityButton{margin-left:0}
+.worker-global-tabs{display:flex;gap:6px;padding-block:12px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.worker-global-tabs [aria-selected=true]{background:#493b20;color:#f4ce8b;border-color:#a17e43}
+.worker-overview-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.worker-overview-table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+.worker-overview-table td,.worker-overview-table th{padding:10px;border-bottom:1px solid var(--line)}
+.worker-overview-scroll{overflow-x:auto;min-width:0}
+@media(max-width:1079px){
+ #workspaceHeader{grid-template-columns:auto minmax(0,1fr) auto auto auto;gap:0 6px}
+ #workspaceHeader #workspaceTitle{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ #workspaceHeader #workersButton{grid-column:3;grid-row:1;margin:0;font-size:12px;padding:6px}
+ #workspaceHeader #activityButton{grid-column:4;grid-row:1;margin:0;min-width:40px;padding:6px}
+ #workspaceHeader #settingsButton{grid-column:5;grid-row:1}
+}
 #activityButton:not([hidden])+#settingsButton{margin-left:0}
 #activityCount:empty{display:none}
 #activityCount{padding:2px 6px;border-radius:10px;background:#3d3321;color:#f4c57b;font-variant-numeric:tabular-nums}

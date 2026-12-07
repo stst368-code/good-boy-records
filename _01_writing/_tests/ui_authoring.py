@@ -65,6 +65,12 @@ def main():
             row.locator('td:nth-child(2) button').click()
             page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery, edited')")
             assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery, edited'
+            page.locator('#workersButton').click();page.locator('#workerSettingsDialog').wait_for(state='visible')
+            page.get_by_role('tab',name='All workers',exact=True).click()
+            assert page.locator('#workerOverview').is_visible()
+            page.get_by_role('tab',name='RunPod',exact=True).click()
+            assert page.locator('#runpodAccount').is_visible()
+            page.locator('#workersClose').click()
             assert page.locator('#captionSong').input_value()=='900000002'
             page.locator('#caption-vocal_style').fill('Revised using the section box')
             assert 'Vocal Style: Revised using the section box' in page.locator('#captionLibraryText').input_value()

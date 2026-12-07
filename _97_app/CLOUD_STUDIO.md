@@ -41,7 +41,7 @@ retried with the same command.
 `cloud-deploy --dry-run` runs the real package check without changing D1, R2,
 the deployed app or its sign-in secrets.
 
-Open the HTTPS `workers.dev` URL printed by deployment. Sign in, open Settings,
+Open the HTTPS `workers.dev` URL printed by deployment. Sign in, open Workers,
 and create a ten-minute pairing code. Pair the desktop:
 
 ```powershell
@@ -132,6 +132,12 @@ of a published recording) copies approved web assets into the public bucket and
 changes the relevant room's catalogue.
 
 ## Processing choices
+
+The Workers button beside Activity shows processing / online eligible machines.
+Desktop Studio opens All workers, Worker setup and RunPod tabs. Hosted Studio
+currently manages its paired Preparation machines. Phone generation and RunPod
+launching require the next hosted generation/review stage described in
+[CLOUD_GENERATION.md](CLOUD_GENERATION.md).
 
 The render dialog reports paired machines, measured free memory/disk, battery
 state and a rough CPU encode estimate. Streaming audio does not require a GPU.

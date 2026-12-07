@@ -1,5 +1,6 @@
 import {initPreparation} from '/tools/preparation/preparation.js';
 import {initActivity} from '/static/studio-ui.js';
+import {initWorkerStatus} from '/static/worker-status.js';
 import {renderChoice,processingKind} from '/static/cloud-controls.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let toastTimer,prep,published=false;
@@ -26,32 +27,51 @@ async function api(path,body){
   throw error;
  }
 }
+let flushing=null,syncRetry=null;
 async function flush(){
- if(!navigator.onLine)return;
- const pending=queued();
- for(const [path,body] of Object.entries(pending)){
-  try{const result=await send(path,body);delete pending[path];localStorage.setItem('gbr-cloud-outbox',JSON.stringify(pending));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],submitted:body.project,result}}));toast('Offline edits synced.');}
-  catch(error){toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':error.message);break;}
- }
+ if(!navigator.onLine)return;if(flushing)return flushing;
+ clearTimeout(syncRetry);
+ flushing=(async()=>{
+  for(const [path,body] of Object.entries(queued())){
+   try{
+    const result=await send(path,body),latest=queued();
+    if(JSON.stringify(latest[path])===JSON.stringify(body))delete latest[path];
+    else if(latest[path]?.parent_revision_id===body.parent_revision_id&&latest[path]?.source_sha256===body.source_sha256)latest[path].parent_revision_id=result.revision_id;
+    localStorage.setItem('gbr-cloud-outbox',JSON.stringify(latest));window.dispatchEvent(new CustomEvent('gbr:cloud-saved',{detail:{generation_id:path.split('/')[3],submitted:body.project,result}}));toast('Offline edits synced.');
+   }catch(error){
+    toast(error.status===409?'Your offline edits are retained. Another device saved a newer version; review both versions before saving.':error.message);
+    if(!error.status)syncRetry=setTimeout(flush,15000);return;
+   }
+  }
+  if(Object.keys(queued()).length)syncRetry=setTimeout(flush,100);
+ })();
+ try{await flushing;}finally{flushing=null;}
 }
 async function show(){
  localStorage.setItem('gbr-cloud-offline-access','1');
  q('cloudLogin').hidden=true;q('preparationView').hidden=false;
  prep||=initPreparation({api,toast});
  await prep.open(published?{library:true}:{});
- activity.enable(true);await flush();
+ activity.enable(true);workerStatus.enable(true);await flush();
 }
 const activity=initActivity({api,toast,navigate:()=>q('preparationTab').click()});
+const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=> (await send('/cloud/devices')).devices,
+ open:async()=>{q('cloudWorkersDialog').showModal();await devices();},onSnapshot:rows=>{if(q('cloudWorkersDialog').open)paintDevices(rows);}});
 q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
 q('preparationTab').onclick=async()=>{published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 async function devices(){
  const value=await send('/cloud/devices');
- q('cloudDevices').innerHTML=value.devices.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?'Online':'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
+ workerStatus.update(value.devices);
+}
+function paintDevices(rows){
+ q('cloudDevices').innerHTML=rows.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
  for(const button of q('cloudDevices').querySelectorAll('[data-revoke]'))button.onclick=async()=>{await send('/cloud/admin/devices/'+button.dataset.revoke+'/revoke',{});await devices();};
 }
-q('cloudSettings').onclick=async()=>{q('cloudDeviceDialog').showModal();await devices().catch(e=>toast(e.message));};
+q('cloudSettings').onclick=()=>q('cloudDeviceDialog').showModal();
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
+q('cloudWorkersDialog').querySelector('[data-close]').onclick=()=>q('cloudWorkersDialog').close();
+q('cloudWorkersRefresh').onclick=()=>devices().catch(e=>toast(e.message));
 q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');await caches.delete('gbr-cloud-offline-v1');location.reload();};

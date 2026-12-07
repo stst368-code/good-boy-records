@@ -193,6 +193,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert transport.request('/api/preparation/processing')['waiting']==1 and transport.request('/api/cloud/claim',{})['task'] is None
                 page.locator('#activityButton').click();page.get_by_text('Deferred — manual start required',exact=True).wait_for()
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
+                page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
+                page.locator('#cloudWorkersDialog [data-close]').click()
                 page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()
                 page.locator('#cloudDeviceDialog [data-close]').click()
@@ -210,7 +212,10 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.includes('Offline')")
                 assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length")==1
                 context.set_offline(False)
-                page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
+                try:page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
+                except Exception:
+                    pending=page.evaluate("Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).map(([path,body])=>[path,{parent:body.parent_revision_id,source:body.source_sha256}]))")
+                    print({'pending':pending,'server_revision':transport.request('/api/preparation/projects/generation/song-project')['revision_id'],'toast':page.locator('#toast').all_text_contents(),'failed':failed,'errors':errors},flush=True);raise
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
                 assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']==.2
                 if mobile:
