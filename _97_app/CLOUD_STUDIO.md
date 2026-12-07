@@ -34,7 +34,10 @@ On Windows, temporary deployment files and their Python tool cache are placed
 under `%LOCALAPPDATA%\GoodBoyRecords\cloud-deploy`. This avoids Pyodide's
 cross-drive path failures when the repository is on `E:` and the normal tool
 cache is on `C:`. The recording database and media stay in their existing
-locations. A failed packaging attempt can be retried with the same command.
+locations. Windows packaging reuses Cloudflare's pinned dependency resolver and
+installs its locked WebAssembly wheels directly into the vendor folder, avoiding
+the SDK's broken temporary Python virtualenv. A failed packaging attempt can be
+retried with the same command.
 `cloud-deploy --dry-run` runs the real package check without changing D1, R2,
 the deployed app or its sign-in secrets.
 

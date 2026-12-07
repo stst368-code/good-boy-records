@@ -75,6 +75,7 @@ def build(destination=None):
     (public/'shell-assets.json').write_text(json.dumps(shell),encoding='utf-8')
     shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
     shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
+    shutil.copyfile(ROOT/'_97_app/_windows_cloud_deploy.py',destination/'_windows_cloud_deploy.py')
     config={'name':'gbr-studio','main':'_src/entry.py','base_dir':'_src','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',
             'compatibility_date':'2026-12-06','compatibility_flags':['python_workers'],
             'limits':{'cpu_ms':300000},'workers_dev':True,
@@ -95,11 +96,13 @@ def uv_command():
 
 
 def deploy(*,dry_run=False):
-    folder=build();command=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13','pywrangler']
+    folder=build();runner=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13']
+    command=runner+['pywrangler']
+    deploy_command=runner+['python',str(folder/'_windows_cloud_deploy.py')] if WINDOWS else command
     environment=deployment_environment(folder)
     print('Checking Cloud Studio deployment package...',flush=True)
     # Build and validate before requesting secrets or changing remote resources.
-    subprocess.run(command+['deploy','--dry-run','--outdir',str(folder/'bundle')],env=environment,cwd=folder,check=True)
+    subprocess.run(deploy_command+['deploy','--dry-run','--outdir',str(folder/'bundle')],env=environment,cwd=folder,check=True)
     if dry_run:
         print('Deployment package checked. No Cloudflare resources or sign-in secrets were changed.')
         return 0
@@ -109,7 +112,7 @@ def deploy(*,dry_run=False):
     encoded=password_hash(password);password=None
     subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,cwd=folder,check=True)
     # Deploy fails closed until both secrets are installed; never embeds credentials in assets.
-    subprocess.run(command+['deploy'],env=environment,cwd=folder,check=True)
+    subprocess.run(deploy_command+['deploy'],env=environment,cwd=folder,check=True)
     payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
     subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,cwd=folder,check=True)
     print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
