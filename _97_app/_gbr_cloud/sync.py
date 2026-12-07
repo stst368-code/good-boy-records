@@ -9,7 +9,7 @@ import sqlite3
 from .client import digest,CloudError
 
 
-def related_records(database,gid):
+def related_records(database,gid,*,bookmark=False):
     """Copy the recording's FK closure, parent-first, retaining exact typed BLOBs."""
     with closing(sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro',uri=True)) as connection:
         connection.row_factory=sqlite3.Row;connection.execute('BEGIN')
@@ -38,17 +38,24 @@ def related_records(database,gid):
                                  ('publishing_selection','generation_id=?',(gid,)),
                                  ('reviews','audio_id=(SELECT audio_id FROM generations WHERE id=?)',(gid,)),
                                  ('processing_tasks',"generation_id=? AND status='done'",(gid,))]:
+            if bookmark and table=='publishing_selection':continue
             for row in connection.execute('SELECT rowid __rid,* FROM '+table+' WHERE '+where,args):add(table,row)
         return ordered
 
 
-def bundle(prep,gid):
+def bundle(prep,gid,*,bookmark=False):
     from _gbr_preparation.waveform import waveform
-    from _gbr_preparation.project_model import validate
     import soundfile as sf
-    row=next(r for r in prep.projects(include_completed=True,focused=gid)['projects'] if r['generation_id']==gid)
-    song=prep.song_projects.get(gid)
-    _,source=prep.source(gid,artifact_id=song.get('source_artifact_id'))
+    if bookmark:
+        row=prep.capture.recording(gid)
+        fields=json.loads(row.pop('parsed_json') or '{}')
+        row.update(title=fields.get('title') or row['title'], cluster=fields.get('cluster'),
+                   style=fields.get('style') or fields.get('style_primary') or fields.get('genre'), bookmarked=True)
+    else:
+        row=next(r for r in prep.projects(include_completed=True,focused=gid)['projects'] if r['generation_id']==gid)
+    song=prep.song_projects.get(gid,ready=not bookmark)
+    source_id=song.get('source_artifact_id')
+    _,source=prep.source(gid,ready=not bookmark,artifact_id=source_id)
     info=sf.info(source);checksum=digest(source)
     source_info={'sha256':checksum,'size':source.stat().st_size,'duration':info.duration,'sample_rate':info.samplerate,'channels':info.channels}
     assets=[];paths={checksum:source}
@@ -72,13 +79,13 @@ def bundle(prep,gid):
     for task in summaries:
         task['recipe']={k:v for k,v in task['recipe'].items() if k not in {'project','song_project','words','clips','files'}}
     payload={'recording':recording,'source':source_info,'song':{**song,'input_artifact_id':song.get('source_artifact_id')},'task_summaries':summaries,
-             'initial_revision_id':song['revision_id'],'assets':assets,'waveform':waveform(prep,gid,song.get('source_artifact_id')),
-             'editorial':prep.editorial(gid,song.get('source_artifact_id')),'yaml':meta,'identity':prep.metadata.catalogue(gid),'records':related_records(prep.db.path,gid)}
+             'initial_revision_id':song['revision_id'],'assets':assets,'waveform':waveform(prep,gid,source_id,ready=not bookmark),
+             'editorial':prep.editorial(gid,source_id,ready=not bookmark),'yaml':meta,'identity':prep.metadata.catalogue(gid),'records':related_records(prep.db.path,gid,bookmark=bookmark)}
     return payload,paths
 
 
-def sync_recording(prep,client,gid,*,expected_head=None):
-    payload,paths=bundle(prep,gid)
+def sync_recording(prep,client,gid,*,expected_head=None,bookmark=False):
+    payload,paths=bundle(prep,gid,bookmark=bookmark)
     for path in paths.values():client.upload(path)
     payload['expected_head_id']=expected_head
-    return client.request('/api/cloud/sync',payload)
+    return client.request('/api/cloud/bookmarks/sync' if bookmark else '/api/cloud/sync',payload)

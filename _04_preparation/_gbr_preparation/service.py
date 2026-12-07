@@ -589,7 +589,7 @@ class Preparation:
     def alignment_python(self):
         return self.worker.parent/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
 
-    def _editorial_sidecar(self, gid, artifact, source_sha):
+    def _editorial_sidecar(self, gid, artifact, source_sha, *, ready=True):
         checksum = artifact['sha256']
         if not isinstance(checksum, str) or not re.fullmatch(r'[a-f0-9]{64}', checksum):
             return None
@@ -618,16 +618,17 @@ class Preparation:
         data = read(stored)
         if data is not None:
             return data
-        bundle = self.bundle(gid) / '_derived'
-        for filename in dict.fromkeys((checksum + '.json', stored.name)):
-            candidate = bundle / filename
-            if candidate == stored:
-                continue
-            data = read(candidate)
-            if data is not None:
-                self.db.execute('UPDATE generation_artifacts SET uri=? WHERE id=? AND uri=?',
-                                (str(candidate), artifact['id'], artifact['uri']))
-                return data
+        if ready:
+            bundle = self.bundle(gid) / '_derived'
+            for filename in dict.fromkeys((checksum + '.json', stored.name)):
+                candidate = bundle / filename
+                if candidate == stored:
+                    continue
+                data = read(candidate)
+                if data is not None:
+                    self.db.execute('UPDATE generation_artifacts SET uri=? WHERE id=? AND uri=?',
+                                    (str(candidate), artifact['id'], artifact['uri']))
+                    return data
         backup = json.loads(artifact['metadata_json']).get('lyrics_backup_zlib')
         size = artifact['size_bytes']
         if not backup or not isinstance(size, int) or size <= 0:
@@ -641,8 +642,8 @@ class Preparation:
             return verified_json(raw)
         return None
 
-    def editorial(self,gid,artifact_id=None,*,alignment_only=False,alignment_language=None,alignment_task=None):
-        self.require();row,source=self.source(gid,artifact_id=artifact_id);sha=digest(source)
+    def editorial(self,gid,artifact_id=None,*,alignment_only=False,alignment_language=None,alignment_task=None,ready=True):
+        self.require();row,source=self.source(gid,ready=ready,artifact_id=artifact_id);sha=digest(source)
         metadata=self.metadata.read(gid)
         fields=metadata['metadata']
         from _gbr_lyrics import language_value
@@ -669,7 +670,7 @@ class Preparation:
                 artifact = self.db.one("""SELECT id,uri,sha256,size_bytes,metadata_json FROM generation_artifacts
                     WHERE json_extract(metadata_json,'$.processing_task_id')=? AND kind=?""",
                     (task['id'], 'visual_features' if key == 'visual' else task['kind']))
-                data = self._editorial_sidecar(gid, artifact, sha) if artifact else None
+                data = self._editorial_sidecar(gid, artifact, sha, ready=ready) if artifact else None
                 if data is None:
                     continue
                 if key == 'lyric':

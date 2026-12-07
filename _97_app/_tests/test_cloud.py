@@ -95,6 +95,32 @@ def save(core):
     return run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':value['project']}))
 
 
+def test_bookmark_sync_keeps_recording_editable_and_private(cloud):
+    from _gbr_cloud.publication import options
+
+    core,payload=cloud
+    run(core.db.batch([("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
+        SELECT 'bookmark',audio_id,song_id,'bookmark-meta','bookmark.flac',original_directory,created_at
+        FROM generations WHERE id='generation'""",())]))
+    payload=deepcopy(payload)
+    payload['recording']['generation_id']='bookmark'
+    run(core.ingest(payload,bookmark=True))
+    assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='bookmark'")) is None
+    assert all(row['generation_id']!='bookmark' for row in run(core.projects())['projects'])
+    draft=next(row for row in run(core.projects('bookmark',flagged_only=False))['projects'] if row['generation_id']=='bookmark')
+    assert draft['ready'] and draft['bookmarked'] and draft['status']=='not_selected'
+    assert run(core.projects(published=True,flagged_only=False))['projects']==[]
+    current=run(core.project('bookmark'))
+    current['project']['words'][0]['censor_override']='never'
+    saved=run(core.save_project('bookmark',{'parent_revision_id':None,'source_sha256':current['source_sha256'],
+        'input_artifact_id':None,'project':current['project']}))
+    assert saved['revision_id'] and saved['project']['words'][0]['censor_override']=='never'
+    with pytest.raises(ValueError,match='Flag this recording'):
+        run(options(core,'bookmark',{}))
+    with pytest.raises(Conflict):
+        run(core.ingest(payload,bookmark=True))
+
+
 def device(core,name='Laptop',low=False):
     token=name+'-secret';identifier=name.lower()
     capabilities={'capabilities':['audio_render'],'memory_available_bytes':1024**3 if low else 8*1024**3,
@@ -383,17 +409,17 @@ def test_sync_distinguishes_one_sided_changes_from_a_real_conflict(cloud,tmp_pat
     core,_=cloud;original=save(core);old=original['revision_id'];local=deepcopy(original);remote=deepcopy(original)
     if change in {'local','both'}:local['revision_id']='local-new-version'
     if change in {'remote','both'}:remote['revision_id']='remote-new-version'
-    rows=[{'generation_id':'generation','status':'selected','head':local['revision_id'],'last_task':3,'tasks':3}]
+    rows=[{'generation_id':'generation','status':'selected','bookmarked_at':None,'head':local['revision_id'],'last_task':3,'tasks':3}]
     inserted=[];uploaded=[]
     def one(sql,args):return None if 'SELECT 1' in sql else {'n':4,'total':4}
-    prep=SimpleNamespace(db=SimpleNamespace(all=lambda *args:deepcopy(rows),one=one,execute=lambda *args:inserted.append(args)),song_projects=SimpleNamespace(get=lambda gid:deepcopy(local)))
+    prep=SimpleNamespace(db=SimpleNamespace(all=lambda *args:deepcopy(rows),one=one,execute=lambda *args:inserted.append(args)),song_projects=SimpleNamespace(get=lambda gid,**kwargs:deepcopy(local)))
     class Transport:
         def request(self,path,body=None):
             if path=='/api/cloud/sync-state':return {'projects':[{'generation_id':'generation','head_id':remote['revision_id'],'status':'selected'}]}
             if path.endswith('/song-project'):return deepcopy(remote)
             raise AssertionError(path)
     monkeypatch.setattr(module.Client,'load',lambda path:Transport())
-    def upload(prep,client,gid,*,expected_head):
+    def upload(prep,client,gid,*,expected_head,bookmark=False):
         uploaded.append(expected_head);return {'revision_id':local['revision_id']}
     monkeypatch.setattr(sync,'sync_recording',upload)
     bridge=module.Bridge(tmp_path,prep);bridge.config.parent.mkdir(parents=True);bridge.config.write_text('{}')

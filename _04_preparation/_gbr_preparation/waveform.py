@@ -29,16 +29,17 @@ def snap_points(envelope, step):
     return selected
 
 
-def waveform(preparation, gid, artifact=None):
+def waveform(preparation, gid, artifact=None, *, ready=True):
     import numpy as np
     import soundfile as sf
     from _review.util import atomic_text
 
     preparation.require()
-    _, source = preparation.source(gid, artifact_id=artifact)
+    _, source = preparation.source(gid, ready=ready, artifact_id=artifact)
     checksum = digest(source)
-    directory = preparation.bundle(gid)/'_derived'
-    if directory.is_symlink() or not directory.resolve().is_relative_to(preparation.bundle(gid).resolve()):
+    bundle = preparation.bundle(gid) if ready else preparation.root/'_97_app/_runtime'
+    directory = bundle / ('_derived' if ready else 'bookmark-waveforms')
+    if directory.is_symlink() or not directory.resolve().is_relative_to(bundle.resolve()):
         raise ValueError('Waveform cache must stay inside the recording bundle')
     cache = directory/(checksum+'-waveform-v2.json')
     if cache.is_symlink():

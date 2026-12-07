@@ -24,7 +24,7 @@ class SongProjects:
     def versions(self,gid):
         return self.prep.db.all("SELECT id,created_at,json_extract(recipe_json,'$.label') label FROM processing_tasks WHERE generation_id=? AND kind='song_project' AND status='done' ORDER BY rowid DESC LIMIT 100",(gid,))
 
-    def get(self,gid,identifier=None,input_artifact_id=None):
+    def get(self,gid,identifier=None,input_artifact_id=None,*,ready=True):
         self.prep.require()
         latest=self.revision(gid,identifier)
         if latest:
@@ -37,7 +37,7 @@ class SongProjects:
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),
                     'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],
                     'duration':duration(recipe['project']),'versions':self.versions(gid)}
-        current=self.prep.editorial(gid,input_artifact_id)
+        current=self.prep.editorial(gid,input_artifact_id,ready=ready)
         from .service import DEFAULT_MIX
         document={'version':1,'segments':[{'id':uuid.uuid4().hex,'kind':'audio','start':0,
                     'end':current['duration'],'mode':'normal','gain_db':0,'effects':[],'effect_offset':0,'label':'Original music'}],

@@ -322,8 +322,13 @@ export function initPreparation({api,toast}){
    JSON.stringify(effectValues(currentEffects)) === JSON.stringify(effectValues(saved.effects)) &&
    task.recipe.start === Number(q('prepStart').value) && task.recipe.seconds === Math.min(Number(q('prepSeconds').value),(project()?.duration||Infinity)-Number(q('prepStart').value)) && task.recipe.stem_task_id === stem;
  }
+ const privateBookmark = p => p?.bookmarked && p.status==='not_selected';
+ function updatePublishButton(p) {
+  q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
+  q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing in Review first':'';
+ }
  function updateRenders(p) {
-  q('prepComplete').disabled=completing.has(selected);
+  updatePublishButton(p);
   const tasks = p?.tasks || [], source = timeline.artifact();
   const previews = tasks.filter(task => task.kind === 'mix_preview' && (task.recipe.input_artifact_id || '') === source);
   const previewJob = previews.find(task => task.id === requestedPreview) || previews[0];
@@ -446,8 +451,8 @@ export function initPreparation({api,toast}){
   const result=await api('/preparation/projects?'+query);
   if(sequence!==refreshSequence)return;
   projects=result.projects;
-  q('prepNotice').textContent=result.enabled?(projects.length?'':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
-  const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
+  q('prepNotice').textContent=result.enabled?(projects.length?'':result.cloud&&!libraryMode&&flaggedOnly()?'Clear “Flagged for publish only” to see synced bookmarks.':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
+  const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${privateBookmark(p)?' · bookmarked':!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
   const signature=JSON.stringify(options);
   if(signature!==projectSignature){projectChoices(options);projectSignature=signature;}
   if(!projects.some(p=>p.generation_id===selected))selected=options[0]?.[0]||'';
@@ -541,7 +546,7 @@ export function initPreparation({api,toast}){
   if(!timeline.canSwitch())throw Error('Wait for the current song save to finish');
   timeline.releaseReady();
   const id=selected,sequence=openSequence,published=libraryMode,onBack=back;
-  if(completing.has(id))return;
+  if(completing.has(id)||privateBookmark(project()))return;
   const options={master_id:timeline.artifact()||null,artwork_id:q('prepReleaseArtwork').value||null,
    include_flac:q('prepIncludeFlac').checked,visibility:q('prepReleaseVisibility').value};
   const includeLyrics=q('prepReleaseLyrics').checked;
@@ -555,7 +560,7 @@ export function initPreparation({api,toast}){
     {...options,timed_lyrics:includeLyrics&&editorial.approved});
    toast(published?'Website update queued.':'Preparation and publication queued. Follow progress in Activity.');
    if(selected===id&&sequence===openSequence){if(published)await onBack?.();else document.dispatchEvent(new CustomEvent('gbr-activity'));}
-  }finally{completing.delete(id);q('prepComplete').disabled=completing.has(selected);}
+  }finally{completing.delete(id);updatePublishButton(project());}
  });
  function identityVariants(){if(!identity)return;const sid=q('prepIdentitySong').value,variants=identity.variants.filter(r=>r.song_id===sid);q('prepIdentityVariant').replaceChildren(new Option('Base variant · 1','1'),...variants.filter(r=>r.id!=='1').map(r=>new Option(r.title+' · '+r.id,r.id)));if(sid===identity.song_id&&identity.variant_id){if(![...q('prepIdentityVariant').options].some(o=>o.value===identity.variant_id))q('prepIdentityVariant').append(new Option('Existing variant · '+identity.variant_id,identity.variant_id));q('prepIdentityVariant').value=identity.variant_id;}else if(sid===(identity.song_id||identity.suggested_song_id)&&identity.suggested_variant_id)q('prepIdentityVariant').value=identity.suggested_variant_id;}
  q('prepIdentitySong').onchange=identityVariants;

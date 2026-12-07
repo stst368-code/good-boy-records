@@ -184,13 +184,15 @@ class CloudStudio:
             return identifier+'-0'
         return None
 
-    async def projects(self,focused=None,published=False):
-        rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,p.status,c.updated_at,c.source_json
+    async def projects(self,focused=None,published=False,flagged_only=True):
+        rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
             FROM generations g JOIN songs s ON s.id=g.song_id
-            JOIN audio a ON a.id=g.audio_id JOIN publishing_selection p ON p.generation_id=g.id
+            JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
-            WHERE p.status IN ('selected','published') ORDER BY c.updated_at DESC,g.id''')
+            WHERE p.status IN ('selected','published')
+               OR (?=0 AND json_extract(c.source_json,'$.recording.bookmarked')=1)
+            ORDER BY c.updated_at DESC,g.id''',(flagged_only,))
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
         for row in rows:
@@ -344,7 +346,7 @@ class CloudStudio:
         await self.db.batch([('INSERT OR IGNORE INTO gbr_cloud_objects VALUES(?,?,?,?,?)',(digest,key,size,mime,now()))])
         return {'sha256':digest,'key':key,'size':size}
 
-    async def ingest(self,body):
+    async def ingest(self,body,*,bookmark=False):
         gid=body['recording']['generation_id']
         existing=await self.one('SELECT * FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
         # Source machines can refresh uploaded assets, but cannot overwrite remotely saved work.
@@ -353,6 +355,8 @@ class CloudStudio:
         statements=[]
         records=body.get('records',[])
         if not isinstance(records,list) or len(records)>1000:raise ValueError('Recording transfer has too many related records')
+        if bookmark and any(record['table']=='publishing_selection' for record in records):
+            raise ValueError('Bookmark sync accepts private drafts only')
         allowed={r['name'] for r in await self.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name<>'_gbr_payload_refs'")}
         pending_refs=[]
         for record in records:
@@ -401,14 +405,18 @@ class CloudStudio:
         song={**song,'project':clean}
         manifest={k:v for k,v in body.items() if k not in {'records','assets','expected_head_id'}}
         manifest['song']=song
+        recording=dict(manifest['recording'])
+        if bookmark:recording['bookmarked']=True
         if existing:
             previous=await get_json(self.bucket,json.loads(existing['manifest_key']))
+            if previous['recording'].get('bookmarked'):recording['bookmarked']=True
             overrides=previous.get('cloud_overrides',{})
             for field in ('yaml','identity'):
                 if overrides.get(field) and field in previous:manifest[field]=previous[field]
             if overrides:manifest['cloud_overrides']=overrides
             supplied={task['id'] for task in manifest.get('task_summaries',[])}
             manifest['task_summaries']=[*manifest.get('task_summaries',[]),*[task for task in previous.get('task_summaries',[]) if task['id'] not in supplied]]
+        manifest['recording']=recording
         ref=await put_json(self.bucket,manifest)
         head=body.get('initial_revision_id')
         if head and not await self.one("SELECT 1 FROM processing_tasks WHERE id=? AND generation_id=? AND kind='song_project'",(head,gid)):head=None
@@ -424,9 +432,9 @@ class CloudStudio:
         stamp=now()
         statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
                     ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
-                     (gid,source['sha256'],source_id,canonical({**source,'recording':body['recording']}),head,canonical(ref),stamp)),
+                     (gid,source['sha256'],source_id,canonical({**source,'recording':recording}),head,canonical(ref),stamp)),
                     ('DELETE FROM gbr_cloud_guards',())]
-        if not existing:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
+        if not existing and not bookmark:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
         try:await self.db.batch(statements)
         except Exception as exc:
             if 'CHECK constraint' in str(exc):raise Conflict('Cloud metadata changed during sync; reload its latest version before retrying') from exc

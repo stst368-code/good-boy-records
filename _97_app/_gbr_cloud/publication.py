@@ -10,6 +10,10 @@ PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
 
 async def options(studio,gid,value):
     current=await studio.project(gid);head,manifest=await studio.manifest(gid)
+    if manifest['recording'].get('bookmarked') and not await studio.one(
+        "SELECT 1 FROM publishing_selection WHERE generation_id=? AND status IN ('selected','published')",(gid,)
+    ):
+        raise ValueError('Flag this recording for publishing in Review first')
     master=await studio.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='master_candidate'",(value.get('master_id'),gid))
     if not master:raise ValueError('Render and select a master for the latest saved timeline')
     task=await studio.task(json.loads(master['metadata_json']).get('processing_task_id'))

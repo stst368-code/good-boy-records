@@ -214,14 +214,23 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def sync(request:Request):
         if not request.state.device:raise HTTPException(403,'Sync from a paired machine')
         return await studio(request).ingest(await body(request))
+    @app.post('/api/cloud/bookmarks/sync')
+    async def sync_bookmark(request:Request):
+        if not request.state.device:raise HTTPException(403,'Sync from a paired machine')
+        return await studio(request).ingest(await body(request),bookmark=True)
     @app.get('/api/cloud/sync-state')
     async def sync_state(request:Request):
-        return {'projects':await studio(request).db.all('SELECT c.generation_id,c.head_id,c.updated_at,p.status FROM gbr_cloud_projects c JOIN publishing_selection p ON p.generation_id=c.generation_id')}
+        return {'bookmark_sync':True,'projects':await studio(request).db.all(
+            'SELECT c.generation_id,c.head_id,c.updated_at,p.status FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id')}
     @app.post('/api/cloud/selection/{gid}')
     async def select_recording(gid:str,request:Request):
         s=studio(request);await s.manifest(gid);value=await body(request);status=value.get('status')
         if status not in {'selected','not_selected'}:raise ValueError('Choose selected or not selected')
-        await s.db.batch([("UPDATE publishing_selection SET status=?,updated_at=? WHERE generation_id=? AND status!='published'",(status,now(),gid))])
+        await s.db.batch([("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
+            VALUES(?,?,CASE WHEN ?='selected' THEN ? END,?)
+            ON CONFLICT(generation_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,
+              selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)
+            WHERE publishing_selection.status<>'published'""",(gid,status,status,now(),now()))])
         return {'updated':True}
 
     @app.post('/api/cloud/uploads')
@@ -288,7 +297,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return await s.dispatch_action(identifier,action,value)
 
     @app.get('/api/preparation/projects')
-    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):return await studio(request).projects(focused,published)
+    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):return await studio(request).projects(focused,published,flagged_only)
     @app.post('/api/preparation/sync')
     async def refresh(request:Request):return await studio(request).projects()
     @app.get('/api/preparation/effects')

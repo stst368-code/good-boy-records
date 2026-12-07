@@ -78,33 +78,48 @@ class Bridge:
         from .core import now
         if not self.configured:return
         client=Client.load(self.config)
-        cloud={r['generation_id']:r for r in client.request('/api/cloud/sync-state')['projects']}
-        rows=self.prep.db.all("""SELECT p.generation_id,p.status,
+        state=client.request('/api/cloud/sync-state')
+        cloud={r['generation_id']:r for r in state['projects']}
+        rows=self.prep.db.all("""WITH saved_bookmarks AS (
+            SELECT generation_id,MAX(updated_at) updated_at FROM bookmarks GROUP BY generation_id
+            )
+            SELECT g.id generation_id,p.status,b.updated_at bookmarked_at,
             (SELECT id FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='song_project' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) head,
             (SELECT COALESCE(MAX(rowid),0) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') last_task,
             (SELECT COUNT(*) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') tasks
-            FROM publishing_selection p JOIN generations g ON g.id=p.generation_id
-            WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
-            ORDER BY p.selected_at DESC""")
+            FROM generations g JOIN songs s ON s.id=g.song_id
+            LEFT JOIN publishing_selection p ON p.generation_id=g.id
+            LEFT JOIN saved_bookmarks b ON b.generation_id=g.id
+            WHERE b.updated_at IS NOT NULL OR (p.generation_id IS NOT NULL AND
+                EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id))
+            ORDER BY CASE WHEN b.updated_at IS NOT NULL AND lower(replace(s.title,' ','-'))='good-boy-records' THEN 0
+                          WHEN p.status IN ('selected','published') THEN 1 ELSE 2 END,
+                     coalesce(b.updated_at,p.selected_at) DESC,g.id""")
         errors=[]
+        if not state.get('bookmark_sync') and any(row['bookmarked_at'] and row['status'] not in {'selected','published'} for row in rows):
+            errors.append('Update the hosted Cloud Studio to sync bookmarks')
         for row in rows:
             if self.stop.is_set():return
             gid=row['generation_id'];self.active=gid
             try:
                 previous=self.state.get(gid,{});known=cloud.get(gid)
+                bookmark=bool(row['bookmarked_at']) and row['status'] not in {'selected','published'}
                 if row['status'] not in {'selected','published'}:
-                    if known and previous.get('status')!=row['status']:
+                    if known and row['status'] and known['status']=='selected' and previous.get('status')!=row['status']:
                         client.request('/api/cloud/selection/'+gid,{'status':'not_selected'})
+                        known={**known,'status':'not_selected'}
                         self.state[gid]={**previous,'status':row['status']};self.save_state()
-                    continue
-                if known and known['status']=='published' and row['status']!='published':
+                    if not bookmark or not state.get('bookmark_sync') or (known and known['status'] in {'selected','published'}):
+                        continue
+                if not bookmark and known and known['status']=='published' and row['status']!='published':
                     self.prep.db.execute("UPDATE publishing_selection SET status='published',updated_at=? WHERE generation_id=?",(now(),gid));row['status']='published'
                 if known and row['status']=='selected' and known['status'] not in {'selected','published'}:
                     client.request('/api/cloud/selection/'+gid,{'status':'selected'})
+                sync_status='bookmarked' if bookmark else row['status']
                 marker=[row['head'],row['last_task'],row['tasks']]
-                if known and known['head_id']==row['head'] and previous.get('marker')==marker:continue
+                if known and known['head_id']==row['head'] and previous.get('marker')==marker and previous.get('status')==sync_status:continue
                 if not force and self.prep.db.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status IN ('waiting','queued','running')",(gid,)):continue
-                local=self.prep.song_projects.get(gid)
+                local=self.prep.song_projects.get(gid,ready=not bookmark)
                 signature=self.prep.db.one("SELECT COALESCE(MAX(rowid),0) n,COUNT(*) total FROM processing_tasks WHERE generation_id=? AND status='done'",(gid,))
                 marker=[local['revision_id'],signature['n'],signature['total']]
                 try:remote=client.request('/api/preparation/projects/'+gid+'/song-project')
@@ -127,16 +142,16 @@ class Bridge:
                     local=remote;marker[0]=identifier
                     signature=self.prep.db.one("SELECT COALESCE(MAX(rowid),0) n,COUNT(*) total FROM processing_tasks WHERE generation_id=? AND status='done'",(gid,))
                     marker=[identifier,signature['n'],signature['total']]
-                    self.state[gid]={'head':identifier,'marker':marker,'status':row['status']}
+                    self.state[gid]={'head':identifier,'marker':marker,'status':sync_status}
                     self.save_state()
                     self.last_sync=now();self.error=''
                     continue
-                if remote and previous.get('marker')==marker:continue
-                result=sync_recording(self.prep,client,gid,expected_head=remote['revision_id'] if remote else None)
-                self.state[gid]={'head':result['revision_id'],'marker':marker,'status':row['status']}
+                if remote and previous.get('marker')==marker and previous.get('status')==sync_status:continue
+                result=sync_recording(self.prep,client,gid,expected_head=remote['revision_id'] if remote else None,bookmark=bookmark)
+                self.state[gid]={'head':result['revision_id'],'marker':marker,'status':sync_status}
                 self.save_state()
                 self.last_sync=now();self.error=''
-            except (OSError,ValueError,RuntimeError) as error:errors.append(gid[:12]+': '+str(error))
+            except (OSError,ValueError,RuntimeError,KeyError) as error:errors.append(gid[:12]+': '+str(error))
             finally:self.active=''
         self.error='; '.join(errors[:3])+(f'; {len(errors)-3} more recordings need attention' if len(errors)>3 else '')
 
