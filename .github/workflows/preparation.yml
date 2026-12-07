@@ -36,7 +36,14 @@ jobs:
       - run: |
           GBR_TEST_BROWSER="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER"
-          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390 --screenshots _97_app/_runtime/ui-mobile
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 844 --height 390 --touch --screenshots _97_app/_runtime/ui-mobile
+          python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 360 --height 800 --touch --screenshots _97_app/_runtime/ui-mobile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-mobile-layouts
+          path: _97_app/_runtime/ui-mobile
   cloud-runtime:
     name: Check real local Cloudflare Python runtime
     runs-on: ubuntu-latest
@@ -102,6 +109,7 @@ jobs:
       - run: node --input-type=module --check < _04_preparation/_static/mastering-studio.js
       - run: node --input-type=module --check < _04_preparation/_static/song-editor.js
       - run: node --input-type=module --check < _04_preparation/_static/song-preview.js
+      - run: node --input-type=module --check < _04_preparation/_static/mobile-lyrics.js
       - run: node --input-type=module --check < _04_preparation/_static/workbench.js
       - run: node --input-type=module --check < _04_preparation/_static/song-model.js
       - run: node --input-type=module --check < _04_preparation/_static/lyric-tools.js

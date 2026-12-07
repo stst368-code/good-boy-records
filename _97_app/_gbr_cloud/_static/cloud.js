@@ -52,6 +52,7 @@ async function devices(){
 }
 q('cloudSettings').onclick=async()=>{q('cloudDeviceDialog').showModal();await devices().catch(e=>toast(e.message));};
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
+q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');await caches.delete('gbr-cloud-offline-v1');location.reload();};
 q('offlineDownload').onclick=async()=>{

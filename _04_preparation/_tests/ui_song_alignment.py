@@ -52,6 +52,7 @@ def main():
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Alignment test'&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click()
+                if args.width<=760:page.locator('#songMobileTimeline').click()
             open_tab()
             # The alignment can finish after this song version was saved.
             page.locator('#songSensitivity').fill('1.5');page.locator('#songSensitivity').press('Tab')

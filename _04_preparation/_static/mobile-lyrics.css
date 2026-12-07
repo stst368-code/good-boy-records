@@ -1,0 +1,71 @@
+/* The same project, playhead and controls, arranged for a small touch screen. */
+.song-mobile-navigation,.song-mobile-word-actions,.song-mobile-transport{display:none}
+#preparationView.song-mobile-active{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+#preparationView.song-mobile-active .song-workspace{display:flex;flex-direction:column}
+#preparationView.song-mobile-active .song-timeline-stage{width:100%;min-width:0}
+#preparationView.song-mobile-active .song-mobile-navigation{display:grid;gap:6px;padding:8px;background:#14202a}
+#preparationView.song-mobile-active .song-mobile-modes{display:flex;gap:4px;background:#0b141b;padding:3px;border-radius:8px}
+#preparationView.song-mobile-active .song-mobile-modes button{flex:1;border:0;background:transparent;color:#a9bbc7}
+#preparationView.song-mobile-active .song-mobile-modes [aria-pressed=true]{background:#3b3020;color:#f3cc85;box-shadow:0 1px 4px #0005}
+#preparationView.song-mobile-active .song-mobile-lines{display:grid;grid-template-columns:44px minmax(0,1fr) 44px auto;gap:5px;align-items:center}
+#preparationView.song-mobile-active .song-mobile-lines button{padding:6px 9px}
+#preparationView.song-mobile-active #songMobileLine{text-align:center;font-size:12px;color:#c1d0da;line-height:1.4}
+#preparationView.song-mobile-active .song-mobile-navigation button{min-height:44px;font-size:14px;border-radius:6px}
+#preparationView.song-mobile-active .song-mobile-transport{display:grid;grid-template-columns:minmax(78px,1fr) 40px minmax(64px,1fr) 54px 60px;gap:5px;align-items:center;position:fixed;left:0;right:0;bottom:0;z-index:60;padding:10px max(8px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));border-top:1px solid #53616a;box-shadow:0 -5px 20px #0006;background:#14202afa;box-sizing:border-box}
+#preparationView.song-mobile-active .song-mobile-transport button{min-height:46px;min-width:0;padding:6px;font-size:14px;margin:0;border-radius:7px}
+#preparationView.song-mobile-active .song-mobile-transport #songPlay{background:#e8bd69;color:#171b1d;font-weight:700}
+#preparationView.song-mobile-active .song-mobile-transport #songSave{font-size:12px;line-height:1.25}
+#preparationView.song-mobile-active .song-mobile-transport #songClock{font:11px/1.5 ui-monospace,monospace;white-space:normal;margin:0;text-align:center;min-width:0}
+#preparationView.song-mobile-active .song-mobile-transport label{display:block;margin:0;gap:0;font-size:0}
+#preparationView.song-mobile-active .song-mobile-transport select{width:54px;min-height:46px;margin:0;padding:5px 2px;font-size:14px;box-sizing:border-box}
+#preparationView.song-mobile-active .song-transport{position:static;flex-wrap:wrap;gap:6px;padding:6px}
+#preparationView.song-mobile-active .song-transport label{margin:0;font-size:12px}
+#preparationView.song-mobile-active .song-transport select{font-size:14px;min-height:40px}
+#preparationView.song-mobile-active .song-heading{gap:8px;min-width:0;margin-bottom:5px;padding:6px}
+#preparationView.song-mobile-active .song-save{gap:5px;flex-wrap:wrap}
+#preparationView.song-mobile-active #songSaveState{font-size:12px}
+#preparationView.song-mobile-active #songUndo,#preparationView.song-mobile-active #songRedo{min-height:40px;min-width:40px;font-size:19px}
+#preparationView.song-mobile-active .workbench-art{width:40px;height:40px}
+#preparationView.song-mobile-active .song-site-preview{padding:6px 8px;gap:4px}
+#preparationView.song-mobile-active .song-site-preview header{position:static;display:flex;flex-wrap:nowrap;gap:8px;transform:none;font-size:11px;max-width:none}
+#preparationView.song-mobile-active .song-site-preview label{font-size:11px;gap:5px}
+#preparationView.song-mobile-active .song-site-preview select{min-height:36px;font-size:13px}
+#preparationView.song-mobile-active .song-view{flex-wrap:wrap;padding:6px 8px}
+#preparationView.song-mobile-active .song-view input[type=number]{font-size:14px;min-height:40px}
+#preparationView.song-mobile-active .song-view button{font-size:13px;min-height:40px}
+#preparationView.song-mobile-active .song-lyric-rail{position:static;width:auto;max-height:260px;border-right:0;border-bottom:1px solid #354754;box-sizing:border-box}
+#preparationView.song-mobile-active .workbench-dock{min-width:0}
+#preparationView.song-mobile-active .workbench-tabs{overflow-x:auto;white-space:nowrap;flex-wrap:nowrap}
+#preparationView.song-mobile-active .workbench-tabs button{min-height:46px;font-size:14px;flex-shrink:0;padding:8px 12px}
+#preparationView.song-mobile-active .workbench-body{display:flex;flex-direction:column}
+#preparationView.song-mobile-active .workbench-inspector{max-height:none;overflow:visible;min-height:0;width:auto;padding:12px!important}
+#preparationView.song-mobile-active .song-inspector #songInspector{grid-template-columns:minmax(0,1fr);gap:12px}
+#preparationView.song-mobile-active .song-inspector input,#preparationView.song-mobile-active .song-inspector select{min-height:46px;font-size:16px}
+#preparationView.song-mobile-active .song-inspector button{min-height:44px;font-size:14px}
+#preparationView.song-mobile-active .song-render{position:static;display:flex;flex-wrap:wrap;gap:8px;padding:12px}
+#preparationView.song-mobile-active .song-render button{min-height:44px;font-size:14px}
+#preparationView.song-mobile-focus .song-transport,#preparationView.song-mobile-focus .song-touch-tools,#preparationView.song-mobile-focus .song-view,#preparationView.song-mobile-focus .song-hint{display:none}
+#preparationView.song-mobile-focus #songTimeline{height:320px;min-height:0}
+#preparationView.song-mobile-focus .song-lane-preview{width:74px;font-size:13px}
+#preparationView.song-mobile-focus .song-lane-preview small{font-size:11px}
+#preparationView.song-mobile-focus .song-lyric-rail{padding:10px 12px;max-height:none;overflow:visible;background:#101b24}
+#preparationView.song-mobile-focus .song-lyric-rail header{display:none}
+#preparationView.song-mobile-focus #songLyricText{max-height:none;overflow:visible}
+#preparationView.song-mobile-focus .song-display-line{display:none;margin:0;padding:0;border:0}
+#preparationView.song-mobile-focus .song-display-line.mobile-current-line{display:block}
+#preparationView.song-mobile-focus .song-display-line small{display:none}
+#preparationView.song-mobile-focus .song-lyric-rail #songLyricText button{font-size:17px;min-height:46px;padding:9px 12px;margin:3px 1px;line-height:1.4;border-radius:7px}
+#preparationView.song-mobile-focus .song-mobile-word-actions{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px}
+#preparationView.song-mobile-focus .song-mobile-word-actions button{flex:1;white-space:nowrap;min-height:44px;font-size:13px;padding:7px}
+#preparationView.song-mobile-focus.song-mobile-browse .song-lyric-rail header{display:flex;position:static;gap:10px;align-items:center}
+#preparationView.song-mobile-focus.song-mobile-browse .song-lyric-rail header label{flex:1;margin:0}
+#preparationView.song-mobile-focus.song-mobile-browse .song-display-line{display:block;padding:8px 0;border-bottom:1px solid #2b3c47}
+#preparationView.song-mobile-focus.song-mobile-browse .song-display-line small{display:block}
+#preparationView.song-mobile-focus.song-mobile-browse #songLyricText{max-height:260px;overflow:auto}
+#preparationView.song-mobile-focus.song-mobile-browse .song-display-line.mobile-current-line{border-left:2px solid #e8bd69;padding-left:6px}
+@media(max-height:500px){
+ #preparationView.song-mobile-active .song-site-preview header{display:none}
+ #preparationView.song-mobile-active .song-mobile-navigation{gap:2px;padding:4px 8px}
+ #preparationView.song-mobile-active .song-mobile-modes{max-width:300px}
+ #preparationView.song-mobile-active .song-mobile-navigation button{min-height:38px}
+}

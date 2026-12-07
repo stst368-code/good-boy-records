@@ -65,12 +65,42 @@ The desktop's Generation/Review/Writing implementation and original SQLite
 history remain local in this release. This is not a replacement SQLite driver
 that redirects arbitrary SQL to D1. Do not remove the local database.
 
-## Laptop and mobile
+## Updating an existing deployment
+
+Git pushes update the repository and run checks. They do not currently deploy
+the hosted Worker. From the desktop with the existing Wrangler login, run:
+
+```powershell
+git -C E:\good-boy-records pull --ff-only origin main
+Set-Location E:\good-boy-records
+py -3 _97_app/run_gbr.py cloud-deploy --update
+```
+
+This checks the package, applies additive coordination schema updates and
+deploys the UI/API together. It preserves the existing Studio password,
+sessions, device pairing keys, D1 records and R2 media. Do not run the D1 import
+or pair machines again. `--update --dry-run` checks the package only.
+
+Refresh the hosted app after deployment. Installed apps receive a versioned
+offline shell; close and reopen all Studio tabs/windows to activate a waiting
+service worker. Downloaded recordings and queued timeline edits are retained.
+Keep the local desktop app up to date with the same pull; restart its process
+to load Python changes. No GitHub-to-Cloudflare deployment token is configured.
+
+## Laptop and mobile editing
 
 Open the same HTTPS Studio URL and sign in. On Android/desktop Chrome choose
 Install app; on iOS use Share → Add to Home Screen. Preparation and Published
 open the existing editor, including artwork, sound imports, effects, lyric
 lanes, emphasis, censorship overrides, versions and video tools.
+
+On phones, Lyrics opens a single display line and its waveform with large word
+buttons. Use Previous/Next or All lines to navigate, tap a word to edit timing,
+and use Play line to rehear that line. Lead/backing preview switches remain on
+the shared timeline. Full timeline exposes the whole arrangement and all lanes.
+Play/pause, back two seconds, playback speed and Save version stay fixed at the
+bottom in both views, including while scrolling through word controls.
+Desktop retains the full workspace.
 
 “Download for offline” saves the chosen recording's media and data on that
 device. Open the recording online once before leaving. Timeline edits are

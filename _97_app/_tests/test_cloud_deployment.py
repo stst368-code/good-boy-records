@@ -66,3 +66,18 @@ def test_successful_deployment_applies_schema_only_after_package_check(deploymen
     assert calls[2][0][-1]=='deploy' and calls[3][0][-2:]==['secret','bulk']
     assert 'OWNER_PASSWORD_HASH' in calls[3][1]['input']
     assert all('deployment-test-password' not in str(call) for call in calls)
+
+
+def test_update_never_prompts_or_replaces_sign_in_secrets(deployment):
+    folder,calls=deployment
+    assert commands.main('cloud-deploy',['--update'])==0
+    assert len(calls)==3 and '--dry-run' in calls[0][0]
+    assert calls[1][0][-6:]==['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')]
+    assert calls[2][0][-1]=='deploy'
+    assert all('input' not in options and 'secret' not in args for args,options in calls)
+
+
+def test_update_dry_run_still_never_touches_remote_resources(deployment):
+    _,calls=deployment
+    assert commands.main('cloud-deploy',['--update','--dry-run'])==0
+    assert len(calls)==1 and '--dry-run' in calls[0][0]

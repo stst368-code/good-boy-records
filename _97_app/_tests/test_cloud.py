@@ -60,7 +60,7 @@ def run(awaitable):return asyncio.run(awaitable)
 
 
 @pytest.fixture
-def cloud(tmp_path):
+def cloud(tmp_path,*,audio_bytes=b'example audio bytes'):
     from _gbr_database.initialize import initialize
     path=tmp_path/'cache.sqlite3';initialize(path)
     db=Database(path)
@@ -77,7 +77,7 @@ def cloud(tmp_path):
     document={'version':1,'segments':[{'id':'a'*32,'kind':'audio','start':0,'end':10,'mode':'normal','gain_db':0,'effects':[],'label':'Original'}],
               'sounds':[],'words':words,'approved':True,'language':'en','artwork_id':None,'stem_task_id':None,
               'mix':{**DEFAULT_MIX,'limiter_db':-1},'lighting':{'sensitivity':1,'cues':[]}}
-    raw=b'example audio bytes';digest=hashlib.sha256(raw).hexdigest()
+    raw=audio_bytes;digest=hashlib.sha256(raw).hexdigest()
     run(bucket.put('source',raw,'audio/flac'));run(core.register_object(digest,'source',len(raw),'audio/flac'))
     payload={'recording':{'generation_id':'generation','audio_id':'audio','title':'Example'},
              'source':{'sha256':digest,'size':len(raw),'duration':10,'sample_rate':48000,'channels':2},
@@ -340,6 +340,12 @@ def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,t
                     if not reference.startswith(('.','/')):continue
                     queue.append(urlsplit(urljoin('https://studio.test'+path,reference)).path)
         assert '/api/preparation/lyric-assets/lyric-presentation.js' in seen
+        assert '/tools/preparation/mobile-lyrics.js' in seen
+    shell=json.loads((public/'shell-assets.json').read_text())
+    assert '/tools/preparation/mobile-lyrics.js' in shell and '/tools/preparation/mobile-lyrics.css' in shell
+    worker=(public/'sw.js').read_text()
+    assert re.search(r"SHELL='gbr-cloud-shell-[a-f0-9]{16}'",worker) and "DATA='gbr-cloud-offline-v1'" in worker
+    assert (build(built)/'public/sw.js').read_text()==worker
     config=json.loads((built/'wrangler.jsonc').read_text())
     assert not any(key in config for key in ['containers','queues','durable_objects'])
     assert config['d1_databases'][0]['database_name']=='gbr-studio'

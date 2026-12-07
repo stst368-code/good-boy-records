@@ -38,5 +38,5 @@ export function createSongPreview({host,getWords,getTime,getDuration,getMetadata
   label.querySelector('input').onchange=event=>{visible[lane]=event.target.checked;update();};wrap.append(label);
  }
  const resize=new ResizeObserver(update);resize.observe(section);update();
- return {update,visible};
+ return {update,visible,layout({height,lead,backing}){for(const [id,top] of [['songPreviewLead',lead],['songPreviewBacking',backing]])host.querySelector('#'+id).closest('label').style.top=(top+3)/height*100+'%';}};
 }

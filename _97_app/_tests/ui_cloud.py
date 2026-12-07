@@ -1,11 +1,13 @@
 """Use the hosted app shell and real shared APIs on desktop/mobile, including offline saves."""
 import argparse
+import io
 from pathlib import Path
 import socket
 import sys
 import tempfile
 import threading
 import time
+import wave
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent)]
@@ -21,9 +23,13 @@ def main():
     import uvicorn
     from playwright.sync_api import sync_playwright
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--width',type=int,default=1440)
+    parser.add_argument('--height',type=int,default=1050);parser.add_argument('--touch',action='store_true');parser.add_argument('--screenshots',type=Path)
     args=parser.parse_args();errors=[];failed=[]
     with tempfile.TemporaryDirectory(prefix='gbr-cloud-ui-') as temporary:
-        folder=Path(temporary);fixture=cloud.__wrapped__(folder);core,_=next(fixture);save(core)
+        audio=io.BytesIO()
+        with wave.open(audio,'wb') as wav:
+            wav.setnchannels(2);wav.setsampwidth(2);wav.setframerate(48000);wav.writeframes(b'\0'*(48000*10*4))
+        folder=Path(temporary);fixture=cloud.__wrapped__(folder,audio_bytes=audio.getvalue());core,_=next(fixture);save(core)
         identifier,token=device(core,low=True)
         public=build(folder/'build')/'public'
         async def assets(path):
@@ -41,7 +47,8 @@ def main():
             transport=Client(f'http://127.0.0.1:{port}',token)
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
-                context=browser.new_context(viewport={'width':args.width,'height':1050})
+                mobile=args.touch or args.width<=760
+                context=browser.new_context(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
                 page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
                 page.on('response',lambda response:failed.append((response.status,response.url)) if response.status>=400 and not response.url.endswith('/api/cloud/session') else None)
                 page.goto(f'http://127.0.0.1:{port}')
@@ -53,6 +60,40 @@ def main():
                 assert page.locator('#songLyricPreview').is_visible()
                 assert page.locator('#prepPairWorker').is_hidden()
                 page.locator('#workbenchTab-lyrics').click()
+                if mobile:
+                    page.wait_for_function("()=>document.getElementById('preparationView').classList.contains('song-mobile-focus')")
+                    assert page.locator('#songTimeline').get_attribute('data-logical-height')=='320'
+                    assert float(page.locator('#songTimeline').get_attribute('data-focus-span'))<10
+                    assert page.locator('#songLyricText .song-display-line:visible').count()==1
+                    page.locator('#songNextLine').click()
+                    assert 'Line 2 / 2' in page.locator('#songMobileLine').inner_text()
+                    assert page.locator('#songLyricText .song-display-line:visible button').first.inner_text()=='(backing'
+                    page.locator('#songPreviousLine').click()
+                    page.locator('#songMobileBrowse').click()
+                    assert page.locator('#songLyricText .song-display-line:visible').count()==2
+                    page.locator('#songMobileBrowse').click()
+                    page.locator('#songMobileTimeline').click()
+                    assert page.locator('#songTimeline').get_attribute('data-logical-height')=='580'
+                    page.locator('#songMobileLyrics').click()
+                    # The real Web Audio transport remains reachable after scrolling
+                    # to the bottom and does not create a second player.
+                    page.evaluate('window.scrollTo(0,document.body.scrollHeight)')
+                    for selector in ['#songPlay','#songBack','#songSpeed','#songSave']:
+                        rect=page.locator(selector).bounding_box()
+                        assert rect and rect['y']>=0 and rect['y']+rect['height']<=args.height+1,(selector,rect)
+                    page.locator('#songSpeed').select_option('.25')
+                    page.locator('#songPlay').click()
+                    page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
+                    initial=float(page.locator('#songClock').get_attribute('data-time'));page.wait_for_timeout(300)
+                    assert float(page.locator('#songClock').get_attribute('data-time'))>initial
+                    page.locator('#songPlay').click()
+                    page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Play')")
+                    page.locator('#songSpeed').select_option('1')
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+                    page.locator('#songTimeline').scroll_into_view_if_needed()
+                    if args.screenshots:
+                        args.screenshots.mkdir(parents=True,exist_ok=True)
+                        page.screenshot(path=str(args.screenshots/f'mobile-lyrics-{args.width}x{args.height}.png'),full_page=True)
                 page.locator('#songLyricText button').first.click()
                 page.locator('#songInspector [data-key=start]').fill('.15');page.locator('#songInspector [data-key=start]').press('Tab')
                 page.locator('#songSave').click()
@@ -70,7 +111,7 @@ def main():
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()
                 page.locator('#cloudDeviceDialog [data-close]').click()
                 # Download once, then reopen the complete editor with no network.
-                page.locator('#offlineDownload').click()
+                page.locator('#cloudSettings').click();page.locator('#cloudOfflineDownload').click()
                 page.wait_for_function("()=>document.getElementById('toast')?.textContent.includes('downloaded for offline')")
                 context.set_offline(True)
                 page.reload()

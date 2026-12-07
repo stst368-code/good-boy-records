@@ -123,5 +123,6 @@ export function initWorkbench(root,timeline){
  root.addEventListener('click',event=>{if(event.target.closest('[data-object="revealEffect"]'))setPane('effects');});
  let initial='lyrics';try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
  setPane(initial);root.classList.add('timeline-workbench');
+ timeline.mobileWorkspace({stage,rail,dock});
  return {setPane};
 }

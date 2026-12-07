@@ -37,6 +37,7 @@ def main():
             page.goto(f'http://127.0.0.1:{port}');page.locator('#knownReviewers button',has_text='Simon').click();page.locator('#preparationTab').click()
             page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
             page.wait_for_selector('#songTimeline[data-waveform=ready]');page.locator('#workbenchTab-lyrics').click()
+            if args.width<=760:page.locator('#songMobileTimeline').click()
             page.locator('#songLyricText [data-source-word]').first.click()
             def point(at,y=278):
                 canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();r=canvas.bounding_box()

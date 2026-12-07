@@ -73,6 +73,14 @@ def build(destination=None):
         if path.is_file() and path.suffix in {'.js','.css','.svg','.png','.webmanifest'} and path.name!='sw.js']
     shell+=['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css']
     (public/'shell-assets.json').write_text(json.dumps(shell),encoding='utf-8')
+    # A new UI release must also refresh the installed offline shell. Keep the
+    # downloaded recording cache separate so upgrades never discard edits/media.
+    release=hashlib.sha256()
+    for path in sorted(public.rglob('*')):
+        if path.is_file() and path.name!='sw.js':
+            release.update(path.relative_to(public).as_posix().encode());release.update(path.read_bytes())
+    worker=public/'sw.js'
+    worker.write_text(worker.read_text(encoding='utf-8').replace('gbr-cloud-shell-v2','gbr-cloud-shell-'+release.hexdigest()[:16]),encoding='utf-8')
     shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
     shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
     shutil.copyfile(ROOT/'_97_app/_windows_cloud_deploy.py',destination/'_windows_cloud_deploy.py')
@@ -95,7 +103,7 @@ def uv_command():
     return [sys.executable,'-m','uv']
 
 
-def deploy(*,dry_run=False):
+def deploy(*,dry_run=False,update=False):
     folder=build();runner=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13']
     command=runner+['pywrangler']
     deploy_command=runner+['python',str(folder/'_windows_cloud_deploy.py')] if WINDOWS else command
@@ -106,17 +114,21 @@ def deploy(*,dry_run=False):
     if dry_run:
         print('Deployment package checked. No Cloudflare resources or sign-in secrets were changed.')
         return 0
-    from _gbr_cloud.auth import password_hash
-    password=getpass.getpass('Choose the Cloud Studio sign-in password (at least 12 characters): ')
-    if password!=getpass.getpass('Repeat password: '):raise ValueError('Passwords do not match')
-    encoded=password_hash(password);password=None
+    if not update:
+        from _gbr_cloud.auth import password_hash
+        password=getpass.getpass('Choose the Cloud Studio sign-in password (at least 12 characters): ')
+        if password!=getpass.getpass('Repeat password: '):raise ValueError('Passwords do not match')
+        encoded=password_hash(password);password=None
     subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,cwd=folder,check=True)
     # Deploy fails closed until both secrets are installed; never embeds credentials in assets.
     subprocess.run(deploy_command+['deploy'],env=environment,cwd=folder,check=True)
-    payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
-    subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,cwd=folder,check=True)
-    print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
-    print('In Settings, create a pairing code, then connect this machine. Keep the local database: Generation, Writing and Review still use it.')
+    if update:
+        print('Cloud Studio updated. Existing sign-ins, pairing keys and stored recordings are preserved. Refresh Studio on your devices.')
+    else:
+        payload=json.dumps({'OWNER_PASSWORD_HASH':encoded,'SESSION_SECRET':secrets.token_hex(32)})
+        subprocess.run(command+['secret','bulk'],input=payload,text=True,env=environment,cwd=folder,check=True)
+        print('Cloud Studio deployed. Open the workers.dev URL printed above and sign in with your Studio password.')
+        print('In Settings, create a pairing code, then connect this machine. Keep the local database: Generation, Writing and Review still use it.')
     return 0
 
 
@@ -129,8 +141,9 @@ def main(command,arguments):
     if command=='cloud-deploy':
         parser=argparse.ArgumentParser(description='Deploy Studio on the existing Cloudflare account, D1 database and R2 buckets. Never provisions render compute.')
         parser.add_argument('--dry-run',action='store_true',help='Check the actual deployment package without signing in, deploying or changing D1/R2.')
+        parser.add_argument('--update',action='store_true',help='Update an existing Studio deployment without changing its password, sessions or machine pairings.')
         args=parser.parse_args(arguments)
-        return deploy(dry_run=args.dry_run)
+        return deploy(dry_run=args.dry_run,update=args.update)
     if command=='cloud-connect':
         parser=argparse.ArgumentParser(description='Pair this installation with Cloud Studio. Keys are saved only on this machine.')
         parser.add_argument('url');parser.add_argument('--code',required=True);parser.add_argument('--name',default=socket.gethostname())

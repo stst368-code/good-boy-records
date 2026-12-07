@@ -48,6 +48,7 @@ def main():
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click();page.wait_for_selector('#workspaceLoading',state='hidden')
+                if args.width<=760:page.locator('#songMobileTimeline').click()
             open_tab()
             def draft():
                 return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
