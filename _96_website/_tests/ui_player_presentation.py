@@ -93,8 +93,22 @@ def main():
                     assert page.locator(f'[data-vocal-lane={lane}]').bounding_box()['height'] > 20
                 assert metrics['lyrics']['y'] >= 0 and metrics['lyrics']['bottom'] <= height
                 if metrics['mobile']:
-                    assert metrics['lyrics']['bottom'] <= metrics['rack']['y'], metrics
-                    assert page.locator('#mobileCensor').is_visible()
+                    rack = metrics['rack']
+                    assert rack['height'] == (103 if metrics['landscape'] else 205), metrics
+                    assert rack['bottom'] == height and metrics['lyrics']['bottom'] <= rack['y'], metrics
+                    for selector in ['#power', '#fmtFlac', '#fmtMp3', '#fxSensitivity', '#fxTest',
+                                     '#mobileDjKristoff', '#prev', '#play', '#next', '#shuffle', '#wakeLock', '#seek',
+                                     '#mobileCensor button[data-censor-detent=none]',
+                                     '#mobileCensor button[data-censor-detent=profanity]',
+                                     '#mobileCensor button[data-censor-detent=corporate]']:
+                        box = page.locator(selector).bounding_box()
+                        assert box and box['width'] > 0 and box['height'] > 0, (width, selector, box)
+                        assert rack['x'] <= box['x'] and box['x'] + box['width'] <= rack['right'] + 1, (width, selector, box)
+                        assert rack['y'] <= box['y'] and box['y'] + box['height'] <= rack['bottom'] + 1, (width, selector, box)
+                    if width == 390:
+                        page.locator('#tracksButton').click()
+                        page.wait_for_function('document.querySelector("#sidePanel").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
+                        page.locator('#panelClose').click()
                 else:
                     assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
                 # Rapid words stay on one fitted presentation, with no horizontal
@@ -147,7 +161,7 @@ def main():
                     page.set_viewport_size({'width': 844, 'height': 390})
                     page.wait_for_function('document.documentElement.dataset.playerLayout==="landscape"&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
                     page.set_viewport_size({'width': width, 'height': height})
-                    page.wait_for_function('document.documentElement.dataset.playerLayout==="portrait"&&document.querySelector(".hardware").getBoundingClientRect().height===164&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
+                    page.wait_for_function('document.documentElement.dataset.playerLayout==="portrait"&&document.querySelector(".hardware").getBoundingClientRect().height===GBRDisplay.dockHeight&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
                 for control in ['#play', '#prev', '#next']:
                     assert page.locator(control).evaluate('e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}'), (width, control)
                 page.wait_for_timeout(180)

@@ -42,6 +42,7 @@
       root.style.setProperty('--playing-cover-size',m.cover+'px');
       root.style.setProperty('--lead-row-height',m.lead+'px');
       root.style.setProperty('--backing-row-height',m.backing+'px');
+      root.style.setProperty('--mobile-panel-height',m.dockHeight+'px');
     }
   }
   window.GBRDisplay = Object.freeze({
@@ -49,6 +50,7 @@
     get mobile() { return mobile(); },
     get landscape() { return landscape(); },
     get coverSize() { return sizes().cover; },
+    get dockHeight() { return sizes().dockHeight; },
     get lyricHeight() { const m=sizes();return m.lead+m.backing; },
     layout,
   });

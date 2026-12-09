@@ -64,9 +64,10 @@
     const landscape=width>height&&width<=1180&&height<=600,mobile=width<=900||landscape;
     const scale=mobile?1:Math.max(1,Math.min(2.5,width/1920,height/1080));
     const lead=mobile?62:72*scale,backing=mobile?32:34*scale,gap=mobile?8:12*scale;
-    const cover=landscape?Math.max(96,Math.min(252,height-184)):mobile?Math.max(96,Math.min(252,height-76-164-lead-backing-gap-12)):450*scale;
+    const dockHeight=landscape?103:mobile?205:0;
+    const cover=landscape?Math.max(96,Math.min(252,height-84-dockHeight-18)):mobile?Math.max(96,Math.min(252,height-76-dockHeight-lead-backing-gap-12)):450*scale;
     const lyricWidth=landscape?Math.max(140,Math.min(640,width-cover-24-32)):mobile?Math.min(width-32,Math.max(cover,width*.9)):cover;
-    return {scale,lead,backing,gap,cover,lyricWidth,layout:landscape?'landscape':mobile?'portrait':'desktop'};
+    return {scale,lead,backing,gap,cover,dockHeight,lyricWidth,layout:landscape?'landscape':mobile?'portrait':'desktop'};
   }
   // The player and Studio share the actual DOM renderer, not an imitation.
   function createRenderer(root){

@@ -84,7 +84,7 @@ def stage(root, target):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
-        for asset in ('censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','dj-kristoff.js'):
+        for asset in ('censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js'):
             digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
         (target/name).write_text(html,encoding='utf-8')
