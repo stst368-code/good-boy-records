@@ -54,33 +54,61 @@ def main():
                 page.wait_for_function('()=>tracks.length===1&&lyricLanes.secondary.items.length===1')
                 page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=1}')
                 page.wait_for_function('()=>{const r=document.getElementById("lyric").getBoundingClientRect();return r.width>0&&r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight}')
-                control=page.locator('#mobileCensor' if page.evaluate('GBRDisplay.mobile') else '#deskCensor')
-                assert control.is_visible()
-                control.press('Home');assert control.get_attribute('aria-valuetext')=='None'
+                mobile=page.evaluate('GBRDisplay.mobile')
+                dial=page.locator('#deskCensor')
+                off=page.locator('#mobileCensor [data-censor-detent=none]')
+                profanity=page.locator('#mobileCensor [data-censor-detent=profanity]')
+                corporate=page.locator('#mobileCensor [data-censor-detent=corporate]')
+                if mobile:
+                    off.click()
+                    assert off.get_attribute('aria-pressed')=='true'
+                else:
+                    dial.press('Home')
+                    assert dial.get_attribute('aria-valuetext')=='Off'
                 page.locator('#play').click();page.wait_for_function('()=>!audio.paused&&audio.currentTime>.3')
                 page.evaluate('updateLyrics(true)')
                 assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='fuck'
                 assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='death'
                 before=page.evaluate('audio.currentTime')
                 page.evaluate("()=>{window.events={pause:0,seeking:0,loadstart:0};for(const event of Object.keys(events))audio.addEventListener(event,()=>events[event]++)}")
-                control.click();page.wait_for_function('()=>censorEnabled&&liveCensor.enabled&&liveCensor.input.gain.value<.01')
+                (profanity if mobile else dial).click()
+                page.wait_for_function('()=>censorEnabled&&liveCensor.enabled&&liveCensor.input.gain.value<.01')
                 assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='####'
                 page.wait_for_timeout(150)
                 assert page.evaluate('audio.currentTime')>before
                 assert page.evaluate('events')=={'pause':0,'seeking':0,'loadstart':0}
-                assert control.get_attribute('aria-valuetext')=='Profanity'
+                assert dial.get_attribute('aria-valuetext')=='Profanity'
+                assert profanity.get_attribute('aria-pressed')=='true'
                 assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='death'
-                control.press('ArrowRight');page.wait_for_function("censorMode==='corporate'&&liveCensor.mode==='corporate'")
-                assert control.get_attribute('aria-valuetext')=='Corporate'
+                if mobile:
+                    corporate.click()
+                else:
+                    dial.press('ArrowRight')
+                page.wait_for_function("censorMode==='corporate'&&liveCensor.mode==='corporate'")
+                assert dial.get_attribute('aria-valuetext')=='Corporate'
+                assert corporate.get_attribute('aria-pressed')=='true'
                 assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='#####'
-                control.press('Home');page.wait_for_function('()=>!censorEnabled&&liveCensor.input.gain.value>.99')
+                if mobile:
+                    off.click()
+                else:
+                    dial.press('Home')
+                page.wait_for_function('()=>!censorEnabled&&liveCensor.input.gain.value>.99')
                 assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='fuck'
-                control.hover();page.mouse.wheel(0,-30)
-                page.wait_for_function("censorMode==='profanity'")
-                knob=control.bounding_box();x=knob['x']+knob['width']/2;y=knob['y']+knob['height']/2
-                page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-60,steps=6);page.mouse.up()
-                page.wait_for_function("censorMode==='corporate'")
-                control.press('Home');page.wait_for_function('liveCensor.input.gain.value>.99')
+                if mobile:
+                    toggle=page.locator('#mobileDjKristoff')
+                    toggle.press('Space')
+                    assert toggle.get_attribute('aria-pressed')=='true'
+                    assert page.locator('#djKristoff').get_attribute('aria-pressed')=='true'
+                    assert page.evaluate("localStorage.getItem('gbr-dj-kristoff')")=='true'
+                    toggle.click()
+                    assert toggle.get_attribute('aria-pressed')=='false'
+                else:
+                    dial.hover();page.mouse.wheel(0,-30)
+                    page.wait_for_function("censorMode==='profanity'")
+                    knob=dial.bounding_box();x=knob['x']+knob['width']/2;y=knob['y']+knob['height']/2
+                    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-60,steps=6);page.mouse.up()
+                    page.wait_for_function("censorMode==='corporate'")
+                    dial.press('Home');page.wait_for_function('liveCensor.input.gain.value>.99')
                 assert not page.evaluate('audio.paused')
                 assert page.evaluate('events')=={'pause':0,'seeking':0,'loadstart':0}
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')

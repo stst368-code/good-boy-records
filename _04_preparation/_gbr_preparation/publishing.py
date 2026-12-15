@@ -18,8 +18,8 @@ from urllib.error import HTTPError
 
 from .service import canonical, digest, now
 from .editorial import lighting
-from .release_catalogue import (POINTER, destination, display_title, read_catalogue, remove_other,
-                                release_url)
+from .release_catalogue import (POINTER, FIRST_PUBLICATION_SQL, destination, display_title,
+                                read_catalogue, remove_other, release_url, retain_release_date)
 
 PUBLIC_BASE = 'https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
 DEFAULTS = {'endpoint': '', 'bucket': '', 'public_base': PUBLIC_BASE,
@@ -583,6 +583,7 @@ class Publisher:
             if reuse:
                 track.update(id=reuse['track']['id'],shareToken=reuse['track']['shareToken'])
                 if reuse['track'].get('legacy_id'):track['legacy_id']=reuse['track']['legacy_id']
+                if reuse['track'].get('release_date'):track['release_date']=reuse['track']['release_date']
                 if not patch.get('cluster') and reuse['track'].get('genre'):track['genre']={**reuse['track']['genre'],'child_genre':patch.get('style') or reuse['track']['genre'].get('child_genre','Unspecified')}
             if 'display_order' in patch:track['display_order']=patch['display_order']
             def checkpoint(value):return str(value or '').replace('\\','/').rsplit('/',1)[-1]
@@ -602,7 +603,7 @@ class Publisher:
                     # infer style from an unrelated YAML version field.
                     for key in ('genre','variant','version'):
                         if key in old:track[key]=old[key]
-                for key in ('story','style','provenance'):
+                for key in ('story','style','provenance','release_date'):
                     if key in old:track[key]=old[key]
                 if track.get('lyrics_url') and old.get('lyrics',{}).get('wordTiming') and not options.get('timed_lyrics'):
                     track['lyrics']['wordTiming']={**old['lyrics']['wordTiming'],'src':track['lyrics_url']}
@@ -731,6 +732,9 @@ class Publisher:
                     newer=self.db.one('SELECT rowid FROM processing_tasks WHERE id=?',(current['release_id'],))
                     mine=self.db.one('SELECT rowid FROM processing_tasks WHERE id=?',(pid,))
                     if not newer or newer['rowid']>=mine['rowid']:raise ValueError('A newer release replaced this preview; use that release instead')
+            history=self.db.one(FIRST_PUBLICATION_SQL,(gid,))
+            recorded_at=(history['first_at'],)
+            first_release=not present and not other_tracks and not recipe['track'].get('legacy_id') and (selection['status']!='published' or recipe.get('imported'))
             publish_pointer=None
             if not present or present.get('release_id')!=pid or recipe['track']['id'] in catalogue.get('withdrawn',[]):
                 self.validate_preview(gid,recipe)
@@ -739,9 +743,11 @@ class Publisher:
                     self.progress(identifier,phase='uploading',completed=index,total=len(recipe['files']),message=Path(item['path']).name)
                     store.upload(item);store.public_check(settings['public_base']+'/'+item['key'],origin)
                 self.eligible(gid)
+                stamp=now()
+                retain_release_date(recipe['track'],present,*other_tracks,recorded_at=recorded_at,first_publish_at=stamp if first_release else None)
                 catalogue['tracks']=[t for t in catalogue['tracks'] if t.get('id')!=recipe['track']['id']]+[recipe['track']]
                 catalogue['withdrawn']=[t for t in catalogue.get('withdrawn',[]) if t!=recipe['track']['id']]
-                catalogue['generated_at']=now();raw=encoded(catalogue)
+                catalogue['generated_at']=stamp;raw=encoded(catalogue)
                 snapshot=pointer.rsplit('/',1)[0]+'/catalogues/'+hashlib.sha256(raw).hexdigest()+'.json'
                 try:store.compare_put(snapshot,raw,immutable=True)
                 except Exception:
@@ -750,6 +756,8 @@ class Publisher:
                 # One compare-and-swap prevents concurrent publishers losing tracks.
                 # An unknown response is reconciled by the next explicit retry.
                 publish_pointer=lambda:store.compare_put(pointer,raw,etag=etag)
+            else:
+                retain_release_date(recipe['track'],present,*other_tracks,recorded_at=recorded_at)
             remove_other(store,recipe['track'],visibility,other_track.get('release_id') if other_track else None,placements=self.library.room_ids())
             self._record_published(identifier,pid,gid,recipe,settings,publish_pointer)
         except Exception as exc:
@@ -767,6 +775,8 @@ class Publisher:
             if old[0] != 'published' and self.published_alias(c, gid):
                 raise ValueError(DUPLICATE_RELEASE)
             if publish_pointer:publish_pointer()
+            if recipe['track'].get('release_date'):
+                c.execute("UPDATE processing_tasks SET recipe_json=json_set(recipe_json,'$.track.release_date',?) WHERE id=?",(recipe['track']['release_date'],pid))
             from .release_catalogue import share_token
             url=progress['url']
             c.execute("UPDATE publishing_selection SET status='published',published_at=?,external_reference=?,updated_at=? WHERE generation_id=?",(now(),url,now(),gid))

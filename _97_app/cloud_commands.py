@@ -56,6 +56,9 @@ def build(destination=None):
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_annotations.py','mastering.py','editorial.py','censorship.py','artwork.py','release_catalogue.py','video_model.py']:
         shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)
+    historical=ROOT/'_96_website/_data/release-dates.json'
+    dates=json.loads(historical.read_text(encoding='utf-8')) if historical.is_file() else {}
+    (prep/'_release_dates.py').write_text('DATES='+repr(dates)+'\n',encoding='utf-8')
     public=destination/'public';public.mkdir(exist_ok=True)
     for path in (SOURCE/'_static').iterdir():shutil.copyfile(path,public/path.name)
     shutil.copytree(ROOT/'_03_review/_generation_review/_review/_static',public/'static',dirs_exist_ok=True)

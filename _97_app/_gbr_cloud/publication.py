@@ -2,7 +2,8 @@
 import json
 from .codec import canonical,sha,MAX_JSON
 from .core import Conflict,now
-from _gbr_preparation.release_catalogue import destination,display_title,release_genre,share_token
+from _gbr_preparation.release_catalogue import (FIRST_PUBLICATION_SQL,destination,display_title,
+                                                release_genre,retain_release_date,share_token)
 from _gbr_preparation.project_model import projected_words,raw_lyrics,duration
 
 PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
@@ -80,9 +81,17 @@ async def publish(studio,public,task,assets,device,token):
         track['model']={'name':checkpoint(meta.get('model')),'dit':checkpoint(meta.get('dit')),'textEncoder':checkpoint(meta.get('text_encoder'))}
         track['generation']={key:meta.get(field) for key,field in [('encoderCfg','encoder_cfg'),('topK','top_k'),('samplerCfg','sampler_cfg'),('steps','sampler_steps')]}
         track['generation'].update({key:str(meta[field]) if meta.get(field) is not None else None for key,field in [('encoderSeed','encoder_seed'),('samplerSeed','sampler_seed'),('sampler','sampler'),('scheduler','scheduler')]})
+    desktop_history=await studio.one(FIRST_PUBLICATION_SQL,(gid,))
+    cloud_history=await studio.one("""SELECT MIN(COALESCE(json_extract(t.recipe_json,'$.track.release_date'),t.completed_at)) first_at FROM processing_tasks t
+        JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND t.kind='release_prepare' AND t.status='done'""",(gid,))
+    recorded_at=(desktop_history['first_at'],cloud_history['first_at'])
+    selection=await studio.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+    first_release=not (selection and selection['status']=='published') and not track.get('legacy_id')
+    retain_release_date(track,old,recorded_at=recorded_at)
     target=settings['visibility'];pointer,format_name=destination(target)
     # Assets are present before the catalogue changes. Conditional writes preserve unrelated concurrent releases.
     async def change(room,include):
+        nonlocal first_release
         await studio.lease(task['id'],device,token)
         path,fmt=destination(room)
         for attempt in range(5):
@@ -92,13 +101,22 @@ async def publish(studio,public,task,assets,device,token):
             if catalogue.get('format')!=fmt or not isinstance(catalogue.get('tracks'),list):raise ValueError('Unknown website catalogue format; retained it')
             present=next((t for t in catalogue['tracks'] if t['id']==identifier),None)
             if present and present.get('release_id') not in {None,task['id'],old.get('release_id')}:raise Conflict('Another release replaced this public recording; reload before retrying')
+            if present:
+                first_release=False
+                retain_release_date(track,present,recorded_at=recorded_at)
             catalogue['tracks']=[t for t in catalogue['tracks'] if t['id']!=identifier]
-            if include:catalogue['tracks'].append(track)
+            candidate={**track}
+            stamp=now()
+            if include:
+                retain_release_date(candidate,old,recorded_at=recorded_at,first_publish_at=stamp if first_release else None)
+                catalogue['tracks'].append(candidate)
             withdrawn=set(catalogue.get('withdrawn',[]));withdrawn.discard(identifier) if include else withdrawn.add(identifier)
-            catalogue.update(withdrawn=sorted(withdrawn),generated_at=now())
+            catalogue.update(withdrawn=sorted(withdrawn),generated_at=stamp)
             encoded=(canonical(catalogue)+'\n').encode();snapshot=path.rsplit('/',1)[0]+'/catalogues/'+sha(encoded)+'.json'
             await public.put(snapshot,encoded,'application/json')
-            if await public.compare_put(path,encoded,etag):return
+            if await public.compare_put(path,encoded,etag):
+                if include:track.update(candidate)
+                return
         raise Conflict('Website catalogue changed repeatedly; retry publication. Saved recordings are retained')
     # Preserve the existing room unless the owner explicitly chose to move it.
     old_room=old.get('visibility')

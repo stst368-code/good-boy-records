@@ -93,9 +93,13 @@ def test_published_lyric_and_artwork_revisions_stay_in_the_one_bundle(publicatio
     assert not list(prep.tracks.rglob('*.flac')) and not review.db.all('PRAGMA foreign_key_check')
 
 
-def test_multiple_rooms_have_distinct_entrances_and_publication_catalogues(publication):
+def test_multiple_rooms_have_distinct_entrances_and_publication_catalogues(publication, monkeypatch):
     review,prep,publisher,store,gid,_,_=publication
     pid,recipe=published(publication,art=True)
+    release_date=recipe['track']['release_date']
+    from datetime import date,timedelta
+    later=(date.fromisoformat(release_date)+timedelta(days=1)).isoformat()+'T12:00:00+00:00'
+    monkeypatch.setattr('_gbr_preparation.publishing.now',lambda:later)
     settings=publisher.library.settings()
     settings['rooms'].extend([{'id':'demos','name':'The demo room','entry_track_id':recipe['track']['id'],'enabled':True,'order':3},
                               {'id':'rarities','name':'Rarities','entry_track_id':None,'enabled':True,'order':4}])
@@ -107,6 +111,8 @@ def test_multiple_rooms_have_distinct_entrances_and_publication_catalogues(publi
         for other in publisher.library.room_ids():
             data=json.loads(store.objects.get(destination(other)[0],b'{"tracks":[]}'))
             assert any(t['id']==recipe['track']['id'] for t in data['tracks'])==(other==room)
+            if other==room:
+                assert next(t['release_date'] for t in data['tracks'] if t['id']==recipe['track']['id'])==release_date
     stale=copy.deepcopy(settings)
     with pytest.raises(ValueError,match='changed'):publisher.library.save_settings(stale)
     invalid=publisher.library.settings();invalid['rooms'][-1]['entry_track_id']=recipe['track']['id']

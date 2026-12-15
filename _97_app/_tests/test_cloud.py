@@ -324,6 +324,7 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         assert len(catalogue['tracks'])==1
         track=catalogue['tracks'][0]
         assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
+        assert track['release_date']==catalogue['generated_at'][:10]
         assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='published'
         assert run(core.projects(published=True))['projects'][0]['generation_id']=='generation'
 

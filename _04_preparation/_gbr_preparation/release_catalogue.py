@@ -3,9 +3,55 @@ import hashlib
 import json
 import re
 import unicodedata
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 POINTER = 'gbr/v2/catalogue.json'
 HIDDEN_POINTER = 'gbr/v2/hidden/catalogue.json'
+
+# A library import records when an old release was imported into Studio.
+# Only completed publication receipts are evidence of when the website release went live.
+FIRST_PUBLICATION_SQL = """SELECT MIN(COALESCE(json_extract(p.recipe_json,'$.track.release_date'),t.completed_at)) AS first_at
+    FROM processing_tasks t LEFT JOIN processing_tasks p ON p.id=json_extract(t.recipe_json,'$.prepared_id')
+    WHERE t.generation_id=? AND t.kind='release_publish' AND t.status='done'
+    AND COALESCE(json_extract(t.telemetry_json,'$.phase'),'')<>'imported'"""
+
+
+def release_day(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value).isoformat()
+        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return stamp.astimezone(timezone.utc).date().isoformat() if stamp.tzinfo else stamp.date().isoformat()
+    except ValueError:
+        return None
+
+
+def historical_release_dates():
+    try:
+        from ._release_dates import DATES
+        return DATES
+    except ImportError:
+        path = Path(__file__).resolve().parents[2] / '_96_website/_data/release-dates.json'
+        return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+
+
+def retain_release_date(track, *previous, recorded_at=(), first_publish_at=None):
+    """Keep the earliest recorded publication day through edits and room changes."""
+    history = historical_release_dates()
+    candidates = list(recorded_at)
+    for item in (track, *previous):
+        if item:
+            candidates.extend((item.get('release_date'), history.get(item.get('id')), history.get(item.get('legacy_id'))))
+    known = min((day for value in candidates if (day := release_day(value))), default=None)
+    original = known or release_day(first_publish_at)
+    if original:
+        track['release_date'] = original
+    else:
+        track.pop('release_date', None)
+    return original
 
 
 def release_genre(meta):

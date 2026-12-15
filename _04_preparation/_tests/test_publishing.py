@@ -107,12 +107,15 @@ def test_success_verified_publication_merges_tracks_and_moves_one_local_bundle(p
     pid,recipe=prepare(publication)
     job=publisher.start_publish(pid)['id'];row=wait(review.db,job);assert row['status']=='done',row['error']
     tracks=json.loads(store.objects[POINTER])['tracks'];assert len(tracks)==2 and tracks[0]['id']=='existing'
+    release_date=tracks[1]['release_date']
+    assert release_date==json.loads(store.objects[POINTER])['generated_at'][:10]
     assert len(store.checked)==len(recipe['files'])
     assert review.db.one('SELECT status FROM publishing_selection')['status']=='published'
     assert '?s=' in json.loads(row['telemetry_json'])['url']
     moved=prep.source(gid)[1];assert not source.exists() and moved.is_relative_to(prep.showcase)
     assert moved.read_bytes() and next(moved.parent.glob('*.yaml')).read_bytes()==yaml
     final=json.loads(review.db.one('SELECT recipe_json FROM processing_tasks WHERE id=?',(pid,))['recipe_json'])
+    assert final['track']['release_date']==release_date
     assert all(Path(item['path']).is_file() for item in final['files'])
     assert all(not Path(item['path']).exists() for item in recipe['files'])
     assert not prep.projects()['projects'] and not publisher.projects()['projects']
@@ -121,6 +124,7 @@ def test_success_verified_publication_merges_tracks_and_moves_one_local_bundle(p
     assert all(Path(a['uri']).is_file() for a in review.db.all("SELECT uri FROM generation_artifacts WHERE kind='release_asset'"))
     retry=publisher.start_publish(pid)['id'];assert wait(review.db,retry)['status']=='done'
     assert len(json.loads(store.objects[POINTER])['tracks'])==2
+    assert json.loads(store.objects[POINTER])['tracks'][1]['release_date']==release_date
     publisher.start_withdraw(pid)
     assert [t['id'] for t in json.loads(store.objects[POINTER])['tracks']]==['existing']
     assert review.db.one('SELECT status FROM publishing_selection')['status']=='withdrawn'

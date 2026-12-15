@@ -241,7 +241,7 @@ class LibraryImport:
             finally:temporary.unlink(missing_ok=True)
         public={key:copy.deepcopy(value) for key,value in (item.get('track') or {}).items() if key in {
             'id','displayTitle','title','variant','version','shareToken','genre','audio','artwork_url','lyrics_url','playback_url',
-            'lyrics','album','story','style','provenance','model','generation','composition','language','explicit','generation_datetime'}}
+            'lyrics','album','story','style','provenance','model','generation','composition','language','explicit','generation_datetime','release_date'}}
         public_id=public.get('id') or 'gbr-legacy-'+aid[:24]
         public.update(id=public_id,displayTitle=public.get('displayTitle') or meta['title'],title=public.get('displayTitle') or meta['title'],
                       shareToken=public.get('shareToken') or share_token(public_id,'release'),visibility=item['room'],
