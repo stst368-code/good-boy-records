@@ -117,7 +117,18 @@ def main():
             page.keyboard.up('Control')
             page.mouse.move(start['x']+(bounds['width']-100)*.22/span,start['y'])
             assert page.locator('#songTimeline').get_attribute('data-snap-time') is None
+            def guide_at(seconds):
+                start,span=view()
+                return page.locator('#songTimeline').evaluate('''(canvas,args)=>{
+                    const scale=canvas.width/canvas.clientWidth,x=(90+(args.seconds-args.start)/args.span*(canvas.clientWidth-100))*scale;
+                    const y=Math.round(35*canvas.height/Number(canvas.dataset.logicalHeight));
+                    const pixels=canvas.getContext('2d').getImageData(Math.floor(x)-2,y,5,1).data;
+                    for(let i=0;i<pixels.length;i+=4)if(pixels[i]-pixels[i+2]>35&&pixels[i+1]-pixels[i+2]>20)return true;
+                    return false;
+                }''',{'seconds':seconds,'start':start,'span':span})
+            assert guide_at(.72), 'Dragging a lyric should draw its start guide across the waveform'
             page.mouse.up();assert abs(draft()['words'][0]['start']-.72)<.005
+            assert not guide_at(.72), 'The alignment guide should disappear after the drag'
             page.locator('#songUndo').click();page.locator('#songFit').click()
             before_trim=prep.song_projects.get(gid)['project']['words'];start=point(.75)
             page.keyboard.down('Alt');page.mouse.move(**start);page.mouse.down()
