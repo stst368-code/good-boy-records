@@ -156,6 +156,10 @@ class Bridge:
         self.error='; '.join(errors[:3])+(f'; {len(errors)-3} more recordings need attention' if len(errors)>3 else '')
 
     def handles(self,path):
+        # These scripts and styles belong to the local UI bundle. Proxy only
+        # the data routes so desktop can load with an older hosted deployment.
+        if path.startswith('/api/preparation/lyric-assets/') or path == '/api/censorship/matcher.js':
+            return False
         return self.configured and (path.startswith('/api/preparation/') or path.startswith('/api/censorship') or
               path.startswith('/api/releases/projects/') or path.startswith('/api/releases/activity') or
               path.startswith('/api/releases/library/recordings/') and path.endswith('/prepare') or

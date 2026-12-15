@@ -97,7 +97,7 @@ class CloudStudio:
         versions=await self.db.all("SELECT id,created_at,json_extract(recipe_json,'$.label') label FROM processing_tasks WHERE generation_id=? AND kind='song_project' AND status='done' ORDER BY rowid DESC LIMIT 100",(gid,))
         return {'revision_id':identifier,'source_sha256':head['source_sha256'],'source_duration':json.loads(head['source_json'])['duration'],
                 'source_artifact_id':recipe.get('input_artifact_id'),'lyrics_sha256':recipe.get('lyrics_sha256'),
-                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'duration':duration(document),'versions':versions}
+                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,'duration':duration(document),'versions':versions}
 
     async def encoded_recipe(self,value):
         raw=canonical(value)

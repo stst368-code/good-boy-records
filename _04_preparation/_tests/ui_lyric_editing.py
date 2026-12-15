@@ -195,7 +195,7 @@ def main():
             before_copy=draft()['words'];copied=before_copy[:2]
             page.locator('#songTimeline').focus();page.keyboard.press('Control+c')
             assert '2 words copied' in page.locator('#songClipboardStatus').inner_text()
-            page.mouse.click(**point(6.6,12));page.keyboard.press('Control+v')
+            page.locator('#songFit').click();page.mouse.click(**point(6.6,12));page.keyboard.press('Control+v')
             try:page.wait_for_function("()=>document.getElementById('songClipboardStatus').textContent.includes('2 words pasted')")
             except Exception:
                 page.screenshot(path='/tmp/gbr-lyric-clipboard-failure.png',full_page=True)
@@ -204,14 +204,14 @@ def main():
                     'copied':copied,'words':draft()['words']}),flush=True)
                 raise
             pasted=draft()['words'];made=[w for w in pasted if w['id'] not in {v['id'] for v in before_copy}]
-            assert len(made)==2 and made[0]['start']>6.55 and made[0]['start']<6.65
+            assert len(made)==2 and made[0]['start']>6.55 and made[0]['start']<6.65,(made,view())
             for original,copy in zip(copied,made):
                 for key in ['text','parts','backing','language','censor_override']:
                     assert copy.get(key)==original.get(key),key
                 assert abs((copy['end']-copy['start'])-(original['end']-original['start']))<.001
             page.locator('#songUndo').click();assert draft()['words']==before_copy
             ui.pick_word(page,0);page.locator('#workbenchTab-queue').click();page.locator('#songCopyWords').click()
-            page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click();page.locator('#workbenchTab-lyrics').click()
+            page.locator('#songFit').click();page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click();page.locator('#workbenchTab-lyrics').click()
             assert len(draft()['words'])==len(before_copy)+1
             page.locator('#songUndo').click();assert draft()['words']==before_copy
             # Copy/paste in a text field keeps ordinary browser text editing.

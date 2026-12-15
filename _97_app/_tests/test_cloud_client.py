@@ -87,6 +87,13 @@ def test_desktop_streaming_proxy_uses_gbr_identity(endpoint,tmp_path):
     url,requests=endpoint;bridge=Bridge(tmp_path,None)
     bridge.config.parent.mkdir(parents=True)
     bridge.config.write_text(json.dumps({'url':url,'token':'synthetic-device-token'}))
+    # The current desktop modules must never import files from an older
+    # hosted bundle even with Cloud Studio configured.
+    for asset in ('lyric-presentation.js','lyric-view.css','lighting.js'):
+        assert not bridge.handles('/api/preparation/lyric-assets/'+asset)
+    assert not bridge.handles('/api/censorship/matcher.js')
+    assert bridge.handles('/api/censorship/runtime')
+    assert bridge.handles('/api/preparation/artifacts/sound')
     app=FastAPI()
     @app.get('/api/preparation/artifacts/{identifier}')
     async def proxy(identifier:str,request:Request):return await bridge.proxy(request)

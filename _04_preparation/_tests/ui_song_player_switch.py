@@ -19,23 +19,29 @@ window.Audio=class {
 window.AudioContext=class {
  currentTime=0;destination={};resume=async()=>{};close=async()=>{};
  decodeAudioData=raw=>new Promise(resolve=>{const done=()=>resolve({label:raw.label,sampleRate:44100,length:441000,numberOfChannels:1});fixture.resolve[raw.label]=done;if(fixture.autoDecode)done();});
- createGain=()=>({gain:{value:1},connect(){},disconnect(){}});
+ createGain=()=>({gain:{value:1,setValueAtTime(value){this.value=value;},setValueCurveAtTime(values){this.value=values.at(-1);}},connect(){},disconnect(){}});
  createBufferSource=()=>({buffer:null,playbackRate:{value:1},connect(){},disconnect(){},stop(){},start(){fixture.played.push(this.buffer.label)}});
 };
 const song={segments:[{id:'music',kind:'audio',start:0,end:10,mode:'normal'}],sounds:[]};
 window.player=createSongPlayer({getProject:()=>song,sourceUrl:()=>fixture.source,toast:message=>{throw Error(message)}});
 window.ready=true;
 </script>'''
-    model=(ROOT/'_04_preparation/_static/song-model.js').read_text()
-    scrub=(ROOT/'_04_preparation/_static/song-scrub.js').read_text()
+    assets=ROOT/'_04_preparation/_static'
+    modules={name:(assets/name).read_text() for name in ('song-model.js','song-scrub.js','waveform-tools.js')}
+    modules['song-player.js']=module
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=browser_path,headless=True,args=['--no-sandbox'])
         page=browser.new_page()
         def route(request):
             url=request.request.url
-            source=module if url.endswith('/song-player.js') else model if url.endswith('/song-model.js') else scrub if url.endswith('/song-scrub.js') else html
-            request.fulfill(body=source,content_type='text/javascript' if url.endswith('.js') else 'text/html')
-        page.route('http://gbr.test/**',route);page.goto('http://gbr.test')
+            name=url.rsplit('/',1)[-1]
+            if name in modules:
+                request.fulfill(body=modules[name],content_type='text/javascript')
+            elif not name:
+                request.fulfill(body=html,content_type='text/html')
+            else:
+                request.fulfill(status=404)
+        page.route('http://gbr.test/**',route);page.goto('http://gbr.test/')
         page.wait_for_function('window.ready')
         page.evaluate('()=>{window.first=player.play();}')
         page.wait_for_function("()=>Boolean(fixture.resolve.first)")

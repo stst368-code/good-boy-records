@@ -35,7 +35,7 @@ class SongProjects:
             return {'revision_id':latest['id'],'source_sha256':latest['input_sha256'],
                     'source_artifact_id':recipe.get('input_artifact_id'),
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),
-                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],
+                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],'timeline_audio_edits':True,
                     'duration':duration(recipe['project']),'versions':self.versions(gid)}
         current=self.prep.editorial(gid,input_artifact_id,ready=ready)
         from .service import DEFAULT_MIX
@@ -48,7 +48,7 @@ class SongProjects:
         return {'revision_id':None,'source_sha256':current['source_sha256'],
                 'source_artifact_id':input_artifact_id,'source_duration':current['duration'],
                 'lyrics_sha256':current['lyrics_sha256'],'lyric_task_id':current['lyric_task_id'],
-                'project':document,'duration':current['duration'],'versions':[]}
+                'project':document,'timeline_audio_edits':True,'duration':current['duration'],'versions':[]}
 
     def save(self,gid,data):
         from .service import digest,canonical

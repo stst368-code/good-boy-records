@@ -150,8 +150,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(musicChanged||JSON.stringify(before.mix)!==JSON.stringify(document.mix)||before.stem_task_id!==document.stem_task_id){player.invalidate(musicChanged);q('songListen').value='draft';q('songListen').options[1].disabled=true;lastPreview='';}
   syncMix();lyricProjection=words(document);viewSpan=clamp(viewSpan,.25,Math.max(.25,duration(document)));viewStart=clamp(viewStart,0,Math.max(0,duration(document)-viewSpan));cache();rangeInputs();state();draw();inspect();lyricText();renders();
  }
+ function requireAudioEditSupport(){
+  if(!data?.timeline_audio_edits)throw Error('Update the hosted Cloud Studio to save or process these edits. Your changes are kept in this browser’s draft.');
+ }
  async function save(label='Song edit'){
   if(!document)throw Error('Choose a song first');if(renderBusy)throw Error('Wait for this version to finish saving');
+  if(document.vocal_cuts?.length||document.segments.some(segment=>segment.crossfade_in>0)||
+     document.words.some(word=>word.parts?.some(part=>part.emphasis!=null&&part.emphasis!==100)))requireAudioEditSupport();
   renderBusy=true;q('songSave').disabled=true;q('songSaveState').textContent='Saving song version…';
   const current=ticket,before=JSON.stringify(document);
   try{
@@ -893,6 +898,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  });
  q('songPasteWords').onclick=guard(()=>pastedLyrics(lyricClipboard));
  async function runAlignment(device='auto',refine=false,forStems=false){
+  if(forStems)requireAudioEditSupport();
   const request=ticket;
   q('songAlignmentStatus').textContent=refine?'Saving lyrics for refinement…':'Saving lyrics for alignment…';
   if(dirty||!revision)await save(refine?'Before lyric refinement':'Before lyric alignment');
