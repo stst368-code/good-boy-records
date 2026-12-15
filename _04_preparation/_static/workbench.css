@@ -282,3 +282,14 @@
 }
 
 #preparationView.timeline-workbench:has(#prepWorkspace[hidden]) .song-save{display:none!important}
+.timeline-workbench #songWaveformResolution{font:10px ui-monospace,monospace;color:#a2b9c8;white-space:nowrap}
+
+.timeline-workbench .song-part-emphasis-label{font-size:10px;color:#9bb7c6;margin-top:1px}
+.timeline-workbench .song-cut-tools{display:flex;align-items:center;gap:4px;min-width:0}
+.timeline-workbench .song-cut-tools label{white-space:nowrap}
+.timeline-workbench .song-cut-tools button{white-space:nowrap}
+#preparationView.timeline-workbench .song-cut-tools #songJoinFade{max-width:93px}
+#songVocalStatus{font-size:11px;color:#d9b879}
+@media(max-width:1079px){.timeline-workbench .song-cut-tools{flex-wrap:wrap;flex:1 1 100%}}
+
+@media(max-width:1300px){.timeline-workbench .song-timeline-tools{flex-wrap:wrap}.timeline-workbench #songSnapStatus{flex:1 1 auto}}

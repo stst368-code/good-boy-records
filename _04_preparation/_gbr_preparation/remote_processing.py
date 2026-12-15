@@ -175,6 +175,7 @@ class RemoteProcessing:
                 if {entry.filename for entry in entries}!={'result.json',*(item.get('file','') for item in outputs)}:raise ValueError('Unexpected worker result files')
                 kinds=[entry.get('kind') for entry in outputs]
                 if kinds[0]!='lyric_alignment' or len(set(kinds))!=len(kinds) or set(kinds)-{'lyric_alignment','stem_vocals','stem_accompaniment'}:raise ValueError('Unexpected worker output kind')
+                if recipe.get('stems_only') and not {'stem_vocals','stem_accompaniment'}<=set(kinds):raise ValueError('A Demucs-only result needs both stems')
                 published=[]
                 for index,item in enumerate(outputs):
                     filename=item.get('file','')
@@ -198,9 +199,12 @@ class RemoteProcessing:
                             if word.get('language')!=original.get('language'):raise ValueError('Worker changed a supplied lyric language')
                             if original.get('confirmed') and any(word.get(key)!=original.get(key) for key in ['start','end','parts','confirmed']):
                                 raise ValueError('Worker changed a checked lyric anchor')
-                        if recipe['words'] and not any(word.get('start') is not None for word in lyrics['words']):raise ValueError('Alignment matched no supplied lyric words')
-                        from _gbr_alignment import alignment_result
-                        path.write_text(canonical(alignment_result(lyrics,recipe['words'],duration)),encoding='utf-8')
+                        if recipe.get('stems_only'):
+                            if not lyrics.get('stems_only'):raise ValueError('Update the processing worker for Demucs-only separation')
+                        else:
+                            if recipe['words'] and not any(word.get('start') is not None for word in lyrics['words']):raise ValueError('Alignment matched no supplied lyric words')
+                            from _gbr_alignment import alignment_result
+                            path.write_text(canonical(alignment_result(lyrics,recipe['words'],duration)),encoding='utf-8')
                         sha=digest(path)
                     else:
                         info=sf.info(path)

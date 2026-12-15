@@ -70,10 +70,11 @@ class CloudStudio:
     async def alignment(self,gid,language=None,identifier=None):
         from _gbr_alignment import alignment_result
         current=await self.project(gid)
-        rows=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 25",(gid,current['source_sha256']))
+        rows=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 ORDER BY rowid DESC LIMIT 25",(gid,current['source_sha256']))
         for row in rows:
             if identifier and row['id']!=identifier:continue
             task=await self.task(row['id'])
+            if task['recipe'].get('stems_only'):continue
             if language and task['recipe'].get('language')!=language:continue
             try:data=await self.sidecar(row['id'],'lyric_alignment')
             except KeyError:continue
@@ -102,7 +103,7 @@ class CloudStudio:
         raw=canonical(value)
         if len(raw.encode())<=16000:return raw,None
         ref=await put_json(self.bucket,value)
-        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','zone_id','import_asset_id','target_device_id'] if k in value}
+        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','stems_only','zone_id','import_asset_id','target_device_id'] if k in value}
         return canonical({**summary,'payload':ref}),ref
 
     def ref_statements(self,identifier,ref):
@@ -154,7 +155,7 @@ class CloudStudio:
         from _gbr_preparation.project_annotations import audio_key,annotations
         saved=await self.task(revision);recipe=saved['recipe'];project=recipe['project']
         signature=audio_key(project,saved['input_sha256'],recipe.get('clip_hashes',{}))
-        candidates=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='mix_master' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 25",(gid,saved['input_sha256']))
+        candidates=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='mix_master' AND status='done' AND input_sha256=? AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 ORDER BY rowid DESC LIMIT 25",(gid,saved['input_sha256']))
         for candidate in candidates:
             task=await self.task(candidate['id']);old=task['recipe']
             if not old.get('song_project'):continue
@@ -233,7 +234,11 @@ class CloudStudio:
             from _gbr_preparation.project_model import number
             number(body.get('start',0),0,project['duration'],'preview start')
             number(body.get('seconds',30),1,60,'preview length')
-        if kind=='lyric_alignment':body={**body,'language':project['project']['language']}
+        if kind=='lyric_alignment':
+            body={**body,'language':project['project']['language']}
+            if 'stems_only' in body:
+                if not isinstance(body['stems_only'],bool):raise ValueError('Invalid separation mode')
+                if body['stems_only']:body.update(refine=False,vocals_only=False)
         required=requirements(kind,project['project'],json.loads(head['source_json']))
         if body.get('target_device_id'):required['target_device_id']=body['target_device_id']
         recipe={'version':1,**body,'song_project_id':revision,'song_project':project['project'],
@@ -468,6 +473,7 @@ class CloudStudio:
         expected={'mix_master':{'master_candidate'},'mix_preview':{'preview_audio'},'visuals':{'visual_features'},
                   'lyric_alignment':{'lyric_alignment'},'release_prepare':{'release_asset'},'video_render':{'video_render'},
                   'video_clip':{'video_clip'},'video_import':{'video_clip'},'video_preview':{'video_preview'},'video_export':{'video_export'}}[task['kind']]
+        if task['kind']=='lyric_alignment' and task['recipe'].get('stems_only'):expected|={'stem_vocals','stem_accompaniment'}
         if not expected<={a['kind'] for a in assets}:raise ValueError('Missing required processing output')
         allowed=expected|{'project_lyrics','project_visuals','project_lighting','stem_vocals','stem_accompaniment'}
         statements=[]
@@ -484,7 +490,10 @@ class CloudStudio:
                 from _gbr_alignment import alignment_result
                 data=json.loads(await self.bucket.read(obj['key'],MAX_JSON))
                 if data.get('source_sha256')!=task['input_sha256']:raise ValueError('Alignment belongs to different audio')
-                clean=alignment_result(data,task['recipe']['song_project']['words'],task['recipe']['source_duration'])
+                if task['recipe'].get('stems_only'):
+                    if not data.get('stems_only'):raise ValueError('Update the processing worker for Demucs-only separation')
+                    clean=data
+                else:clean=alignment_result(data,task['recipe']['song_project']['words'],task['recipe']['source_duration'])
                 if canonical(clean['words'])!=canonical(data['words']):
                     raw=canonical(clean).encode();digest=sha(raw);key='gbr/studio/objects/'+digest[:2]+'/'+digest
                     await self.bucket.put(key,raw,'application/json');await self.register_object(digest,key,len(raw),'application/json')

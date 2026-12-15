@@ -342,6 +342,33 @@ def test_wrong_or_out_of_order_alignment_cannot_corrupt_source_words(cloud):
     assert run(core.project('generation'))['project']==value['project']
 
 
+
+def test_separation_receipt_keeps_lyrics_and_requires_both_stems(cloud):
+    core,_=cloud;value=save(core);identifier,_=device(core)
+    run(core.heartbeat(identifier,{'capabilities':['lyric_alignment'],'memory_available_bytes':16*1024**3,'scratch_available_bytes':20*1024**3}))
+    queued=run(core.enqueue('generation','lyric_alignment',{'stems_only':True,'refine':True,'vocals_only':True,'song_project_id':value['revision_id']}))
+    task=run(core.claim(identifier))['task']
+    assert task['recipe']['stems_only'] is True and not task['recipe']['refine'] and not task['recipe']['vocals_only']
+    encoded,ref=run(core.encoded_recipe({**task['recipe'],'large_field':'x'*17000}))
+    assert ref and json.loads(encoded)['stems_only'] is True
+
+    def asset(kind,raw,mime):
+        digest=hashlib.sha256(raw).hexdigest();key='test/'+kind
+        run(core.bucket.put(key,raw,mime));run(core.register_object(digest,key,len(raw),mime))
+        return {'kind':kind,'sha256':digest,'size':len(raw)}
+
+    receipt={'format':'gbr-lyrics-v1','source_sha256':task['input_sha256'],'language':'en','words':value['project']['words'],'stems_only':True}
+    lyric=asset('lyric_alignment',canonical(receipt).encode(),'application/json')
+    voice=asset('stem_vocals',b'fixture voice','audio/wav')
+    backing=asset('stem_accompaniment',b'fixture music','audio/wav')
+    with pytest.raises(ValueError,match='Missing required'):
+        run(core.complete(queued['id'],identifier,task['lease'],{'assets':[lyric,voice]}))
+    run(core.complete(queued['id'],identifier,task['lease'],{'assets':[lyric,voice,backing]}))
+    assert run(core.project('generation'))['project']==value['project']
+    with pytest.raises(ValueError,match='No completed alignment'):
+        run(core.alignment('generation',identifier=task['id']))
+
+
 def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,tmp_path):
     import re
     from urllib.parse import urljoin,urlsplit

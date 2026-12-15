@@ -25,15 +25,15 @@ def main():
     buffer=io.BytesIO()
     with wave.open(buffer,'wb') as audio:
         audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(16000)
-        audio.writeframes(b''.join(struct.pack('<h',int(8000*math.sin(2*math.pi*330*i/16000))) for i in range(16000*10)))
-    words=[{'text':'fuck','start':.1,'end':5},{'text':'(death)','start':.2,'end':5}]
-    track={'id':'vocal-fixture','song_id':13,'composition':'13','displayTitle':'Lead and echo','duration':10,
+        audio.writeframes(b''.join(struct.pack('<h',int(8000*math.sin(2*math.pi*330*i/16000))) for i in range(16000*30)))
+    words=[{'text':'fuck','start':.1,'end':25},{'text':'(death)','start':.2,'end':25}]
+    track={'id':'vocal-fixture','song_id':13,'composition':'13','displayTitle':'Lead and echo','duration':30,
            'audio':{'sources':{'mp3':'fixture.wav'}},'lyrics_url':'fixture.lyrics.json','artwork_url':'fixture.png',
            'genre':{'parent_genre':'Hip-Hop & Rap','child_genre':'Boom bap','parent_colour':'#b47c50','child_colour':'#b47c50'}}
     def media(route):
         url=route.request.url
         if url.endswith('/fixture.wav'):route.fulfill(content_type='audio/wav',body=buffer.getvalue())
-        elif url.endswith('/fixture.lyrics.json'):route.fulfill(json={'lines':[{'start':.1,'end':5,'words':words}]})
+        elif url.endswith('/fixture.lyrics.json'):route.fulfill(json={'lines':[{'start':.1,'end':25,'words':words}]})
         elif url.endswith('/fixture.png'):route.fulfill(content_type='image/png',body=IMAGE)
         elif url.endswith('/catalogue.json'):route.fulfill(json={'format':'gbr-sonic-catalogue-v1','trackCount':1,'tracks':[track]})
         else:route.continue_()
@@ -56,9 +56,9 @@ def main():
                 page.wait_for_function('()=>{const r=document.getElementById("lyric").getBoundingClientRect();return r.width>0&&r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight}')
                 mobile=page.evaluate('GBRDisplay.mobile')
                 dial=page.locator('#deskCensor')
-                off=page.locator('#mobileCensor [data-censor-detent=none]')
-                profanity=page.locator('#mobileCensor [data-censor-detent=profanity]')
-                corporate=page.locator('#mobileCensor [data-censor-detent=corporate]')
+                off=page.locator('.censor-dial:has(#mobileCensor) [data-censor-detent=none]')
+                profanity=page.locator('.censor-dial:has(#mobileCensor) [data-censor-detent=profanity]')
+                corporate=page.locator('.censor-dial:has(#mobileCensor) [data-censor-detent=corporate]')
                 if mobile:
                     off.click()
                     assert off.get_attribute('aria-pressed')=='true'
@@ -109,7 +109,7 @@ def main():
                     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-60,steps=6);page.mouse.up()
                     page.wait_for_function("censorMode==='corporate'")
                     dial.press('Home');page.wait_for_function('liveCensor.input.gain.value>.99')
-                assert not page.evaluate('audio.paused')
+                assert not page.evaluate('audio.paused'),(width,page.evaluate('({currentTime:audio.currentTime,duration:audio.duration,events})'))
                 assert page.evaluate('events')=={'pause':0,'seeking':0,'loadstart':0}
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
                 if args.screenshots:

@@ -112,12 +112,14 @@ def validate_lyrics(data, baseline, duration):
             if not isinstance(parts,list) or not 1<=len(parts)<=100:raise ValueError('Use 1 to 100 highlight parts')
             clean=[];previous=0.
             for part in parts:
-                if not isinstance(part,dict) or set(part)-{'text','start','end'}:raise ValueError('Invalid highlight part')
+                if not isinstance(part,dict) or set(part)-{'text','start','end','emphasis'}:raise ValueError('Invalid highlight part')
                 label=part.get('text')
                 if not isinstance(label,str) or not label:raise ValueError('Highlight parts need text')
                 left=number(part.get('start'),0,1,'highlight start');right=number(part.get('end'),left,1,'highlight end')
                 if abs(left-previous)>.00001 or right<=left:raise ValueError('Highlight parts must run end to end')
-                clean.append({'text':label,'start':left,'end':right});previous=right
+                entry={'text':label,'start':left,'end':right}
+                if 'emphasis' in part:entry['emphasis']=number(part['emphasis'],0,200,'highlight emphasis')
+                clean.append(entry);previous=right
             if abs(previous-1)>.00001 or ''.join(p['text'] for p in clean)!=text:raise ValueError('Highlight parts must spell the word and cover its full duration')
             current['parts']=clean
         elif 'parts' in current:current.pop('parts')

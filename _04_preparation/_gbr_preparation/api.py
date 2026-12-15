@@ -18,6 +18,7 @@ class Job(BaseModel):
     language: str | None=None
     force:StrictBool=False
     refine:StrictBool=False
+    stems_only:StrictBool=False
     device:Literal['auto','cpu']='auto'
     mix: dict=Field(default_factory=dict)
     start: float=Field(default=0,ge=0,allow_inf_nan=False)

@@ -1,13 +1,14 @@
 // Source-word operations are shared by dragging, keyboard nudges and the dock.
 const bound=(x,a,b)=>Math.max(a,Math.min(b,x));
 export function sourceTime(project,time){
- let at=0;
+ let at=0,previous=null,found=null;
  for(const section of project.segments){
   const length=section.kind==='gap'?section.duration:section.end-section.start;
-  if(time>=at&&time<=at+length&&section.kind==='audio'&&section.mode==='normal')return section.start+time-at;
-  at+=length;
+  if(previous?.kind==='audio'&&section.kind==='audio')at-=Math.min(.5,(previous.end-previous.start)/2,length/2,Math.max(0,Number(section.crossfade_in)||0));
+  if(time>=at&&time<=at+length&&section.kind==='audio'&&section.mode==='normal')found=section.start+time-at;
+  at+=length;previous=section;
  }
- return null;
+ return found;
 }
 export function selectedWords(project,ids){return project.words.filter(w=>ids.has(w.id)&&!w.omitted&&w.start!=null&&w.end!=null);}
 export function censorPhrase(project,ids){
@@ -120,14 +121,18 @@ export function pauseWord(items,time){
  if(current>=0)return items[current>0&&time-items[current].start<.2*(items[current].end-items[current].start)?current-1:current];
  return items.filter(w=>w.start<=time).at(-1)||items[0]||null;
 }
-export function wordParts(text,split,weights=null){
+export function wordParts(text,split,weights=null,previousParts=null){
  const labels=split.split('|').map(s=>s.trim());
  if(labels.some(s=>!s)||labels.join('')!==text)throw Error('Separate parts with |, keeping the exact spelling of the word.');
  if(labels.length>100)throw Error('Use up to 100 highlight parts.');
  const values=weights||labels.map(s=>Array.from(s).length);
  if(values.length!==labels.length||values.some(v=>!Number.isFinite(v)||v<=0))throw Error('Each highlight part needs a positive length.');
  const total=values.reduce((a,b)=>a+b,0);let at=0;
- return labels.map((label,i)=>{const start=at;at+=values[i]/total;return {text:label,start,end:i===labels.length-1?1:at};});
+ return labels.map((label,i)=>{
+  const start=at;at+=values[i]/total;
+  const same=previousParts?.[i]?.text===label?previousParts[i]:previousParts?.filter(p=>p.text===label).length===1?previousParts.find(p=>p.text===label):null;
+  return {text:label,start,end:i===labels.length-1?1:at,...(same?.emphasis!=null?{emphasis:same.emphasis}:{})};
+ });
 }
 // Whole-percent shares with a guaranteed positive share for every part.
 // Reallocate the remainder proportionally, using the largest remainders.
@@ -152,7 +157,7 @@ export function setPartShare(word,index,share){
  const chosen=bound(Math.round(share),1,101-old.length);
  const others=percentageShares(old.filter((_,i)=>i!==index).map(p=>p.end-p.start),100-chosen);
  const shares=old.map((_,i)=>i===index?chosen:others.shift());
- word.parts=wordParts(word.text,old.map(p=>p.text).join('|'),shares);word.edited=true;
+ word.parts=wordParts(word.text,old.map(p=>p.text).join('|'),shares,old);word.edited=true;
  return shares;
 }
 export function movePartBoundary(word,index,fraction){

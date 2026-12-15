@@ -130,23 +130,25 @@ def match_words(expected, recognised, duration=None):
 
 
 def run(request):
-    report(request,'imports','Loading WhisperX and Demucs')
+    stems_only=request['recipe'].get('stems_only') is True
+    report(request,'imports','Loading Demucs' if stems_only else 'Loading WhisperX and Demucs')
     import torch
     if sys.platform=='win32':
         import os
         dll_search=os.add_dll_directory(str(Path(torch.__file__).parent/'lib'))
-    import whisperx
+    if not stems_only:import whisperx
     from demucs.apply import apply_model
     from demucs.audio import AudioFile
     from demucs.pretrained import get_model
     import soundfile as sf
     languages=[value.strip().split('-')[0] for value in request['recipe']['language'].split(',')]
     language=languages[0]
-    for code in languages:prepare_model_cache(code)
-    recover_silero_cache(torch)
+    if not stems_only:
+        for code in languages:prepare_model_cache(code)
+        recover_silero_cache(torch)
     device=request.get('_device') or processing_device(torch);out=Path(request['output']).parent
     artifacts=[]
-    if request.get('vocal_source'):
+    if request.get('vocal_source') and not stems_only:
         report(request,'vocals','Reusing the verified separated vocal stem')
         speech=whisperx.load_audio(request['vocal_source'])
     else:
@@ -164,7 +166,19 @@ def run(request):
             path=out/(name+'.wav');sf.write(path,wave.T.numpy(),model.samplerate,subtype='FLOAT');artifacts.append({'output':str(path),'artifact_kind':'stem_'+name})
         del model,stems,audio,outputs,wave,vocals;gc.collect()
         if device=='cuda':torch.cuda.empty_cache()
-        speech=whisperx.load_audio(str(out/'vocals.wav'))
+        if not stems_only:speech=whisperx.load_audio(str(out/'vocals.wav'))
+    if stems_only:
+        # The familiar worker/task protocol carries a receipt, not invented
+        # lyric timings. Both stems are real outputs and Studio excludes this
+        # receipt from alignment loading.
+        data={'format':'gbr-lyrics-v1','source_sha256':request['source_sha256'],
+              'language':request['recipe']['language'],'words':request['recipe']['words'],
+              'stems_only':True,'approved':False,'method':'Demucs separation only; lyric timings unchanged'}
+        path=out/'lyrics.json';path.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8')
+        return {'output':str(path),'artifact_kind':'lyric_alignment','additional_outputs':artifacts,
+                'software':{name:importlib.metadata.version(name) for name in ['torch','demucs']},
+                'hardware':{'gpu_name':torch.cuda.get_device_name() if device=='cuda' else None},
+                'measurements':{'device':device,'stems_only':True}}
     from copy import deepcopy
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from alignment_refinement import refine

@@ -123,7 +123,12 @@
         row.querySelectorAll('.word').forEach((span,i)=>{
           const word=words[i];span.className='word '+(i===state.word?'current':time>=Number(word.end)?'past':'future');
           const position=(time-Number(word.start))/(Number(word.end)-Number(word.start));
-          span.querySelectorAll('.word-part').forEach(piece=>{const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start));piece.style.setProperty('--part-progress',(100*Math.max(0,Math.min(1,fraction)))+'%');});
+          span.querySelectorAll('.word-part').forEach(piece=>{const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start)),progress=Math.max(0,Math.min(1,fraction));
+            const emphasis=Math.max(0,Math.min(2,Number(part.emphasis??100)/100)),active=i===state.word&&fraction>=0&&fraction<1;
+            const brightness=active?1+(emphasis-1)*Math.min(1,progress*4):1;
+            piece.style.setProperty('--part-progress',(100*progress)+'%');
+            piece.style.setProperty('--part-brightness',brightness.toFixed(3));
+            piece.style.setProperty('--part-glow',Math.max(0,(brightness-1)*5).toFixed(2)+'px');});
         });
       }
       fit();

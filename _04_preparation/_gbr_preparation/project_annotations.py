@@ -8,7 +8,9 @@ from .editorial import lighting
 def audio_key(project,source_sha,clip_hashes):
     music=[{k:v for k,v in section.items() if k!='label'} for section in project['segments']]
     sounds=[{k:v for k,v in clip.items() if k not in {'id','label'}} for clip in project['sounds']]
-    raw=json.dumps([source_sha,music,sounds,project['mix'],project.get('stem_task_id'),clip_hashes],ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
+    identity=[source_sha,music,sounds,project['mix'],project.get('stem_task_id'),clip_hashes]
+    if project.get('vocal_cuts'):identity.append(project['vocal_cuts'])
+    raw=json.dumps(identity,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 

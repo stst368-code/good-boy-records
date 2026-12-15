@@ -112,7 +112,7 @@ jobs:
       - run: node --input-type=module --check < _04_preparation/_static/mastering-studio.js
       - run: node --input-type=module --check < _04_preparation/_static/song-editor.js
       - run: node --input-type=module --check < _04_preparation/_static/song-preview.js
-      - run: node --input-type=module --check < _04_preparation/_static/mobile-lyrics.js
+      - run: node --input-type=module --check < _04_preparation/_static/song-light-preview.js
       - run: node --input-type=module --check < _04_preparation/_static/workbench.js
       - run: node --input-type=module --check < _04_preparation/_static/song-model.js
       - run: node --input-type=module --check < _04_preparation/_static/lyric-tools.js

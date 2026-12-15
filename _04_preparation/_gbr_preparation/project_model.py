@@ -24,18 +24,26 @@ def length(segment):
     return segment['duration'] if segment['kind'] == 'gap' else segment['end']-segment['start']
 
 
+def join_overlap(previous, segment):
+    if not previous or previous['kind']!='audio' or segment['kind']!='audio':
+        return 0.
+    return min(.5,length(previous)/2,length(segment)/2,max(0.,segment.get('crossfade_in',0.) or 0.))
+
+
 def spans(project):
     at = 0.
     result = []
     for segment in project['segments']:
-        end = at+length(segment)
-        result.append({**segment, 'at': at, 'until': end})
-        at = end
+        overlap=join_overlap(result[-1] if result else None,segment)
+        start=at-overlap
+        end=start+length(segment)
+        result.append({**segment,'at':start,'until':end,'overlap':overlap})
+        at=end
     return result
 
 
 def duration(project):
-    return sum(length(segment) for segment in project['segments'])
+    return spans(project)[-1]['until'] if project['segments'] else 0.
 
 
 def warp(segment):
@@ -63,7 +71,7 @@ def validate(project, source_duration, baseline):
     from .editorial import validate_lyrics
     from .mastering import validate_effects
     from .mastering import mix_recipe
-    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id'}:
+    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts'}:
         raise ValueError('Invalid song project')
     if project.get('version') != 1:
         raise ValueError('Unsupported song project version')
@@ -73,7 +81,7 @@ def validate(project, source_duration, baseline):
     result = {'version': 1, 'segments': [], 'sounds': []}
     ids = set()
     for segment in segments:
-        if not isinstance(segment, dict) or set(segment)-{'id','kind','start','end','duration','mode','gain_db','effects','effect_offset','label'}:
+        if not isinstance(segment, dict) or set(segment)-{'id','kind','start','end','duration','mode','gain_db','effects','effect_offset','label','crossfade_in'}:
             raise ValueError('Invalid music section')
         sid = identity(segment.get('id'))
         if sid in ids: raise ValueError('Timeline object IDs must be unique')
@@ -94,7 +102,11 @@ def validate(project, source_duration, baseline):
                        gain_db=number(segment.get('gain_db',0),-60,12,'section gain'),
                        effect_offset=number(segment.get('effect_offset',0),0,7200,'effect time offset'),
                        effects=validate_effects(segment.get('effects',[])))
+            if segment.get('crossfade_in',0):row['crossfade_in']=number(segment['crossfade_in'],0,.5,'join crossfade')
         else: raise ValueError('Unknown music section kind')
+        if row.get('crossfade_in'):
+            overlap=join_overlap(result['segments'][-1] if result['segments'] else None,row)
+            if overlap<row['crossfade_in']-1e-8:raise ValueError('Crossfade must fit the two adjacent music sections')
         result['segments'].append(row)
     total = duration(result)
     if total > 7200: raise ValueError('Keep a song project under two hours')
@@ -137,6 +149,24 @@ def validate(project, source_duration, baseline):
     result['stem_task_id']=identity(project['stem_task_id']) if project.get('stem_task_id') else None
     if (result['mix']['vocal_db'] or result['mix']['accompaniment_db']) and not result['stem_task_id']:
         raise ValueError('Run lyric alignment and enable the separated stems to use vocal/accompaniment faders')
+    cuts=project.get('vocal_cuts',[])
+    if not isinstance(cuts,list) or len(cuts)>1000:raise ValueError('Use up to 1,000 vocal cuts')
+    if cuts and not result['stem_task_id']:raise ValueError('Separate the vocals before applying vocal cuts')
+    known_words={word['id'] for word in result['words']}
+    clean_cuts=[]
+    for cut in cuts:
+        if not isinstance(cut,dict) or set(cut)-{'id','start','end','fade','word_ids'}:raise ValueError('Invalid vocal cut')
+        cid=identity(cut.get('id'))
+        if cid in ids:raise ValueError('Timeline object IDs must be unique')
+        ids.add(cid)
+        start=number(cut.get('start'),0,source_duration,'vocal cut start')
+        end=number(cut.get('end'),start,source_duration,'vocal cut end')
+        if end-start<.01:raise ValueError('A vocal cut must last at least 0.01 seconds')
+        fade=number(cut.get('fade',min(.015,(end-start)/4)),0,min(.1,(end-start)/2),'vocal cut fade')
+        word_ids=cut.get('word_ids',[])
+        if not isinstance(word_ids,list) or len(word_ids)>20000 or any(not isinstance(w,str) or w not in known_words for w in word_ids):raise ValueError('Invalid vocal cut word references')
+        clean_cuts.append({'id':cid,'start':start,'end':end,'fade':fade,'word_ids':list(dict.fromkeys(word_ids))})
+    if clean_cuts:result['vocal_cuts']=sorted(clean_cuts,key=lambda c:(c['start'],c['end'],c['id']))
     light=project.get('lighting') or {}
     if not isinstance(light,dict) or set(light)-{'sensitivity','cues'}:raise ValueError('Invalid project lighting')
     result['lighting']={'sensitivity':number(light.get('sensitivity',1),.25,3,'lighting sensitivity'),'cues':[]}

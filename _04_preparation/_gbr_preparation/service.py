@@ -141,8 +141,8 @@ class Preparation:
         if not self.db.one("SELECT 1 FROM publishing_selection WHERE generation_id=? AND status='selected'",(gid,)):return
         with self.lock:
             data=self.metadata.read(gid)
-            self.db.execute("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='Superseded by changed Preparation lyrics or language' WHERE generation_id=? AND kind='lyric_alignment' AND status IN ('waiting','queued') AND COALESCE(json_extract(recipe_json,'$.lyrics_sha256'),?)<>?",(now(),gid,data['original_lyrics_sha256'],data['lyrics_sha256']))
-            previous=self.db.one("SELECT * FROM processing_tasks WHERE generation_id=? AND kind IN ('lyric_alignment','lyric_edit') AND status<>'cancelled' AND COALESCE(json_extract(recipe_json,'$.lyrics_sha256'),?)=? ORDER BY rowid DESC LIMIT 1",(gid,data['original_lyrics_sha256'],data['lyrics_sha256']))
+            self.db.execute("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='Superseded by changed Preparation lyrics or language' WHERE generation_id=? AND kind='lyric_alignment' AND status IN ('waiting','queued') AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 AND COALESCE(json_extract(recipe_json,'$.lyrics_sha256'),?)<>?",(now(),gid,data['original_lyrics_sha256'],data['lyrics_sha256']))
+            previous=self.db.one("SELECT * FROM processing_tasks WHERE generation_id=? AND kind IN ('lyric_alignment','lyric_edit') AND status<>'cancelled' AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 AND COALESCE(json_extract(recipe_json,'$.lyrics_sha256'),?)=? ORDER BY rowid DESC LIMIT 1",(gid,data['original_lyrics_sha256'],data['lyrics_sha256']))
             if previous:
                 if previous['status']=='waiting':return self.launch_waiting(previous)
                 return previous
@@ -381,6 +381,7 @@ class Preparation:
             from _gbr_lyrics import language_value
             language=data.get('language') or json.loads(row['parsed_json']).get('language') or 'en'
             recipe={'version':2,'language':language_value(language),'refine':bool(data.get('refine'))}
+            if data.get('stems_only'):recipe.update(stems_only=True,refine=False)
             if data.get('device')=='cpu':recipe['execution_device']='cpu'
             recipe=self.lyric_recipe(gid,recipe)
             if data.get('song_project_id'):
@@ -390,7 +391,7 @@ class Preparation:
                 recipe.update(words=saved['project']['words'],language=language_value(saved['project']['language']),
                               project_revision_id=saved['revision_id'])
             from _gbr_alignment import ordered_timings
-            ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
+            if not recipe.get('stems_only'):ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
             if recipe.get('refine'):
                 for previous in self.db.all("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 10",(gid,digest(source))):
                     owner=json.loads(previous['recipe_json']).get('reuse_stem_task_id') or previous['id']
@@ -484,7 +485,10 @@ class Preparation:
                     from _gbr_alignment import alignment_result
                     payload=json.loads(output.read_text(encoding='utf-8'))
                     if payload.get('source_sha256')!=task['input_sha256'] or payload.get('language')!=recipe['language']:raise ValueError('Alignment belongs to different audio or language')
-                    output.write_text(canonical(alignment_result(payload,recipe['words'],row['duration'])),encoding='utf-8')
+                    if recipe.get('stems_only'):
+                        if not payload.get('stems_only') or not {'stem_vocals','stem_accompaniment'}<={a['artifact_kind'] for a in result.get('additional_outputs',[])}:
+                            raise ValueError('Update the processing worker for Demucs-only separation')
+                    else:output.write_text(canonical(alignment_result(payload,recipe['words'],row['duration'])),encoding='utf-8')
                 if digest(source)!=task['input_sha256']:raise ValueError('Source changed while processing; result was not published')
                 if any(digest(value['path'])!=value['sha256'] for value in stems.values()):raise ValueError('Stem bytes changed while processing')
                 published=[]
@@ -659,6 +663,7 @@ class Preparation:
             placeholders=','.join('?' for _ in kinds)
             extra=" AND COALESCE(json_extract(recipe_json,'$.lyrics_sha256'),?)=?" if key=='lyric' else ''
             args=(gid,sha,*kinds,*((metadata['original_lyrics_sha256'],metadata['lyrics_sha256']) if key=='lyric' else ()))
+            if key=='lyric':extra+=" AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0"
             if alignment_only and alignment_language:
                 extra+=" AND json_extract(recipe_json,'$.language')=?"
                 args+= (alignment_language,)

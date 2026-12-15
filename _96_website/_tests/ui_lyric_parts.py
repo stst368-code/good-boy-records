@@ -12,7 +12,7 @@ def main():
     template=(ROOT/'_templates/landscape.html').read_text()
     functions=template[template.index('function fitLyricCurrent()'):template.index('function syncCensor()')]
     style=template.split('<style id="lyric-part-highlighting">',1)[1].split('</style>',1)[0]
-    word={'text':'built','start':1,'end':2,'parts':[{'text':'b','start':0,'end':.1},{'text':'uil','start':.1,'end':.9},{'text':'t','start':.9,'end':1}]}
+    word={'text':'built','start':1,'end':2,'parts':[{'text':'b','start':0,'end':.1},{'text':'uil','start':.1,'end':.9,'emphasis':180},{'text':'t','start':.9,'end':1}]}
     data=[{'text':'built','start':1,'end':2,'words':[word]}]
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox'])
@@ -26,6 +26,10 @@ def main():
             values=page.locator('.word-part').evaluate_all("parts=>parts.map(p=>parseFloat(p.style.getPropertyValue('--part-progress')))")
             assert len(values)==3 and all(abs(a-b)<.01 for a,b in zip(values,expected)),(seconds,values)
             assert page.locator('.word').inner_text()=='built'
+        page.evaluate('audio.currentTime=1.5;updateLyrics()')
+        mid=page.locator('#lyric .word-part[data-part="1"]').first
+        assert float(mid.evaluate("e=>e.style.getPropertyValue('--part-brightness')"))>1
+        assert page.locator('#lyric .word-part[data-part="0"]').first.evaluate("e=>e.style.getPropertyValue('--part-brightness')")=='1.000'
         assert page.locator('.word-part').first.evaluate("p=>getComputedStyle(p).backgroundImage").startswith('linear-gradient')
         assert page.locator('.word-part').first.evaluate("p=>getComputedStyle(p).color")=='rgba(0, 0, 0, 0)'
         page.evaluate("""()=>{audio.duration=14;lyricLines=[{text:'gangster of',start:1,end:3,words:[{text:'gangster',start:1,end:2},{text:'of',start:2.5,end:3}]},{text:'fluff',start:10,end:11,words:[{text:'fluff',start:10,end:11}]},{text:'(echo)',start:10,end:11,words:[{text:'(echo)',start:10,end:11}]}];lyricLanes=GBRLyrics.lanes(lyricLines);}""")

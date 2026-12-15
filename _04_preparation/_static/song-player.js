@@ -1,15 +1,16 @@
 import {spans,warp,sounds,size,duration} from './song-model.js';
 import {createSongScrubber} from './song-scrub.js';
+import {detailFromAudio} from './waveform-tools.js';
 
 // The draft player auditions arrangement edits and samples. FFmpeg renders the
 // complete mastering chain for the processed audition and release master.
-export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
+export function createSongPlayer({getProject,sourceUrl,getStemAssets=()=>null,toast,onTick}){
  let context=null,sourceBuffer=null,sourceKey='',position=0,anchor=0,playing=false,loading=0;
  let nodes=[],timer=null,scheduled=new Set(),musicBus=null,masterBus=null;
  const decoded=new Map(),pending=new Map();
  const processed=new Audio();processed.preload='metadata';
  let previewStart=0,previewEnd=0,previewKey='',mode='draft',loop=null,speed=1,stopAt=null;
- const scrubber=createSongScrubber({getContext:()=>context||=new AudioContext(),getAudio:()=>buffer(sourceUrl()),getProject});
+ const scrubber=createSongScrubber({getContext:()=>context||=new AudioContext(),getAudio:()=>arrangementSource(),getProject});
  const time=()=>mode==='processed'&&!processed.paused?previewStart+processed.currentTime:
   playing?Math.max(anchor,Math.min(duration(getProject()),anchor+(context.currentTime-position)*speed)):anchor;
  const active=()=>playing||!processed.paused;
@@ -69,14 +70,25 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   }
   return result;
  }
- function scheduleMusic(segment,now){
+ function sectionEnvelope(segment,at,outgoing=0){
+  const enter=segment.overlap>0?Math.sin(Math.PI/2*Math.max(0,Math.min(1,(at-segment.at)/segment.overlap))):1;
+  const exit=outgoing>0?Math.sin(Math.PI/2*Math.max(0,Math.min(1,(segment.until-at)/outgoing))):1;
+  return Math.min(enter,exit);
+ }
+ function scheduleMusic(segment,now,outgoing=0){
   if(segment.kind==='gap'||segment.mode==='mute')return;
   const from=Math.max(segment.at,now),end=Math.min(segment.until,stopAt??Infinity);
   if(end<=from)return;
   const source=context.createBufferSource(),gain=context.createGain();nodes.push(source,gain);
   source.buffer=['normal','mute'].includes(segment.mode)?sourceBuffer:warped(segment);
   source.playbackRate.value=speed;
-  gain.gain.value=10**((segment.gain_db||0)/20);source.connect(gain);gain.connect(musicBus);
+  const gainLevel=10**((segment.gain_db||0)/20);
+  gain.gain.setValueAtTime(gainLevel*sectionEnvelope(segment,from,outgoing),Math.max(context.currentTime,outputWhen(from)));
+  const knots=[];
+  if(segment.overlap)for(let i=1;i<=12;i++)knots.push(segment.at+segment.overlap*i/12);
+  if(outgoing)for(let i=0;i<=12;i++)knots.push(segment.until-outgoing+outgoing*i/12);
+  for(const at of knots.sort((a,b)=>a-b))if(at>from&&at<=end)gain.gain.linearRampToValueAtTime(gainLevel*sectionEnvelope(segment,at,outgoing),outputWhen(at));
+  source.connect(gain);gain.connect(musicBus);
   source.start(Math.max(context.currentTime,outputWhen(from)),
    segment.mode==='normal'?segment.start+from-segment.at:from-segment.at,end-from);
  }
@@ -101,15 +113,53 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   if(loop&&now>=loop.end-.01){seek(loop.start);return;}
   if(stopAt!=null&&now>=stopAt){pause();anchor=stopAt;stopAt=null;return;}
   if(now>=duration(project)-.005){pause();anchor=0;onTick?.();return;}
-  for(const segment of spans(project)){
+  const sections=spans(project);
+  for(const [index,segment] of sections.entries()){
    if(segment.until<=now||segment.at>now+8||scheduled.has(segment.id))continue;
-   scheduled.add(segment.id);scheduleMusic(segment,now);
+   scheduled.add(segment.id);scheduleMusic(segment,now,sections[index+1]?.overlap||0);
   }
   for(const event of sounds(project)){
    if(event.position+event.duration<=now||event.position>now+8||scheduled.has(event.id))continue;
    scheduled.add(event.id);scheduleSound(event,now,loading).catch(error=>{if(playing){pause();toast(error.message);}});
   }
   onTick?.();
+ }
+ async function editedStemBuffer(original,project){
+  const assets=getStemAssets(project.stem_task_id);
+  if(!assets?.vocals||!assets?.accompaniment)throw Error('The separated vocal and accompaniment files are not available for this recording yet.');
+  const [vocal,backing]=await Promise.all([buffer(assets.vocals),buffer(assets.accompaniment)]),rate=original.sampleRate;
+  const result=context.createBuffer(original.numberOfChannels,original.length,rate);
+  const vGain=10**((project.mix.vocal_db||0)/20),aGain=10**((project.mix.accompaniment_db||0)/20),preserve=vGain===1&&aGain===1;
+  // decodeAudioData resamples to the same context rate. Mix in bounded chunks;
+  // preserve source duration even if the separated files end a few samples early.
+  const cuts=project.vocal_cuts||[];
+  for(let c=0;c<result.numberOfChannels;c++){
+   const v=vocal.getChannelData(Math.min(c,vocal.numberOfChannels-1)),a=backing.getChannelData(Math.min(c,backing.numberOfChannels-1)),out=result.getChannelData(c),dry=original.getChannelData(c);
+   for(let at=0;at<out.length;at+=262144){
+    const end=Math.min(at+262144,out.length),local=cuts.filter(cut=>cut.start<end/rate&&cut.end>at/rate);
+    for(let n=at;n<end;n++){
+     let gain=1;const t=n/rate;
+     for(const cut of local)if(t>=cut.start&&t<cut.end){
+      const phase=cut.fade?Math.min(1,Math.max(0,Math.min((t-cut.start)/cut.fade,(cut.end-t)/cut.fade))):1;
+      gain*=1-phase*phase*(3-2*phase);
+     }
+     out[n]=preserve?dry[n]*gain+(a[n]||0)*(1-gain):(v[n]||0)*vGain*gain+(a[n]||0)*aGain;
+    }
+    if(at%1048576===0)await new Promise(resolve=>setTimeout(resolve,0));
+   }
+  }
+  return result;
+ }
+ function arrangementKey(url,project){
+  const cuts=project.vocal_cuts||[];
+  return cuts.length?url+'#'+JSON.stringify([project.stem_task_id,cuts,project.mix.vocal_db,project.mix.accompaniment_db]):url;
+ }
+ async function arrangementSource(){
+  const url=sourceUrl(),project=getProject(),key=arrangementKey(url,project);
+  if(sourceKey===key&&sourceBuffer)return sourceBuffer;
+  const original=await buffer(url),next=project.vocal_cuts?.length?await editedStemBuffer(original,project):original;
+  if(getProject()&&key===arrangementKey(sourceUrl(),getProject())){sourceBuffer=next;sourceKey=key;}
+  return next;
  }
  async function play(){
   if(active())return;
@@ -126,13 +176,7 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   const audioContext=context||=new AudioContext();
   try{await audioContext.resume();}catch(error){if(ticket!==loading||context!==audioContext)return;throw error;}
   if(ticket!==loading||context!==audioContext)return;
-  const key=sourceUrl();
-  if(sourceKey!==key||!sourceBuffer){
-   let decoded;
-   try{decoded=await buffer(key);}catch(error){if(ticket!==loading)return;throw error;}
-   if(ticket!==loading||key!==sourceUrl())return;
-   sourceKey=key;sourceBuffer=decoded;
-  }
+  try{await arrangementSource();}catch(error){if(ticket!==loading)return;throw error;}
   if(ticket!==loading)return;
   if(anchor>=duration(getProject()))anchor=0;
   playing=true;position=context.currentTime+.04;connectMusic(getProject());pump();timer=setInterval(pump,120);
@@ -144,6 +188,7 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   if(!processed.paused&&stopAt!=null&&previewStart+processed.currentTime>=stopAt){pause();anchor=stopAt;stopAt=null;}
  };
  return {time,active,pause,play,seek,
+  async waveformDetail(){context ||= new AudioContext();return detailFromAudio(await buffer(sourceUrl()));},
   scrubStart(at,time){pause();mode='draft';anchor=Math.max(0,Math.min(duration(getProject()),at));onTick?.();return scrubber.start(anchor,time);},
   scrubTo(at,time){anchor=Math.max(0,Math.min(duration(getProject()),at));const rate=scrubber.move(anchor,time);onTick?.();return rate;},
   scrubEnd(){scrubber.stop();onTick?.();},scrubbing:scrubber.active,

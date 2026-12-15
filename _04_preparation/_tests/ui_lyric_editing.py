@@ -97,6 +97,9 @@ def main():
             # Real waveform onset/release snapping. Ctrl-click remains selection;
             # releasing Ctrl mid-drag restores continuous movement immediately.
             page.wait_for_selector('#songTimeline[data-waveform=ready]')
+            page.locator('#songWaveformDetail').select_option('fine')
+            assert page.locator('#songWaveformResolution').inner_text()=='2.5 ms'
+            page.locator('#songWaveformDetail').select_option('auto')
             if args.width<650:
                 page.locator('#songZoomIn').click();ui.start_view(page)
             original=prep.song_projects.get(gid)['project']['words']
@@ -166,7 +169,7 @@ def main():
             before_resize=draft()['words']
             # Resize one selected word: the other selected words get its length.
             if args.width<650:
-                for _ in range(2):page.locator('#songZoomIn').click()
+                page.locator('#songFit').click();page.locator('#songZoomIn').click()
                 ui.start_view(page)
             original=draft()['words'][0];start=point(original['end']-.015)
             page.mouse.move(**start);page.mouse.down();page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.35/view()[1],start['y'],steps=8);page.mouse.up()
@@ -182,6 +185,10 @@ def main():
             assert [p['text'] for p in draft()['words'][0]['parts']]==['b','uil','t']
             page.locator('[data-part-weight="1"]').fill('80');page.locator('[data-part-weight="1"]').press('Tab')
             assert [round(100*(p['end']-p['start'])) for p in draft()['words'][0]['parts']]==[10,80,10]
+            page.locator('[data-part-emphasis="1"]').fill('180');page.locator('[data-part-emphasis="1"]').press('Tab')
+            parts=draft()['words'][0]['parts']
+            assert [round(100*(p['end']-p['start'])) for p in parts]==[10,80,10]
+            assert [p.get('emphasis',100) for p in parts]==[100,180,100]
             # Native Ctrl+C/V and the visible commands preserve the full
             # selected objects and insert at the current timeline playhead.
             ui.pick_word(page,0);ui.pick_word(page,1,['Shift'])
@@ -261,6 +268,12 @@ def main():
             shortened=ui.project(page)['lighting']['cues'][0];assert abs(shortened['duration']-1.4)<.03
             page.locator('#songUndoBottom').click();assert ui.project(page)['lighting']['cues'][0]==cue
             page.locator('#songRedoBottom').click();assert ui.project(page)['lighting']['cues'][0]==shortened
+            page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
+            ui.select_range(page,2.5,3.8);page.locator('#songJoinFade').select_option('.05')
+            page.locator('#songCutRange').click()
+            cut=ui.project(page);assert len(cut['segments'])==2 and cut['segments'][1]['crossfade_in']==.05
+            assert abs(ui.geometry(page)['totalDuration']-6.65)<.04
+            page.locator('#songUndoBottom').click();assert len(ui.project(page)['segments'])==1
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             page.reload();open_tab();assert len(prep.song_projects.get(gid)['project']['words'])==10
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')

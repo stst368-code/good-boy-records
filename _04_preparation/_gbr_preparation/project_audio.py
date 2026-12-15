@@ -29,6 +29,15 @@ def music_blocks(source,segment,rate,limit=None):
     if segment.get('mode')=='mute':
         for at in range(0,count,BLOCK):yield np.zeros((min(BLOCK,count-at),source.channels),dtype='float32')
         return
+    source_frame=round(segment['start']*rate)
+    if segment.get('mode')=='normal' and abs(segment['start']*rate-source_frame)<1e-7:
+        # Exact sample-aligned regions don't need interpolation (which can
+        # otherwise introduce tiny rounding differences outside vocal edits).
+        source.seek(source_frame)
+        for at in range(0,count,BLOCK):
+            block=source.read(min(BLOCK,count-at),dtype='float32',always_2d=True,fill_value=0)
+            yield block if gain==1 else (block*gain).astype('float32')
+        return
     pieces=warp(segment)
     first_frame=max(0,round(segment['start']*rate))
     last_frame=min(source.frames-1,math.ceil(segment['end']*rate)-1)
@@ -76,6 +85,68 @@ def section_effects(path,segment,request,index):
     return target
 
 
+def vocal_cut_gain(times,cuts):
+    """Sample-accurate source-time vocal mute with short, smooth edge fades."""
+    import numpy as np
+    gain=np.ones(len(times),dtype='float32')
+    for cut in cuts:
+        if not len(times) or cut['end']<=times[0] or cut['start']>times[-1]:continue
+        active=(times>=cut['start'])&(times<cut['end'])
+        if not np.any(active):continue
+        fade=cut.get('fade',.015)
+        if fade:
+            phase=np.minimum(1,np.maximum(0,np.minimum((times[active]-cut['start'])/fade,(cut['end']-times[active])/fade)))
+            gain[active]*=1-phase*phase*(3-2*phase)
+        else:gain[active]=0
+    return gain
+
+
+def mix_cut_stems(request,info,folder,project):
+    """Never shorten the song or alter accompaniment timing when removing vocals."""
+    import numpy as np
+    import soundfile as sf
+    stems=request['stems'];rate=info.samplerate;mix=project['mix'];paths={}
+    for key in ('vocals','accompaniment'):
+        path=Path(stems[key]);source=sf.info(path)
+        if source.samplerate!=rate or source.channels!=info.channels:
+            converted=folder/(key+'-aligned.wav')
+            result=subprocess.run([shutil.which('ffmpeg'),'-nostdin','-v','error','-i',str(path),'-ar',str(rate),'-ac',str(info.channels),'-c:a','pcm_f32le',str(converted)],capture_output=True,timeout=180)
+            if result.returncode:raise ValueError('Cannot align separated stems with source')
+            path=converted
+        paths[key]=path
+    output=folder/'source-stem-mix.wav'
+    with sf.SoundFile(request['source']) as original,sf.SoundFile(paths['vocals']) as vocal,sf.SoundFile(paths['accompaniment']) as backing,sf.SoundFile(output,'w',samplerate=rate,channels=info.channels,subtype='FLOAT') as target:
+        for at in range(0,info.frames,BLOCK):
+            count=min(BLOCK,info.frames-at)
+            v=vocal.read(count,dtype='float32',always_2d=True,fill_value=0)
+            b=backing.read(count,dtype='float32',always_2d=True,fill_value=0)
+            if not np.isfinite(v).all() or not np.isfinite(b).all():raise ValueError('Separated audio contains invalid samples')
+            gain=vocal_cut_gain((at+np.arange(count))/rate,project['vocal_cuts'])
+            if not mix['vocal_db'] and not mix['accompaniment_db']:
+                # The unedited song is bit-for-bit the working source. Fade
+                # into instrumental-only audio just inside the selected cut.
+                dry=original.read(count,dtype='float32',always_2d=True)
+                target.write(dry*gain[:,None]+b*(1-gain[:,None]))
+            else:target.write(v*gain[:,None]*10**(mix['vocal_db']/20)+b*10**(mix['accompaniment_db']/20))
+    return output
+
+
+def join_block(target,block,origin,written,overlap):
+    """Equal-power crossfade into existing preceding samples, no silent hole."""
+    import numpy as np
+    position=origin+written
+    count=min(len(block),max(0,overlap-written))
+    if count:
+        target.seek(position)
+        previous=target.read(count,dtype='float32',always_2d=True)
+        if len(previous)!=count:raise ValueError('Missing preceding crossfade audio')
+        fraction=(written+np.arange(count)+.5)/max(1,overlap)
+        mixed=previous*np.cos(fraction[:,None]*np.pi/2)+block[:count]*np.sin(fraction[:,None]*np.pi/2)
+        target.seek(position);target.write(mixed.astype('float32'))
+    if count<len(block):
+        target.seek(position+count);target.write(block[count:])
+
+
 def assemble(request):
     import numpy as np
     import soundfile as sf
@@ -84,7 +155,10 @@ def assemble(request):
     music=folder/'arrangement.wav'
     info=sf.info(request['source']);rate=info.samplerate
     if info.channels not in (1,2):raise ValueError('Song timeline supports mono or stereo music')
-    if request.get('stems'):
+    if project.get('vocal_cuts'):
+        if not request.get('stems'):raise ValueError('Vocal cuts require both verified separated stems')
+        request={**request,'source':str(mix_cut_stems(request,info,folder,project))}
+    elif request.get('stems'):
         stem_mix=folder/'source-stem-mix.wav';mix=project['mix'];stems=request['stems']
         graph=f"[0:a]volume={mix['vocal_db']}dB[v];[1:a]volume={mix['accompaniment_db']}dB[a];[v][a]amix=inputs=2:normalize=0:duration=longest,apad,atrim=end_sample={info.frames}[out]"
         process=subprocess.run([shutil.which('ffmpeg'),'-nostdin','-v','error','-i',stems['vocals'],'-i',stems['accompaniment'],
@@ -97,10 +171,13 @@ def assemble(request):
     # second of lookahead for FFT convolution and limiter buffering. Never
     # assemble the unused rest of a song just to audition a short range.
     limit=round((request['recipe']['start']+request['recipe']['seconds']+1)*rate) if request['kind']=='mix_preview' else None
-    with sf.SoundFile(request['source']) as source,sf.SoundFile(music,'w',samplerate=rate,channels=info.channels,subtype='FLOAT') as target:
+    with sf.SoundFile(request['source']) as source,sf.SoundFile(music,'w+',samplerate=rate,channels=info.channels,subtype='FLOAT') as target:
         for index,segment in enumerate(timeline):
             report(request,'arranging','Assembling music sections',.35*segment['at']/max(.01,sum(s['until']-s['at'] for s in timeline)))
             if limit is not None and round(segment['at']*rate)>=limit:break
+            origin=round(segment['at']*rate)
+            overlap=round(timeline[index-1]['until']*rate)-origin if index else 0
+            overlap=max(0,overlap)
             if segment.get('effects'):
                 path=folder/('music-'+str(index)+'.wav')
                 with sf.SoundFile(path,'w',samplerate=rate,channels=info.channels,subtype='FLOAT') as clip:
@@ -109,11 +186,13 @@ def assemble(request):
                 count=round(segment['until']*rate)-round(segment['at']*rate);written=0
                 if limit is not None:count=min(count,limit-round(segment['at']*rate))
                 for block in sf.blocks(effected,blocksize=BLOCK,dtype='float32',always_2d=True):
-                    block=block[:count-written];target.write(block);written+=len(block)
+                    block=block[:count-written];join_block(target,block,origin,written,overlap);written+=len(block)
                     if written==count:break
-                if written<count:target.write(np.zeros((count-written,info.channels),dtype='float32'))
+                if written<count:join_block(target,np.zeros((count-written,info.channels),dtype='float32'),origin,written,overlap)
             else:
-                for block in music_blocks(source,segment,rate,limit):target.write(block)
+                written=0
+                for block in music_blocks(source,segment,rate,limit):
+                    join_block(target,block,origin,written,overlap);written+=len(block)
     if not project['sounds']:return music
     events=[event for event in sound_positions(project) if limit is None or event['position']*rate<limit]
     if not events:return music

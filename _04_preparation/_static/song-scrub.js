@@ -17,10 +17,11 @@ export function scrubBuffer(context,original,project,from,to){
  const rate=original.sampleRate,direction=Math.sign(to-from),count=Math.round(Math.abs(to-from)*rate);
  if(!direction||count<1)return null;
  const low=Math.min(from,to),high=Math.max(from,to),pieces=[];
- for(const segment of spans(project)){
+ const sections=spans(project),joined=sections.some(s=>s.overlap>0);
+ for(const [index,segment] of sections.entries()){
   if(segment.until<=low||segment.at>=high)continue;
   const gain=segment.kind==='gap'||segment.mode==='mute'?0:10**((segment.gain_db||0)/20);
-  for(const [left,right,start,end] of warp(segment))pieces.push({left:segment.at+left,right:segment.at+right,start,end,gain});
+  for(const [left,right,start,end] of warp(segment))pieces.push({left:segment.at+left,right:segment.at+right,start,end,gain,section:segment,outgoing:sections[index+1]?.overlap||0});
  }
  if(!pieces.some(p=>p.gain))return null;
  if(direction<0)pieces.reverse();
@@ -30,11 +31,16 @@ export function scrubBuffer(context,original,project,from,to){
   for(let i=0;i<count;i++){
    const time=from+direction*(i+(direction<0?1:0))/rate;
    while(index<pieces.length&&(direction>0?time>=pieces[index].right:time<pieces[index].left))index++;
-   const part=pieces[index];if(!part||!part.gain||time<part.left||time>=part.right)continue;
-   const point=(part.start+(time-part.left)/(part.right-part.left)*(part.end-part.start))*rate-(part.end<part.start?1:0);
-   if(point<0||point>input.length-1)continue;
-   const base=Math.floor(point),fraction=point-base;
-   output[i]=(input[base]*(1-fraction)+input[Math.min(base+1,input.length-1)]*fraction)*part.gain;
+   const active=joined?pieces:[pieces[index]];
+   for(const part of active){
+    if(!part||!part.gain||time<part.left||time>=part.right)continue;
+    const point=(part.start+(time-part.left)/(part.right-part.left)*(part.end-part.start))*rate-(part.end<part.start?1:0);
+    if(point<0||point>input.length-1)continue;
+    const base=Math.floor(point),fraction=point-base,section=part.section;
+    const enter=section.overlap?Math.sin(Math.PI/2*clamp((time-section.at)/section.overlap,0,1)):1;
+    const exit=part.outgoing?Math.sin(Math.PI/2*clamp((section.until-time)/part.outgoing,0,1)):1;
+    output[i]+=(input[base]*(1-fraction)+input[Math.min(base+1,input.length-1)]*fraction)*part.gain*Math.min(enter,exit);
+   }
   }
  }
  return result;
