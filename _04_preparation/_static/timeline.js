@@ -1,6 +1,6 @@
 export function lightEvents(features,sensitivity,sections){
  const events=[];let previous=0,last=-10;
- for(const frame of features?.frames||[]){const time=frame.t,energy=frame.energy,boost=Math.max(0,...sections.filter(s=>s.start<=time&&time<s.end).map(s=>s.boost));if(time-last>=.15&&(energy*sensitivity>.65&&(energy-previous)*sensitivity>.1||boost>0&&energy>.1&&time-last>=.45)){events.push({time,strength:Math.min(1,energy*sensitivity*(1+boost)),duration:.25+Math.min(boost,2)*.15});last=time;}previous=energy;}
+ for(const frame of features?.frames||[]){const time=frame.t,energy=frame.energy;if(time-last>=.15&&energy*sensitivity>.65&&(energy-previous)*sensitivity>.1){events.push({time,strength:Math.min(1,energy*sensitivity),duration:.25});last=time;}previous=energy;}
  return events;
 }
 export function shiftWordTiming(word,mode,delta,duration){

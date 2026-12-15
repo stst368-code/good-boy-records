@@ -11,6 +11,8 @@ import test_app_generation
 from conftest import complete,archive_all
 
 
+import timeline_ui as ui
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--browser',required=True);p.add_argument('--width',type=int,default=1440);p.add_argument('--screenshots',type=Path);args=p.parse_args()
     fixture=test_app_generation.GenerationAppTests('runTest');fixture.setUp();server=None;errors=[]
@@ -55,15 +57,15 @@ def main():
             manager.locator('[data-close]').click();
             if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
             page.locator('#preparationTab').click();page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
-            page.locator('#workbenchTab-lyrics').click();page.locator('#songLyricText [data-source-word]',has_text='bucket').click();page.wait_for_selector('.song-censor-info');assert 'kick the bucket' in page.locator('.song-censor-info').inner_text()
+            page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,'bucket');page.wait_for_selector('.song-censor-info');assert 'kick the bucket' in page.locator('.song-censor-info').inner_text()
             assert 'Corporate' in page.locator('.song-censor-info').inner_text()
             page.locator('#songInspector [data-key=censor_override]').select_option('never');assert 'Manual override: never' in page.locator('.song-censor-info').inner_text()
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             # A selected phrase is one shared lowercase entry, with exact mode
             # changes rather than one always-censor flag on each source word.
             before_project=prep.song_projects.get(gid)
-            page.locator('#songLyricText [data-source-word]',has_text='gremlinxyz').click()
-            page.locator('#songLyricText [data-source-word]',has_text='MEETING').click(modifiers=['Shift'])
+            ui.pick_word(page,'gremlinxyz')
+            ui.pick_word(page,'MEETING',['Shift'])
             assert page.locator('.song-censor-classify q').inner_text()=='gremlinxyz meeting'
             page.locator('[data-censor-classify=corporate]').click()
             page.wait_for_function("()=>document.querySelector('[data-censor-classify=corporate]')&&!document.querySelector('[data-censor-classify=corporate]').disabled")
@@ -89,7 +91,7 @@ def main():
             clean=lambda project:{**project,'words':[{k:v for k,v in w.items() if k not in ('censor','censor_modes','censor_automatic_modes','censor_matches','censor_revision')} for w in project['words']]}
             assert clean(after_project['project'])==clean(before_project['project'])
             assert page.locator('#songSaveState').inner_text().startswith('Saved')
-            page.locator('#songLyricText [data-source-word]',has_text='gremlinxyz').click();before=prep.song_projects.get(gid)['revision_id']
+            ui.pick_word(page,'gremlinxyz');before=prep.song_projects.get(gid)['revision_id']
             page.locator('[data-censor-add]').click();assert page.locator('[name=term]').input_value()=='gremlinxyz';page.locator('[name=mode]').select_option('profanity');page.locator('[data-entry-form] button[type=submit]').click();page.wait_for_function("()=>document.querySelector('.censor-status').textContent.startsWith('Saved')");page.locator('[data-action=close-editor]').click();manager.locator('[data-close]').click()
             assert 'Profanity + Corporate' in page.locator('.song-censor-info').inner_text();assert page.locator('#songSaveState').inner_text().startswith('Saved');assert prep.song_projects.get(gid)['revision_id']==before
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')

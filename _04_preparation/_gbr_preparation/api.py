@@ -75,7 +75,7 @@ def router(root,review,local):
     routes=APIRouter(prefix='/api/preparation',dependencies=[Depends(host)])
 
     @routes.get('/lyric-assets/{name}')
-    def lyric_asset(name:Literal['lyric-presentation.js','lyric-view.css']):
+    def lyric_asset(name:Literal['lyric-presentation.js','lyric-view.css','lighting.js']):
         path=Path(__file__).resolve().parents[2]/'_96_website'/name
         return FileResponse(path,media_type='text/css' if name.endswith('.css') else 'text/javascript',headers={'Cache-Control':'no-cache'})
 

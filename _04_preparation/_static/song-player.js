@@ -150,7 +150,16 @@ export function createSongPlayer({getProject,sourceUrl,toast,onTick}){
   setMode(value){pause();mode=value;},
   setLoop(value){loop=value;},
   setStop(value){stopAt=value;},
-  setSpeed(value){const resume=active();pause();speed=value;processed.playbackRate=value;if(resume)play().catch(error=>toast(error.message));},
+  setSpeed(value){
+   value=Math.max(.2,Math.min(1.5,Number(value)||1));
+   if(value===speed)return;
+   const at=time();processed.playbackRate=value;
+   // A slider sends many changes while playing. Re-schedule synchronously
+   // on the existing decoded draft, without cancelling a pending play.
+   if(playing){++loading;stopNodes();anchor=at;speed=value;position=context.currentTime+.02;connectMusic(getProject());pump();if(playing)timer=setInterval(pump,120);}
+   else speed=value;
+   onTick?.();
+  },
   preview(url,start,seconds){if(mode==='processed')pause();previewKey=url;previewStart=start;previewEnd=start+seconds;processed.src=url;},
   invalidate(stopDraft=true){if(stopDraft||mode==='processed')pause();mode='draft';previewKey='';processed.removeAttribute('src');processed.load();},
   reset(){pause();anchor=0;stopAt=null;loop=null;speed=1;mode='draft';previewKey='';previewStart=previewEnd=0;processed.playbackRate=1;processed.removeAttribute('src');processed.load();sourceKey='';sourceBuffer=null;decoded.clear();pending.clear();},

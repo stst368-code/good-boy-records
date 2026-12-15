@@ -204,7 +204,7 @@ def presentation_lines(words):
     lines=[];previous=None;last=None
     for word in words:
         key=(word.get('section'),word.get('line'))
-        boundary=ends_line(last) or word.get('break_before',previous is not None and key!=previous)
+        boundary=not word.get('join_before') and (ends_line(last) or word.get('break_before',previous is not None and key!=previous))
         if not lines or boundary:lines.append([])
         if not word.get('omitted'):lines[-1].append(word)
         previous=key;last=word.get('text','')

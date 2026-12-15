@@ -19,6 +19,8 @@ from conftest import complete,archive_all
 from _gbr_preparation.service import digest
 
 
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True)
     parser.add_argument('--width',type=int,default=1440);parser.add_argument('--screenshots',type=Path)
@@ -68,7 +70,7 @@ def main():
                 page.locator('#workbenchTab-'+pane).click()
                 assert page.locator('#workbenchTab-'+pane).get_attribute('aria-selected')=='true'
                 assert page.locator('#preparationView [role=tabpanel]:visible').count()==1
-                assert page.locator('#preparationView canvas:visible').count()==1
+                assert page.locator('#songTimeline:visible').count()==1 and page.locator('#songLightPreview:visible').count()==1
                 assert document_bounds()==initial_bounds
             page.locator('#workbenchTab-sounds').focus();page.keyboard.press('ArrowRight')
             assert page.locator('#workbenchTab-effects').get_attribute('aria-selected')=='true'
@@ -76,8 +78,7 @@ def main():
             assert page.locator('#workbenchTab-sounds').get_attribute('aria-selected')=='true'
             # Start/stop change selected music, rather than inserting a stock
             # noise clip. Both operations remain undoable on the same timeline.
-            page.locator('#songRangeStart').fill('.25');page.locator('#songRangeStart').press('Tab')
-            page.locator('#songRangeEnd').fill('1.25');page.locator('#songRangeEnd').press('Tab')
+            ui.select_range(page,.25,1.25)
             page.get_by_role('button',name='Apply record start to selected music',exact=True).click()
             draft=page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
             assert any(section.get('mode')=='start' for section in draft['segments']) and not draft['sounds']
@@ -116,18 +117,15 @@ def main():
             assert page.locator('#songSoundList [data-clip]').count()==7
             # The source lyric editor keeps drag corrections and omitted-word recovery.
             page.locator('#workbenchTab-lyrics').click()
-            page.locator('#songLyricText button').first.click()
-            initial=float(page.locator('#songInspector [data-key=start]').input_value())
+            ui.pick_word(page,0)
+            initial=ui.project(page)['words'][0]['start']
             page.locator('#songTimeline').focus();page.keyboard.press('ArrowRight')
-            assert float(page.locator('#songInspector [data-key=start]').input_value())>initial
-            page.locator('#songInspector [data-key=omitted]').check()
-            page.locator('#songLyricText button').first.click()
-            assert page.locator('#songInspector [data-key=omitted]').is_checked()
-            page.locator('#songInspector [data-key=omitted]').uncheck()
-            page.locator('#songSpeed').select_option('.75');page.locator('#songSpeed').select_option('1')
+            assert ui.project(page)['words'][0]['start']>initial
+            page.locator('[data-object=deleteWords]').click();assert ui.project(page)['words'][0]['omitted']
+            page.locator('#songUndoBottom').click();assert not ui.project(page)['words'][0]['omitted']
+            ui.set_speed(page,75);ui.set_speed(page,100)
             # Existing preset controls now take their range from this timeline.
-            page.locator('#songRangeStart').fill('1');page.locator('#songRangeStart').press('Tab')
-            page.locator('#songRangeEnd').fill('5');page.locator('#songRangeEnd').press('Tab')
+            ui.select_range(page,1,5)
             page.locator('#workbenchTab-effects').click()
             page.locator('[data-preset=parametric_eq]').click()
             effect=page.locator('#prepEffectChain li').first
@@ -136,7 +134,7 @@ def main():
             effect.locator('[data-scope=selection]').click()
             assert effect.locator('.studio-automation [data-curve=rise]').is_visible();effect.locator('[data-curve=rise]').click()
             page.locator('#workbenchTab-lyrics').click()
-            page.locator('#songSensitivity').fill('1.5');page.locator('#songSensitivity').press('Tab')
+            ui.set_sensitivity(page,1.5)
             page.locator('#songApprove').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             page.locator('#songPreview').click()
@@ -161,9 +159,7 @@ def main():
             assert digest(source)==original
             old_audio=prep.artifact(master)
             # A later correction reuses that master and updates its lyric sidecar.
-            page.locator('#songLyricText button').first.click()
-            page.locator('#songInspector [data-key=text]').fill('Kept')
-            page.locator('#songInspector [data-key=text]').press('Tab')
+            ui.edit_word(page,0,'Kept')
             page.locator('#songApprove').click()
             page.wait_for_function("old=>document.getElementById('songMasterChoice').value&&document.getElementById('songMasterChoice').value!==old",arg=master)
             master=page.locator('#songMasterChoice').input_value()

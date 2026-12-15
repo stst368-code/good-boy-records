@@ -53,7 +53,7 @@ def public_lines(words):
     for word in words:
         if word.get('omitted') or word.get('start') is None or word.get('end') is None:continue
         lane=word['vocal_lane'];base=(word.get('section',''),word.get('line'))
-        if word.get('break_before') or last.get(lane)!=base or ends_line(previous.get(lane,'')):serial[lane]+=1
+        if word.get('break_before') or last.get(lane)!=base or (not word.get('join_before') and ends_line(previous.get(lane,''))):serial[lane]+=1
         previous[lane]=word.get('text','')
         last[lane]=base;key=(lane,serial[lane],base)
         keys=('id','text','start','end','parts','language','backing','vocal_lane','censor','censor_override','vocal_override')

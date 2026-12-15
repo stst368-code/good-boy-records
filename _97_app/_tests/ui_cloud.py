@@ -12,7 +12,8 @@ import time
 import wave
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent)]
+sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent),str(ROOT/'_04_preparation/_tests')]
+import timeline_ui as ui
 from test_cloud import cloud,run,save,device,Bucket
 from _gbr_cloud.api import create_app
 from _gbr_cloud.auth import password_hash
@@ -27,9 +28,9 @@ def scrub_waveform(page,mobile):
     page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
     page.locator('#songPlay').click()
     canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();rect=canvas.bounding_box()
-    start=float(page.locator('#songScroll').input_value());span=10-float(page.locator('#songScroll').get_attribute('max'))
-    height=float(canvas.get_attribute('data-logical-height'))
-    def point(at):return {'x':rect['x']+90+(rect['width']-100)*(at-start)/span,'y':rect['y']+75*rect['height']/height}
+    start,span=ui.view(page)
+    height=float(canvas.get_attribute('data-logical-height'));music_y=(30+float(canvas.get_attribute('data-music-bottom')))/2
+    def point(at):return {'x':rect['x']+90+(rect['width']-100)*(at-start)/span,'y':rect['y']+music_y*rect['height']/height}
     session=page.context.new_cdp_session(page) if mobile else None
     def send(kind,at):
         pos=point(at)
@@ -39,7 +40,7 @@ def scrub_waveform(page,mobile):
         else:page.mouse.up()
     rates=[]
     try:
-        for first,last,seconds in [(.3,.4,.3),(.4,1.2,.08),(1.2,.9,.12)]:
+        for first,last,seconds in [(.3,.4,.3),(.4,3.4,.08),(3.4,.9,.12)]:
             send('touchStart',first)
             for step in range(1,9):
                 page.wait_for_timeout(seconds/8*1000);send('touchMove',first+(last-first)*step/8)
@@ -115,76 +116,56 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert page.locator('#songLyricPreview').is_visible()
                 assert page.locator('#prepPairWorker').is_hidden()
                 page.locator('#workbenchTab-lyrics').click()
+                assert page.locator('.song-lyric-rail,#songRangeStart,#songBack,#songLoop').count()==0
                 if mobile:
-                    page.wait_for_function("()=>document.getElementById('preparationView').classList.contains('song-mobile-focus')")
-                    assert page.locator('#songTimeline').get_attribute('data-logical-height')=='320'
-                    assert float(page.locator('#songTimeline').get_attribute('data-focus-span'))<10
-                    assert page.locator('#songLyricText .song-display-line:visible').count()==1
-                    page.locator('#songNextLine').click()
-                    assert 'Line 2 / 2' in page.locator('#songMobileLine').inner_text()
-                    assert page.locator('#songLyricText .song-display-line:visible button').first.inner_text()=='(backing'
-                    page.locator('#songPreviousLine').click()
-                    page.locator('#songMobileBrowse').click()
-                    assert page.locator('#songLyricText .song-display-line:visible').count()==2
-                    page.locator('#songMobileBrowse').click()
-                    page.locator('#songMobileTimeline').click()
-                    assert page.locator('#songTimeline').get_attribute('data-logical-height')=='580'
-                    page.locator('#songMobileLyrics').click()
-                    # The real Web Audio transport remains reachable after scrolling
-                    # to the bottom and does not create a second player.
-                    page.evaluate('window.scrollTo(0,document.body.scrollHeight)')
-                    for selector in ['#songPlay','#songFollow','#songBack','#songSpeed','#songSave']:
-                        rect=page.locator(selector).bounding_box()
-                        assert rect and rect['y']>=0 and rect['y']+rect['height']<=args.height+1,(selector,rect)
-                    page.locator('#songSpeed').select_option('.25')
-                    page.locator('#songPlay').click()
+                    assert page.locator('#songTimeline').bounding_box()['width']>=args.width-45
+                    # Same player, two synchronized controllers, and no lyric list.
+                    ui.set_speed(page,25,bottom=True)
+                    assert page.locator('#songSpeed').get_attribute('aria-valuetext')=='25%'
+                    page.locator('#songPlayBottom').click()
                     page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
                     initial=float(page.locator('#songClock').get_attribute('data-time'));page.wait_for_timeout(300)
                     assert float(page.locator('#songClock').get_attribute('data-time'))>initial
                     page.locator('#songPlay').click()
-                    page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Play')")
-                    page.locator('#songSpeed').select_option('1')
+                    page.wait_for_function("()=>document.getElementById('songPlayBottom').textContent.includes('Play')")
+                    ui.set_speed(page,100)
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-                    page.locator('#songTimeline').scroll_into_view_if_needed()
                     if args.screenshots:
                         args.screenshots.mkdir(parents=True,exist_ok=True)
+                        page.locator('#songTimeline').scroll_into_view_if_needed()
                         page.screenshot(path=str(args.screenshots/f'mobile-lyrics-{args.width}x{args.height}.png'))
-                    # Reflow between phone and desktop keeps exactly one live
-                    # transport and returns controls to their original toolbar.
                     context_page_size={'width':args.width,'height':args.height}
                     page.set_viewport_size({'width':1400,'height':900})
-                    page.wait_for_function("()=>!document.getElementById('preparationView').classList.contains('song-mobile-active')")
-                    assert page.locator('.song-editor .song-transport #songPlay').count()==1
-                    assert page.locator('#songPlay').count()==1
+                    assert page.locator('.song-playback').count()==2
                     page.set_viewport_size(context_page_size)
-                    page.wait_for_function("()=>document.getElementById('preparationView').classList.contains('song-mobile-focus')")
-                    assert page.locator('.song-mobile-transport #songPlay').count()==1
-                    assert page.locator('.song-mobile-transport #songFollow').count()==1
+                    assert page.locator('.song-playback').count()==2
+                page.locator('#songFit').click()
                 scrub_waveform(page,mobile)
                 # A lyric click must not replace the scrubbed endpoint before
                 # the second click fits that word to the stopped playhead.
-                word=page.locator('#songLyricText button').first
+                first=ui.occurrence(page,0)
+                pos=ui.point(page,(first['start']+first['end'])/2)
                 if mobile:
-                    word.scroll_into_view_if_needed();rect=word.bounding_box();touch=context.new_cdp_session(page)
+                    touch=context.new_cdp_session(page)
                     for _ in range(2):
-                        touch.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':rect['x']+rect['width']/2,'y':rect['y']+rect['height']/2,'id':1}]})
+                        touch.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[dict(pos,id=1)]})
                         touch.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});page.wait_for_timeout(70)
                     touch.detach()
-                else:word.dblclick()
+                else:page.mouse.dblclick(**pos)
                 page.locator('#songInlineWords').wait_for(state='visible')
-                assert abs(float(page.locator('#songInspector [data-key=end]').input_value())-.9)<.025
+                assert abs(ui.project(page)['words'][0]['end']-.9)<.025
                 page.locator('#songInlineWords').press('Escape');page.locator('#songUndo').click()
-                page.locator('#songLyricText button').first.click()
+                ui.pick_word(page,0)
                 part=page.locator('#songInspector [data-word-parts]');part.click();part.press('Home');part.press('ArrowRight');part.press('ArrowRight')
                 separator=page.get_by_role('button',name='Insert emphasis separator',exact=True)
                 if mobile:separator.tap()
                 else:separator.click()
                 assert part.input_value()=='he|llo' and part.evaluate('e=>document.activeElement===e&&e.selectionStart===3')
-                page.locator('#songInspector [data-object=splitParts]').click()
-                page.locator('#songInspector [data-key=start]').fill('.15');page.locator('#songInspector [data-key=start]').press('Tab')
+                assert len(ui.project(page)['words'][0]['parts'])==2
+                ui.retime(page,0,start=.15)
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
-                saved=transport.request('/api/preparation/projects/generation/song-project');assert saved['project']['words'][0]['start']==.15
+                saved=transport.request('/api/preparation/projects/generation/song-project');assert abs(saved['project']['words'][0]['start']-.15)<.001
                 page.locator('#songMaster').click()
                 page.get_by_role('button',name='Defer · manual start',exact=True).click()
                 page.wait_for_function("()=>document.getElementById('toast')?.textContent.includes('queued')||document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
@@ -206,24 +187,23 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 assert page.locator('#songTimeline').is_visible()
                 page.locator('#workbenchTab-lyrics').click()
-                scrub_waveform(page,mobile)
-                page.locator('#songLyricText button').first.click()
-                page.locator('#songInspector [data-key=start]').fill('.2');page.locator('#songInspector [data-key=start]').press('Tab')
+                page.locator('#songFit').click();scrub_waveform(page,mobile)
+                ui.retime(page,0,start=.2,project_data=saved['project'])
                 page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.includes('Offline')")
                 assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length")==1
                 # Keep editing after queuing the offline version. Its later
                 # acknowledgement advances the save base without losing edits.
-                page.locator('#songInspector [data-key=end]').fill('1.2');page.locator('#songInspector [data-key=end]').press('Tab')
+                ui.retime(page,0,end=1.2)
                 context.set_offline(False)
                 try:page.wait_for_function("()=>Object.keys(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).length===0")
                 except Exception:
                     pending=page.evaluate("Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('gbr-cloud-outbox'))).map(([path,body])=>[path,{parent:body.parent_revision_id,source:body.source_sha256}]))")
                     print({'pending':pending,'online':page.evaluate('navigator.onLine'),'server_revision':transport.request('/api/preparation/projects/generation/song-project')['revision_id'],'toast':page.locator('#toast').all_text_contents(),'failed':failed,'errors':errors},flush=True);raise
-                assert float(page.locator('#songInspector [data-key=end]').input_value())==1.2
+                assert abs(ui.project(page)['words'][0]['end']-1.2)<.026
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
-                assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']==.2
-                assert transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['end']==1.2
+                assert abs(transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['start']-.2)<.001
+                assert abs(transport.request('/api/preparation/projects/generation/song-project')['project']['words'][0]['end']-1.2)<.026
                 if mobile:
                     # Selecting a recording not uploaded yet must not leave the
                     # previous recording's floating play/save controls active.

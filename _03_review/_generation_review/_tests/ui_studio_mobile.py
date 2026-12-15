@@ -30,6 +30,9 @@ class PhoneClient:
         await self.app(scope,receive,send)
 
 
+sys.path.insert(0,str(ROOT/'_04_preparation/_tests'))
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--width',type=int,default=390);parser.add_argument('--height',type=int,default=844);parser.add_argument('--screenshots',type=Path);args=parser.parse_args()
     fixture=test_app_generation.GenerationAppTests('runTest');fixture.setUp();server=None;errors=[]
@@ -107,16 +110,16 @@ def main():
             page.locator('#videoPrompt').fill('The fridge opens slowly. Locked camera.');page.locator('#videoSave').click();page.wait_for_function("()=>document.getElementById('videoSaveState').textContent==='Video project saved'")
             assert prep.video.revision(gid)['recipe']['project']['zones'][0]['prompt'].startswith('The fridge')
             check('video')
-            page.locator('#workbenchTab-lyrics').click();page.locator('#songLyricText [data-source-word]').first.click()
+            page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,0)
             if mobile:
                 page.locator('#songTouchRight').click()
                 page.locator('#songTouchMode').select_option('select')
             else:page.keyboard.down('Control')
-            page.locator('#songLyricText [data-source-word]').nth(1).click()
+            ui.pick_word(page,1,['Control'])
             if not mobile:page.keyboard.up('Control')
-            assert page.locator('#songLyricText button.selected').count()==2,page.locator('#songLyricText').evaluate('e=>({html:e.innerHTML,mode:document.getElementById("songTouchMode").value,coarse:matchMedia("(pointer:coarse)").matches})')
-            page.locator('[data-object=lineIsolate]').click();assert page.locator('#songLyricText .song-display-line').count()==3
-            page.locator('[data-key=backing]').check();assert page.locator('#songLyricText button.selected').first.evaluate('e=>getComputedStyle(e).fontStyle')=='italic'
+            assert page.locator('#songLyricText button').count()==2,page.locator('#songLyricText').evaluate('e=>({html:e.innerHTML,mode:document.getElementById("songTouchMode").value,coarse:matchMedia("(pointer:coarse)").matches})')
+            page.locator('[data-object=lineSplit]').click();page.locator('[data-object=lineSplitAfter]').click()
+            page.locator('[data-object=switchLane]').click();assert page.locator('#songLyricText button.selected').first.evaluate('e=>getComputedStyle(e).fontStyle')=='italic'
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             saved=prep.song_projects.get(gid)['project'];assert saved['words'][0]['backing'] and saved['words'][2]['break_before']
             if mobile:
@@ -124,21 +127,21 @@ def main():
                 canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();box=canvas.bounding_box()
                 # Two real touch contacts zoom the timeline about their midpoint.
                 session=page.context.new_cdp_session(page);cx=box['x']+box['width']*.65;cy=box['y']+box['height']*.3
-                maximum=float(page.locator('#songScroll').get_attribute('max'))
+                maximum=-ui.view(page)[1]
                 for kind,distance in [('touchStart',25),('touchMove',50),('touchMove',70)]:
                     session.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[{'id':0,'x':cx-distance,'y':cy},{'id':1,'x':cx+distance,'y':cy}]})
                 session.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});session.detach()
-                assert float(page.locator('#songScroll').get_attribute('max'))>maximum
-                before_pan=float(page.locator('#songScroll').input_value())
+                assert -ui.view(page)[1]>maximum
+                before_pan=ui.view(page)[0]
                 touch_drag(box['x']+box['width']*.7,box['y']+box['height']*.3,box['x']+box['width']*.4,box['y']+box['height']*.3)
-                assert float(page.locator('#songScroll').input_value())>before_pan
-                page.locator('#songToolsToggle').click();assert page.locator('#songSplit').is_visible()
+                assert ui.view(page)[0]>before_pan
+                page.locator('#workbenchTab-sounds').click();assert page.locator('#songSplit').is_visible()
             check('lyrics')
             stage('publishing');page.locator('#publishingView').wait_for(state='visible');check('publishing')
             page.locator('#settingsButton').click();assert page.locator('#studioPaired').is_visible() and not page.locator('#hostSettings').is_visible();check('settings')
             page.locator('[data-close=settingsDialog]').click();page.reload();page.locator('#writingTab').wait_for(state='visible')
-            stage('preparation');page.locator('#workbenchTab-lyrics').click();page.locator('#songLyricText button').first.click()
-            assert page.locator('[data-key=backing]').is_checked()
+            stage('preparation');page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,0)
+            assert 'Primary' in page.locator('[data-object=switchLane]').inner_text()
             assert not errors,errors
             browser.close()
             print({'width':args.width,'height':args.height,'pairing':'passed','all_stages':'passed','touch_crop_and_pan':'passed','line_and_vocal_markers':'passed','reload':'passed','javascript_errors':errors})

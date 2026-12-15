@@ -18,6 +18,8 @@ from conftest import complete,archive_all
 from test_song_alignment import alignment_result
 
 
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True)
     parser.add_argument('--width',type=int,default=1440);args=parser.parse_args()
@@ -52,44 +54,37 @@ def main():
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Alignment test'&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click()
-                if args.width<=760:page.locator('#songMobileTimeline').click()
             open_tab()
             # The alignment can finish after this song version was saved.
-            page.locator('#songSensitivity').fill('1.5');page.locator('#songSensitivity').press('Tab')
+            ui.set_sensitivity(page,1.5)
             alignment_result(prep,gid,[.75,2.25,4.25,6.25])
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')",timeout=10000)
-            page.locator('#songLyricText button').first.click()
-            assert float(page.locator('#songInspector [data-key=start]').input_value())==.75
+            ui.pick_word(page,0)
+            assert abs(ui.project(page)['words'][0]['start']-.75)<.001
             assert page.locator('#songSensitivity').input_value()=='1.5'
             page.locator('#songSave').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             # An edited token keeps its spelling and a manually omitted word.
-            page.locator('#songInspector [data-key=text]').fill('Kept');page.locator('#songInspector [data-key=text]').press('Tab')
-            page.locator('#songInspector [data-key=start]').fill('.8');page.locator('#songInspector [data-key=start]').press('Tab')
-            page.locator('#songInspector [data-key=end]').fill('1.5');page.locator('#songInspector [data-key=end]').press('Tab')
-            page.locator('#songInspector [data-object=listenWord]').click()
-            page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
-            page.locator('#songPlay').click()
-            page.locator('#songLyricText button').last.click();page.locator('#songInspector [data-key=omitted]').check()
+            ui.edit_word(page,0,'Kept');ui.retime(page,0,start=.8,end=1.5)
+            ui.pick_word(page,-1);page.locator('[data-object=deleteWords]').click()
             page.locator('#songSave').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             alignment_result(prep,gid,[1.25,2.5,4.5,6.5])
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('newer alignment available')",timeout=10000)
-            page.locator('#songLyricText button').first.click()
-            assert float(page.locator('#songInspector [data-key=start]').input_value())==.8
-            page.locator('#songLoadAlignment').click()
+            ui.pick_word(page,0)
+            assert abs(ui.project(page)['words'][0]['start']-.8)<.001
+            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')")
-            assert float(page.locator('#songInspector [data-key=start]').input_value())==.8
-            assert page.locator('#songInspector [data-key=confirmed]').is_checked()
-            assert page.locator('#songInspector [data-key=text]').input_value()=='Kept'
-            page.locator('#songLyricText button').last.click()
-            assert page.locator('#songInspector [data-key=omitted]').is_checked()
+            assert abs(ui.project(page)['words'][0]['start']-.8)<.001
+            assert ui.project(page)['words'][0]['confirmed']
+            assert ui.project(page)['words'][0]['text']=='Kept'
+            assert ui.project(page)['words'][-1]['omitted']
             page.locator('#songApprove').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             page.reload();open_tab()
             assert page.locator('#songLyricState').text_content()=='approved'
             doc=prep.song_projects.get(gid)['project']
-            assert doc['words'][0]['text']=='Kept' and doc['words'][0]['start']==.8
+            assert doc['words'][0]['text']=='Kept' and abs(doc['words'][0]['start']-.8)<.001
             assert doc['words'][-1]['omitted'] and doc['lighting']['sensitivity']==1.5
             # Reruns keep checked anchors. Unchecking a word explicitly lets
             # a later alignment replace that word's timing.
@@ -99,23 +94,23 @@ def main():
                 identifier=alignment_result(prep,gid,[1.5,2.75,4.75,6.75])
                 route.fulfill(content_type='application/json',body=json.dumps({'id':identifier,'status':'queued'}))
             page.route(f'**/api/preparation/projects/{gid}/jobs',rerun)
-            page.locator('#songAlign').click()
+            page.locator('#workbenchTab-queue').click();page.locator('#songAlign').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')",timeout=10000)
-            page.locator('#songLyricText button').first.click()
-            assert float(page.locator('#songInspector [data-key=start]').input_value())==.8
-            page.locator('#songInspector [data-key=confirmed]').uncheck()
-            page.locator('#songAlign').click()
-            page.wait_for_function("()=>document.querySelector('#songInspector [data-key=start]')?.value==='1.5'",timeout=10000)
-            assert float(page.locator('#songInspector [data-key=start]').input_value())==1.5
-            assert page.locator('#songInspector [data-key=text]').input_value()=='Kept'
+            ui.pick_word(page,0)
+            assert abs(ui.project(page)['words'][0]['start']-.8)<.001
+            page.locator('#songClearChecks').click()
+            page.locator('#workbenchTab-queue').click();page.locator('#songAlign').click()
+            page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')",timeout=10000)
+            assert abs(ui.project(page)['words'][0]['start']-1.5)<.001
+            assert ui.project(page)['words'][0]['text']=='Kept'
             assert page.locator('#songLyricState').text_content()=='not approved'
             # Loading an older result must respect checks made after it was
             # measured, including neighbours whose old times now cross them.
-            page.locator('#songInspector [data-key=start]').fill('2.1');page.locator('#songInspector [data-key=start]').press('Tab')
-            assert page.locator('#songInspector [data-key=confirmed]').is_checked()
+            ui.retime(page,0,start=2.1)
+            assert ui.project(page)['words'][0]['confirmed']
             alignment_result(prep,gid,[.6,1.6,4.75,6.75])
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('newer alignment available')",timeout=10000)
-            page.locator('#songLoadAlignment').click()
+            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')")
             page.locator('#songSave').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
@@ -128,7 +123,7 @@ def main():
             prep.db.execute("UPDATE processing_tasks SET status='failed',error='Worker test failure' WHERE id=?",(failed,))
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('Open Processing queue')",timeout=10000)
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['completed alignment loads','saved song updates','draft mix retained','saved manual corrections protected','word audition after editing','approval survives reload','explicit rerun','newer checked edits constrain loaded timings','failed task guidance']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['completed alignment loads','saved song updates','draft mix retained','saved manual corrections protected','timeline timing after editing','approval survives reload','explicit rerun','newer checked edits constrain loaded timings','failed task guidance']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

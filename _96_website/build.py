@@ -68,6 +68,9 @@ def stage(root, target):
         raise ValueError('Analytics count does not match its recordings')
     # Explicit public allow-list; never copy the repository, database or media.
     shutil.copyfile(root / '_data/catalogue.json', target / 'catalogue.json')
+    history = root / '_data/release-dates.json'
+    release_dates = json.loads(read_json(history)) if history.is_file() else {}
+    (target / 'release-dates.js').write_text('window.GBRReleaseDates='+json.dumps(release_dates,ensure_ascii=True,separators=(',',':'))+';\n',encoding='utf-8')
     shutil.copyfile(root / 'showcase-host.js', target / 'showcase-host.js')
     shutil.copyfile(root / 'releases.js', target / 'releases.js')
     shutil.copyfile(root / 'gallery.js', target / 'gallery.js')
@@ -80,11 +83,11 @@ def stage(root, target):
         sys.path.insert(0,str(root.parent))
         from _gbr_censorship import baseline,runtime,canonical
         (root/'censor-words.js').write_text('globalThis.GBRCensorDictionary='+canonical(runtime(baseline(dictionary)))+';\n',encoding='utf-8')
-    for name in ('display.css', 'display.js', 'lyric-presentation.js', 'lyric-view.css', 'vocal-censor.js', 'censor-words.js', 'censor-loader.js', 'dj-kristoff.js'):
+    for name in ('display.css', 'display.js', 'lyric-presentation.js', 'lyric-view.css', 'lighting.js', 'vocal-censor.js', 'censor-words.js', 'censor-loader.js', 'dj-kristoff.js'):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
-        for asset in ('censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.css','display.js','dj-kristoff.js'):
+        for asset in ('release-dates.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js'):
             digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
         (target/name).write_text(html,encoding='utf-8')

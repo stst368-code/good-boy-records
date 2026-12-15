@@ -31,6 +31,7 @@ def main():
         wav.writeframes(b'\0' * 16000 * 2 * 120)
     track = {'id': 'layout-fixture', 'song_id': 13, 'composition': '13',
              'displayTitle': 'Room for the music', 'duration': 120,
+             'release_date': '2026-12-08',
              'audio': {'sources': {'mp3': 'layout.wav'}},
              'lyrics_url': 'layout.lyrics.json', 'artwork_url': 'layout.png',
              'genre': {'parent_genre': 'Hip-Hop & Rap', 'child_genre': 'Boom bap',
@@ -76,6 +77,7 @@ def main():
                 json={'format': 'gbr-public-releases-v1', 'tracks': []}, headers={'Access-Control-Allow-Origin': '*'}))
             page.goto(f'http://127.0.0.1:{server.server_port}/')
             page.wait_for_function('()=>tracks.length===1&&lyricLanes.secondary.items.length===1')
+            page.evaluate("()=>{window.GBRReleaseDates['layout-fixture']='2026-12-01'}")
             page.wait_for_function('audio.readyState>=1&&audio.duration>100')
             page.wait_for_function('audio.seekable.length&&audio.seekable.end(0)>100')
             page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=1;audio.pause()}')
@@ -111,6 +113,24 @@ def main():
                 for control in (dj, dial, off, profanity, corporate):
                     rect = control.bounding_box()
                     rack = metrics['rack']
+                if width in (1440, 390):
+                    page.locator('#filterButton').click()
+                    page.locator('#releaseDateFrom').fill('2026-12-02')
+                    assert page.locator('#filterEligibleCount').inner_text() == '0 / 1'
+                    page.locator('#releaseDateFrom').fill('2026-12-01')
+                    page.locator('#releaseDateTo').fill('2026-12-01')
+                    assert page.locator('#filterEligibleCount').inner_text() == '1 / 1'
+                    page.locator('#panelClose').click()
+                    page.locator('#tracksButton').click()
+                    release=page.locator('.track-version-row time')
+                    assert release.get_attribute('datetime') == '2026-12-01'
+                    assert release.inner_text() == '1 Dec 2026'
+                    page.locator('#panelClose').click()
+                    page.locator('#filterButton').click()
+                    page.locator('#releaseDateClear').click()
+                    assert page.locator('#releaseDateFrom').input_value() == ''
+                    assert page.locator('#releaseDateTo').input_value() == ''
+                    page.locator('#panelClose').click()
                     assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
                     assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
                 if width in (1440, 390, 844):

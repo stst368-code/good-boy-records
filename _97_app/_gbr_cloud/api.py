@@ -19,7 +19,7 @@ from _gbr_preparation.mastering import preset_catalogue
 
 COOKIE='gbr_cloud_session'
 ACCOUNTS={'simon':'Simon','alex':'Alex'}
-PUBLIC_ASSETS={'/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css'}
+PUBLIC_ASSETS={'/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css','/api/preparation/lyric-assets/lighting.js'}
 
 
 def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,public=None):
@@ -615,7 +615,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         mapping={
             'api/censorship/matcher.js':'shared/vocal-censor.js',
             'api/preparation/lyric-assets/lyric-presentation.js':'shared/lyric-presentation.js',
-            'api/preparation/lyric-assets/lyric-view.css':'shared/lyric-view.css'}
+            'api/preparation/lyric-assets/lyric-view.css':'shared/lyric-view.css','api/preparation/lyric-assets/lighting.js':'shared/lighting.js'}
         if path.startswith('api/') and path not in mapping:raise HTTPException(404,'Unknown Studio endpoint')
         if assets is not None:return await assets(mapping.get(path,path or 'index.html'))
         env=request.scope['env']

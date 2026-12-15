@@ -11,6 +11,8 @@ import test_app_generation
 from conftest import complete,archive_all
 
 
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--width',type=int,default=1440);parser.add_argument('--screenshots',type=Path);args=parser.parse_args()
     fixture=test_app_generation.GenerationAppTests('runTest');fixture.setUp();server=None;errors=[]
@@ -37,22 +39,22 @@ def main():
             page.goto(f'http://127.0.0.1:{port}');page.locator('#knownReviewers button',has_text='Simon').click();page.locator('#preparationTab').click()
             page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
             page.wait_for_selector('#songTimeline[data-waveform=ready]');page.locator('#workbenchTab-lyrics').click()
-            if args.width<=760:page.locator('#songMobileTimeline').click()
-            page.locator('#songLyricText [data-source-word]').first.click()
+            ui.pick_word(page,0)
             def point(at,y=278):
-                canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();r=canvas.bounding_box()
-                start=float(page.locator('#songScroll').input_value());span=8-float(page.locator('#songScroll').get_attribute('max'))
-                return {'x':r['x']+90+(r['width']-100)*(at-start)/span,'y':r['y']+y*r['height']/580}
-            def draft():return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
+                g=ui.geometry(page)
+                divider=g['leadTop']+16+g['wordHeight']-min(16,g['wordHeight']*.46)+3
+                return ui.point(page,at,'ruler' if y==12 else 'primary',offset=12 if y==12 else divider)
+            def draft():return ui.project(page)
             assert page.locator('#songInspector details').count()==0
-            assert page.locator('#songInspector fieldset').count()==4
-            for selector in ['[data-word-parts]','[data-key=start]','[data-key=censor_override]']:
+            assert page.locator('#songInspector fieldset').count()==3
+            for selector in ['[data-word-parts]','[data-key=language]','[data-key=censor_override]']:
                 assert page.locator('#songInspector '+selector).is_visible()
-                assert page.locator('#songInspector '+selector).evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>=16
-            assert page.locator('.workbench-inspector').evaluate('e=>e.scrollHeight<=e.clientHeight+2')
+                assert page.locator('#songInspector '+selector).evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>=12
+            assert page.locator('#songInspector [data-key=start],#songInspector [data-key=end]').count()==0
+            assert page.locator('.song-lyric-rail').count()==0
             if args.width>=1080:
-                rail=page.locator('.song-lyric-rail').bounding_box();canvas=page.locator('#songTimeline').bounding_box()
-                assert rail['width']<=270 and canvas['x']>=rail['x']+rail['width']-1
+                assert page.locator('#songTimeline').bounding_box()['width']>args.width-65
+                assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
             # Preview toggles are read-only and leave the current time and approval intact.
             page.mouse.click(**point(1.5,12));before=prep.song_projects.get(gid)
             assert page.locator('#songLyricPreview [data-vocal-lane=primary] .word.current').inner_text()=='built'
@@ -73,11 +75,11 @@ def main():
             }""")
             assert parity
             if args.width<650:
-                page.locator('#songZoomIn').click();page.locator('#songScroll').focus();page.keyboard.press('Home')
+                page.locator('#songZoomIn').click();ui.start_view(page)
             original=before['project']['words'][0]
             def drag_part(delta,ctrl=False):
                 before_time=page.locator('#songClock').get_attribute('data-time')
-                start=point(1.1);bounds=page.locator('#songTimeline').bounding_box();span=8-float(page.locator('#songScroll').get_attribute('max'))
+                start=point(1.1);bounds=page.locator('#songTimeline').bounding_box();span=ui.view(page)[1]
                 if ctrl:page.keyboard.down('Control')
                 page.mouse.move(**start);page.mouse.down();page.mouse.move(start['x']+(bounds['width']-100)*delta/span,start['y'],steps=10)
                 if ctrl:assert page.locator('#songTimeline').get_attribute('data-snap-edge')=='part'
@@ -98,12 +100,12 @@ def main():
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             assert abs(prep.song_projects.get(gid)['project']['words'][0]['parts'][0]['end']-.3)<.002
             page.reload();page.locator('#preparationTab').click();page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
-            page.locator('#songLyricText [data-source-word]').first.click();assert abs(float(page.locator('[data-part-weight="0"]').input_value())-30)<.2
+            ui.pick_word(page,0);assert abs(float(page.locator('[data-part-weight="0"]').input_value())-30)<.2
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             if args.screenshots:
                 args.screenshots.mkdir(parents=True,exist_ok=True);page.locator('#songTimeline').scroll_into_view_if_needed();page.screenshot(path=str(args.screenshots/f'lyric-workspace-{args.width}.png'),full_page=True)
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['narrow lyric rail','open readable controls','shared website renderer parity','read-only vocal previews','draggable highlight divider','waveform snapping','divider constraints','undo and saved reload']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['full-width timeline','compact readable controls','shared website renderer parity','read-only vocal previews','draggable highlight divider','waveform snapping','divider constraints','undo and saved reload']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

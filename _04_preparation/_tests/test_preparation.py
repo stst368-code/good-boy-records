@@ -357,7 +357,7 @@ def test_saved_lighting_has_real_events_and_master_specific_history(prepared):
     result=prep.submit(gid,'visuals',{});wait(prep,result['id'])
     data=prep.editorial(gid);assert data['feature_artifact_id']
     saved=prep.save_editorial(gid,'visual_edit',{'source_sha256':data['source_sha256'],'parent_task_id':None,'sensitivity':2,'sections':[{'start':.5,'end':2,'boost':2,'label':'Chorus'}]})
-    exported=json.loads(prep.artifact(saved['id']+'-output').read_text());assert exported['dance']['events']
+    exported=json.loads(prep.artifact(saved['id']+'-output').read_text());assert exported['dance']['events'] and exported['dance']['cues'][0]['start']==.5
     assert exported['sections'][0]['label']=='Chorus'
     assert prep.editorial(gid)['sensitivity']==2
     master=prep.submit(gid,'mix_master',{'mix':{'gain_db':-6}});wait(prep,master['id'])
@@ -404,6 +404,19 @@ def test_browser_light_event_calculation_matches_export_exactly():
         assert len(preview)==len(exported)
         for actual,wanted in zip(preview,exported):assert actual==pytest.approx(wanted,abs=1e-12)
 
+
+
+def test_manual_lighting_is_independent_of_automatic_energy():
+    import subprocess
+    from _gbr_preparation.editorial import lighting
+    features={'duration':4,'source_sha256':'0'*64,'frames':[{'t':i/10,'energy':0} for i in range(40)]}
+    cue={'start':1,'end':3,'boost':1.5,'label':'Whole sky'}
+    result=lighting({'sensitivity':.25,'sections':[cue]},features)
+    assert result['dance']['events']==[] and result['dance']['cues']==[cue]
+    script="""import fs from 'node:fs';await import(process.argv[1]);const d=JSON.parse(fs.readFileSync(0,'utf8'));console.log(JSON.stringify([.5,1,1.2,2.7,2.99,3].map(t=>GBRLighting.manualAt(GBRLighting.manualCues(d),t))));"""
+    values=json.loads(subprocess.check_output(['node','--input-type=module','-e',script,str(ROOT/'_96_website/lighting.js')],input=json.dumps(result).encode()))
+    assert values[0]==values[1]==values[-1]==0
+    assert values[2]==values[3]==1 and 0<values[4]<.1
 
 
 def test_stereo_visual_energy_does_not_cancel_opposite_phase_channels(tmp_path):

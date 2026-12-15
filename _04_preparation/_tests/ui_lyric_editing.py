@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'_02_generation/_tests'),str(ROOT/'_03_review/_generation_review/_tests'),str(ROOT/'_04_preparation')]
 import test_app_generation
 from conftest import complete,archive_all
+import timeline_ui as ui
 
 
 def main():
@@ -48,51 +49,56 @@ def main():
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
                 page.locator('#workbenchTab-lyrics').click();page.wait_for_selector('#workspaceLoading',state='hidden')
-                if args.width<=760:page.locator('#songMobileTimeline').click()
             open_tab()
             def draft():
                 return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
             def point(seconds,y=244):
-                stage=page.locator('#songTimeline');stage.scroll_into_view_if_needed();rect=stage.bounding_box()
-                start=float(page.locator('#songScroll').input_value());span=8-float(page.locator('#songScroll').get_attribute('max'))
-                return {'x':rect['x']+90+(rect['width']-100)*(seconds-start)/span,'y':rect['y']+y*rect['height']/580}
-            def word(text):return page.locator('#songLyricText [data-source-word]',has_text=text).filter(has_text=text)
-            # View navigation is independent from source timings and edit history.
-            timeline=page.locator('#songTimeline').bounding_box();rail=page.locator('.song-lyric-rail').bounding_box()
+                return ui.point(page,seconds,'ruler' if y==12 else 'primary')
+            def view():return ui.view(page)
+            # Full-width canvas, no separate lyric rail, and two identical controls.
+            timeline=page.locator('#songTimeline').bounding_box()
+            assert page.locator('.song-lyric-rail,#songScroll,#songRangeStart,#songRangeEnd,#songBack,#songLoop').count()==0
+            assert timeline['width']>args.width-65
             if args.width>=1080:
-                assert 180<=rail['width']<=270 and timeline['x']>=rail['x']+rail['width']-1
-                assert timeline['width']>args.width-330
-            else:assert timeline['width']>args.width-60
+                assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
+                assert page.locator('.song-render').bounding_box()['y']+page.locator('.song-render').bounding_box()['height']<=1050
             assert page.locator('#songInspector details').count()==0
+            assert page.locator('#songSpeed').input_value()=='80' and page.locator('#songSpeedBottom').input_value()=='80'
+            page.locator('#songSpeedBottom').press('ArrowRight')
+            assert page.locator('#songSpeed').get_attribute('aria-valuetext')=='101%'
+            page.locator('#songSpeed').press('Home');assert page.locator('#songSpeedBottom').get_attribute('aria-valuetext')=='20%'
+            page.locator('#songSpeed').press('End');assert page.locator('#songSpeedBottom').get_attribute('aria-valuetext')=='150%'
+            ui.set_speed(page,100)
+            speed=page.locator('#songSpeed');speed.scroll_into_view_if_needed();box=speed.bounding_box();page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2);page.mouse.wheel(0,-120)
+            assert page.locator('#songSpeedBottom').get_attribute('aria-valuetext')=='101%'
+            ui.set_speed(page,100)
             page.locator('#songZoomIn').click()
-            def view():
-                return (float(page.locator('#songScroll').input_value()),8-float(page.locator('#songScroll').get_attribute('max')))
             before=view();page.locator('#songTimeline').scroll_into_view_if_needed();rect=page.locator('#songTimeline').bounding_box();fraction=.7
             page.mouse.move(rect['x']+90+(rect['width']-100)*fraction,rect['y']+50)
             page.mouse.wheel(0,-300);page.wait_for_timeout(100);after=view()
             assert after[1]<before[1] and abs(before[0]+fraction*before[1]-after[0]-fraction*after[1])<.02
-            p={'x':rect['x']+rect['width']*.55,'y':rect['y']+180*rect['height']/580}
+            p=ui.point(page,after[0]+after[1]*.55,'sounds')
             page.mouse.move(**p);page.mouse.down();page.mouse.move(p['x']+50,p['y'],steps=8);page.mouse.up()
             assert abs(view()[0]-(after[0]-50/(rect['width']-100)*after[1]))<.02
             assert page.locator('#songFollow').get_attribute('aria-pressed')=='false'
             assert page.locator('#songUndo').is_disabled()
-            page.keyboard.down('Shift');page.mouse.move(rect['x']+90+(rect['width']-100)*.2,rect['y']+278*rect['height']/580)
-            page.mouse.down();page.mouse.move(rect['x']+90+(rect['width']-100)*.75,rect['y']+278*rect['height']/580,steps=8);page.mouse.up();page.keyboard.up('Shift')
-            assert float(page.locator('#songRangeEnd').input_value())-float(page.locator('#songRangeStart').input_value())>.4
+            a=ui.point(page,view()[0]+view()[1]*.2,'ruler');b=ui.point(page,view()[0]+view()[1]*.75,'ruler')
+            page.keyboard.down('Shift');page.mouse.move(**a);page.mouse.down();page.mouse.move(**b,steps=8);page.mouse.up();page.keyboard.up('Shift')
+            assert ui.geometry(page)['rangeEnd']-ui.geometry(page)['rangeStart']>.4
             assert page.locator('#songUndo').is_disabled()
             page.locator('#songFit').click()
-            page.locator('#songSpeed').select_option('.25');page.mouse.click(**point(.1,12));page.locator('#songPlay').click()
+            ui.set_speed(page,25);page.mouse.click(**point(.1,12));page.locator('#songPlay').click()
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Pause song'")
             def clock():
                 value=page.locator('#songClock').inner_text().split(' / ')[0];minutes,seconds=value.split(':');return int(minutes)*60+float(seconds)
             first=clock();page.wait_for_timeout(1000);elapsed=clock()-first;page.locator('#songPlay').click()
             assert .15<elapsed<.4,elapsed
-            page.locator('#songSpeed').select_option('1')
+            ui.set_speed(page,100)
             # Real waveform onset/release snapping. Ctrl-click remains selection;
             # releasing Ctrl mid-drag restores continuous movement immediately.
             page.wait_for_selector('#songTimeline[data-waveform=ready]')
             if args.width<650:
-                page.locator('#songZoomIn').click();page.locator('#songScroll').focus();page.keyboard.press('Home')
+                page.locator('#songZoomIn').click();ui.start_view(page)
             original=prep.song_projects.get(gid)['project']['words']
             def drag_word(start_time,delta,expected_edge,expected_time):
                 start=point(start_time);bounds=page.locator('#songTimeline').bounding_box();span=view()[1]
@@ -121,7 +127,7 @@ def main():
                 start,span=view()
                 return page.locator('#songTimeline').evaluate('''(canvas,args)=>{
                     const scale=canvas.width/canvas.clientWidth,x=(90+(args.seconds-args.start)/args.span*(canvas.clientWidth-100))*scale;
-                    const y=Math.round(35*canvas.height/Number(canvas.dataset.logicalHeight));
+                    const y=Math.round(34*canvas.height/Number(canvas.dataset.logicalHeight));
                     const pixels=canvas.getContext('2d').getImageData(Math.floor(x)-2,y,5,1).data;
                     for(let i=0;i<pixels.length;i+=4)if(pixels[i]-pixels[i+2]>35&&pixels[i+1]-pixels[i+2]>20)return true;
                     return false;
@@ -136,7 +142,7 @@ def main():
             page.mouse.up();page.keyboard.up('Alt')
             trimmed=draft()['words'];assert abs(trimmed[1]['start']-1.45)<.001 and trimmed[1]['end']==1.6 and trimmed[2:]==before_trim[2:]
             page.locator('#songUndo').click();assert draft()['words']==before_trim
-            page.mouse.dblclick(**point(.75))
+            page.mouse.click(**point(.25,12));page.mouse.dblclick(**point(.75))
             page.locator('#songInlineWords').wait_for(state='visible');assert page.locator('#songInlineWords').input_value()=='built'
             assert abs(draft()['words'][0]['end']-1.3)<.001
             page.locator('#songInlineWords').press('Escape')
@@ -145,8 +151,7 @@ def main():
             page.locator('#songInlineWords').press('Enter')
             assert len(draft()['words'])==10 and [w['text'] for w in draft()['words'][-2:]]==['brand','new']
             assert abs(draft()['words'][-1]['end']-draft()['words'][-2]['start']-.5)<.001
-            buttons=page.locator('#songLyricText [data-source-word]')
-            buttons.nth(0).click();buttons.nth(2).click(modifiers=['Control'])
+            ui.pick_word(page,0);ui.pick_word(page,2,['Control'])
             assert page.locator('#songInspectorTitle').inner_text().startswith('2 words')
             before_nudge=draft()['words']
             page.locator('#songTimeline').focus();page.keyboard.press('ArrowRight')
@@ -155,29 +160,31 @@ def main():
             after_nudge=draft()['words'];page.locator('#songUndo').click()
             assert draft()['words']==before_nudge
             page.locator('#songRedo').click();assert draft()['words']==after_nudge
-            buttons.nth(0).click();buttons.nth(3).click(modifiers=['Shift'])
+            ui.pick_word(page,0);ui.pick_word(page,3,['Shift'])
             assert page.locator('#songInspectorTitle').inner_text().startswith('4 words')
-            page.locator('#songInspector [data-word-length]').fill('.2');page.locator('[data-object=sameWordLength]').click()
-            page.locator('[data-object=packWords]').click()
-            assert all(abs(w['end']-w['start']-.2)<.001 for w in draft()['words'][:4])
-            assert all(abs(a['end']-b['start'])<.001 for a,b in zip(draft()['words'][:3],draft()['words'][1:4]))
+            assert page.locator('#songInspector [data-key=start],#songInspector [data-key=end],#songInspector [data-word-length]').count()==0
+            before_resize=draft()['words']
             # Resize one selected word: the other selected words get its length.
             if args.width<650:
                 for _ in range(2):page.locator('#songZoomIn').click()
-                page.locator('#songScroll').focus();page.keyboard.press('Home')
+                ui.start_view(page)
             original=draft()['words'][0];start=point(original['end']-.015)
             page.mouse.move(**start);page.mouse.down();page.mouse.move(start['x']+(page.locator('#songTimeline').bounding_box()['width']-100)*.35/view()[1],start['y'],steps=8);page.mouse.up()
             lengths=[w['end']-w['start'] for w in draft()['words'][:4]]
-            assert max(lengths)-min(lengths)<.001 and lengths[0]>.4,{'lengths':lengths,'view':view(),'point':start,'bounds':page.locator('#songTimeline').bounding_box(),'selection':page.locator('#songInspectorTitle').inner_text(),'words':draft()['words'][:4]}
+            assert max(lengths)-min(lengths)<.001 and lengths[0]>.7,{'lengths':lengths,'view':view(),'point':start,'bounds':page.locator('#songTimeline').bounding_box(),'selection':page.locator('#songInspectorTitle').inner_text(),'words':draft()['words'][:4]}
+            after_resize=draft()['words']
+            page.locator('#songUndoBottom').click();assert draft()['words']==before_resize
+            page.locator('#songRedo').click();assert draft()['words']==after_resize
+            page.locator('#songUndo').click();assert draft()['words']==before_resize
             page.locator('#songFit').click()
-            buttons.nth(0).click();assert page.locator('.song-emphasis').is_visible()
-            page.locator('[data-word-parts]').fill('b|uil|t');page.locator('[data-object=splitParts]').click()
-            for field,value in zip(page.locator('[data-part-weight]').all(),['1','8','1']):field.fill(value)
-            page.locator('[data-object=weightParts]').click()
-            assert abs(draft()['words'][0]['parts'][1]['end']-.9)<.0001
+            ui.pick_word(page,0);assert page.locator('.song-emphasis').is_visible()
+            page.locator('[data-word-parts]').fill('b|uil|t')
+            assert [p['text'] for p in draft()['words'][0]['parts']]==['b','uil','t']
+            page.locator('[data-part-weight="1"]').fill('80');page.locator('[data-part-weight="1"]').press('Tab')
+            assert [round(100*(p['end']-p['start'])) for p in draft()['words'][0]['parts']]==[10,80,10]
             # Native Ctrl+C/V and the visible commands preserve the full
             # selected objects and insert at the current timeline playhead.
-            buttons.nth(0).click();buttons.nth(1).click(modifiers=['Shift'])
+            ui.pick_word(page,0);ui.pick_word(page,1,['Shift'])
             before_copy=draft()['words'];copied=before_copy[:2]
             page.locator('#songTimeline').focus();page.keyboard.press('Control+c')
             assert '2 words copied' in page.locator('#songClipboardStatus').inner_text()
@@ -196,58 +203,72 @@ def main():
                     assert copy.get(key)==original.get(key),key
                 assert abs((copy['end']-copy['start'])-(original['end']-original['start']))<.001
             page.locator('#songUndo').click();assert draft()['words']==before_copy
-            buttons.nth(0).click();page.locator('#songCopyWords').click()
-            page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click()
+            ui.pick_word(page,0);page.locator('#workbenchTab-queue').click();page.locator('#songCopyWords').click()
+            page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click();page.locator('#workbenchTab-lyrics').click()
             assert len(draft()['words'])==len(before_copy)+1
             page.locator('#songUndo').click();assert draft()['words']==before_copy
             # Copy/paste in a text field keeps ordinary browser text editing.
-            buttons.nth(0).click();field=page.locator('#songInspector [data-key=text]')
+            ui.pick_word(page,0);page.locator('#songEditText').click();field=page.locator('#songInlineWords')
             field.focus();page.keyboard.press('Control+a');page.keyboard.press('Control+c')
             field.fill('');page.keyboard.press('Control+v');assert field.input_value()==copied[0]['text']
-            # A narrow word remains available in the readable phrase ribbon.
-            buttons.nth(4).click();assert page.locator('#songLyricText').get_by_role('button',name='tiny',exact=True).is_visible()
-            assert page.locator('#songLyricText button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=14
+            field.press('Escape')
+            # A narrow word remains selectable by timeline zoom.
+            ui.pick_word(page,4);assert page.locator('#songLyricText').get_by_role('button',name='tiny',exact=True).is_visible()
+            assert page.locator('#songLyricText button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=13
+            page.locator('#songFit').click()
             # Pause near the beginning of 'today': select the previous word.
-            page.locator('#songSpeed').select_option('.25')
+            ui.set_speed(page,25)
             page.mouse.click(**point(4.65,12));page.locator('#songPlay').click()
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Pause song'")
             page.locator('#songTimeline').focus();page.keyboard.press('Space')
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Play song'")
-            assert page.locator('#songInspector [data-key=text]').input_value()=='words'
+            assert page.locator('#songLyricText button.selected').inner_text()=='words'
             page.mouse.click(**point(5.5,12));page.locator('#songPlay').click()
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Pause song'")
             page.locator('#songTimeline').focus();page.keyboard.press('Space')
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Play song'")
-            assert page.locator('#songInspector [data-key=text]').input_value()=='today'
+            assert page.locator('#songLyricText button.selected').inner_text()=='today'
             # Follow is restored after zooming; it can also be switched off.
             page.mouse.click(**point(6.9,12))
             for _ in range(3):page.locator('#songZoomIn').click()
             page.locator('#songFollow').click()
-            page.locator('#songPlay').click();page.wait_for_function("()=>Number(document.getElementById('songScroll').value)>6",timeout=5000)
+            page.locator('#songPlay').click();page.wait_for_function("()=>Number(document.getElementById('songTimeline').dataset.viewStart)>6",timeout=5000)
             page.locator('#songPlay').click()
-            page.locator('#songFollow').click();page.locator('#songScroll').focus();page.keyboard.press('Home')
+            page.locator('#songFollow').click();ui.start_view(page)
             page.locator('#songPlay').click();page.wait_for_timeout(200)
-            assert float(page.locator('#songScroll').input_value())==0
+            assert view()[0]==0
             page.locator('#songPlay').click();page.locator('#songFit').click()
             # Clicking another word commits the inline edit and selects that word.
             last=draft()['words'][7];page.mouse.dblclick(**point((last['start']+last['end'])/2))
             page.locator('#songInlineWords').fill('Today')
-            buttons.nth(4).click()
+            ui.pick_word(page,4)
             page.locator('#songInlineWords').wait_for(state='hidden')
             assert draft()['words'][7]['text']=='Today'
-            assert page.locator('#songInspector [data-key=text]').input_value()=='tiny'
+            assert page.locator('#songLyricText button.selected').inner_text()=='tiny'
             # Clicking Save commits before the request takes its snapshot.
-            last=draft()['words'][7];page.mouse.dblclick(**point((last['start']+last['end'])/2))
+            page.locator('#songFit').click();ui.pick_word(page,'Today');page.locator('#songEditText').click()
             page.locator('#songInlineWords').fill('today')
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             saved=prep.song_projects.get(gid)['project'];assert len(saved['words'])==10 and saved['words'][0]['parts'][1]['text']=='uil'
+            page.locator('#songFit').click()
+            page.mouse.click(**point(5.8,12));page.locator('#songAddLight').click()
+            cue=ui.project(page)['lighting']['cues'][0];assert abs(cue['at']-5.8)<.03 and cue['duration']==2
+            page.mouse.click(**point(6.5,12));page.wait_for_function("()=>Number(document.getElementById('songLightPreview').dataset.manualDrive)>.9")
+            assert page.locator('#songManualLightMeter').evaluate('e=>e.value')>.9
+            page.locator('#songFit').click();g=ui.geometry(page)
+            grip=ui.point(page,cue['at']+cue['duration']-.015,'lights')
+            page.mouse.move(**grip);page.mouse.down();page.mouse.move(grip['x']-(g['rect']['width']-100)*.6/g['viewSpan'],grip['y'],steps=8);page.mouse.up()
+            shortened=ui.project(page)['lighting']['cues'][0];assert abs(shortened['duration']-1.4)<.03
+            page.locator('#songUndoBottom').click();assert ui.project(page)['lighting']['cues'][0]==cue
+            page.locator('#songRedoBottom').click();assert ui.project(page)['lighting']['cues'][0]==shortened
+            page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             page.reload();open_tab();assert len(prep.song_projects.get(gid)['project']['words'])==10
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             if args.screenshots:
-                page.locator('#songLyricText [data-source-word]').first.click()
+                ui.pick_word(page,0)
                 args.screenshots.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(args.screenshots/f'lyric-editing-{args.width}.png'),full_page=True)
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['drag to pan','Shift range selection','cursor wheel zoom','0.25 playback','double click extends','direct lyric entry','click-away commit and selection','Ctrl and Shift groups','collision push and undo','pack end to end','group edge resize','emphasis parts','readable short words','Space reaction selection','playhead follow','saved versions']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['drag to pan','Shift range selection','cursor wheel zoom','0.25 playback','double click extends','direct lyric entry','click-away commit and selection','Ctrl and Shift groups','collision push and undo','whole group undo and redo','group edge resize','emphasis parts','readable short words','Space reaction selection','playhead follow','saved versions']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

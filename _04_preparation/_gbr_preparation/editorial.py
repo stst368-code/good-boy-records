@@ -86,7 +86,7 @@ def validate_lyrics(data, baseline, duration):
         if start is not None:
             start=number(start,0,duration,'word start');end=number(end,start,duration,'word end')
             if end<=start:raise ValueError('Word end must follow its start')
-        if any(type(word.get(key,original.get(key,False))) is not bool for key in ('confirmed','omitted','estimated','break_before','backing')):raise ValueError('Invalid lyric confirmation or marker')
+        if any(type(word.get(key,original.get(key,False))) is not bool for key in ('confirmed','omitted','estimated','break_before','backing','join_before')):raise ValueError('Invalid lyric confirmation or marker')
         edited=original.get('edited',False) or text!=original['text'] or start!=original['start'] or end!=original['end']
         from _gbr_lyrics import language_codes
         language=language_codes(word.get('language') or original.get('language') or 'en')
@@ -94,7 +94,7 @@ def validate_lyrics(data, baseline, duration):
         current={**original,'edited':edited,'text':text,'start':start,'end':end,'language':language[0],
                  'confirmed':word.get('confirmed',False),'omitted':word.get('omitted',False),
                  'estimated':word.get('estimated',original.get('estimated',False))}
-        for key in ('break_before','backing'):
+        for key in ('break_before','backing','join_before'):
             if key in word or key in original:current[key]=word.get(key,original.get(key,False))
         if 'vocal_override' in word:
             if type(word['vocal_override']) is not bool:raise ValueError('Invalid vocal lane override')
@@ -142,9 +142,10 @@ def lighting(data, features):
     if len(sections)>200:raise ValueError('At most 200 light sections per recording')
     events=[];previous=0.;last=-10.
     for frame in features['frames']:
-        time=frame['t'];energy=frame['energy'];boost=max([s['boost'] for s in sections if s['start']<=time<s['end']]+[0])
-        if time-last>=.15 and (energy*sensitivity>.65 and (energy-previous)*sensitivity>.1 or boost>0 and energy>.1 and time-last>=.45):
-            events.append({'time':time,'strength':min(1,energy*sensitivity*(1+boost)),'duration':.25+min(boost,2)*.15});last=time
+        time=frame['t'];energy=frame['energy']
+        if time-last>=.15 and energy*sensitivity>.65 and (energy-previous)*sensitivity>.1:
+            events.append({'time':time,'strength':min(1,energy*sensitivity),'duration':.25});last=time
         previous=energy
     return {'format':'gbr-playback-v1','source_sha256':features['source_sha256'],'duration':duration,
-            'sensitivity':sensitivity,'sections':sections,'dance':{'events':events,'algorithm':'gbr-sensitive-rise-v2'}}
+            'sensitivity':sensitivity,'sections':sections,
+            'dance':{'events':events,'cues':sections,'algorithm':'gbr-sensitive-rise-v3'}}

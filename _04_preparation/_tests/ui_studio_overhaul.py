@@ -18,6 +18,8 @@ import test_authoring
 from conftest import complete,archive_all
 
 
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--screenshots',type=Path)
     args=parser.parse_args();fixture=test_writing.app.__wrapped__();f,_=next(fixture)
@@ -103,14 +105,14 @@ def main():
             assert page.locator('#workbenchPane-sounds #songEditingTools').count()==1
             page.locator('#workbenchTab-lyrics').click()
             assert page.locator('#songEditingTools').is_hidden()
-            page.locator('#songLyricText [data-source-word]',has_text='(fuck)').click()
-            assert page.locator('#songInspector [data-key=backing]').is_checked()
+            ui.pick_word(page,'(fuck)')
+            assert 'Primary' in page.locator('[data-object=switchLane]').inner_text()
             page.locator('#songInspector [data-key=censor_override]').select_option('never')
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             saved=prep.song_projects.get(gid)['project']
             assert saved['approved'] and saved['words'][1]['censor_override']=='never'
             assert [(w['start'],w['end']) for w in saved['words']]==original_timings
-            name=page.get_by_label('Recording display name',exact=True);name.fill('A distinct recording name')
+            page.locator('#workbenchTab-details').click();name=page.get_by_label('Recording display name',exact=True);name.fill('A distinct recording name')
             page.locator('.recording-display-form').get_by_role('button',name='Save name',exact=True).click()
             page.wait_for_function("()=>document.querySelector('.recording-display-form output').textContent==='Name saved'")
             assert prep.publisher.studio.name(gid)['display_name']=='A distinct recording name'

@@ -367,9 +367,11 @@ def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,t
                     if not reference.startswith(('.','/')):continue
                     queue.append(urlsplit(urljoin('https://studio.test'+path,reference)).path)
         assert '/api/preparation/lyric-assets/lyric-presentation.js' in seen
-        assert '/tools/preparation/mobile-lyrics.js' in seen
+        assert '/tools/preparation/song-light-preview.js' in seen
+        assert '/api/preparation/lyric-assets/lighting.js' in seen
     shell=json.loads((public/'shell-assets.json').read_text())
-    assert '/tools/preparation/mobile-lyrics.js' in shell and '/tools/preparation/mobile-lyrics.css' in shell
+    assert '/tools/preparation/mobile-lyrics.js' not in shell and '/tools/preparation/mobile-lyrics.css' in shell
+    assert '/api/preparation/lyric-assets/lighting.js' in shell
     worker=(public/'sw.js').read_text()
     assert re.search(r"SHELL='gbr-cloud-shell-[a-f0-9]{16}'",worker) and "DATA='gbr-cloud-offline-v1'" in worker
     assert (build(built)/'public/sw.js').read_text()==worker

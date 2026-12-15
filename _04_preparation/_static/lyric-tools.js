@@ -129,10 +129,38 @@ export function wordParts(text,split,weights=null){
  const total=values.reduce((a,b)=>a+b,0);let at=0;
  return labels.map((label,i)=>{const start=at;at+=values[i]/total;return {text:label,start,end:i===labels.length-1?1:at};});
 }
+// Whole-percent shares with a guaranteed positive share for every part.
+// Reallocate the remainder proportionally, using the largest remainders.
+export function percentageShares(weights,total=100){
+ if(!weights.length||weights.length>total)throw Error('Use fewer emphasis parts.');
+ const positive=weights.map(w=>Math.max(0,w)),sum=positive.reduce((a,b)=>a+b,0);
+ const raw=positive.map(w=>sum?w/sum*total:total/weights.length);
+ const result=raw.map(v=>Math.max(1,Math.floor(v))),order=raw.map((v,i)=>({i,r:v-Math.floor(v)})).sort((a,b)=>b.r-a.r||a.i-b.i);
+ // Very small parts still get 1%; take those points from the largest surplus.
+ while(result.reduce((a,b)=>a+b,0)>total){
+  const i=result.map((v,i)=>({i,s:v-raw[i]})).filter(x=>result[x.i]>1).sort((a,b)=>b.s-a.s||a.i-b.i)[0].i;
+  result[i]--;
+ }
+ let remaining=total-result.reduce((a,b)=>a+b,0);
+ for(let i=0;i<remaining;i++)result[order[i%order.length].i]++;
+ return result;
+}
+export function partShares(parts){return percentageShares(parts.map(p=>(p.end-p.start)*100));}
+export function setPartShare(word,index,share){
+ const old=word.parts;
+ if(!old?.length||old.length<2||!Number.isInteger(index)||index<0||index>=old.length||!Number.isFinite(share))throw Error('Select a highlight part.');
+ const chosen=bound(Math.round(share),1,101-old.length);
+ const others=percentageShares(old.filter((_,i)=>i!==index).map(p=>p.end-p.start),100-chosen);
+ const shares=old.map((_,i)=>i===index?chosen:others.shift());
+ word.parts=wordParts(word.text,old.map(p=>p.text).join('|'),shares);word.edited=true;
+ return shares;
+}
 export function movePartBoundary(word,index,fraction){
  if(!Array.isArray(word.parts)||!Number.isInteger(index)||index<0||index>=word.parts.length-1||!Number.isFinite(fraction))throw Error('Choose an existing highlight divider.');
  const left=word.parts[index],right=word.parts[index+1],epsilon=Math.min(.001,(right.end-left.start)/3);
- const value=bound(fraction,left.start+epsilon,right.end-epsilon);
+ const rounded=Math.round(fraction*100)/100;
+ const low=Math.max(left.start+epsilon,Math.floor(left.start*100+1+1e-7)/100),high=Math.min(right.end-epsilon,Math.ceil(right.end*100-1-1e-7)/100);
+ const value=low<=high?bound(rounded,low,high):bound(fraction,left.start+epsilon,right.end-epsilon);
  left.end=right.start=value;word.edited=true;
  return value;
 }
@@ -205,7 +233,7 @@ export function lyricBlocks(items,{includeOmitted=false}={}){
  const blocks=[];let previous=null,last=null;
  for(const word of items){
   const key=String(word.section)+'|'+String(word.line);
-  if(!blocks.length||endsLyricLine(last?.text)||(word.break_before??(previous!==null&&key!==previous)))blocks.push([]);
+  if(!blocks.length||(!word.join_before&&(endsLyricLine(last?.text)||(word.break_before??(previous!==null&&key!==previous)))))blocks.push([]);
   if(includeOmitted||!word.omitted)blocks.at(-1).push(word);
   previous=key;last=word;
  }
@@ -225,8 +253,16 @@ export function editLyricBlocks(project,ids,action){
  // line does not change unrelated boundaries in older projects.
  let previous=null;
  for(const word of project.words){const key=String(word.section)+'|'+String(word.line);word.break_before??=previous!==null&&key!==previous;previous=key;}
- if(action==='split')items[0].break_before=true;
- if(action==='join')items[0].break_before=false;
+ if(action==='split'){items[0].break_before=true;items[0].join_before=false;}
+ if(action==='join'){
+  const block=lyricBlocks(project.words).find(b=>b.includes(items[0]));
+  if(block?.[0]){block[0].break_before=false;block[0].join_before=true;}
+ }
+ if(action==='splitAfter'||action==='joinNext'){
+  const last=items.at(-1),lane=project.words.filter(w=>!w.omitted&&Boolean(w.backing)===Boolean(last.backing));
+  const block=lyricBlocks(lane).find(b=>b.includes(last)),end=action==='joinNext'?block?.at(-1)||last:last;
+  const next=lane[lane.indexOf(end)+1];if(next){next.break_before=action==='splitAfter';next.join_before=action==='joinNext';}
+ }
  if(action==='isolate'){
   const first=project.words.indexOf(items[0]),last=project.words.indexOf(items.at(-1));
   if(project.words.slice(first,last+1).some(w=>!w.omitted&&!ids.has(w.id)))throw Error('Select consecutive words to make one display line.');

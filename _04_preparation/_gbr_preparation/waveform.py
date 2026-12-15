@@ -41,7 +41,7 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
     directory = bundle / ('_derived' if ready else 'bookmark-waveforms')
     if directory.is_symlink() or not directory.resolve().is_relative_to(bundle.resolve()):
         raise ValueError('Waveform cache must stay inside the recording bundle')
-    cache = directory/(checksum+'-waveform-v2.json')
+    cache = directory/(checksum+'-waveform-v3.json')
     if cache.is_symlink():
         raise ValueError('Waveform cache cannot be a symbolic link')
     if cache.is_file():
@@ -52,6 +52,8 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
     hop = max(1, round(info.samplerate*.01), math.ceil(info.frames/120000))
     count = max(hop, math.ceil(info.frames/(1800*hop))*hop)
     peaks, envelope, maximum, squares, samples = [], [], 0., 0., 0
+    light_step = max(1, info.samplerate//10)
+    light_rms, light_tail = [], np.empty(0, dtype='float64')
     for block in sf.blocks(source, blocksize=count, dtype='float32', always_2d=True):
         if not np.isfinite(block).all():
             raise ValueError('Working audio contains invalid samples')
@@ -59,15 +61,27 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
                       for ch in range(info.channels)])
         maximum = max(maximum, float(np.max(np.abs(block))))
         energy = np.mean(block.astype('float64')**2, axis=1)
+        # Same 100 ms channel RMS windows as the rendered visual analyser.
+        # Carry a partial window between blocks, rather than shifting timings.
+        light_energy = np.concatenate((light_tail, energy))
+        light_count = len(light_energy)//light_step*light_step
+        if light_count:
+            light_rms.extend(np.sqrt(light_energy[:light_count].reshape(-1, light_step).mean(axis=1)).tolist())
+        light_tail = light_energy[light_count:]
         offsets = np.arange(0, len(block), hop)
         lengths = np.minimum(hop, len(block)-offsets)
         envelope.extend(np.sqrt(np.add.reduceat(energy, offsets)/lengths).tolist())
         squares += float(np.sum(energy))*info.channels
         samples += block.size
+    if light_tail.size:
+        light_rms.append(float(np.sqrt(light_tail.mean())))
+    max_light=max(light_rms,default=0)
     result = {'format': 'gbr-waveform-v2', 'source_sha256': checksum, 'duration': info.duration,
               'sample_rate': info.samplerate, 'channels': info.channels, 'peaks': peaks,
               'peak_step': count/info.samplerate, 'snap_resolution': hop/info.samplerate,
               'snap_points': snap_points(envelope, hop/info.samplerate),
+              'light_step':light_step/info.samplerate,
+              'light_energy':[round(r/max_light,7) if max_light else 0 for r in light_rms],
               'sample_peak_dbfs': 20*math.log10(maximum) if maximum else None,
               'rms_dbfs': 10*math.log10(squares/samples) if squares and samples else None}
     directory.mkdir(parents=True, exist_ok=True)

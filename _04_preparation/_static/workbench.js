@@ -50,18 +50,12 @@ export function initWorkbench(root,timeline){
  const workers=document.createElement('section');workers.className='workbench-workers';
  workers.innerHTML='<div class="workbench-worker-heading"><strong>Preparation PCs</strong><button id="prepPairWorker" type="button">Pair another PC</button><button id="prepUnpairWorker" type="button" hidden>Disconnect workers</button></div><p id="prepWorkerStatus" role="status">A paired PC can align songs while this PC generates.</p><div id="prepWorkers"></div><div id="prepPairGuide" hidden><p>On the other PC, pull main and install processing once. For the GTX 1060 use:</p><code>py -3.12 _97_app/run_gbr.py setup-processing --cuda cu126</code><label>Main GBR LAN address<input id="prepWorkerServer" placeholder="http://192.168.1.10:8765"></label><p>Then run this command on that PC. Paste the pairing key at its hidden prompt.</p><pre id="prepWorkerCommand"></pre><label>Pairing key<input id="prepWorkerKey" type="password" readonly autocomplete="off"></label><button id="prepCopyWorkerKey" type="button">Copy key</button><span id="prepWorkerCopyStatus" role="status"></span><p>Keep the worker running when that PC is available. It pauses pickup while its GPU or ComfyUI is busy. Existing workers need a replacement key if you create a new one.</p></div>';
  sources.queue.insertBefore(workers,find('#prepResumeQueue'));
- // A narrow lyric rail, one tall timeline, and a full-width open inspector.
+ // Timeline is the primary navigation surface on desktop and mobile.
  const workspace=document.createElement('div');workspace.className='song-workspace';
- const rail=document.createElement('aside');rail.className='song-lyric-rail';rail.setAttribute('aria-label','Song lyrics');
- rail.innerHTML='<header><h3>Lyrics</h3><label><span class="workbench-sr">Find lyrics</span><input id="songLyricFind" type="search" placeholder="Find lyrics…"></label></header>';
- const text=find('#songLyricText');rail.append(text);
  const stage=document.createElement('section');stage.className='song-timeline-stage';stage.setAttribute('aria-label','Timeline and word controls');
- editor.insertBefore(workspace,find('.song-site-preview'));
- stage.append(find('.song-site-preview'),find('.song-touch-tools'),find('.song-canvas-wrap'),find('.song-view'),dock);
- find('#songWordRibbon').hidden=true;
- workspace.append(rail,stage);
- const filter=()=>{const term=rail.querySelector('input').value.trim().toLocaleLowerCase();for(const line of text.children)line.hidden=!!term&&!line.textContent.toLocaleLowerCase().includes(term);};
- rail.querySelector('input').oninput=filter;new MutationObserver(filter).observe(text,{childList:true});
+ editor.insertBefore(workspace,find('.song-preview-row'));
+ stage.append(find('.song-preview-row'),find('.song-playback'),find('.song-timeline-tools'),find('.song-touch-tools'),find('.song-canvas-wrap'),find('#songPlayBottom').closest('.song-playback'),dock);
+ workspace.append(stage);
  // Word fine-tuning and the persistent tool sections are never disclosures.
  for(const disclosure of [...editor.querySelectorAll('details')])flatten(disclosure);
  footer.querySelector('div').remove();footer.prepend(finish);
@@ -79,7 +73,15 @@ export function initWorkbench(root,timeline){
  root.insertBefore(heading,find('#prepNotice'));
  // The page title remains for Library mode and screen readers.
  pageHeading.classList.add('workbench-sr');
- const alignment=find('#songAlignmentStatus');find('.song-view').append(alignment);
+ // Alignment and utility actions remain available, but not in the timing
+ // inspector. Move recording naming to Track details rather than another row.
+ const lyricToolbar=sources.lyrics.querySelector('.song-lyric-toolbar');
+ const toolsHeading=document.createElement('h3');toolsHeading.textContent='Lyric alignment and editing commands';
+ sources.queue.prepend(lyricToolbar);sources.queue.prepend(toolsHeading);
+ const approve=find('#songApprove');footer.insertBefore(approve,find('#songMaster'));
+ sources.lyrics.querySelector('h3')?.remove();
+ sources.lyrics.insertAdjacentHTML('beforeend','<p class="song-hint">Select lyrics on the timeline. Drag words or their edges to adjust timing. Double-click to edit text. Alignment is in Processing.</p>');
+ const form=heading.querySelector('.recording-display-form');if(form)sources.details.prepend(form);
  find('#songFit').textContent='↔';find('#songFit').setAttribute('aria-label','Fit whole song');
  find('#songLyricState').classList.add('workbench-sr');
  const gestures=document.createElement('div');gestures.className='workbench-gestures';gestures.role='group';gestures.setAttribute('aria-label','Selected music effects');
@@ -90,12 +92,11 @@ export function initWorkbench(root,timeline){
   button.onclick=()=>{gestureSelect.value=mode;gestureSelect.dispatchEvent(new Event('change',{bubbles:true}));};
   gestures.append(button);
  }
- find('.song-tools').insertBefore(gestures,find('#songAddLight'));
- sources.lyrics.querySelector('.song-lyric-toolbar').append(find('#songAddLight'));
+ find('.song-tools').append(gestures);
  sources.sounds.prepend(find('.song-tools'));
  const queueButton=document.createElement('button');queueButton.type='button';queueButton.className='workbench-queue';
  queueButton.textContent='Processing';queueButton.setAttribute('aria-controls','workbenchPane-queue');
- find('.song-transport').append(queueButton);queueButton.append(find('#prepQueueStatus'));
+ find('.song-timeline-tools').append(queueButton);queueButton.append(find('#prepQueueStatus'));
  const updateArt=()=>{
   const cover=find('#prepCoverImage'),thumb=art.querySelector('img'),url=cover.getAttribute('src');
   thumb.hidden=!url;art.querySelector('span').hidden=Boolean(url);
@@ -123,6 +124,15 @@ export function initWorkbench(root,timeline){
  root.addEventListener('click',event=>{if(event.target.closest('[data-object="revealEffect"]'))setPane('effects');});
  let initial='lyrics';try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
  setPane(initial);root.classList.add('timeline-workbench');
- timeline.mobileWorkspace({stage,rail,dock});
+ // Use the real remaining viewport (the local and cloud headers differ).
+ const fit=()=>{
+  if(root.hidden)return;
+  const top=Math.max(0,Math.round(root.getBoundingClientRect().top));
+  root.style.setProperty('--prep-viewport-top',top+'px');
+ };
+ const observer=new ResizeObserver(fit);
+ for(const node of [root,document.querySelector('#workspaceHeader'),document.querySelector('.cloud-nav')].filter(Boolean))observer.observe(node);
+ new MutationObserver(fit).observe(root,{attributes:true,attributeFilter:['hidden']});
+ window.addEventListener('resize',fit);fit();
  return {setPane};
 }

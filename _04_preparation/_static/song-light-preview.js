@@ -1,0 +1,66 @@
+import '/api/preparation/lyric-assets/lighting.js';
+import {spans,warp,duration} from './song-model.js';
+
+export function timelineCues(project){
+ const offsets=new Map(spans(project).map(s=>[s.id,s.at])),total=duration(project);
+ return project.lighting.cues.map((cue,index)=>{
+  const start=cue.segment_id?(offsets.get(cue.segment_id)||0)+cue.offset:cue.at;
+  return {...cue,index,start,end:Math.min(total,start+cue.duration)};
+ }).filter(cue=>cue.end>cue.start);
+}
+
+function sourceFrames(project,wave){
+ const source=wave?.light_energy?.length?wave.light_energy:wave?.peaks?.map(channels=>Math.sqrt(channels.reduce((sum,p)=>sum+Math.max(Math.abs(p[0]),Math.abs(p[1]))**2,0)/Math.max(1,channels.length)));
+ if(!source?.length)return [];
+ const sourceStep=wave.light_energy?.length?wave.light_step:wave.peak_step||wave.duration/source.length;
+ if(!Number.isFinite(sourceStep)||sourceStep<=0)return [];
+ const total=duration(project),step=Math.max(.1,total/18000),sections=spans(project).map(s=>({...s,pieces:s.kind==='audio'?warp(s):[]}));
+ const frames=[];let i=0,maximum=0;
+ for(let n=0;n*step<total;n++){
+  const t=n*step;
+  while(i<sections.length-1&&t>=sections[i].until)i++;
+  const section=sections[i],local=t-section.at,piece=section.mode!=='mute'&&section.pieces.find(p=>local>=p[0]&&local<p[1]);
+  let energy=0;
+  if(piece){const at=piece[2]+(local-piece[0])/(piece[1]-piece[0])*(piece[3]-piece[2]);energy=(source[Math.min(source.length-1,Math.max(0,Math.floor((at+1e-7)/sourceStep)))]||0)*10**((section.gain_db||0)/20);}
+  maximum=Math.max(maximum,energy);frames.push({t:Math.round(t*10000)/10000,energy});
+ }
+ if(maximum)for(const frame of frames)frame.energy/=maximum;
+ return frames;
+}
+
+export function createLightPreview(host){
+ const panel=host.ownerDocument.createElement('section');panel.className='song-light-preview';panel.setAttribute('aria-label','Visual effects preview');
+ panel.innerHTML='<header><strong>Visual effects</strong><button id="songAddLight" class="secondary" type="button">＋ Cue</button></header><div class="song-light-display"><canvas id="songLightPreview" aria-label="Star lighting preview"></canvas><div class="song-light-meters"><label>Auto <meter id="songAutoLightMeter" min="0" max="1" value="0"></meter><output id="songAutoLightValue">0%</output></label><label>Cue <meter id="songManualLightMeter" min="0" max="1" value="0"></meter><output id="songManualLightValue">0%</output></label></div></div><div class="song-light-settings"><label>Auto sensitivity<input id="songSensitivity" type="range" min=".25" max="3" step=".05" value="1" aria-label="Automatic light sensitivity"></label><output id="songSensitivityValue">1.00×</output><small id="songLightSource">Loading analysis…</small></div>';
+ const q=id=>panel.querySelector('#'+id),canvas=q('songLightPreview'),ctx=canvas.getContext('2d');
+ let key='',previousWave=null,events=[],cues=[],latestProject=null,latestWave=null,latestTime=0;
+ const stars=Array.from({length:44},(_,i)=>({x:((i*127+29)%997)/997,y:((i*347+93)%991)/991,r:.6+(i%5)*.08,offset:i%7,period:2+i%4}));
+ function update(project,wave,time){
+  if(!project)return [];
+  latestProject=project;latestWave=wave;latestTime=time;
+  const signature=JSON.stringify([project.segments,project.lighting.sensitivity]);
+  if(signature!==key||wave!==previousWave){
+   key=signature;previousWave=wave;events=GBRLighting.autoEvents(sourceFrames(project,wave),project.lighting.sensitivity);
+   q('songLightSource').textContent=!wave?'Analysis loading':wave.light_energy?.length?'Source energy · final mix may differ':'Cached waveform estimate · final mix may differ';
+  }
+  cues=timelineCues(project);
+  const auto=GBRLighting.automaticAt(events,time).drive,manual=GBRLighting.manualAt(cues,time);
+  for(const [id,value] of [['Auto',auto],['Manual',manual]]){
+   q('song'+id+'LightMeter').value=value;q('song'+id+'LightValue').value=Math.round(value*100)+'%';
+  }
+  q('songSensitivityValue').value=Number(project.lighting.sensitivity).toFixed(2)+'×';
+  canvas.dataset.autoDrive=String(auto);canvas.dataset.manualDrive=String(manual);
+  const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return events;
+  const dpr=Math.min(2,devicePixelRatio||1);if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#090e14';ctx.fillRect(0,0,w,h);
+  for(const [i,star] of stars.entries()){
+   const beat=1-Math.min(1,((time*2-star.offset)%star.period+star.period)%star.period/.75);
+   const brightness=Math.max(.16+(i%4)*.04+auto*beat*.36,manual*.9),radius=star.r*(1+auto*beat*.7+manual*1.5),x=5+star.x*(w-10),y=5+star.y*(h-10);
+   ctx.globalAlpha=brightness;ctx.fillStyle=manual>.1?'#fff2cf':'#a7d4de';ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();
+   if(manual>.15&&i%3===0){ctx.strokeStyle='#eecb8a';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(x-radius*2.2,y);ctx.lineTo(x+radius*2.2,y);ctx.moveTo(x,y-radius*2.2);ctx.lineTo(x,y+radius*2.2);ctx.stroke();}
+  }
+  ctx.globalAlpha=1;
+  return events;
+ }
+ const resize=new ResizeObserver(()=>update(latestProject,latestWave,latestTime));resize.observe(canvas);
+ return {panel,update};
+}

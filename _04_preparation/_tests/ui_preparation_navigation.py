@@ -17,6 +17,8 @@ import test_app_generation
 from conftest import complete,archive_all
 
 
+import timeline_ui as ui
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True)
     parser.add_argument('--width',type=int,default=1440);args=parser.parse_args()
@@ -106,7 +108,7 @@ def main():
             # Switching must keep a draft on its own recording without forcing
             # a database version save or accidentally publishing old audio.
             page.locator('#workbenchTab-lyrics').click()
-            page.locator('#songLanguage').fill('de');page.locator('#songLanguage').press('Tab')
+            page.locator('#workbenchTab-queue').click();page.locator('#songLanguage').fill('de');page.locator('#songLanguage').press('Tab')
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Unsaved')")
             page.locator('#prepProject').select_option(first);loaded('Recording 13')
             page.locator('#prepProject').select_option(second);loaded('Recording 14')
@@ -116,7 +118,7 @@ def main():
             page.locator('#prepProject').select_option(first);loaded('Recording 13')
             alignment_pattern=f'**/api/preparation/projects/{first}/alignment-preview';alignment=[]
             page.route(alignment_pattern,lambda route:alignment.append(route))
-            page.locator('#songLoadAlignment').click()
+            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
             deadline=time.monotonic()+5
             while not alignment and time.monotonic()<deadline:page.wait_for_timeout(50)
             assert alignment
@@ -129,8 +131,7 @@ def main():
             alignment_status=page.locator('#songAlignmentStatus').text_content()
             for route in alignment:route.fulfill(json=late_alignment)
             page.unroute(alignment_pattern);page.wait_for_timeout(100)
-            assert 'Second' in page.locator('#songLyricText').text_content()
-            assert 'First' not in page.locator('#songLyricText').text_content()
+            assert ui.project(page)['words'][0]['text']=='Second'
             assert page.locator('#songAlignmentStatus').text_content()==alignment_status
             assert page.locator('#songLanguage').input_value()=='de'
             # A stale response for the previous recording cannot replace the

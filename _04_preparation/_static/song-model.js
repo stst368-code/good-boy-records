@@ -13,8 +13,8 @@ export function warp(segment){
 }
 export function sounds(project){const offsets=new Map(spans(project).map(s=>[s.id,s.at]));return project.sounds.map(s=>({...s,position:s.segment_id?(offsets.get(s.segment_id)||0)+s.offset:s.at}));}
 export function words(project){
- const result=[],groups=new Map(),displayLines=new Map();let group=0,previousEnd=null,line=0,previous=null;
- for(const word of project.words){const key=String(word.section)+'|'+String(word.line);if(word.break_before??(previous!==null&&key!==previous))line++;displayLines.set(word.id,line);previous=key;}
+ const result=[],groups=new Map(),displayLines=new Map();let group=0,previousEnd=null,line=0,previous=null,lastText='';
+ for(const word of project.words){const key=String(word.section)+'|'+String(word.line);if(!word.join_before&&(/[,.!?，。！？][)\]"'’”]*$/u.test(lastText)||(word.break_before??(previous!==null&&key!==previous))))line++;displayLines.set(word.id,line);previous=key;lastText=word.text;}
  for(const segment of spans(project)){
   if(segment.kind==='gap')continue;
   const normal=segment.mode==='normal';

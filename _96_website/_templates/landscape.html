@@ -4785,6 +4785,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 .wake-button:disabled{opacity:.42;cursor:not-allowed}
 @media(max-width:900px){.wake-button{min-width:68px;font-size:8px;padding-inline:5px}}
 </style>
+<script src="lighting.js"></script>
 <script src="lyric-presentation.js?v=20261205-studio"></script>
 <script src="display.js?v=20261202"></script>
 <style id="independent-vocal-lanes">
@@ -5004,6 +5005,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <audio id="audio" preload="metadata" crossorigin="anonymous"></audio>
 <script src="showcase-host.js?v=20261025-eggs"></script>
 <script src="releases.js?v=2"></script>
+<script src="release-dates.js"></script>
 <script src="gallery.js?v=20261202"></script>
 <script src="rooms.js"></script>
 <script src="censor-words.js?v=20261202-modes"></script>
@@ -5328,22 +5330,9 @@ async function loadPlaybackVisuals(t){
   }
 }
 function playbackPeakState(){
-  const events=activePlaybackVisuals?.dance?.events;
-  if(!Array.isArray(events))return{available:false,drive:0,progress:0};
-  const now=Number(audio.currentTime)||0;
-  let bestDrive=0,bestProgress=0;
-  for(const e of events){
-    const at=Number(e?.time),strength=Math.max(0,Math.min(1,Number(e?.strength)||0));
-    if(!Number.isFinite(at)||strength<=0)continue;
-    const duration=Math.max(.55,Math.min(2.4,Number(e?.duration)||(.65+1.1*strength)));
-    const lead=.08,start=at-lead,end=at+duration;
-    if(now<start||now>end)continue;
-    const progress=Math.max(0,Math.min(1,(now-start)/(duration+lead)));
-    const attack=Math.min(1,progress/.10),decay=Math.pow(Math.max(0,1-Math.max(0,progress-.10)/.90),1.35);
-    const drive=strength*attack*decay;
-    if(drive>bestDrive){bestDrive=drive;bestProgress=progress}
-  }
-  return{available:true,drive:bestDrive,progress:bestProgress}
+  const events=activePlaybackVisuals?.dance?.events,now=Number(audio.currentTime)||0;
+  return {available:Array.isArray(events),...GBRLighting.automaticAt(events,now),
+    manualDrive:GBRLighting.manualAt(GBRLighting.manualCues(activePlaybackVisuals),now)};
 }
 function bpmOf(t){
   const direct=[t?.bpm,t?.tempo,t?.audio?.bpm,t?.metadata?.bpm,t?.parameters?.bpm,t?.global_metadata?.bpm,t?.genre?.bpm];
@@ -5376,7 +5365,7 @@ function musicVisualState(t){
   const fallbackPulse=Math.max(beatPulse,subPulse*.72),fallbackProgress=Math.max(.08,Math.min(1,beat/.30));
   const peakMoment=testMode?1:(peak.available?peak.drive:fallbackGate*(.32+.68*fallbackPulse));
   const peakProgress=testMode?1:(peak.available?peak.progress:fallbackProgress);
-  return{level,high,bpm,beatClock,beat,beatPulse,subPulse,tempo,intensity,peakMoment,peakProgress,peakAnalysed:peak.available}
+  return{level,high,bpm,beatClock,beat,beatPulse,subPulse,tempo,intensity,peakMoment,peakProgress,peakAnalysed:peak.available,manualDrive:power&&albumLightEnabled&&!audio.paused?peak.manualDrive:0}
 }
 function fmt(v){if(!Number.isFinite(v))return'0:00';const m=Math.floor(v/60),s=Math.floor(v%60);return`${m}:${String(s).padStart(2,'0')}`}
 function clickSound(kind='button'){
@@ -5885,6 +5874,7 @@ const KNOWLEDGE_MANIFEST_URL='knowledge-manifest.json';
 const KNOWLEDGE_COLOURS=['#d0802f','#b89a4b','#77a167','#5d9aa8','#647fc3','#8d6cbe','#b2679d','#b86d62','#9b8469','#6d9b91','#ad7858','#7e7aa9'];
 let openTab=null,trackSort={key:'title',dir:1},trackFilter='';
 const disabledGenreClusters=new Set(),disabledLanguages=new Set();
+let releaseDateFrom='',releaseDateTo='';
 const languageDisplayNames=(()=>{try{return new Intl.DisplayNames([document.documentElement.lang||'en'],{type:'language'})}catch(_){return null}})();
 const LANGUAGE_LABELS={en:'English',es:'Spanish',ro:'Romanian',uk:'Ukrainian',pl:'Polish',ja:'Japanese',mn:'Mongolian',ko:'Korean',lg:'Luganda',ar:'Arabic',tr:'Turkish',zh:'Chinese',hi:'Hindi',fr:'French',de:'German',it:'Italian',pt:'Portuguese'};
 function languageCodeOf(t){const raw=t?.language??t?.lyrics?.wordTiming?.language??t?.metadata?.language??'en';return String(raw||'en').trim().toLowerCase().replace(/_/g,'-')||'en'}
@@ -5895,7 +5885,17 @@ function genreClusterLabel(value){
   const key=String(value||'unclassified').trim().toLowerCase();
   return ({'rap / hip hop':'Rap / Hip Hop','electronic music':'Electronic Music','classical':'Classical','heavy / experimental':'Heavy / Experimental','rock':'Rock','unclassified':'Unclassified','pop':'Pop','country / folk':'Country / Folk','rhythm music':'Rhythm Music','easter':'Easter Universe'})[key]||key.replace(/\b\w/g,m=>m.toUpperCase())
 }
-function isTrackEligible(t){return !disabledGenreClusters.has(genreClusterOf(t))&&!disabledLanguages.has(languageCodeOf(t))}
+function releaseDateOf(t){
+  const history=window.GBRReleaseDates||{};
+  return [t?.release_date,history[t?.id],history[t?.legacy_id]].filter(value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)).sort()[0]||'';
+}
+function releaseDateLabel(date){return new Date(date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});}
+function isTrackEligible(t){
+  if(disabledGenreClusters.has(genreClusterOf(t))||disabledLanguages.has(languageCodeOf(t)))return false;
+  if(!releaseDateFrom&&!releaseDateTo)return true;
+  const day=releaseDateOf(t);
+  return !!day&&(!releaseDateFrom||day>=releaseDateFrom)&&(!releaseDateTo||day<=releaseDateTo);
+}
 function eligibleCount(){return tracks.reduce((n,t)=>n+(isTrackEligible(t)?1:0),0)}
 function nextEligibleIndex(direction=1){if(!tracks.length)return index;const dir=direction<0?-1:1;for(let step=1;step<=tracks.length;step++){const i=(index+dir*step+tracks.length)%tracks.length;if(isTrackEligible(tracks[i]))return i}return index}
 
@@ -6487,7 +6487,18 @@ function renderFilterPanel(){
   const body=ui.panelBody,clusters=filterGenreClusters(),languages=filterLanguages(),armed=eligibleCount();
   const clusterHtml=clusters.map(c=>{const on=!disabledGenreClusters.has(c.key);return `<div class="filter-option ${on?'on':'off'}"><span class="filter-option-copy"><b>${escapeHtml(c.label)}</b><small>${c.count} TRACK${c.count===1?'':'S'}</small></span>${filterPushButton('cluster',c.key,on,c.colour,c.count)}</div>`}).join('');
   const langHtml=languages.map(l=>{const on=!disabledLanguages.has(l.code);return `<div class="filter-option ${on?'on':'off'}"><span class="filter-option-copy"><b>${escapeHtml(l.label)}</b><small>${l.count} TRACK${l.count===1?'':'S'}</small></span>${filterPushButton('language',l.code,on,'#d0802f',l.count)}</div>`}).join('');
-  body.innerHTML=`<div class="filter-panel"><div class="filter-status"><span>AUTOPLAY ARMED</span><strong>${armed} / ${tracks.length}</strong><small>Off tracks remain in the galaxy and can still be played manually.</small></div><section class="filter-section"><header><div><small>GENRE FILTER</small><h2>Genre clusters</h2></div></header><div class="filter-clusters">${clusterHtml||'<div class="track-empty">NO GENRE CLUSTERS FOUND</div>'}</div></section><section class="filter-section"><header><div><small>LANGUAGE FILTER</small><h2>Languages</h2></div></header><div class="filter-language-grid">${langHtml||'<div class="track-empty">NO LANGUAGES FOUND</div>'}</div></section></div>`;
+  body.innerHTML=`<div class="filter-panel"><div class="filter-status"><span>AUTOPLAY ARMED</span><strong id="filterEligibleCount" aria-live="polite">${armed} / ${tracks.length}</strong><small>Off tracks remain in the galaxy and can still be played manually.</small></div><section class="filter-section"><header><div><small>DATE FILTER</small><h2>Release date</h2></div><button type="button" class="filter-date-clear" id="releaseDateClear">Clear dates</button></header><div class="filter-release-dates"><label>From<input type="date" id="releaseDateFrom" value="${escapeHtml(releaseDateFrom)}"></label><label>To<input type="date" id="releaseDateTo" value="${escapeHtml(releaseDateTo)}"></label></div><small class="filter-date-status" id="releaseDateStatus" aria-live="polite"></small></section><section class="filter-section"><header><div><small>GENRE FILTER</small><h2>Genre clusters</h2></div></header><div class="filter-clusters">${clusterHtml||'<div class="track-empty">NO GENRE CLUSTERS FOUND</div>'}</div></section><section class="filter-section"><header><div><small>LANGUAGE FILTER</small><h2>Languages</h2></div></header><div class="filter-language-grid">${langHtml||'<div class="track-empty">NO LANGUAGES FOUND</div>'}</div></section></div>`;
+  const from=$('releaseDateFrom'),to=$('releaseDateTo'),clear=$('releaseDateClear');
+  const updateDates=()=>{
+    releaseDateFrom=from.value;releaseDateTo=to.value;
+    from.max=releaseDateTo;to.min=releaseDateFrom;
+    clear.disabled=!releaseDateFrom&&!releaseDateTo;
+    $('releaseDateStatus').textContent=releaseDateFrom&&releaseDateTo&&releaseDateFrom>releaseDateTo?'Choose an end date on or after the start date.':(releaseDateFrom||releaseDateTo?'Tracks without a recorded release date are excluded from autoplay.':'');
+    $('filterEligibleCount').textContent=`${eligibleCount()} / ${tracks.length}`;
+  };
+  from.oninput=to.oninput=updateDates;
+  clear.onclick=()=>{from.value=to.value='';updateDates();};
+  updateDates();
   body.querySelectorAll('.analogue-filter-push').forEach(btn=>btn.onclick=()=>{
     clickSound('toggle');const type=btn.dataset.filterType,value=btn.dataset.filterValue,set=type==='cluster'?disabledGenreClusters:disabledLanguages;
     if(set.has(value))set.delete(value);else set.add(value);
@@ -6622,7 +6633,8 @@ function renderTrackRows(){
     for(const {t,i} of versionsSorted){
       const row=document.createElement('div');row.className='track-version-row'+(i===index?' playing':'')+(isTrackEligible(t)?'':' filtered');
       const fullArt=fullArtOf(t);
-      row.innerHTML=`<a class="track-version-art" href="${escapeHtml(fullArt)}" target="_blank" rel="noopener" title="Open full artwork" aria-label="Open full artwork"></a><span class="track-version-main"><b>${escapeHtml(variantOf(t))}</b><small>${escapeHtml(t.genre?.parent_genre||'—')} / ${escapeHtml(t.genre?.child_genre||'—')}</small></span><button type="button" class="track-version-play" title="${isTrackEligible(t)?'Included in autoplay':'Filtered from autoplay; manual play remains available'}">${i===index?'PLAYING':'PLAY'}</button>`;
+      const released=releaseDateOf(t),releaseLabel=released?`Released <time datetime="${escapeHtml(released)}">${escapeHtml(releaseDateLabel(released))}</time>`:'Release date unavailable';
+      row.innerHTML=`<a class="track-version-art" href="${escapeHtml(fullArt)}" target="_blank" rel="noopener" title="Open full artwork" aria-label="Open full artwork"></a><span class="track-version-main"><b>${escapeHtml(variantOf(t))}</b><small>${escapeHtml(t.genre?.parent_genre||'—')} / ${escapeHtml(t.genre?.child_genre||'—')}</small><small class="track-release-date">${releaseLabel}</small></span><button type="button" class="track-version-play" title="${isTrackEligible(t)?'Included in autoplay':'Filtered from autoplay; manual play remains available'}">${i===index?'PLAYING':'PLAY'}</button>`;
       const artLink=row.querySelector('.track-version-art');
       artLink.append(trackThumbnail(t));
       artLink.onclick=e=>e.stopPropagation();
@@ -6952,6 +6964,7 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
   if(!starCtx||!ui.starCanvas)return;starCtx.clearRect(0,0,w,h);
   const visualLamp=testMode?1:(albumLightEnabled?lamp:0),darkness=Math.pow(Math.max(0,1-visualLamp),2.75),reveal=.010+.990*darkness;
   const beatClock=Number.isFinite(music.beatClock)?music.beatClock:0;
+  const manual=Math.max(0,Math.min(1,music.manualDrive||0)),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   for(const st of stars){
     const sp=viewToScreen(st.x,st.y);if(sp.x<-8||sp.y<-8||sp.x>w+8||sp.y>h+8)continue;
 
@@ -6975,14 +6988,17 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
     // Audio energy changes the size/brightness of the scheduled bloom, while
     // the BPM clock remains responsible for when it happens.
     const audioDrive=.26+music.level*.34+music.intensity*.28+music.high*.12;
-    const fancy=scheduled*audioDrive*(st.twinkleGain||1);
+    const fancy=scheduled*audioDrive*(st.twinkleGain||1)+.28*(music.peakMoment||0);
     const gasFieldDrive=st.field?visualLamp:1;const alpha=st.a*ambient*reveal*gasFieldDrive*(1+fancy*(st.field?1.7:2.65));
-    const radius=st.r*(1+fancy*(st.field?.48:.78));
+    const baseRadius=st.r*(1+fancy*(st.field?.48:.78));
+    const radius=baseRadius*(1+manual*(reduced?.3:1.5));
+    // Full-field cue: every visible star blooms independently of its beat offset.
+    const cueAlpha=manual*(reduced?.4:.84);
 
-    starCtx.globalAlpha=Math.min(.94,alpha);starCtx.fillStyle=st.field?'rgb(255,190,108)':'#fffdf7';starCtx.beginPath();starCtx.arc(sp.x,sp.y,radius,0,Math.PI*2);starCtx.fill();
-    if(!st.field&&st.r>.72&&fancy>.16){
-      starCtx.globalAlpha=Math.min(.34,alpha*fancy*.76);starCtx.strokeStyle='#fffdf7';starCtx.lineWidth=.42;
-      const ray=radius*(1.7+fancy*1.35);starCtx.beginPath();starCtx.moveTo(sp.x-ray,sp.y);starCtx.lineTo(sp.x+ray,sp.y);starCtx.moveTo(sp.x,sp.y-ray);starCtx.lineTo(sp.x,sp.y+ray);starCtx.stroke()
+    starCtx.globalAlpha=Math.min(.98,Math.max(alpha,cueAlpha));starCtx.fillStyle=st.field?'rgb(255,190,108)':'#fffdf7';starCtx.beginPath();starCtx.arc(sp.x,sp.y,radius,0,Math.PI*2);starCtx.fill();
+    if(!st.field&&st.r>.72&&(fancy>.16||manual>.1)){
+      starCtx.globalAlpha=Math.min(.65,Math.max(alpha*fancy*.76,manual*(reduced?.12:.52)));starCtx.strokeStyle='#fffdf7';starCtx.lineWidth=.42;
+      const ray=radius*(1.7+fancy*1.35+manual*.5);starCtx.beginPath();starCtx.moveTo(sp.x-ray,sp.y);starCtx.lineTo(sp.x+ray,sp.y);starCtx.moveTo(sp.x,sp.y-ray);starCtx.lineTo(sp.x,sp.y+ray);starCtx.stroke()
     }
   }
   starCtx.globalAlpha=1
@@ -7490,6 +7506,12 @@ body[data-view="knowledge"] .knowledge-tabs{display:none!important}
 .analogue-filter-push{--push-colour:#d0802f;position:relative;width:32px;height:32px;padding:0;border-radius:50%;border:1px solid #766a5d;background:radial-gradient(circle at 42% 36%,#5e5b55 0 8%,#353530 22%,#171815 58%,#080908 72%);box-shadow:inset 0 0 0 3px #0a0b09,inset 0 1px 2px #ffffff25,0 2px 5px #000c;cursor:pointer;justify-self:end}.analogue-filter-push::after{content:"";position:absolute;inset:-3px;border:1px solid #252622;border-radius:50%;box-shadow:0 1px 0 #ffffff10,inset 0 1px #000}.analogue-filter-push .push-lens{position:absolute;inset:7px;border-radius:50%;background:radial-gradient(circle at 38% 32%,#5a554d,#252520 55%,#10110f);box-shadow:inset 0 1px 2px #ffffff12,inset 0 -2px 3px #000b;transition:.12s ease}.analogue-filter-push[aria-pressed="true"] .push-lens{background:radial-gradient(circle at 38% 30%,#fff5d4 0 8%,color-mix(in srgb,var(--push-colour) 78%,#fff 22%) 25%,var(--push-colour) 58%,color-mix(in srgb,var(--push-colour) 62%,#000 38%) 100%);box-shadow:0 0 9px color-mix(in srgb,var(--push-colour) 80%,transparent),0 0 18px color-mix(in srgb,var(--push-colour) 38%,transparent),inset 0 1px 2px #fff8}.analogue-filter-push:active{transform:translateY(1px);box-shadow:inset 0 0 0 3px #0a0b09,inset 0 2px 5px #000,0 1px 2px #000}.analogue-filter-push:focus-visible{outline:2px solid #fff4d7;outline-offset:3px}
 .sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 .track-version-row.filtered{opacity:.56;filter:saturate(.15)}.track-version-row.filtered:hover{opacity:.84}.track-version-row.filtered .track-version-play{border-style:dashed}
+.filter-release-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.filter-release-dates label{display:grid;gap:5px;min-width:0;color:#ddd2c2;font:14px/1.35 Arial,sans-serif}
+.filter-release-dates input,.filter-date-clear{box-sizing:border-box;min-height:44px;border:1px solid color-mix(in srgb,var(--accent) 35%,#40372f 65%);border-radius:4px;color:#e9dece;background:#10110f;font:16px/1.25 Arial,sans-serif;padding:8px;color-scheme:dark}
+.filter-release-dates input{min-width:0;width:100%;color-scheme:dark}.filter-date-clear{font-size:14px;cursor:pointer}.filter-date-clear:disabled{opacity:.5;cursor:default}
+.filter-date-status{display:block;margin-top:7px;color:#aaa092;font:13px/1.4 Arial,sans-serif}.filter-date-status:empty{display:none}
+.track-version-main .track-release-date{color:#b6a58e;font-size:12px!important;line-height:1.35!important;letter-spacing:0;white-space:normal}
 @media(max-width:900px){
   /* Five utility controls: keep the strip fully visible even on small phones. */
   .utility-nav{left:5px!important;right:5px!important;justify-content:flex-end!important;gap:4px!important;overflow:visible!important}

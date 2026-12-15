@@ -63,10 +63,11 @@ def build(destination=None):
     for path in (SOURCE/'_static').iterdir():shutil.copyfile(path,public/path.name)
     shutil.copytree(ROOT/'_03_review/_generation_review/_review/_static',public/'static',dirs_exist_ok=True)
     shutil.copytree(ROOT/'_04_preparation/_static',public/'tools/preparation',dirs_exist_ok=True)
+    (public/'tools/preparation/mobile-lyrics.js').unlink(missing_ok=True)
     (public/'tools/generation').mkdir(exist_ok=True)
     shutil.copyfile(ROOT/'_02_generation/_static/selection.js',public/'tools/generation/selection.js')
     shared=public/'shared';shared.mkdir(exist_ok=True)
-    for name in ['vocal-censor.js','lyric-presentation.js','lyric-view.css']:shutil.copyfile(ROOT/'_96_website'/name,shared/name)
+    for name in ['vocal-censor.js','lyric-presentation.js','lyric-view.css','lighting.js']:shutil.copyfile(ROOT/'_96_website'/name,shared/name)
     manifest=json.loads((public/'static/manifest.webmanifest').read_text())
     manifest.update(name='Good Boy Records Studio',short_name='GBR Studio')
     (public/'manifest.webmanifest').write_text(json.dumps(manifest),encoding='utf-8')
@@ -74,7 +75,7 @@ def build(destination=None):
     (public/'static/sw.js').unlink(missing_ok=True)
     shell=['/']+['/'+path.relative_to(public).as_posix() for path in sorted(public.rglob('*'))
         if path.is_file() and path.suffix in {'.js','.css','.svg','.png','.webmanifest'} and path.name!='sw.js']
-    shell+=['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css']
+    shell+=['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css','/api/preparation/lyric-assets/lighting.js']
     (public/'shell-assets.json').write_text(json.dumps(shell),encoding='utf-8')
     # A new UI release must also refresh the installed offline shell. Keep the
     # downloaded recording cache separate so upgrades never discard edits/media.
