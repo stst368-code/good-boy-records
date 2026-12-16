@@ -141,9 +141,9 @@ AudioContext.prototype.createBufferSource=function(...args){
                     assert page.locator('.song-playback').count()==2
                 page.locator('#songFit').click()
                 scrub_waveform(page,mobile)
-                # A lyric click must not replace the scrubbed endpoint before
-                # the second click fits that word to the stopped playhead.
+                # Double-clicking or double-tapping selects the word without changing timing.
                 first=ui.occurrence(page,0)
+                before_word=ui.project(page)['words'][0]
                 pos=ui.point(page,(first['start']+first['end'])/2)
                 if mobile:
                     touch=context.new_cdp_session(page)
@@ -152,11 +152,16 @@ AudioContext.prototype.createBufferSource=function(...args){
                         touch.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});page.wait_for_timeout(70)
                     touch.detach()
                 else:page.mouse.dblclick(**pos)
-                page.locator('#songInlineWords').wait_for(state='visible')
-                assert abs(ui.project(page)['words'][0]['end']-.9)<.025
-                page.locator('#songInlineWords').press('Escape');page.locator('#songUndo').click()
+                assert page.locator('#songInlineWords').count()==0
+                assert ui.project(page)['words'][0]==before_word
                 ui.pick_word(page,0)
-                part=page.locator('#songInspector [data-word-parts]');part.click();part.press('Home');part.press('ArrowRight');part.press('ArrowRight')
+                part=page.locator('#songInspector [data-word-parts]')
+                part.fill('Hello');part.press('Enter')
+                corrected=ui.project(page)['words'][0]
+                assert corrected['text']=='Hello' and (corrected['start'],corrected['end'])==(before_word['start'],before_word['end'])
+                page.locator('#songUndo').click()
+                assert ui.project(page)['words'][0]==before_word
+                part.click();part.press('Home');part.press('ArrowRight');part.press('ArrowRight')
                 separator=page.get_by_role('button',name='Insert emphasis separator',exact=True)
                 if mobile:separator.tap()
                 else:separator.click()

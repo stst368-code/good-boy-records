@@ -80,7 +80,7 @@ export function initWorkbench(root,timeline){
  sources.queue.prepend(lyricToolbar);sources.queue.prepend(toolsHeading);
  const approve=find('#songApprove');footer.insertBefore(approve,find('#songMaster'));
  sources.lyrics.querySelector('h3')?.remove();
- sources.lyrics.insertAdjacentHTML('beforeend','<p class="song-hint">Select lyrics on the timeline. Drag words or their edges to adjust timing. Double-click to edit text. Alignment is in Processing.</p>');
+ sources.lyrics.insertAdjacentHTML('beforeend','<p class="song-hint">Select a lyric on the timeline to open its word editor. Drag words or their edges to adjust timing. Alignment is in Processing.</p>');
  const form=heading.querySelector('.recording-display-form');if(form)sources.details.prepend(form);
  find('#songFit').textContent='↔';find('#songFit').setAttribute('aria-label','Fit whole song');
  find('#songLyricState').classList.add('workbench-sr');

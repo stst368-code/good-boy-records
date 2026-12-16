@@ -85,6 +85,15 @@ class CloudStudio:
                 'alignment_warnings':data.get('refinement',{}).get('warnings',[])}
         raise ValueError('No completed alignment is available for this audio and language. Check Activity.')
 
+    async def track_censor_rules(self, gid, edit=None):
+        from _gbr_preparation.track_censorship import SONG_ID, READ_RULES, rule_prefix, phrases, edit_rule, confirm_edit
+        prefix=rule_prefix(await self.one(SONG_ID,(gid,)))
+        if edit is not None:
+            term, statement=edit_rule(prefix,edit)
+            await self.db.batch([statement])
+        rules=phrases(await self.db.all(READ_RULES,(prefix+'%',)))
+        return confirm_edit(edit,term,rules) if edit is not None else rules
+
     async def project(self,gid,revision=None):
         head,manifest=await self.manifest(gid)
         identifier=revision or head['head_id']

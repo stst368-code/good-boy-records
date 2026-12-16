@@ -412,6 +412,9 @@ class Publisher:
         if options.get('artwork_id'):
             art=self.db.one("SELECT * FROM generation_artifacts WHERE id=? AND kind IN ('album_artwork','cover_artwork') AND json_extract(metadata_json,'$.source_generation_id')=?",(options['artwork_id'],gid))
             if not art:raise ValueError('Artwork does not belong to this recording')
+        if options.get('timed_lyrics'):
+            from .track_censorship import get_rules
+            options={**options,'track_censor_phrases':get_rules(self.db,gid)}
         identifier=uuid.uuid4().hex
         with self.db.transaction() as c:
             c.execute('''INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at)
@@ -533,8 +536,9 @@ class Publisher:
             if options.get('timed_lyrics'):
                 if not editorial['approved']:raise ValueError('Approve lyrics for this exact working audio in Preparation first')
                 from _gbr_vocals import public_lines
+                from .track_censorship import apply_rules
                 payload={'format':'gbr-lyrics-public-v1','language':editorial['language'],'vocal_version':1,
-                         'lines':public_lines(editorial['words'])}
+                         'lines':public_lines(apply_rules(editorial['words'],options.get('track_censor_phrases',[])))}
                 lyrics_url=directory/'lyrics.json';lyrics_url.write_bytes(encoded(payload));paths.append((lyrics_url,'application/json'))
             playback=None
             if editorial['features']:
@@ -664,7 +668,11 @@ class Publisher:
         _,source=self.prep.source(gid,artifact_id=recipe['options'].get('master_id'))
         current=self.prep.editorial(gid,recipe['options'].get('master_id'))
         included=[]
-        if recipe['options'].get('timed_lyrics'):included.append('lyric_task_id')
+        if recipe['options'].get('timed_lyrics'):
+            from .track_censorship import get_rules
+            included.append('lyric_task_id')
+            if get_rules(self.db,gid)!=recipe['options'].get('track_censor_phrases',[]):
+                raise ValueError('Track censorship changed. Prepare a fresh preview.')
         if recipe['track'].get('playback_url'):included.extend(('lighting_task_id','feature_artifact_id'))
         if digest(source)!=recipe['source_sha256'] or row['yaml_sha256']!=recipe['yaml_sha256'] or not recipe.get('imported') and any(current[key]!=recipe['editorial'].get(key) for key in included):
             raise ValueError('Audio, YAML or editorial approval changed; prepare a fresh preview')

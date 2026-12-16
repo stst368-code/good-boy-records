@@ -21,10 +21,15 @@ export function createSongPreview({host,getWords,getTime,getDuration,getMetadata
   if(key!==appearance){
    appearance=key;root.dataset.lyricFont=font;
    if(/^#[0-9a-f]{6}$/i.test(color))root.style.setProperty('--accent-rgb',[1,3,5].map(n=>parseInt(color.slice(n,n+2),16)).join(','));
-   const geometry=GBRLyrics.geometry(innerWidth,innerHeight),height=section.clientHeight||100,drawHeight=Math.max(42,height-32),ratio=Math.min(1,drawHeight/(geometry.lead+geometry.backing));root.dataset.playerLayout=geometry.layout;
-   root.style.width=Math.min(geometry.lyricWidth,Math.max(0,section.clientWidth-14))+'px';root.style.setProperty('--display-scale',Math.min(geometry.scale,Math.max(.65,geometry.scale*ratio)));
-   root.style.height=Math.round((geometry.lead+geometry.backing)*ratio)+'px';
-   root.style.setProperty('--lead-row-height',Math.max(28,Math.round(geometry.lead*ratio))+'px');root.style.setProperty('--backing-row-height',Math.max(19,Math.round(geometry.backing*ratio))+'px');
+   const style=getComputedStyle(section),px=value=>parseFloat(value)||0;
+   const height=section.clientHeight-px(style.paddingTop)-px(style.paddingBottom)
+    -section.querySelector('header').offsetHeight-px(style.rowGap);
+   const lead=Math.max(28,Math.floor(height*.63)),backing=Math.max(20,Math.floor(height-lead));
+   root.style.width='100%';
+   root.style.setProperty('--lead-row-height',lead+'px');
+   root.style.setProperty('--backing-row-height',backing+'px');
+   root.style.setProperty('--studio-lead-size',Math.min(38,Math.max(21,(lead-8)/1.2))+'px');
+   root.style.setProperty('--studio-backing-size',Math.min(25,Math.max(15,(backing-7)/1.2))+'px');
   }
   if(!globalThis.GBRCensor)return;
   renderer.render(lanes,getTime(),getDuration(),{mode:section.querySelector('select').value,visible,censor:dictionaryEngine()||globalThis.GBRCensor});

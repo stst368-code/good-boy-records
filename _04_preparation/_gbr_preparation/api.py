@@ -123,6 +123,16 @@ def router(root,review,local):
     def save_song_project(gid:str,body:SongProject):
         return service.song_projects.save(gid,body.model_dump())
 
+    @routes.get('/projects/{gid}/track-censorship')
+    def track_censorship(gid: str):
+        from .track_censorship import get_rules
+        return {'phrases':get_rules(service.db,gid)}
+
+    @routes.post('/projects/{gid}/track-censorship')
+    def change_track_censorship(gid: str, body: dict):
+        from .track_censorship import change_rules
+        return {'phrases':change_rules(service.db,gid,body)}
+
     @routes.get('/processing')
     def processing(flagged_only:bool=False):return service.processing.status(flagged_only=flagged_only)
 

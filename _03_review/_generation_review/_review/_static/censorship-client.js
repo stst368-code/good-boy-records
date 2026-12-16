@@ -39,6 +39,19 @@ export function previewText(text){
   modes[mode]={...result,text:masked+text.slice(at),removed:(removed+text.slice(at)).trim().replace(/\s+/gu,' ')};
  }return {words,modes};
 }
+let trackPhrases=null,trackMatcher=null;
+export function applyTrackCensorship(words,phrases){
+ if(!phrases.length||!globalThis.GBRCensor)return words;
+ if(trackPhrases!==phrases){
+  trackMatcher=globalThis.GBRCensor.compile({entries:phrases.map(term=>({
+   id:term,term,enabled:true,modes:['profanity','corporate']
+  }))});
+  trackPhrases=phrases;
+ }
+ const matched=new Set(trackMatcher.analyse(words,'profanity').matched);
+ return words.map((word,i)=>matched.has(i)&&(!word.censor_override||word.censor_override==='auto')
+  ?{...word,censor_override:'always'}:word);
+}
 export function wordCensorship(words){
  if(!engine)return null;
  const annotations=words.map(()=>({modes:[],automaticModes:[],matches:[]}));

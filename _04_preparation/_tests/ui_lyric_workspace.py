@@ -58,6 +58,14 @@ def main():
             # Preview toggles are read-only and leave the current time and approval intact.
             page.mouse.click(**point(1.5,12));before=prep.song_projects.get(gid)
             assert page.locator('#songLyricPreview [data-vocal-lane=primary] .word.current').inner_text()=='built'
+            assert page.locator('.song-preview-row > section').count()==2
+            assert page.locator('#songLyricPreview .primary').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>=(27 if args.width>=1080 else 21)
+            assert page.locator('#songLightPreview').evaluate('''canvas=>{
+                const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+                let stars=0;
+                for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>=105&&pixels[i+2]>=110)stars++;
+                return stars>=40;
+            }''')
             assert page.locator('#songLyricPreview [data-vocal-lane=secondary]').evaluate('e=>Number(e.style.opacity)')==1
             page.locator('#songPreviewBacking').uncheck()
             assert page.locator('#songLyricPreview [data-vocal-lane=secondary]').is_hidden()
@@ -71,7 +79,8 @@ def main():
                 root.className='lyrics';root.dataset.lyricFont=preview.dataset.lyricFont;root.dataset.playerLayout=preview.dataset.playerLayout;root.style.cssText=preview.style.cssText;document.body.append(root);
                 const data=GBRLyrics.lanes([{words:[{text:'built',start:1,end:2,parts:[{text:'b',start:0,end:.1},{text:'uil',start:.1,end:.9},{text:'t',start:.9,end:1}]},{text:'this',start:2.1,end:2.3},{text:'house!',start:2.4,end:2.8}]},{words:[{text:'(back',start:1.4,end:2.4,backing:true},{text:'again)',start:2.5,end:3.2,backing:true}]},{words:[{text:'hello,',start:3.5,end:4}]},{words:[{text:'world.',start:5,end:5.5}]}]);
                 GBRLyrics.createRenderer(root).render(data,Number(document.getElementById('songClock').dataset.time),8);
-                const same=root.innerHTML===preview.innerHTML&&getComputedStyle(preview.querySelector('.primary')).backgroundColor==='rgba(0, 0, 0, 0)';root.remove();return same;
+                const markup=element=>{const copy=element.cloneNode(true);copy.querySelectorAll('.karaoke-current').forEach(line=>line.removeAttribute('style'));return copy.innerHTML;};
+                const same=markup(root)===markup(preview)&&getComputedStyle(preview.querySelector('.primary')).backgroundColor==='rgba(0, 0, 0, 0)';root.remove();return same;
             }""")
             assert parity
             if args.width<650:

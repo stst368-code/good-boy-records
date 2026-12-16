@@ -372,6 +372,14 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def project(gid:str,request:Request,revision:str|None=None,artifact:str|None=None):return await studio(request).project(gid,revision)
     @app.post('/api/preparation/projects/{gid}/song-project')
     async def save(gid:str,request:Request):return await studio(request).save_project(gid,await body(request))
+    @app.get('/api/preparation/projects/{gid}/track-censorship')
+    async def track_censorship(gid: str, request: Request):
+        return {'phrases':await studio(request).track_censor_rules(gid)}
+    @app.post('/api/preparation/projects/{gid}/track-censorship')
+    async def change_track_censorship(gid: str, request: Request):
+        edit=await body(request,limit=4096)
+        if not isinstance(edit,dict):raise ValueError('Invalid track censorship rule')
+        return {'phrases':await studio(request).track_censor_rules(gid,edit)}
     @app.post('/api/preparation/projects/{gid}/jobs')
     async def submit(gid:str,request:Request):
         value=await body(request);kind=value.pop('kind')

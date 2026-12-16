@@ -146,20 +146,23 @@ def main():
             trimmed=draft()['words'];assert abs(trimmed[1]['start']-1.45)<.001 and trimmed[1]['end']==1.6 and trimmed[2:]==before_trim[2:]
             page.locator('#songUndo').click();assert draft()['words']==before_trim
             page.mouse.click(**point(.25,12));page.mouse.dblclick(**point(.75))
-            page.locator('#songInlineWords').wait_for(state='visible');assert page.locator('#songInlineWords').input_value()=='built'
-            assert abs(draft()['words'][0]['end']-1.3)<.001
-            page.locator('#songInlineWords').press('Escape')
-            page.mouse.dblclick(**point(6,278));page.locator('#songInlineWords').fill('brand');page.locator('#songInlineWords').press('Space');page.locator('#songInlineWords').press_sequentially('new')
+            field=page.locator('#songInspector [data-word-parts]')
+            assert field.input_value()=='built' and draft()['words']==before_trim
+            assert page.locator('#songInlineWords,#songEditText,.song-selection-preview').count()==0
+            page.mouse.click(**point(6,12));page.locator('#workbenchTab-queue').click();page.locator('#songAddWords').click()
+            field.fill('brand');field.press('Space');field.press_sequentially('new')
+            assert field.input_value()=='brand new'
             assert page.locator('#songPlay').get_attribute('aria-label')=='Play song'
-            page.locator('#songInlineWords').press('Enter')
-            assert len(draft()['words'])==10 and [w['text'] for w in draft()['words'][-2:]]==['brand','new']
+            field.press('Enter')
+            inserted=draft()['words']
+            assert len(inserted)==10 and [w['text'] for w in inserted[-2:]]==['brand','new'],[(w['text'],w['start']) for w in inserted]
             assert abs(draft()['words'][-1]['end']-draft()['words'][-2]['start']-.5)<.001
             ui.pick_word(page,0);ui.pick_word(page,2,['Control'])
             assert page.locator('#songInspectorTitle').inner_text().startswith('2 words')
             before_nudge=draft()['words']
             page.locator('#songTimeline').focus();page.keyboard.press('ArrowRight')
             assert abs(draft()['words'][0]['start']-.55)<.001 and abs(draft()['words'][2]['start']-2.05)<.001
-            assert abs(draft()['words'][1]['start']-1.35)<.001
+            assert draft()['words'][1]['start']==before_nudge[1]['start']
             after_nudge=draft()['words'];page.locator('#songUndo').click()
             assert draft()['words']==before_nudge
             page.locator('#songRedo').click();assert draft()['words']==after_nudge
@@ -189,6 +192,14 @@ def main():
             parts=draft()['words'][0]['parts']
             assert [round(100*(p['end']-p['start'])) for p in parts]==[10,80,10]
             assert [p.get('emphasis',100) for p in parts]==[100,180,100]
+            # The same field can correct spelling without changing timing or properties.
+            before_spelling=draft()['words'][0]
+            field.fill('b|uil|T');field.press('Enter')
+            edited=draft()['words'][0]
+            assert edited['text']=='builT' and edited['parts'][-1]['text']=='T'
+            assert {k:v for k,v in edited.items() if k not in ('text','parts')}=={k:v for k,v in before_spelling.items() if k not in ('text','parts')}
+            assert [{k:v for k,v in part.items() if k!='text'} for part in edited['parts']]==[{k:v for k,v in part.items() if k!='text'} for part in parts]
+            page.locator('#songUndoBottom').click();assert draft()['words'][0]==before_spelling
             # Native Ctrl+C/V and the visible commands preserve the full
             # selected objects and insert at the current timeline playhead.
             ui.pick_word(page,0);ui.pick_word(page,1,['Shift'])
@@ -215,13 +226,16 @@ def main():
             assert len(draft()['words'])==len(before_copy)+1
             page.locator('#songUndo').click();assert draft()['words']==before_copy
             # Copy/paste in a text field keeps ordinary browser text editing.
-            ui.pick_word(page,0);page.locator('#songEditText').click();field=page.locator('#songInlineWords')
+            ui.pick_word(page,0)
+            original_text=field.input_value()
             field.focus();page.keyboard.press('Control+a');page.keyboard.press('Control+c')
-            field.fill('');page.keyboard.press('Control+v');assert field.input_value()==copied[0]['text']
+            field.fill('');page.keyboard.press('Control+v');assert field.input_value()==original_text
+            field.fill('unfinished')
             field.press('Escape')
+            assert field.input_value()==original_text
             # A narrow word remains selectable by timeline zoom.
-            ui.pick_word(page,4);assert page.locator('#songLyricText').get_by_role('button',name='tiny',exact=True).is_visible()
-            assert page.locator('#songLyricText button').first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=13
+            ui.pick_word(page,4);assert field.input_value()=='tiny'
+            assert field.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")>=16
             page.locator('#songFit').click()
             # Pause near the beginning of 'today': select the previous word.
             ui.set_speed(page,25)
@@ -229,12 +243,12 @@ def main():
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Pause song'")
             page.locator('#songTimeline').focus();page.keyboard.press('Space')
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Play song'")
-            assert page.locator('#songLyricText button.selected').inner_text()=='words'
+            assert field.input_value()=='words'
             page.mouse.click(**point(5.5,12));page.locator('#songPlay').click()
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Pause song'")
             page.locator('#songTimeline').focus();page.keyboard.press('Space')
             page.wait_for_function("()=>document.getElementById('songPlay').getAttribute('aria-label')==='Play song'")
-            assert page.locator('#songLyricText button.selected').inner_text()=='today'
+            assert field.input_value()=='today'
             # Follow is restored after zooming; it can also be switched off.
             page.mouse.click(**point(6.9,12))
             for _ in range(3):page.locator('#songZoomIn').click()
@@ -245,18 +259,16 @@ def main():
             page.locator('#songPlay').click();page.wait_for_timeout(200)
             assert view()[0]==0
             page.locator('#songPlay').click();page.locator('#songFit').click()
-            # Clicking another word commits the inline edit and selects that word.
-            last=draft()['words'][7];page.mouse.dblclick(**point((last['start']+last['end'])/2))
-            page.locator('#songInlineWords').fill('Today')
+            # Clicking another word applies the pending text and selects that word.
+            ui.pick_word(page,7);field.fill('Today')
             ui.pick_word(page,4)
-            page.locator('#songInlineWords').wait_for(state='hidden')
             assert draft()['words'][7]['text']=='Today'
-            assert page.locator('#songLyricText button.selected').inner_text()=='tiny'
+            assert field.input_value()=='tiny'
             # Clicking Save commits before the request takes its snapshot.
-            page.locator('#songFit').click();ui.pick_word(page,'Today');page.locator('#songEditText').click()
-            page.locator('#songInlineWords').fill('today')
+            page.locator('#songFit').click();ui.pick_word(page,'Today');field.fill('today')
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             saved=prep.song_projects.get(gid)['project'];assert len(saved['words'])==10 and saved['words'][0]['parts'][1]['text']=='uil'
+            assert saved['words'][7]['text']=='today'
             page.locator('#songFit').click()
             page.mouse.click(**point(5.8,12));page.locator('#songAddLight').click()
             cue=ui.project(page)['lighting']['cues'][0];assert abs(cue['at']-5.8)<.03 and cue['duration']==2
@@ -281,7 +293,7 @@ def main():
                 ui.pick_word(page,0)
                 args.screenshots.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(args.screenshots/f'lyric-editing-{args.width}.png'),full_page=True)
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['drag to pan','Shift range selection','cursor wheel zoom','0.25 playback','double click extends','direct lyric entry','click-away commit and selection','Ctrl and Shift groups','collision push and undo','whole group undo and redo','group edge resize','emphasis parts','readable short words','Space reaction selection','playhead follow','saved versions']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['drag to pan','Shift range selection','cursor wheel zoom','0.25 playback','timeline selection without inline editor','word editor spelling and splits','click-away commit and selection','Ctrl and Shift groups','collision push and undo','whole group undo and redo','group edge resize','emphasis parts','readable short words','Space reaction selection','playhead follow','saved versions']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

@@ -316,6 +316,10 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         execute(client,task,tmp_path)
         assert run(core.task(task['id']))['status']=='done'
         assert any(a['kind']=='video_preview' for a in run(core.task(task['id']))['artifacts'])
+        scopes='/api/preparation/projects/generation/track-censorship'
+        assert client.request(scopes,{'action':'add','phrase':'HELLO world'})=={'phrases':['hello world']}
+        assert client.request(scopes)=={'phrases':['hello world']}
+        assert all(word.get('censor_override','auto')=='auto' for word in run(core.project('generation'))['project']['words'])
         release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
         assert not public.files
         task=run(core.claim(identifier))['task'];assert task['id']==release['id']
@@ -324,6 +328,10 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         assert len(catalogue['tracks'])==1
         track=catalogue['tracks'][0]
         assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
+        from urllib.parse import urlsplit
+        timed=json.loads(public.files[urlsplit(track['lyrics_url']).path.lstrip('/')])
+        masked={w['text'] for line in timed['lines'] for w in line['words'] if w.get('censor_override')=='always'}
+        assert masked=={'hello','world'}
         assert track['release_date']==catalogue['generated_at'][:10]
         assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='published'
         assert run(core.projects(published=True))['projects'][0]['generation_id']=='generation'

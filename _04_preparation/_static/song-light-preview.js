@@ -33,7 +33,7 @@ export function createLightPreview(host){
  panel.innerHTML='<header><strong>Visual effects</strong><button id="songAddLight" class="secondary" type="button">＋ Cue</button></header><div class="song-light-display"><canvas id="songLightPreview" aria-label="Star lighting preview"></canvas><div class="song-light-meters"><label>Auto <meter id="songAutoLightMeter" min="0" max="1" value="0"></meter><output id="songAutoLightValue">0%</output></label><label>Cue <meter id="songManualLightMeter" min="0" max="1" value="0"></meter><output id="songManualLightValue">0%</output></label></div></div><div class="song-light-settings"><label>Auto sensitivity<input id="songSensitivity" type="range" min=".25" max="3" step=".05" value="1" aria-label="Automatic light sensitivity"></label><output id="songSensitivityValue">1.00×</output><small id="songLightSource">Loading analysis…</small></div>';
  const q=id=>panel.querySelector('#'+id),canvas=q('songLightPreview'),ctx=canvas.getContext('2d');
  let key='',previousWave=null,events=[],cues=[],latestProject=null,latestWave=null,latestTime=0;
- const stars=Array.from({length:44},(_,i)=>({x:((i*127+29)%997)/997,y:((i*347+93)%991)/991,r:.6+(i%5)*.08,offset:i%7,period:2+i%4}));
+ const stars=Array.from({length:48},(_,i)=>({x:((i*127+29)%997)/997,y:((i*347+93)%991)/991,r:1+(i%5)*.15,offset:i%7,period:2+i%4}));
  function update(project,wave,time){
   if(!project)return [];
   latestProject=project;latestWave=wave;latestTime=time;
@@ -51,12 +51,16 @@ export function createLightPreview(host){
   canvas.dataset.autoDrive=String(auto);canvas.dataset.manualDrive=String(manual);
   const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return events;
   const dpr=Math.min(2,devicePixelRatio||1);if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#090e14';ctx.fillRect(0,0,w,h);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0a141f';ctx.fillRect(0,0,w,h);
+  const wash=ctx.createRadialGradient(w/2,h/2,0,w/2,h/2,Math.max(w/2,h));
+  wash.addColorStop(0,manual>.04?`rgba(241,176,87,${manual*.31})`:`rgba(96,196,213,${.07+auto*.22})`);
+  wash.addColorStop(1,'transparent');ctx.fillStyle=wash;ctx.fillRect(0,0,w,h);
   for(const [i,star] of stars.entries()){
    const beat=1-Math.min(1,((time*2-star.offset)%star.period+star.period)%star.period/.75);
-   const brightness=Math.max(.16+(i%4)*.04+auto*beat*.36,manual*.9),radius=star.r*(1+auto*beat*.7+manual*1.5),x=5+star.x*(w-10),y=5+star.y*(h-10);
-   ctx.globalAlpha=brightness;ctx.fillStyle=manual>.1?'#fff2cf':'#a7d4de';ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();
-   if(manual>.15&&i%3===0){ctx.strokeStyle='#eecb8a';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(x-radius*2.2,y);ctx.lineTo(x+radius*2.2,y);ctx.moveTo(x,y-radius*2.2);ctx.lineTo(x,y+radius*2.2);ctx.stroke();}
+   const brightness=Math.min(1,Math.max(.4+(i%4)*.08+auto*beat*.47,manual));
+   const radius=star.r*(1+auto*beat*.9+manual*1.45),x=6+star.x*(w-12),y=6+star.y*(h-12);
+   ctx.globalAlpha=brightness;ctx.fillStyle=manual>.1?'#fff3d8':'#c5f2ff';ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();
+   if(manual>.15&&i%3===0){ctx.strokeStyle='#ffe0a1';ctx.lineWidth=.85;ctx.beginPath();ctx.moveTo(x-radius*2.1,y);ctx.lineTo(x+radius*2.1,y);ctx.moveTo(x,y-radius*2.1);ctx.lineTo(x,y+radius*2.1);ctx.stroke();}
   }
   ctx.globalAlpha=1;
   return events;

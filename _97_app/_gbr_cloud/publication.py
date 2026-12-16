@@ -27,11 +27,15 @@ async def options(studio,gid,value):
     if not all(str(meta.get(k,'')).isdigit() and int(meta[k])>0 for k in ('song_id','variant_id')):raise ValueError('Set the master song and variant IDs in Track details before publishing')
     return {'master_id':master['id'],'artwork_id':art,'include_flac':value.get('include_flac',True) is True,
         'timed_lyrics':value.get('timed_lyrics') is True,'visibility':visibility,'metadata':meta,
-        'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id']}
+        'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id'],
+        'track_censor_phrases':await studio.track_censor_rules(gid) if value.get('timed_lyrics') is True else []}
 
 
 async def publish(studio,public,task,assets,device,token):
     recipe=task['recipe'];settings=recipe['release_options'];gid=task['generation_id'];project=recipe['song_project']
+    track_rules=settings.get('track_censor_phrases',[])
+    if settings['timed_lyrics'] and track_rules!=await studio.track_censor_rules(gid):
+        raise Conflict('Track censorship changed. Prepare the release again.')
     roles={};types={'audio.mp3':'audio/mpeg','audio.flac':'audio/flac','cover.jpg':'image/jpeg'}
     for asset in assets:
         logical=asset.get('metadata',{}).get('logical')
@@ -53,7 +57,8 @@ async def publish(studio,public,task,assets,device,token):
         await public.put(key,raw,'application/json');urls[logical]=PUBLIC_BASE+'/'+key
     if settings['timed_lyrics']:
         from _gbr_vocals import public_lines
-        await sidecar('lyrics.json',{'format':'gbr-lyrics-public-v1','language':project['language'],'vocal_version':1,'lines':public_lines(words)})
+        from _gbr_preparation.track_censorship import apply_rules
+        await sidecar('lyrics.json',{'format':'gbr-lyrics-public-v1','language':project['language'],'vocal_version':1,'lines':public_lines(apply_rules(words,track_rules))})
     try:
         lights=await studio.sidecar(settings['master_task_id'],'project_lighting')
         await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})

@@ -86,6 +86,32 @@ def dictionary(tmp_path):
 def change(service,**body):return service.mutate({'revision':service.get(copy=False)['revision'],**body})
 
 
+def test_track_rules_share_takes_and_keep_generation_overrides(dictionary):
+    from _gbr_preparation.track_censorship import apply_rules, change_rules, get_rules
+    with dictionary.db.transaction() as conn:
+        for song in ('track', 'other'):
+            conn.execute("INSERT INTO songs VALUES(?,?, 'Rock',NULL)",(song,song))
+        conn.execute("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) VALUES('audio',?,10,48000,2,'fixture')",('a'*64,))
+        for gid,song in [('first','track'),('other-take','track'),('unrelated','other')]:
+            conn.execute('INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) '
+                         "VALUES(?,'audio',?,?,'source.flac','fixture','fixture')",(gid,song,gid))
+    revision=dictionary.get()['revision']
+    for phrase in ('Copper moon','COPPER moon!'):
+        assert change_rules(dictionary.db,'first',{'action':'add','phrase':phrase})==['copper moon']
+    assert get_rules(dictionary.db,'other-take')==['copper moon']
+    assert get_rules(dictionary.db,'unrelated')==[]
+    raw=words('COPPER moon copper moons')
+    raw[1]['censor_override']='never'
+    applied=apply_rules(raw,get_rules(dictionary.db,'other-take'))
+    assert [word.get('censor_override') for word in applied]==['always','never',None,None]
+    assert not raw[0].get('censor_override')
+    assert dictionary.matcher().analyse(applied,'none')['matched']==[]
+    assert dictionary.matcher().analyse(applied,'corporate')['matched']==[0]
+    assert dictionary.get()['revision']==revision
+    assert change_rules(dictionary.db,'other-take',{'action':'remove','phrase':'Copper moon'})==[]
+    assert get_rules(dictionary.db,'first')==[]
+
+
 def test_disabled_entries_clear_legacy_auto_flags_but_keep_track_overrides(dictionary):
     ws=words('pissed clean');ws[0]['censor']=True;ws[1].update(censor=True,censor_override='always')
     change(dictionary,action='bulk',ids=[entry_id('pissed')],patch={'enabled':False})

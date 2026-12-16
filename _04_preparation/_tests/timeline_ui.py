@@ -99,6 +99,7 @@ def retime(page,which,start=None,end=None,project_data=None):
 
 def edit_word(page,which,text):
     pick_word(page,which)
-    page.locator('#songEditText').click()
-    page.locator('#songInlineWords').fill(text)
-    page.locator('#songInlineWords').press('Enter')
+    page.locator('#workbenchTab-lyrics').click()
+    field=page.locator('#songInspector [data-word-parts]')
+    field.fill(text)
+    field.press('Enter')

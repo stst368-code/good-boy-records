@@ -59,7 +59,9 @@ def main():
             page.locator('#preparationTab').click();page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
             page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,'bucket');page.wait_for_selector('.song-censor-info');assert 'kick the bucket' in page.locator('.song-censor-info').inner_text()
             assert 'Corporate' in page.locator('.song-censor-info').inner_text()
-            page.locator('#songInspector [data-key=censor_override]').select_option('never');assert 'Manual override: never' in page.locator('.song-censor-info').inner_text()
+            generation=page.locator('#songInspector [data-key=censor_override]')
+            generation.select_option(label='Allow for this gen only')
+            assert 'This generation · allow' in page.locator('.song-censor-info').inner_text()
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             # A selected phrase is one shared lowercase entry, with exact mode
             # changes rather than one always-censor flag on each source word.
@@ -67,6 +69,27 @@ def main():
             ui.pick_word(page,'gremlinxyz')
             ui.pick_word(page,'MEETING',['Shift'])
             assert page.locator('.song-censor-classify q').inner_text()=='gremlinxyz meeting'
+            before_global=prep.censorship.get()['revision']
+            page.get_by_role('button',name='Censor for track',exact=True).click()
+            page.get_by_role('button',name='Remove track rule',exact=True).wait_for()
+            assert 'across takes' in page.locator('.song-censor-info').inner_text()
+            from _gbr_preparation.track_censorship import get_rules
+            assert get_rules(prep.db,gid)==['gremlinxyz meeting']
+            assert prep.censorship.get()['revision']==before_global
+            generation.select_option(label='Allow for this gen only')
+            assert 'Allowed in both modes' in page.locator('.song-censor-info').inner_text()
+            generation.select_option(label='Automatic · track and global rules')
+            assert 'across takes' in page.locator('.song-censor-info').inner_text()
+            page.get_by_role('button',name='Remove track rule',exact=True).click()
+            page.get_by_role('button',name='Censor for track',exact=True).wait_for()
+            assert not get_rules(prep.db,gid)
+            # Return to the saved take before the existing global-book regression.
+            page.locator('#workbenchTab-versions').click()
+            page.locator('#songReload').click()
+            page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
+            page.locator('#workbenchTab-lyrics').click()
+            ui.pick_word(page,'gremlinxyz')
+            ui.pick_word(page,'MEETING',['Shift'])
             page.locator('[data-censor-classify=corporate]').click()
             page.wait_for_function("()=>document.querySelector('[data-censor-classify=corporate]')&&!document.querySelector('[data-censor-classify=corporate]').disabled")
             book=prep.censorship.get();phrase=next(e for e in book['entries'] if e['term']=='gremlinxyz meeting')
