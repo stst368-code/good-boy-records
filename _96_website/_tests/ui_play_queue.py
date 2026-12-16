@@ -120,6 +120,12 @@ def main():
                 assert page.locator('#filterEligibleCount').inner_text() == '2 / 5'
                 page.locator('#queueButton').click()
                 assert page.locator('#queueMode').inner_text() == 'Autoplay · follows filters'
+                if mobile:
+                    assert page.locator('#sidePanel').evaluate('sheet=>{'
+                        'const rack=document.querySelector("#rackCollapse").getBoundingClientRect();'
+                        'const rect=sheet.getBoundingClientRect(),x=rack.x+rack.width/2,y=rack.y+rack.height/2;'
+                        'return x<rect.left||x>rect.right||y<rect.top||y>rect.bottom'
+                        '||sheet.contains(document.elementFromPoint(x,y));}')
 
                 def queued():
                     return page.locator('#queueList .queue-row').evaluate_all('rows=>rows.map(row=>row.dataset.queueId)')

@@ -6651,7 +6651,7 @@ function renderQueueRows(){
     row.dataset.queueId=id;
     row.innerHTML=`<button class="queue-button queue-grip" type="button" data-queue-grip aria-label="Reorder ${name} (${variant})" title="Drag to reorder, or use the up and down arrow keys"><span aria-hidden="true">⠿</span><span aria-hidden="true">${i+1}</span></button>
       <span class="queue-art"></span><span class="queue-copy"><b>${name}</b><small>${variant} · ${escapeHtml(parentGenreOf(track))}</small></span>
-      <button class="queue-button" type="button" data-queue-play title="Play now" aria-label="Play ${name} (${variant})">▶</button>
+      <button class="queue-button" type="button" data-queue-play title="Play now" aria-label="Play ${name} (${variant})">▶︎</button>
       <button class="queue-button" type="button" data-queue-remove title="Remove from queue" aria-label="Remove ${name} (${variant})">×</button>`;
     row.querySelector('.queue-art').append(trackThumbnail(track));
     rows.append(row);

@@ -160,7 +160,12 @@
   #utilityNav { gap: 5px !important; }
   #utilityNav .utility-button { min-width: 0 !important; padding-inline: 10px !important; }
 }
+.gbr-player[data-player-layout="landscape"] body.panel-open #rackCollapse {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 @media (max-width: 900px) {
+  body.panel-open #rackCollapse { visibility: hidden !important; pointer-events: none !important; }
   #utilityNav {
     display: grid !important;
     grid-auto-flow: column;
