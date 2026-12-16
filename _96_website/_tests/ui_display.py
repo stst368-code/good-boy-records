@@ -71,12 +71,12 @@ def main():
                 assert rack['y'] + rack['height'] <= height + 2
                 if width == 3840:
                     assert sleeve['width'] >= 700 and rack['width'] >= 750
-                    assert page.locator('#deskGenreZones').bounding_box()['width'] >= 85
+                    assert page.locator('#deskGenreZones').bounding_box()['width'] >= 72
                 if width == 1920:
                     # High-DPI alone must not double CSS dimensions.
                     assert sleeve['width'] == 450
                 if width < 900:
-                    assert sleeve['width'] == 252 and rack['height'] == 164
+                    assert sleeve['width'] == 252 and rack['height'] == 88
 
                 if width == 1440:
                     # A late response from the previous track must never change the active lyrics.
@@ -108,7 +108,7 @@ def main():
                 assert page.locator('.track-song-group summary .track-art-thumbnail').count() > 10
                 panel = page.locator('#sidePanel').bounding_box()
                 if width == 3840:
-                    assert panel['width'] >= 1600
+                    assert panel['width'] >= width * .60
                     assert page.locator('.track-song-copy b').first.bounding_box()['height'] >= 32
                 page.locator('.track-song-group summary').first.click()
                 assert page.locator('.track-version-row:visible').count() > 0

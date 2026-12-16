@@ -200,6 +200,7 @@ html.gbr-player[data-player-layout=desktop] #utilityNav {
 html.gbr-player[data-player-layout=desktop] #utilityNav .rack-page { display: none !important; }
 html.gbr-player[data-player-layout=desktop] #sidePanel {
   position: fixed !important;
+  zoom: 1;
   left: var(--drawer-left,50vw) !important;
   right: 12px !important;
   top: 9px !important;
@@ -209,12 +210,15 @@ html.gbr-player[data-player-layout=desktop] #sidePanel {
 }
 #sidePanel { cursor: auto; }
 #sidePanel .panel-body { min-width: 0; padding: 12px 14px; }
+html.gbr-player[data-player-layout=desktop] #sidePanel .track-song-copy b { font-size: calc(16px * var(--display-scale)) !important; }
+html.gbr-player[data-player-layout=desktop] #sidePanel .queue-copy b { font-size: calc(14px * min(1.5,var(--display-scale))); }
 #sidePanel[data-panel=tracks] .panel-body,#sidePanel[data-panel=queue] .panel-body,
 #sidePanel[data-panel=analytics] .panel-body,#sidePanel[data-panel=knowledge] .panel-body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+#sidePanel[data-panel=analytics] .panel-body { padding: 6px !important; }
 .library-drawer {
   display: grid;
   flex: 1;

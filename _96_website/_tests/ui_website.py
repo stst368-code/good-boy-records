@@ -155,8 +155,10 @@ def main():
     assert not failures, failures
     assert media_paths and any('/showcase/' in path for path in media_paths)
     allowed = {'/gbr/v2/catalogue.json', '/gbr/v2/research.json', '/gbr/v2/hidden/catalogue.json',
-               '/gbr/v2/easter-egg.json', '/gbr/v2/library.json', '/gbr/v2/rooms/easter/catalogue.json'}
-    assert all('/showcase/' in path or path in allowed for path in media_paths)
+               '/gbr/v2/easter-egg.json', '/gbr/v2/library.json', '/gbr/v2/rooms/easter/catalogue.json',
+               '/gbr/v2/censorship.json'}
+    unexpected = {path for path in media_paths if '/showcase/' not in path and path not in allowed}
+    assert not unexpected, unexpected
     print(json.dumps({'workflows':completed,'tracks':len(catalogue['tracks']),'hidden_tracks':len(catalogue['easter']['tracks']),
                       'historical_analytics_records':len(recordings),'javascript_errors':errors,'asset_errors':failures,'media':'synthetic'}))
 
