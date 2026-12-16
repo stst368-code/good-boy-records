@@ -95,6 +95,19 @@ def main():
                 nav = page.locator('#utilityNav button:visible')
                 assert all(0 <= (b := item.bounding_box())['x'] and b['x'] + b['width'] <= width + 1
                            for item in nav.all())
+                assert page.locator('#rackLinks button').all_text_contents() == [
+                    'Story', 'How it’s made', 'Analytics', 'Tracks & queue', 'Share',
+                ]
+                page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+                expected_link = page.evaluate('currentShareUrl()')
+                page.locator('#shareButton').click()
+                page.wait_for_function('document.getElementById("shareButton").textContent === "Copied"')
+                assert page.evaluate('navigator.clipboard.readText()') == expected_link
+                assert page.evaluate('openTab === null')
+
+                def show_pane(name):
+                    if mobile:
+                        page.locator(f'[data-library-pane="{name}"]').click()
 
                 page.locator('#tracksButton').click();page.locator('.track-filter-details > summary').click()
                 lower = page.get_by_role('slider', name='Release date from')
@@ -118,7 +131,8 @@ def main():
                 lower.fill(str(day('2026-10-02')))
                 upper.fill(str(day('2026-11-10')))
                 assert page.locator('#filterEligibleCount').inner_text() == '2 / 5'
-                page.locator('#queueButton').click()
+                show_pane('queue')
+                assert page.locator('#tracksButton').get_attribute('aria-expanded') == 'true'
                 assert page.locator('#queueMode').inner_text() == 'Autoplay · follows filters'
                 if mobile:
                     assert page.locator('#sidePanel').evaluate('sheet=>{'
@@ -141,10 +155,10 @@ def main():
                     assert page.locator('#mobileDjKristoff').is_visible()
                     page.locator('#mobilePlayerToggle').click()
                     assert page.locator('#play').is_visible()
-                    page.locator('#queueButton').click()
-                page.locator('#tracksButton').click()
+                    page.locator('#tracksButton').click()
+                show_pane('tracks')
                 page.locator('#releaseDateClear').click()
-                page.locator('#queueButton').click()
+                show_pane('queue')
                 order = page.locator('#queueSort')
                 expected = set(BY_ID) - {selected()}
                 assert set(queued()) == expected and len(queued()) == len(expected)
@@ -185,16 +199,17 @@ def main():
                 page.wait_for_function('id=>tracks[index].id===id && audio.src.includes(id+"-queue.wav")', arg=second)
                 page.locator('#prev').click()
                 assert selected() == first
-                page.locator('#queueButton').click()
+                page.locator('#tracksButton').click()
+                show_pane('queue')
                 assert queued()[0] == second
                 page.locator('#queueClear').click()
                 assert not queued()
-                page.locator('#tracksButton').click()
+                show_pane('tracks')
                 choices = [track for track in TRACKS if track['id'] != selected()][:2]
                 for track in [*choices, choices[0]]:
                     page.locator('#trackSearch').fill(track['displayTitle'])
                     page.get_by_role('button', name=f"Queue {track['displayTitle']} (Take 1) next").click()
-                page.locator('#queueButton').click()
+                show_pane('queue')
                 assert queued() == [track['id'] for track in choices]
                 page.locator('#queueList [data-queue-remove]').last.click()
                 assert queued() == [choices[0]['id']]
@@ -205,7 +220,7 @@ def main():
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 assert not errors, errors
                 page.close()
-                print(f'Passed release range, sorted unique queue, and playback at {width}px', flush=True)
+                print(f'Passed direct share, release range, sorted unique queue, and playback at {width}px', flush=True)
             browser.close()
         server.shutdown()
 

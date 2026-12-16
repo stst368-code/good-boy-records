@@ -4814,14 +4814,18 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       <div class="zoom-controls" aria-label="Map zoom controls"><button id="zoomOut" title="Zoom out">−</button><output id="zoomLevel">100%</output><button id="zoomIn" title="Zoom in">+</button><button id="zoomReset" title="Fit map">⌂</button></div>
     </div>
     <nav class="utility-nav" id="utilityNav" aria-label="Good Boy Records views">
-      <button class="utility-button" id="storyButton" type="button" aria-controls="sidePanel" aria-expanded="false">Story</button>
-      <button class="utility-button" id="knowledgeButton" type="button" aria-controls="sidePanel" aria-expanded="false">How it’s made</button>
-      <button class="utility-button" id="gbrAnalyticsButton" type="button" aria-controls="sidePanel" aria-expanded="false">Analytics</button>
-      <button class="utility-button" id="tracksButton" type="button" aria-controls="sidePanel" aria-expanded="false">Tracks</button>
-      <button class="utility-button" id="queueButton" type="button" aria-controls="sidePanel" aria-expanded="false">Queue</button>
-      <button class="utility-button" id="shareButton" type="button" aria-controls="sidePanel" aria-expanded="false">Share</button>
-      <button class="utility-button rack-page" id="mobilePlayerToggle" type="button" aria-pressed="true">Player</button>
-      <button class="utility-button rack-page" id="mobileMixToggle" type="button" aria-pressed="false">Controls</button>
+      <div class="rack-links" id="rackLinks">
+        <button class="utility-button" id="storyButton" type="button" aria-controls="sidePanel" aria-expanded="false">Story</button>
+        <button class="utility-button" id="knowledgeButton" type="button" aria-controls="sidePanel" aria-expanded="false">How it’s made</button>
+        <button class="utility-button" id="gbrAnalyticsButton" type="button" aria-controls="sidePanel" aria-expanded="false">Analytics</button>
+        <button class="utility-button" id="tracksButton" type="button" aria-controls="sidePanel" aria-expanded="false">Tracks &amp; queue</button>
+        <button class="utility-button" id="shareButton" type="button" aria-label="Share recording" title="Copy recording link">Share</button>
+      </div>
+      <div class="rack-pages" role="group" aria-label="Control rack">
+        <button class="utility-button" id="mobilePlayerToggle" type="button" aria-pressed="true">Player</button>
+        <button class="utility-button" id="mobileMixToggle" type="button" aria-pressed="false">Controls</button>
+      </div>
+      <span class="sr-only" id="shareNotice" role="status"></span>
     </nav>
     <nav class="knowledge-tabs" id="knowledgeTabs" aria-label="Knowledge maps">
       <button class="knowledge-tab active" type="button" data-knowledge-tab="how-its-made">how it's made</button>
@@ -4857,78 +4861,52 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
       <span class="legend">Master</span>
 
       <div class="desktop-master-panel" aria-label="Desktop master controls">
-        <div class="desktop-control-column genre-zone-column">
-          <span class="desktop-switch-label">GENRE<br>LABELS</span>
-          <div class="guarded-switch-shell">
-            <button class="guarded-toggle" id="deskGenreZones" type="button"
-                    aria-label="Genre labels" aria-pressed="true" title="Show genre labels on the overview">
-              <span class="toggle-lever" aria-hidden="true"></span>
-            </button>
+        <div class="master-switches">
+          <div class="master-plate">
+            <span class="master-label">Genre labels</span>
+            <button class="console-dial console-switch" id="deskGenreZones" type="button"
+                    aria-label="Genre labels" aria-pressed="true" title="Show genre labels on the overview"></button>
+            <div class="console-detents" aria-hidden="true"><span>Off</span><span>On</span></div>
           </div>
-          <div class="toggle-state"><span>OFF</span><span>ON</span></div>
-
-        </div>
-
-        <div class="desktop-control-column album-light-column">
-          <span class="desktop-switch-label">GAS<br>LIGHT</span>
-          <div class="guarded-switch-shell">
-            <button class="guarded-toggle" id="deskAlbumLight" type="button"
-                    aria-label="Album light" aria-pressed="true" title="Toggle album lighting">
-              <span class="toggle-lever" aria-hidden="true"></span>
-            </button>
+          <div class="master-plate">
+            <span class="master-label">Gas light</span>
+            <button class="console-dial console-switch" id="deskAlbumLight" type="button"
+                    aria-label="Gas light" aria-pressed="true" title="Toggle album lighting"></button>
+            <div class="console-detents" aria-hidden="true"><span>Off</span><span>On</span></div>
           </div>
-          <div class="toggle-state"><span>OFF</span><span>ON</span></div>
-
-          <div class="desktop-dial">
-            <span class="desktop-dial-label">SENSITIVITY</span>
-            <div class="desktop-dial-ring">
-              <button class="knob desktop-knob" id="deskSensitivity" type="button" role="slider"
-                      aria-label="Light effects sensitivity" aria-valuemin="0" aria-valuemax="100"
-                      aria-valuenow="33"></button>
-            </div>
-            <div class="dial-scale"><span>MIN</span><span>MAX</span></div>
-            <output class="desktop-dial-readout" id="deskSensitivityValue">1.0×</output>
+          <div class="master-plate">
+            <span class="master-label">Main power</span>
+            <button class="console-dial console-switch" id="deskPower" type="button"
+                    aria-label="Main power" aria-pressed="true"></button>
+            <div class="console-detents" aria-hidden="true"><span>Off</span><span>On</span></div>
           </div>
         </div>
 
-        <div class="desktop-control-column main-power-column">
-          <span class="desktop-switch-label">MAIN<br>POWER</span>
-          <div class="guarded-switch-shell">
-            <button class="guarded-toggle" id="deskPower" type="button"
-                    aria-label="Main power" aria-pressed="true" title="Main power">
-              <span class="toggle-lever" aria-hidden="true"></span>
-            </button>
-          </div>
-          <div class="toggle-state"><span>OFF</span><span>ON</span></div>
-
-          <div class="desktop-format-block">
-            <span class="desktop-dial-label">FLAC / MP3</span>
-            <div class="format-switch-row">
-              <span>FLAC</span>
-              <div class="guarded-switch-shell compact-guard">
-                <button class="guarded-toggle format-toggle" id="deskFormatToggle" type="button"
-                        aria-label="Audio format" aria-valuetext="FLAC" data-format="flac"
-                        title="Switch FLAC / MP3">
-                  <span class="toggle-lever" aria-hidden="true"></span>
-                </button>
-              </div>
-              <span>MP3</span>
-            </div>
-          </div>
-
-          <button class="desktop-test-button" id="deskTest" type="button"
-                  aria-pressed="false" title="Hold to test meters, spectrum and lighting">TEST</button>
-        </div>
-
-          <div class="listening-controls">
+        <div class="master-adjustments">
+          <div class="master-plate listening-controls">
             <div class="censor-dial" role="group" aria-label="Censorship">
-              <button class="censor-rotary" id="deskCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
+              <button class="console-dial censor-rotary" id="deskCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
               <button class="censor-detent" type="button" data-censor-detent="none" aria-pressed="true">Off</button>
               <button class="censor-detent" type="button" data-censor-detent="profanity" aria-pressed="false">Profanity</button>
               <button class="censor-detent" type="button" data-censor-detent="corporate" aria-pressed="false">Corporate</button>
             </div>
-            <button id="djKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false">DJ Kristoff</button>
+            <button id="djKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false"><span>DJ Kristoff</span></button>
           </div>
+          <div class="master-plate master-sensitivity">
+            <span class="master-label">Light FX</span>
+            <button class="console-dial console-sensitivity" id="deskSensitivity" type="button" role="slider"
+                    aria-label="Light effects sensitivity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="33"></button>
+            <output class="console-readout" id="deskSensitivityValue">1.0×</output>
+          </div>
+          <div class="master-plate master-format">
+            <span class="master-label">Format</span>
+            <button class="console-dial console-format" id="deskFormatToggle" type="button"
+                    aria-label="Audio format, FLAC" data-format="flac" title="Switch FLAC / MP3"></button>
+            <div class="console-detents" aria-hidden="true"><span>FLAC</span><span>MP3</span></div>
+            <button class="console-test" id="deskTest" type="button"
+                    aria-pressed="false" title="Hold to test meters, spectrum and lighting">Test</button>
+          </div>
+        </div>
 
         <label class="slider-control desktop-volume-control" for="deskVolume">
           <span class="fader-assembly" aria-hidden="true">
@@ -4952,12 +4930,12 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
           </div>
           <div class="listening-controls">
             <div class="censor-dial" role="group" aria-label="Censorship">
-              <button class="censor-rotary" id="mobileCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
+              <button class="console-dial censor-rotary" id="mobileCensor" type="button" role="slider" aria-label="Censorship mode" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="Off"></button>
               <button class="censor-detent" type="button" data-censor-detent="none" aria-pressed="true">Off</button>
               <button class="censor-detent" type="button" data-censor-detent="profanity" aria-pressed="false">Profanity</button>
               <button class="censor-detent" type="button" data-censor-detent="corporate" aria-pressed="false">Corporate</button>
             </div>
-            <button id="mobileDjKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false">DJ Kristoff</button>
+            <button id="mobileDjKristoff" class="dj-kristoff" type="button" data-dj-kristoff aria-pressed="false"><span>DJ Kristoff</span></button>
           </div>
         </div>
         <label class="slider-control" for="volumeKnob">
@@ -4966,7 +4944,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
             <span class="fader-ticks"></span>
             <span class="fader-cap"></span>
           </span>
-          <input class="vertical-slider" id="volumeKnob" type="range" min="0" max="100" step="1" value="50" aria-label="Volume" aria-orientation="vertical">
+          <input class="vertical-slider" id="volumeKnob" type="range" min="0" max="100" step="1" value="50" aria-label="Volume" aria-orientation="horizontal">
           <small>VOLUME</small>
         </label>
         <label class="slider-control" for="lampKnob">
@@ -4975,15 +4953,14 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
             <span class="fader-ticks"></span>
             <span class="fader-cap"></span>
           </span>
-          <input class="vertical-slider" id="lampKnob" type="range" min="0" max="100" step="1" value="50" aria-label="Lights" aria-orientation="vertical">
+          <input class="vertical-slider" id="lampKnob" type="range" min="0" max="100" step="1" value="50" aria-label="Lights" aria-orientation="horizontal">
           <small>LIGHTS</small>
         </label>
         <div class="fx-bank" aria-label="Light effects">
           <div class="fx-knob-wrap">
-            <button class="knob fx-knob" id="fxSensitivity" type="button" role="slider"
+            <button class="console-dial console-sensitivity" id="fxSensitivity" type="button" role="slider"
                     aria-label="Light effects sensitivity" aria-valuemin="0" aria-valuemax="100"
                     aria-valuenow="33" title="Light FX sensitivity"></button>
-            <small>SENSE</small>
             <output class="fx-readout" id="fxSensitivityValue">1.0×</output>
           </div>
           <button class="fx-test-button" id="fxTest" type="button" aria-pressed="false"
@@ -5036,7 +5013,7 @@ function externaliseShowcasePaths(value){
   if(value&&typeof value==='object'){for(const k of Object.keys(value))value[k]=externaliseShowcasePaths(value[k]);return value}
   return typeof value==='string'?showcaseUrl(value):value;
 }
-const ui={stage:$('stage'),starCanvas:$('starCanvas'),loading:$('loading'),brandText:$('brandText'),title:$('title'),variant:$('variant'),mobileSongTitle:$('mobileSongTitle'),genreParent:$('genreParent'),genreChild:$('genreChild'),cover:$('cover'),fixedCover:$('fixedCover'),playingCoverViewport:$('playingCoverViewport'),playingCoverScreen:$('playingCoverScreen'),easterStoryOverlay:$('easterStoryOverlay'),centerStack:$('centerStack'),centerCard:$('centerCard'),lyric:$('lyric'),metaTitle:$('metaTitle'),metaSub:$('metaSub'),play:$('play'),prev:$('prev'),next:$('next'),shuffle:$('shuffle'),wakeLock:$('wakeLock'),seek:$('seek'),seekSegments:$('seekSegments'),time:$('time'),power:$('power'),volumeKnob:$('volumeKnob'),lampKnob:$('lampKnob'),vuL:$('vuL'),vuR:$('vuR'),statusLed:$('statusLed'),genreStrip:$('genreStrip'),mapTip:$('mapTip'),spectrum:$('spectrum'),zoomIn:$('zoomIn'),zoomOut:$('zoomOut'),zoomReset:$('zoomReset'),zoomLevel:$('zoomLevel'),utilityNav:$('utilityNav'),knowledgeButton:$('knowledgeButton'),tracksButton:$('tracksButton'),queueButton:$('queueButton'),analyticsButton:$('gbrAnalyticsButton'),storyButton:$('storyButton'),shareButton:$('shareButton'),knowledgeTabs:$('knowledgeTabs'),sidePanel:$('sidePanel'),panelTitle:$('panelTitle'),panelBody:$('panelBody'),panelClose:$('panelClose'),knowledgeReader:$('knowledgeReader'),knowledgeReaderTitle:$('knowledgeReaderTitle'),knowledgeReaderPath:$('knowledgeReaderPath'),knowledgeReaderBody:$('knowledgeReaderBody'),knowledgePrev:$('knowledgePrev'),knowledgeNext:$('knowledgeNext'),knowledgeReaderClose:$('knowledgeReaderClose'),mobileMixToggle:$('mobileMixToggle'),fmtFlac:$('fmtFlac'),fmtMp3:$('fmtMp3'),fxSensitivity:$('fxSensitivity'),fxSensitivityValue:$('fxSensitivityValue'),fxTest:$('fxTest'),
+const ui={stage:$('stage'),starCanvas:$('starCanvas'),loading:$('loading'),brandText:$('brandText'),title:$('title'),variant:$('variant'),mobileSongTitle:$('mobileSongTitle'),genreParent:$('genreParent'),genreChild:$('genreChild'),cover:$('cover'),fixedCover:$('fixedCover'),playingCoverViewport:$('playingCoverViewport'),playingCoverScreen:$('playingCoverScreen'),easterStoryOverlay:$('easterStoryOverlay'),centerStack:$('centerStack'),centerCard:$('centerCard'),lyric:$('lyric'),metaTitle:$('metaTitle'),metaSub:$('metaSub'),play:$('play'),prev:$('prev'),next:$('next'),shuffle:$('shuffle'),wakeLock:$('wakeLock'),seek:$('seek'),seekSegments:$('seekSegments'),time:$('time'),power:$('power'),volumeKnob:$('volumeKnob'),lampKnob:$('lampKnob'),vuL:$('vuL'),vuR:$('vuR'),statusLed:$('statusLed'),genreStrip:$('genreStrip'),mapTip:$('mapTip'),spectrum:$('spectrum'),zoomIn:$('zoomIn'),zoomOut:$('zoomOut'),zoomReset:$('zoomReset'),zoomLevel:$('zoomLevel'),utilityNav:$('utilityNav'),knowledgeButton:$('knowledgeButton'),tracksButton:$('tracksButton'),analyticsButton:$('gbrAnalyticsButton'),storyButton:$('storyButton'),shareButton:$('shareButton'),knowledgeTabs:$('knowledgeTabs'),sidePanel:$('sidePanel'),panelTitle:$('panelTitle'),panelBody:$('panelBody'),panelClose:$('panelClose'),knowledgeReader:$('knowledgeReader'),knowledgeReaderTitle:$('knowledgeReaderTitle'),knowledgeReaderPath:$('knowledgeReaderPath'),knowledgeReaderBody:$('knowledgeReaderBody'),knowledgePrev:$('knowledgePrev'),knowledgeNext:$('knowledgeNext'),knowledgeReaderClose:$('knowledgeReaderClose'),mobileMixToggle:$('mobileMixToggle'),fmtFlac:$('fmtFlac'),fmtMp3:$('fmtMp3'),fxSensitivity:$('fxSensitivity'),fxSensitivityValue:$('fxSensitivityValue'),fxTest:$('fxTest'),
 deskGenreZones:$('deskGenreZones'),deskAlbumLight:$('deskAlbumLight'),deskPower:$('deskPower'),
 deskFormatToggle:$('deskFormatToggle'),
 deskSensitivity:$('deskSensitivity'),deskSensitivityValue:$('deskSensitivityValue'),
@@ -5133,16 +5110,35 @@ function currentShareUrl(){
   return url.href
 }
 async function copyShareLink(){
-  const link=currentShareUrl();if(!link)return false;
-  try{
-    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(link)}
-    else{
-      const ta=document.createElement('textarea');ta.value=link;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()
-    }
-    return true
-  }catch(_){
-    try{const ta=document.createElement('textarea');ta.value=link;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();return ok}catch(__){return false}
+  const link=currentShareUrl();
+  if(!link)return false;
+  if(navigator.clipboard?.writeText){
+    try{await navigator.clipboard.writeText(link);return true}catch(_){/* Try the selection-based copy below. */}
   }
+  const previous=document.activeElement,field=document.createElement('textarea');
+  field.value=link;
+  field.readOnly=true;
+  field.style.cssText='position:fixed;opacity:0;pointer-events:none';
+  document.body.append(field);
+  try{
+    field.select();
+    return document.execCommand('copy');
+  }catch(_){return false}
+  finally{field.remove();previous?.focus({preventScroll:true});}
+}
+let shareFeedbackTimer;
+async function shareRecording(){
+  clickSound();
+  const copied=await copyShareLink();
+  ui.shareButton.textContent=copied?'Copied':'Copy failed';
+  ui.shareButton.dataset.copied=String(copied);
+  $('shareNotice').textContent=copied?'Recording link copied to clipboard.':'The recording link could not be copied.';
+  clearTimeout(shareFeedbackTimer);
+  shareFeedbackTimer=setTimeout(()=>{
+    ui.shareButton.textContent='Share';
+    delete ui.shareButton.dataset.copied;
+    $('shareNotice').textContent='';
+  },2200);
 }
 function storyOf(t){const v=t?.story??t?.yaml?.story??t?.metadata?.story;return typeof v==='string'?v.trim():''}
 function updateEasterStory(t){if(!ui.easterStoryOverlay)return;const story=easter?storyOf(t):'';ui.easterStoryOverlay.textContent=story;ui.easterStoryOverlay.classList.toggle('visible',Boolean(story));ui.easterStoryOverlay.setAttribute('aria-hidden',story?'false':'true')}
@@ -5605,7 +5601,7 @@ function syncDesktopFormat(){
   if(!ui.deskFormatToggle)return;
   const fmt=preferredAudioFormat==='mp3'?'mp3':'flac';
   ui.deskFormatToggle.dataset.format=fmt;
-  ui.deskFormatToggle.setAttribute('aria-valuetext',fmt.toUpperCase());
+  ui.deskFormatToggle.setAttribute('aria-label','Audio format, '+fmt.toUpperCase());
 }
 
 function bindRotary(el,getValue,setValue){
@@ -5791,7 +5787,7 @@ async function load(){
     const saved=easterPage&&window.GBRlibrary?.room(roomId)?savedEaster:[];
     let hidden={tracks:saved};if(window.GBRloadReleases)hidden=await window.GBRloadReleases(hidden,{hidden:true,room:roomId});
     hidden=externaliseShowcasePaths(hidden);mainTracks=[];easterTracks=hidden.tracks||[];tracks=easterTracks;easter=true;
-    const back=document.createElement('button');back.className='utility-button';back.textContent='Main player';back.onclick=()=>location.assign(new URL('./',document.baseURI));ui.utilityNav.prepend(back);
+    const back=document.createElement('button');back.className='utility-button';back.textContent='Main player';back.onclick=()=>location.assign(new URL('./',document.baseURI));$('rackLinks').prepend(back);
     document.title='Good Boy Records — '+(window.GBRlibrary?.room(roomId)?.name||'Room unavailable');
     document.body.dataset.easter='true';if(ui.brandText)ui.brandText.textContent='Good Boy Records / '+(window.GBRlibrary?.room(roomId)?.name||(easterPage?'Easter eggs':'Secret room'));
   }else{
@@ -5981,7 +5977,6 @@ function refreshQueueControls(){
   ui.shuffle.setAttribute('aria-pressed',String(shuffled));
   ui.shuffle.textContent=shuffled?'Shuffle ✓':'Shuffle';
   ui.shuffle.title=shuffled?'Return to track order':'Shuffle the upcoming queue';
-  ui.queueButton.title=playbackQueue.items.length+' tracks up next';
   if(libraryPanelOpen())renderQueueRows();
 }
 function updateAutomaticQueue(){
@@ -6550,7 +6545,7 @@ function exitKnowledge(){
 document.body.dataset.view='tracks';knowledgeHoverId=null;ui.knowledgeButton.classList.remove('active');ui.knowledgeButton.textContent='How it’s made';
   if(trackCameraSnapshot){Object.assign(camera,trackCameraSnapshot);trackCameraSnapshot=null}else setExplorationStart()
 }
-const panelButtons={story:ui.storyButton,knowledge:ui.knowledgeButton,analytics:ui.analyticsButton,tracks:ui.tracksButton,queue:ui.queueButton,share:ui.shareButton};
+const panelButtons={story:ui.storyButton,knowledge:ui.knowledgeButton,analytics:ui.analyticsButton,tracks:ui.tracksButton};
 function setMobileRackPage(page){
   document.body.dataset.rackPage=page;
   $('mobilePlayerToggle').setAttribute('aria-pressed',String(page==='player'));
@@ -6602,16 +6597,12 @@ function closePanel(restoreFocus=true){
   setPanelButton(null);
   ui.panelBody.querySelector('iframe')?.contentDocument?.querySelectorAll('audio,video').forEach(media=>media.pause());
 }
-function libraryPanelOpen(){return openTab==='tracks'||openTab==='queue';}
+function libraryPanelOpen(){return openTab==='tracks';}
 function selectLibraryPane(name){
-  openTab=name;ui.sidePanel.dataset.panel=name;setPanelButton(name);
+  ui.panelBody.querySelector('.library-drawer').dataset.pane=name;
   for(const button of ui.panelBody.querySelectorAll('[data-library-pane]')){
     button.setAttribute('aria-pressed',String(button.dataset.libraryPane===name));
   }
-}
-function openLibraryPanel(name){
-  if(libraryPanelOpen()&&openTab!==name){selectLibraryPane(name);return;}
-  openSidePanel(name,'Tracks & queue',renderLibraryPanel);
 }
 function renderLibraryPanel(){
   ui.panelBody.innerHTML=`<div class="library-drawer"><nav class="library-pane-tabs" aria-label="Playback sections">
@@ -6623,10 +6614,9 @@ function renderLibraryPanel(){
   for(const tab of ui.panelBody.querySelectorAll('[data-library-pane]')){
     tab.onclick=()=>selectLibraryPane(tab.dataset.libraryPane);
   }
-  selectLibraryPane(openTab);
+  selectLibraryPane('tracks');
 }
-function openTracksPanel(){openLibraryPanel('tracks');}
-function openQueuePanel(){openLibraryPanel('queue');}
+function openTracksPanel(){openSidePanel('tracks','Tracks & queue',renderLibraryPanel);}
 function openArticlePanel(name,title,source){
   openSidePanel(name,title,()=>{
     if(ui.panelBody.querySelector('iframe')?.title===title)return;
@@ -6645,10 +6635,6 @@ function openArticlePanel(name,title,source){
       ui.panelBody.prepend(explore);
     }
   });
-}
-function renderSharePanel(){
-  ui.panelBody.innerHTML='<div class="share-drawer"><button type="button" class="queue-button" id="copyRecording">Copy recording link</button><p id="copyRecordingStatus" role="status"></p></div>';
-  $('copyRecording').onclick=async()=>{const status=$('copyRecordingStatus');status.textContent=await copyShareLink()?'Link copied.':'Link could not be copied.';};
 }
 function renderQueuePanel(){
   $('drawerQueue').innerHTML=`<div class="queue-panel">
@@ -7081,7 +7067,7 @@ function resize(){dpr=Math.min(2,devicePixelRatio||1);const r=ui.stage.getBoundi
 function playingLayout(w,h,anchor){
   const mobile=GBRDisplay.mobile,landscape=GBRDisplay.landscape;
   const dock=document.body.dataset.rackPage==='controls'?136:88;
-  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom:mobile&&!document.body.classList.contains('rack-collapsed')?dock+(landscape?34:68):0});
+  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom:mobile&&!document.body.classList.contains('rack-collapsed')?dock+(landscape?42:78):0});
 }
 function coverBoxes(w,h,anchor,coreSize,lyricHeight,reserved=null){
   const zoom=camera.zoom;
@@ -7461,8 +7447,7 @@ ui.mobileMixToggle.onclick=()=>{closePanel();setMobileRackPage('controls');};
 ui.knowledgeButton.onclick=()=>{clickSound();if(viewMode==='knowledge')exitKnowledge();else openArticlePanel('knowledge','How it’s made','how-its-made/?embedded=1');};
 ui.analyticsButton.onclick=()=>{clickSound();openArticlePanel('analytics','Analytics','analytics/');};
 ui.tracksButton.onclick=()=>{clickSound();openTracksPanel();};
-ui.queueButton.onclick=()=>{clickSound();openQueuePanel();};
-ui.shareButton.onclick=()=>{clickSound();openSidePanel('share','Share',renderSharePanel);};
+ui.shareButton.onclick=shareRecording;
 if(ui.storyButton)ui.storyButton.onclick=()=>{clickSound();openStoryPanel()};
 if(ui.panelClose)ui.panelClose.onclick=()=>closePanel();
 window.addEventListener('message',event=>{

@@ -117,6 +117,17 @@ def main():
                     rack=dict(x=box['x'],y=box['y'],right=box['x']+box['width'],bottom=box['y']+box['height'])
                     assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
                     assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
+                console = page.locator('.master-module')
+                selector = '#power,.format-row,#fxTest,#fxSensitivity,.mobile-master-controls .slider-control' if metrics['mobile'] else (
+                    '#deskGenreZones,#deskAlbumLight,#deskPower,#deskSensitivity,#deskFormatToggle,#deskTest,.desktop-volume-control'
+                )
+                assert console.evaluate('''(rack,selector)=>{
+                    const bounds=rack.getBoundingClientRect();
+                    const controls=[...rack.querySelectorAll(selector+',[data-dj-kristoff],.censor-rotary')]
+                        .filter(element=>element.getClientRects().length).map(element=>element.getBoundingClientRect());
+                    return controls.every((r,i)=>r.left>=bounds.left&&r.right<=bounds.right+1&&r.top>=bounds.top&&r.bottom<=bounds.bottom+1&&
+                        controls.slice(i+1).every(s=>r.right<=s.left+1||s.right<=r.left+1||r.bottom<=s.top+1||s.bottom<=r.top+1));
+                }''', selector), width
                 if width in (1440, 390):
                     page.locator('#tracksButton').click()
                     if page.locator('.track-filter-details').get_attribute('open') is None:
