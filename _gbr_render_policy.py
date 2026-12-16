@@ -31,9 +31,11 @@ def requirements(kind,project,source):
     capability='lyric_alignment' if kind=='lyric_alignment' else 'video_generate' if kind=='video_clip' else 'video_render' if kind.startswith('video_') else 'audio_render'
     if capability=='lyric_alignment':memory=max(memory,8*GIB)
     if capability=='video_render':memory=max(memory,2*GIB)
+    work_weight={'video_generate':16,'lyric_alignment':8,'video_render':4}.get(capability,1)
     return {'capability':capability,'memory_bytes':memory,'scratch_bytes':scratch,
             'recommended_memory_bytes':max(2*GIB,math.ceil(memory*1.5)),
-            'duration':rendered,'gpu_required':False,'estimate':True}
+            'duration':rendered,'gpu_required':capability=='video_generate','estimate':True,
+            'work_units':rendered*(work_weight+convolutions+effects)}
 
 
 def assess(device,required):
@@ -41,6 +43,8 @@ def assess(device,required):
     if required.get('target_device_id') and required['target_device_id']!=device.get('id'):reasons.append('This request is assigned to a different machine')
     if required['capability'] not in device.get('capabilities',[]):
         reasons.append('This machine does not have the required processing tools')
+    if (required.get('gpu_required') or required['capability']=='video_generate') and not device.get('gpu'):
+        reasons.append('This job requires a detected GPU')
     for field,needed,label in [('memory_available_bytes',required['memory_bytes'],'available memory'),
                                ('scratch_available_bytes',required['scratch_bytes'],'temporary disk space')]:
         available=device.get(field)
@@ -57,3 +61,42 @@ def assess(device,required):
     if device.get('on_battery'):warnings.append('This machine is running on battery')
     return {'eligible':not reasons,'low_power':bool(warnings),'reasons':reasons,'warnings':warnings,
             'estimated_seconds':estimate,'requirements':required}
+
+
+def compute_factor(device, capability='audio_render'):
+    """Order like-for-like workers using measured encode speed and reported capacity."""
+    speed=device.get('audio_realtime_factor') or 0
+    cores=device.get('cpu_cores') or 0
+    ram=(device.get('ram_total_bytes') or 0)/GIB
+    if capability=='video_generate':
+        return ((device.get('gpu') or {}).get('vram_bytes') or 0)/GIB*4+cores/4+speed/8
+    if capability=='audio_render' and speed:
+        return speed*4+cores/8+ram/64
+    return cores+speed/2+ram/16
+
+
+def assign_requests(devices,rows,stamp):
+    """Plan distinct assignments so a fast device is reserved for the heaviest waiting job."""
+    def priority(row):
+        required=row['requirements']
+        # Long-waiting requests regain FIFO order even during a steady run of heavy jobs.
+        aged=stamp-row['queued_at']>=120
+        work=required.get('work_units') or required.get('duration') or 0
+        return (not aged,0 if aged else -int(required['capability']=='video_generate'),0 if aged else -work,row['queued_at'])
+
+    available={device['id']:device for device in devices}
+    assigned={}
+    for row in sorted(rows,key=priority):
+        required=row['requirements'];candidates=[]
+        for device in available.values():
+            advice=assess(device,required)
+            if advice['eligible'] and (not advice['low_power'] or row['allow_low_power']):
+                candidates.append((device,advice))
+        if not candidates:continue
+        device,advice=min(candidates,key=lambda pair:(pair[0].get('fallback_only',False),pair[1]['low_power'],
+            pair[0]['id']==row.get('interrupted_worker'),-compute_factor(pair[0],required['capability']),
+            pair[0].get('last_seen',0),pair[0]['id']))
+        assigned[device['id']]=(row,advice)
+        del available[device['id']]
+        if not available:break
+    return assigned

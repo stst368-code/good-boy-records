@@ -35,7 +35,7 @@ class SongProjects:
             return {'revision_id':latest['id'],'source_sha256':latest['input_sha256'],
                     'source_artifact_id':recipe.get('input_artifact_id'),
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),
-                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],'timeline_audio_edits':True,
+                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],'timeline_audio_edits':True,'alignment_study_supported':True,
                     'duration':duration(recipe['project']),'versions':self.versions(gid)}
         current=self.prep.editorial(gid,input_artifact_id,ready=ready)
         from .service import DEFAULT_MIX
@@ -48,7 +48,7 @@ class SongProjects:
         return {'revision_id':None,'source_sha256':current['source_sha256'],
                 'source_artifact_id':input_artifact_id,'source_duration':current['duration'],
                 'lyrics_sha256':current['lyrics_sha256'],'lyric_task_id':current['lyric_task_id'],
-                'project':document,'timeline_audio_edits':True,'duration':current['duration'],'versions':[]}
+                'project':document,'timeline_audio_edits':True,'alignment_study_supported':True,'duration':current['duration'],'versions':[]}
 
     def save(self,gid,data):
         from .service import digest,canonical
@@ -65,6 +65,9 @@ class SongProjects:
             editorial=self.prep.editorial(gid,source_id)
             baseline=current['recipe']['project']['words'] if current else editorial['words']
             document=validate(data.get('project'),row['duration'],baseline)
+            alignment=document.get('alignment_task_id')
+            if alignment and not self.prep.db.one("SELECT 1 FROM processing_tasks WHERE id=? AND generation_id=? AND input_sha256=? AND kind='lyric_alignment' AND status='done' AND coalesce(json_extract(recipe_json,'$.stems_only'),0)=0",(alignment,gid,data['source_sha256'])):
+                raise ValueError('Choose a completed alignment of this recording')
             if document.get('stem_task_id'):self.prep.stems(gid,document['stem_task_id'],data['source_sha256'])
             art=document.get('artwork_id')
             if art and not self.prep.db.one("SELECT id FROM generation_artifacts WHERE id=? AND kind IN ('album_artwork','cover_artwork') AND json_extract(metadata_json,'$.source_generation_id')=?",(art,gid)):

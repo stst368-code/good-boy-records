@@ -37,6 +37,12 @@ def resolve(options,value,label,preferred=None):
     if len(candidates)!=1:raise ValueError(f'{label}: choose an exact checkpoint filename; matches={candidates}')
     return candidates[0]
 
+def gpu_available(system):
+    return any((device.get('vram_total') or 0)>0 and device.get('type')!='cpu'
+               and not str(device.get('name','')).lower().startswith('cpu')
+               for device in system.get('devices',[]))
+
+
 class Client:
     def __init__(self,address):self.address=base_url(address);self.prefix=None
     def _open(self,path,data=None,timeout=45):
@@ -102,6 +108,8 @@ class Client:
                 'capabilities':self.capabilities(timeout=min(timeout,5))}
     def prepare(self,job,inventory=None):
         inventory=inventory or self.inventory();nodes=inventory['nodes'];graph=json.loads((ROOT/'_workflows/music-full.json').read_text(encoding="utf-8"));bindings=json.loads((ROOT/'_workflows/music-bindings.json').read_text(encoding="utf-8"))
+        if not gpu_available(inventory['system']):
+            raise ValueError('Music diffusion requires a detected GPU on this ComfyUI instance.')
         def choices(node,key):
             try:return nodes[node]['input']['required'][key][0]
             except KeyError:raise ValueError('Missing Comfy node/input: '+node+'/'+key) from None

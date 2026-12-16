@@ -45,12 +45,13 @@ def estimated_positions(words,duration,reset_between_anchors=False):
     return position_missing(clean,duration)
 
 
-def refinement_windows(words,duration,default='en',only_missing=False):
+def refinement_windows(words,duration,default='en',only_missing=False,window_seconds=24):
     placed=estimated_positions(words,duration,reset_between_anchors=not only_missing);groups=[]
     def anchor(word):
         return word.get('confirmed') or (only_missing and not word.get('estimated') and word.get('start') is not None
             and (word.get('language') or default).split('-')[0]==default and word.get('alignment_anchor',True) and (word.get('confidence') or 0)>=.5)
     for backing in (False,True):
+        limit=min(window_seconds,12) if backing else window_seconds
         current=[]
         for index,word in enumerate(placed):
             if lane(word)!=backing:continue
@@ -62,7 +63,7 @@ def refinement_windows(words,duration,default='en',only_missing=False):
                 first=placed[current[0]]
                 # Align several supplied lines together rather than independent,
                 # overlapping searches for common words from each individual line.
-                if language!=(first.get('language') or default).split('-')[0] or len(current)>=24 or word['end']-first['start']>24:
+                if language!=(first.get('language') or default).split('-')[0] or len(current)>=24 or word['end']-first['start']>limit:
                     groups.append(current);current=[]
             current.append(index)
         if current:groups.append(current)
@@ -74,13 +75,13 @@ def refinement_windows(words,duration,default='en',only_missing=False):
         left=max((previous['end']+placed[first]['start'])/2 if previous else 0,placed[first]['start']-.35)
         right=min((placed[last]['end']+following['start'])/2 if following else duration,placed[last]['end']+.35)
         if right-left<.02:continue
-        result.append({'indexes':indexes,'language':(placed[first].get('language') or default).split('-')[0],
+        result.append({'indexes':indexes,'language':(placed[first].get('language') or default).split('-')[0],'backing':backing,
                        'start':left,'end':right,'text':' '.join(placed[i]['text'] for i in indexes)})
     return result
 
 
-def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_missing=False):
-    result=deepcopy(words);windows=refinement_windows(words,duration,default,only_missing);warnings=[];improved=0
+def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_missing=False,window_seconds=24):
+    result=deepcopy(words);windows=refinement_windows(words,duration,default,only_missing,window_seconds);warnings=[];improved=0
     languages=list(dict.fromkeys(window['language'] for window in windows))
     for language in languages:
         notify('refinement_model','Loading '+language+' alignment model',language=language)
@@ -112,4 +113,6 @@ def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_
     if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting automatic timings discarded; words remain estimates in source order')
     improved=sum(not w.get('confirmed') and w.get('start') is not None and not w.get('estimated') and w!=words[i] for i,w in enumerate(result))
     return result,{'refined_words':improved,'fixed_anchors':sum(bool(w.get('confirmed')) for w in words),
-                  'languages':languages,'warnings':warnings,'windows':len(windows)}
+                  'languages':languages,'warnings':warnings,'windows':len(windows),
+                  'window_seconds':window_seconds,'backing_window_seconds':min(window_seconds,12),
+                  'backing_windows':sum(w['backing'] for w in windows)}

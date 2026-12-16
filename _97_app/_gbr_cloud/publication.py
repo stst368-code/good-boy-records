@@ -7,6 +7,7 @@ from _gbr_preparation.release_catalogue import (FIRST_PUBLICATION_SQL,destinatio
 from _gbr_preparation.project_model import projected_words,raw_lyrics,duration
 
 PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
+LAYER_ROLES=('background','middle','foreground')
 
 
 async def options(studio,gid,value):
@@ -22,10 +23,25 @@ async def options(studio,gid,value):
     art=value.get('artwork_id') or current['project'].get('artwork_id')
     if art and not await studio.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind IN ('cover_artwork','album_artwork')",(art,gid)):raise ValueError('Choose this recording’s artwork')
     visibility=value.get('visibility','public');destination(visibility)
+    layers=current['project'].get('artwork_layers',{})
+    if layers:
+        if set(layers)!=set(LAYER_ROLES):raise ValueError('Attach all three artwork layers, or clear the layers before publishing')
+        dimensions=set()
+        for role,identifier in layers.items():
+            asset=await studio.one("SELECT metadata_json FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='artwork_layer'",(identifier,gid))
+            metadata=json.loads(asset['metadata_json']) if asset else {}
+            if metadata.get('layer_role')!=role:raise ValueError('Artwork layer is no longer available')
+            dimensions.add((metadata.get('width'),metadata.get('height')))
+        if len(dimensions)!=1:raise ValueError('Use the same image dimensions for all three artwork layers')
     if value.get('timed_lyrics') and not current['project']['approved']:raise ValueError('Approve saved lyric timings before publishing')
     meta=manifest['yaml']['metadata']
     if not all(str(meta.get(k,'')).isdigit() and int(meta[k])>0 for k in ('song_id','variant_id')):raise ValueError('Set the master song and variant IDs in Track details before publishing')
-    return {'master_id':master['id'],'artwork_id':art,'include_flac':value.get('include_flac',True) is True,
+    study=None
+    if value.get('timed_lyrics') and current['project'].get('alignment_task_id'):
+        from _gbr_alignment_study import comparison
+        automatic=await studio.alignment(gid,identifier=current['project']['alignment_task_id'])
+        study,_=comparison(automatic,current['project'],current['source_duration'])
+    return {'master_id':master['id'],'artwork_id':art,'artwork_layers':layers,'alignment_analysis':study,'include_flac':value.get('include_flac',True) is True,
         'timed_lyrics':value.get('timed_lyrics') is True,'visibility':visibility,'metadata':meta,
         'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id'],
         'track_censor_phrases':await studio.track_censor_rules(gid) if value.get('timed_lyrics') is True else []}
@@ -37,12 +53,14 @@ async def publish(studio,public,task,assets,device,token):
     if settings['timed_lyrics'] and track_rules!=await studio.track_censor_rules(gid):
         raise Conflict('Track censorship changed. Prepare the release again.')
     roles={};types={'audio.mp3':'audio/mpeg','audio.flac':'audio/flac','cover.jpg':'image/jpeg'}
+    layers=settings.get('artwork_layers') or {};depth_files={role:'depth-'+role+'.webp' for role in layers}
+    types.update({logical:'image/webp' for logical in depth_files.values()})
     for asset in assets:
         logical=asset.get('metadata',{}).get('logical')
         if logical not in types or logical in roles:raise ValueError('Unexpected or duplicate public asset')
-        if (logical=='audio.flac' and not settings['include_flac']) or (logical=='cover.jpg' and not settings['artwork_id']):raise ValueError('Unrequested public asset')
+        if (logical=='audio.flac' and not settings['include_flac']) or (logical=='cover.jpg' and not (settings['artwork_id'] or layers)):raise ValueError('Unrequested public asset')
         roles[logical]=asset
-    required={'audio.mp3'}|({'audio.flac'} if settings['include_flac'] else set())|({'cover.jpg'} if settings['artwork_id'] else set())
+    required={'audio.mp3'}|({'audio.flac'} if settings['include_flac'] else set())|({'cover.jpg'} if settings['artwork_id'] or layers else set())|set(depth_files.values())
     if roles.keys()!=required:raise ValueError('Public encoding is incomplete')
     urls={}
     for logical,asset in roles.items():
@@ -79,6 +97,8 @@ async def publish(studio,public,task,assets,device,token):
         'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
+    if layers:track['artwork_layers']={role:urls[logical] for role,logical in depth_files.items()}
+    if study:=settings.get('alignment_analysis'):track['alignment_analysis']=study
     for key in ('legacy_id','story','provenance','model','generation'):
         if key in old:track[key]=old[key]
     if 'model' not in track:

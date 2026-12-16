@@ -14,7 +14,7 @@ let lyricClipboard=null;
 const clipboardType='application/x-gbr-lyrics+json';
 const clipboardText=clip=>clip.words.map(w=>w.text).join(' ');
 
-export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwork,getStems}){
+export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwork,setArtworkLayers,getStems}){
  let timelineHeight=360,leadTop=120,backingTop=196,lyricBottom=270,wordHeight=25,wordPitch=27,laneGeometry=[];
  const transport=(suffix='')=>`<div class="song-transport song-playback" role="group" aria-label="${suffix?'Playback below timeline':'Playback above timeline'}"><output id="songClock${suffix}" class="song-clock">0:00 / 0:00</output><button id="songPlay${suffix}" class="song-play" aria-label="Play song${suffix?' (below timeline)':''}">▶ Play</button><button id="songFollow${suffix}" class="secondary song-follow" aria-label="Follow playhead${suffix?' (below timeline)':''}" aria-pressed="true">Follow</button><label class="song-speed"><span>Speed <output id="songSpeedValue${suffix}">100%</output></span><div class="song-speed-track"><input id="songSpeed${suffix}" type="range" min="0" max="160" step="1" value="80" aria-label="Playback speed${suffix?' (below timeline)':''}" aria-valuetext="100%"><div class="song-speed-ticks" aria-hidden="true"><span>20%</span><span>100%</span><span>150%</span></div></div></label><div class="song-history"><button id="songUndo${suffix}" class="secondary" title="Undo entire edit · Ctrl+Z" aria-label="Undo${suffix?' (below timeline)':''}">↶ Undo</button><button id="songRedo${suffix}" class="secondary" title="Redo entire edit · Ctrl+Shift+Z" aria-label="Redo${suffix?' (below timeline)':''}">↷ Redo</button></div></div>`;
  const host=globalThis.document.createElement('section');host.className='song-editor prep-card';host.setAttribute('aria-label','Song timeline editor');
@@ -29,7 +29,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  ${transport("Bottom")}
  <p id="songHint" class="song-hint">Drag the ruler to select a range. Music sections carry their lyrics and attached clips when moved.</p>
  <div class="song-bottom"><section class="song-library" aria-label="Reusable sound library"><div class="song-library-heading"><h3>Sound library <span id="songSoundCount"></span></h3><label class="song-import">＋ Import audio<input id="songImport" type="file" accept="audio/*,.wav,.flac,.mp3,.ogg,.m4a,.aiff" multiple></label></div><input id="songSoundSearch" type="search" placeholder="Search your sounds…" aria-label="Search sound library"><p class="song-hint" id="songImportStatus" role="status">Drop clips onto the timeline, or add at the playhead. Imports stay in your library.</p><div id="songSoundList"></div></section><section class="song-inspector" aria-label="Selected timeline object"><h3 id="songInspectorTitle">Selection</h3><select id="songObjectPick" aria-label="Select a timeline object"></select><div id="songInspector"></div></section></div>
- <details class="song-lyrics"><summary>Lyrics · <span id="songLyricState">not approved</span></summary><div class="song-lyric-toolbar"><button id="songAlign" class="secondary">Run lyric alignment</button><button id="songRefine" class="secondary">Refine around corrections</button><button id="songLoadAlignment" class="secondary">Load latest alignment</button><button id="songSeparateVocals" class="secondary">Separate vocals (Demucs)</button><output id="songVocalStatus" role="status"></output><button id="songClearChecks" class="secondary" title="Let a later alignment change selected timings">Clear selected timing checks</button><button id="songAddWords" class="secondary">＋ Words at playhead</button><button id="songCopyWords" class="secondary" title="Copy selected lyrics · Ctrl+C">Copy lyrics</button><button id="songPasteWords" class="secondary" title="Paste at the playhead · Ctrl+V; overlapping words move right">Paste lyrics</button><output id="songClipboardStatus" role="status"></output><button id="songApprove">Approve lyrics</button><label>Languages<input id="songLanguage" maxlength="500" value="en" placeholder="en, ro"></label><output id="songAlignmentStatus" role="status"></output></div></details>
+ <details class="song-lyrics"><summary>Lyrics · <span id="songLyricState">not approved</span></summary><div class="song-lyric-toolbar"><button id="songAlign" class="secondary">Run lyric alignment</button><button id="songRefine" class="secondary">Refine around corrections</button><button id="songLoadAlignment" class="secondary">Load latest alignment</button><label>Alignment window<select id="songAlignmentWindow"><option value="12">12 seconds</option><option value="24" selected>24 seconds</option><option value="36">36 seconds</option></select></label><button id="songExportAlignment" class="secondary">Export alignment comparison</button><button id="songSeparateVocals" class="secondary">Separate vocals (Demucs)</button><output id="songVocalStatus" role="status"></output><button id="songClearChecks" class="secondary" title="Let a later alignment change selected timings">Clear selected timing checks</button><button id="songAddWords" class="secondary">＋ Words at playhead</button><button id="songCopyWords" class="secondary" title="Copy selected lyrics · Ctrl+C">Copy lyrics</button><button id="songPasteWords" class="secondary" title="Paste at the playhead · Ctrl+V; overlapping words move right">Paste lyrics</button><output id="songClipboardStatus" role="status"></output><button id="songApprove">Approve lyrics</button><label>Languages<input id="songLanguage" maxlength="500" value="en" placeholder="en, ro"></label><output id="songAlignmentStatus" role="status"></output></div></details>
  <footer class="song-render"><div><strong>Ready to hear the full mix?</strong><p class="song-hint">Draft playback auditions edits and clips. Render to hear mastering effects and automation.</p></div><button id="songPreview">Render range preview</button><button id="songMaster" class="primary">Render master</button><select id="songMasterChoice" aria-label="Release master"><option value="">Choose release master…</option></select><output id="songRenderState" role="status"></output></footer>
  <details class="song-versions"><summary>Saved versions</summary><div class="prep-actions"><select id="songVersions" aria-label="Saved song version"></select><button id="songRestore" class="secondary">Restore as draft</button><button id="songReload" class="secondary">Reload latest saved</button></div></details>`;
  root.querySelector('#prepWorkspace').prepend(host);
@@ -155,7 +155,12 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   rangeInputs();cache();state();draw();if(inspectSelection)inspect();renders();
  }
  function mutate(fn,options){if(!document)return;const before=snapshot();try{fn();changed(before,options);}catch(error){document=before;lyricProjection=words(document);toast(error.message);draw();inspect();}}
- function syncMix(){restoreMix=true;setMix(document.mix,document.stem_task_id);setArtwork(document.artwork_id||'');q('songLanguage').value=document.language;q('songSensitivity').value=document.lighting.sensitivity;restoreMix=false;}
+ function syncMix(){
+  restoreMix=true;setMix(document.mix,document.stem_task_id);setArtwork(document.artwork_id||'');
+  setArtworkLayers?.(document.artwork_layers||{},Boolean(data?.artwork_layers_supported));
+  q('songAlignmentWindow').closest('label').hidden=q('songExportAlignment').hidden=!data?.alignment_study_supported;
+  q('songLanguage').value=document.language;q('songSensitivity').value=document.lighting.sensitivity;restoreMix=false;
+ }
  function history(backwards){
   const from=backwards?undo:redo,to=backwards?redo:undo;if(!from.length)return;
   const before=snapshot();to.push(before);document=from.pop();dirty=true;
@@ -939,7 +944,8 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(request!==ticket)return;
   if(dirty||JSON.stringify(document.words)!==JSON.stringify(data.project.words))throw Error('Lyrics changed while the alignment was being queued. Save and run it again.');
   const language=document.language,words=JSON.stringify(document.words);
-  const result=await api(endpoint('/jobs'),{kind:'lyric_alignment',input_artifact_id:data.source_artifact_id||null,song_project_id:revision,language,force:!forStems,device,refine,stems_only:forStems});
+  const windowOptions=data.alignment_study_supported?{alignment_window_seconds:Number(q('songAlignmentWindow').value)}:{};
+  const result=await api(endpoint('/jobs'),{kind:'lyric_alignment',input_artifact_id:data.source_artifact_id||null,song_project_id:revision,language,force:!forStems,device,refine,stems_only:forStems,...windowOptions});
   if(request!==ticket)return;
   requestedAlignment={id:result.id,language,words,stemsOnly:forStems};if(forStems)stemOnlyTasks.add(result.id);alignmentFailure=null;
   q('songAlignmentStatus').textContent=forStems?'Vocal separation '+result.status+' · existing lyric timings will not be replaced.':(refine?'Refinement ':'Alignment ')+result.status+' · checked timings stay fixed; other timings load unless you edit the words.';return result;
@@ -1021,6 +1027,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     document.words=document.words.map((word,index)=>{if(word.confirmed||word.omitted)return word;const aligned=result.words[index];return {...word,
      start:aligned.start,end:aligned.end,confidence:aligned.confidence,estimated:Boolean(aligned.estimated),confirmed:false};});
     document.approved=false;
+    if(data.alignment_study_supported)document.alignment_task_id=result.lyric_task_id;
    });
    alignmentId=result.lyric_task_id;alignmentFailure=null;
    q('songAlignmentStatus').textContent=`${result.timed_words} / ${result.words.length} words aligned · loaded into the timeline`+(result.alignment_warnings?.length?' · '+result.alignment_warnings.join('; '):'');
@@ -1051,6 +1058,14 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   }
  }
  q('songLoadAlignment').onclick=()=>loadAlignment();
+ q('songExportAlignment').onclick=guard(async()=>{
+  if(!document||!revision)throw Error('Save a version with its loaded alignment first.');
+  const review=await api(endpoint('/alignment-review'));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(review,null,2)],{type:'application/json'}));
+  const link=globalThis.document.createElement('a');link.href=url;link.download='gbr-alignment-'+gid.slice(0,8)+'.json';
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+
  q('songClearChecks').onclick=()=>mutate(()=>{const ids=wordIds();if(!ids.size)throw Error('Select lyric words on the timeline first.');for(const word of document.words)if(ids.has(word.id))word.confirmed=false;document.approved=false;});
  async function render(kind){
   const request=ticket;
@@ -1130,6 +1145,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    if(document.vocal_cuts?.length&&!stems){toast('Vocal cuts require the separated stems. Restore the cuts before disabling stems.');syncMix();return;}
    mutate(()=>{document.mix=clone(getMix());document.stem_task_id=stems;});},
   artworkChanged(){if(!document||restoreMix)return;mutate(()=>{document.artwork_id=getArtwork()||null;});},
+  artworkLayerChanged(role,id){
+   if(!document||!data?.artwork_layers_supported)return;
+   mutate(()=>{
+    if(role)document.artwork_layers={...document.artwork_layers,[role]:id};else delete document.artwork_layers;
+    setArtworkLayers?.(document.artwork_layers||{},true);
+   });
+  },
   async update(project){
    row=project;if(!project?.ready)return;
    globalThis.document.getElementById('audio')?.pause();
@@ -1143,7 +1165,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    recordingName.load(project.generation_id);
    q('songTitle').textContent=project.title;q('songSaveState').textContent='Loading song…';
    try{
-   const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=value.lyric_task_id;
+   const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=document.alignment_task_id||value.lyric_task_id;
    const remembered=sessionDrafts.get(gid);
    let draft=remembered;
    if(!draft){try{draft=JSON.parse(localStorage.getItem('gbr-song-draft:'+gid)||'null');}catch{}}

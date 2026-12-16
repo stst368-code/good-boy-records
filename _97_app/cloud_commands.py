@@ -51,7 +51,7 @@ def build(destination=None):
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py']:
         shutil.copyfile(ROOT/name,code/name)
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:
@@ -162,6 +162,7 @@ def main(command,arguments):
     if command=='cloud-worker':
         parser=argparse.ArgumentParser(description='Run only the paired-machine processor. Does not require a local copy of the database or model weights for audio renders.')
         parser.add_argument('--once',action='store_true');parser.add_argument('--alignment',action='store_true',help='Also accept alignment when its model environment is installed.')
+        parser.add_argument('--fallback-only',action='store_true',help='Prefer other eligible idle workers before assigning work to this machine.')
         parser.add_argument('--comfy-url',help='Use an existing ComfyUI instance on this machine for crop animations; never creates a pod.')
         args=parser.parse_args(arguments)
         from _gbr_cloud.worker import run
@@ -169,7 +170,7 @@ def main(command,arguments):
             from urllib.parse import urlsplit
             parsed=urlsplit(args.comfy_url)
             if parsed.scheme not in {'http','https'} or parsed.hostname not in {'127.0.0.1','localhost','::1'} or parsed.username or parsed.password:raise ValueError('Use a loopback ComfyUI URL on this paired machine')
-        try:run(DEVICE,RUNTIME/'cloud-media',alignment=args.alignment,once=args.once,comfy=args.comfy_url)
+        try:run(DEVICE,RUNTIME/'cloud-media',alignment=args.alignment,once=args.once,comfy=args.comfy_url,fallback_only=args.fallback_only)
         except KeyboardInterrupt:return 130
         return 0
     if command=='cloud-sync':

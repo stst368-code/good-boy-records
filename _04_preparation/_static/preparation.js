@@ -61,6 +61,11 @@ export function initPreparation({api,toast}){
     </div>
     <label>Selected cover<select id="prepReleaseArtwork"><option value="">GBR sleeve</option></select></label>
     <label>Upload a cover<input id="prepArtworkFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <details id="prepArtworkDepth" hidden><summary>Layered artwork</summary><p class="song-hint">Upload three images with matching dimensions. Use transparency for the middle and foreground.</p><div class="prep-art-fields">
+     <label>Background<input type="file" accept="image/png,image/webp" data-depth-layer="background"><output data-depth-status="background"></output></label>
+     <label>Middle<input type="file" accept="image/png,image/webp" data-depth-layer="middle"><output data-depth-status="middle"></output></label>
+     <label>Foreground<input type="file" accept="image/png,image/webp" data-depth-layer="foreground"><output data-depth-status="foreground"></output></label>
+    </div><button type="button" id="prepClearDepth" class="secondary">Clear layers</button></details>
     <button id="prepImportArtwork" class="secondary">Attach artwork</button>
     <details id="prepBriefDetails" class="prep-disclosure">
      <summary>Artwork brief</summary>
@@ -105,6 +110,7 @@ export function initPreparation({api,toast}){
  const q=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  q('prepControls').innerHTML=controls.map(([key,label,min,max,step,value])=>`<label>${label}<input type="range" data-mix="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-value="${key}">${value}</output></label>`).join('');
  let projects=[],selected='',timer,lastPreview=null,lastBrief=null,previewStart=0,libraryMode=false,back=null,yamlFor='',yamlSequence=0,identity=null;
+ let releaseDestinationFor='';
  let openSequence=0,refreshSequence=0,polling=false,configured=false,historySignature='',projectSignature='';
  const mixInputs = [...root.querySelectorAll('[data-mix]')];
  const effectPresets = new Map();
@@ -116,12 +122,20 @@ export function initPreparation({api,toast}){
  const artifactUrl = id => '/api/preparation/artifacts/' + encodeURIComponent(id);
  q('prepFlaggedOnly').checked=localStorage.getItem('gbr-preparation-flagged')!=='false';
  const flaggedOnly=()=>!libraryMode&&q('prepFlaggedOnly').checked;
+ q('prepReleaseVisibility').onchange=()=>{releaseDestinationFor=selected;};
  const handle=fn=>async()=>{try{await fn()}catch(error){toast(error.message)}};
  const getTime=()=>timeline.time(),isPlaying=()=>timeline.isPlaying(),pause=()=>timeline.pause(),play=()=>timeline.play(),seek=time=>timeline.seek(time);
  const timeline=initSongEditor({root,api,toast,getMix:()=>mix(),setMix:(settings,stem)=>loadMix(settings,Boolean(stem)),
   getStems:()=>q('prepUseStems').checked?workingStems(project())?.id:null,
   getArtwork:()=>q('prepReleaseArtwork').value,
-  setArtwork:id=>{coverChoices.set(selected,id);q('prepReleaseArtwork').value=id;showCover();}});
+  setArtwork:id=>{coverChoices.set(selected,id);q('prepReleaseArtwork').value=id;showCover();},
+  setArtworkLayers:(layers,supported)=>{
+   q('prepArtworkDepth').hidden=!supported;
+   for(const output of q('prepArtworkDepth').querySelectorAll('[data-depth-status]')){
+    output.textContent=layers[output.dataset.depthStatus]?'Attached':'Choose image';
+   }
+   q('prepClearDepth').disabled=!Object.keys(layers).length;
+  }});
  const studio=initMasteringStudio({root,api,toast,getTime,seek,play,pause,isPlaying,previewStart:()=>previewStart,
   onSelection:range=>{q('prepStart').value=range.start;q('prepSeconds').value=Math.max(1,Math.min(60,Math.ceil(range.end-range.start)));editMix();q('prepPreview').click();},
   onChange:()=>editMix(),shared:timeline});
@@ -473,6 +487,11 @@ export function initPreparation({api,toast}){
    q('prepRaw').pause();q('prepRaw').removeAttribute('src');q('prepRaw').load();setPreview(null);
   }
   const p=project();
+  if(libraryMode&&result.cloud&&p&&releaseDestinationFor!==p.generation_id){
+   const destination=q('prepReleaseVisibility');
+   destination.value=p.published_visibility||p.tasks.find(t=>t.kind==='release_prepare'&&t.status==='done')?.recipe.release_options?.visibility||'';
+   if(destination.value)releaseDestinationFor=p.generation_id;
+  }
   if(p?.ready&&!q('prepComplete').disabled&&!q('prepRaw').hasAttribute('src')){
    const source=changedRecording?'':timeline.artifact();
    q('prepRaw').src='/api/preparation/audio/'+encodeURIComponent(selected)+(source?'?'+new URLSearchParams({artifact:source}):'');
@@ -519,17 +538,27 @@ export function initPreparation({api,toast}){
    updateRenders(project());
   }
  }
+ const imageContent=file=>new Promise((resolve,reject)=>{
+  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+  reader.onerror=()=>reject(Error('Cannot read image'));reader.readAsDataURL(file);
+ });
+ for(const input of q('prepArtworkDepth').querySelectorAll('[data-depth-layer]'))input.onchange=handle(async()=>{
+  const file=input.files[0];if(!file)return;
+  if(file.size>10*1024**2)throw Error('Choose an image smaller than 10 MiB');
+  const gid=selected,layer=input.dataset.depthLayer;
+  input.value='';input.disabled=true;
+  try{
+   const result=await api(`/preparation/projects/${encodeURIComponent(gid)}/artwork/import`,{content:await imageContent(file),layer});
+   if(gid===selected)timeline.artworkLayerChanged(layer,result.id);
+  }finally{input.disabled=false;}
+ });
+ q('prepClearDepth').onclick=()=>timeline.artworkLayerChanged();
  q('prepImportArtwork').onclick = handle(async () => {
   const id = selected, input = q('prepArtworkFile'), file = input.files[0];
   if (!file || file.size > 10 * 1024 ** 2) throw Error('Choose an image smaller than 10 MiB');
   q('prepImportArtwork').disabled = true;
   try {
-   const content = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = () => reject(Error('Cannot read image'));
-    reader.readAsDataURL(file);
-   });
+   const content=await imageContent(file);
    const result = await api(`/preparation/projects/${encodeURIComponent(id)}/artwork/import`, {content});
    coverChoices.set(id, result.id);
    if (selected === id) {
@@ -549,6 +578,7 @@ export function initPreparation({api,toast}){
   if(completing.has(id)||privateBookmark(project()))return;
   const options={master_id:timeline.artifact()||null,artwork_id:q('prepReleaseArtwork').value||null,
    include_flac:q('prepIncludeFlac').checked,visibility:q('prepReleaseVisibility').value};
+  if(!options.visibility)throw Error('Choose the website destination in Artwork & release.');
   const includeLyrics=q('prepReleaseLyrics').checked;
   timeline.pause();q('prepRaw').pause();q('prepRaw').removeAttribute('src');q('prepRaw').load();
   q('prepProcessed').pause();q('prepProcessed').removeAttribute('src');q('prepProcessed').load();
@@ -646,8 +676,9 @@ export function initPreparation({api,toast}){
    if(sequence!==openSequence)return;
    if (catalogue) showPresets(catalogue);
    const config = library.settings;
-   q('prepReleaseVisibility').replaceChildren(...config.rooms.filter(r=>r.enabled).map(r=>new Option(r.name,r.id)));
+   q('prepReleaseVisibility').replaceChildren(...(libraryMode?[new Option('Choose website destination…','')]:[]),...config.rooms.filter(r=>r.enabled).map(r=>new Option(r.name,r.id)));
    q('prepReleaseVisibility').value=options.room||config.default_room;
+   releaseDestinationFor=options.room?options.published||'':'';
    q('prepIncludeFlac').checked=config.include_flac;
    q('prepReleaseLyrics').checked=config.timed_lyrics;
    configured=true;

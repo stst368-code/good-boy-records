@@ -3,12 +3,15 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from functools import lru_cache
+from urllib.request import urlopen
 
 from .client import Client,CloudError
 
@@ -41,19 +44,45 @@ def benchmark(directory):
     return _speed or None
 
 
-def capabilities(directory,alignment=False,comfy=None):
+@lru_cache(maxsize=4)
+def hardware(comfy,period):
+    import psutil
+    gpu=None
+    if comfy:
+        try:
+            with urlopen(comfy.rstrip('/')+'/system_stats',timeout=2) as response:
+                devices=json.load(response).get('devices',[])
+            gpu=next(({'name':d['name'],'vram_bytes':d['vram_total']} for d in devices
+                      if d.get('type') in {'cuda','hip','xpu','mps'} and d.get('vram_total',0)>0),None)
+        except (OSError,ValueError,KeyError):pass
+    comfy_gpu=bool(gpu)
+    if gpu is None and (command:=shutil.which('nvidia-smi')):
+        try:
+            result=subprocess.run([command,'--query-gpu=name,memory.total','--format=csv,noheader,nounits'],
+                                  capture_output=True,text=True,timeout=2,check=True)
+            devices=[(name.strip(),int(memory)) for line in result.stdout.splitlines() if ',' in line
+                     for name,memory in [line.rsplit(',',1)] if memory.strip().isdecimal()]
+            if devices:
+                name,memory=max(devices,key=lambda device:device[1]);gpu={'name':name,'vram_bytes':memory*1024**2}
+        except (OSError,ValueError,subprocess.SubprocessError):pass
+    return {'cpu_name':platform.processor() or platform.machine(),'cpu_cores':psutil.cpu_count() or 1,
+            'ram_total_bytes':psutil.virtual_memory().total,'gpu':gpu},comfy_gpu
+
+
+def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     import psutil
     ffmpeg=shutil.which('ffmpeg')
     audio=bool(ffmpeg and all(importlib.util.find_spec(n) for n in ['numpy','soundfile']))
     supported=['audio_render'] if audio else []
     if alignment and alignment_python():supported.append('lyric_alignment')
     if audio and shutil.which('ffprobe') and importlib.util.find_spec('PIL'):supported.append('video_render')
-    if comfy and 'video_render' in supported:supported.append('video_generate')
+    profile,comfy_gpu=hardware(comfy,int(time.monotonic()//30))
+    if comfy_gpu and 'video_render' in supported:supported.append('video_generate')
     try:battery=psutil.sensors_battery()
     except (OSError,NotImplementedError):battery=None
-    return {'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
+    return {**profile,'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
             'scratch_available_bytes':shutil.disk_usage(directory).free,
-            'on_battery':bool(battery and not battery.power_plugged),'busy':False,
+            'on_battery':bool(battery and not battery.power_plugged),'busy':False,'fallback_only':fallback_only,
             'audio_realtime_factor':benchmark(directory) if audio else None}
 
 
@@ -94,6 +123,7 @@ def execute(client,task,cache,stop=None,comfy=None):
                  'duration':task['source']['duration'],'recipe':recipe,'output':str(folder/'result'),
                  'progress_file':str(progress),'stems':stems or None}
         interpreter=sys.executable
+        started=time.monotonic()
         if task['kind']=='lyric_alignment':
             request['recipe']={**recipe,'words':project['words'],'language':project['language']}
             script=ROOT/'_99_tools/_workers_processing/alignment.py'
@@ -103,12 +133,12 @@ def execute(client,task,cache,stop=None,comfy=None):
         elif task['kind'].startswith('video_'):
             from .native_video import execute as render_video
             result=render_video(client,task,assets,folder,directory,stop,comfy)
-            return upload_result(client,task,result,folder)
+            return upload_result(client,task,result,folder,started)
         elif task['kind']=='release_prepare':
             from .release import prepare
             request['context']=task['manifest']
             result=prepare(request,client,assets,folder)
-            return upload_result(client,task,result,folder)
+            return upload_result(client,task,result,folder,started)
         else:script=ROOT/'_99_tools/_workers_processing/worker.py'
         environment=os.environ.copy();environment.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
         with (folder/'stdout.json').open('w+b') as stdout,(folder/'stderr.log').open('w+b') as stderr:
@@ -136,29 +166,31 @@ def execute(client,task,cache,stop=None,comfy=None):
                     process.terminate()
                     try:process.wait(timeout=5)
                     except subprocess.TimeoutExpired:process.kill();process.wait()
-        return upload_result(client,task,result,folder)
+        return upload_result(client,task,result,folder,started)
 
 
-def upload_result(client,task,result,folder):
+def upload_result(client,task,result,folder,started):
+    compute_seconds=round(time.monotonic()-started,3)
     assets=[]
     for item in [{'output':result['output'],'artifact_kind':result['artifact_kind'],'metadata':result.get('metadata',{})},*result.get('additional_outputs',[])]:
         path=Path(item['output']).resolve()
         if not path.is_file() or not path.is_relative_to(Path(folder).resolve()):raise ValueError('Processor returned an invalid output')
         uploaded=client.upload(path)
         assets.append({**uploaded,'kind':item['artifact_kind'],'metadata':item.get('metadata',{})})
-    payload={'lease':task['lease'],'assets':assets,'measurements':result.get('measurements',{})}
+    payload={'lease':task['lease'],'assets':assets,'measurements':{**result.get('measurements',{}),'compute_seconds':compute_seconds}}
     if result.get('release'):payload['release']=result['release']
     return client.request('/api/cloud/tasks/'+task['id']+'/complete',payload)
 
 
-def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None):
+def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None):
     stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
     client=Client.load(config)
     comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
     while not stop.is_set():
-        values=capabilities(cache,alignment,comfy)
+        values=capabilities(cache,alignment,comfy,fallback_only)
+        values['busy']=bool(externally_busy and externally_busy())
         client.request('/api/cloud/heartbeat',values)
-        task=client.request('/api/cloud/claim',{}).get('task')
+        task=client.request('/api/cloud/claim',{}).get('task') if not values['busy'] else None
         if not task:
             if once:return
             stop.wait(3);continue
@@ -166,7 +198,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None):
         def heartbeat():
             while not heartbeat_stop.wait(8):
                 try:
-                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy),'busy':True})
+                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy,fallback_only),'busy':True})
                     client.request('/api/cloud/tasks/'+task['id']+'/progress',{'lease':task['lease'],'progress':{}})
                 except (OSError,CloudError):pass
         reporter=threading.Thread(target=heartbeat,daemon=True);reporter.start()

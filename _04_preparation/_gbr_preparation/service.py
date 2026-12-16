@@ -87,7 +87,7 @@ class Preparation:
         from _gbr_lyrics import language_value
         data=self.metadata.read(gid)
         text=data['metadata'].get('lyrics','');language=language_value(recipe.get('language') or data['metadata'].get('language'),text)
-        return {**recipe,'alignment_version':3,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
+        return {**recipe,'alignment_version':4,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
 
     def close(self):
         self.closed=True
@@ -391,7 +391,11 @@ class Preparation:
                 recipe.update(words=saved['project']['words'],language=language_value(saved['project']['language']),
                               project_revision_id=saved['revision_id'])
             from _gbr_alignment import ordered_timings
-            if not recipe.get('stems_only'):ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
+            if not recipe.get('stems_only'):
+                from _gbr_alignment_study import window_seconds
+                ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
+                recipe.update(alignment_window_seconds=window_seconds(data.get('alignment_window_seconds',24)),
+                              alignment_yaml=self.metadata.read(gid).get('yaml'))
             if recipe.get('refine'):
                 for previous in self.db.all("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 10",(gid,digest(source))):
                     owner=json.loads(previous['recipe_json']).get('reuse_stem_task_id') or previous['id']
@@ -709,6 +713,18 @@ class Preparation:
         result['timing_source']=result.get('timing_source','Estimated positions only; audio alignment has not completed')
         result['timed_words']=sum(w.get('start') is not None and w.get('end') is not None and not w.get('estimated') for w in result['words'])
         return result
+
+    def alignment_review(self,gid):
+        from _gbr_alignment_study import export_review
+        song=self.song_projects.get(gid)
+        identifier=song['project'].get('alignment_task_id') or song.get('lyric_task_id')
+        task=self.db.one("SELECT recipe_json FROM processing_tasks WHERE id=? AND generation_id=? AND input_sha256=? AND kind='lyric_alignment' AND status='done' AND coalesce(json_extract(recipe_json,'$.stems_only'),0)=0",(identifier,gid,song['source_sha256']))
+        if not task:raise ValueError('Load an automatic alignment and save a version before exporting the comparison')
+        artifact=self.db.one("SELECT id,uri,sha256,size_bytes,metadata_json FROM generation_artifacts WHERE kind='lyric_alignment' AND json_extract(metadata_json,'$.processing_task_id')=?",(identifier,))
+        automatic=self._editorial_sidecar(gid,artifact,song['source_sha256'],ready=True) if artifact else None
+        if not automatic:raise ValueError('The automatic alignment sidecar is unavailable')
+        yaml=json.loads(task['recipe_json']).get('alignment_yaml')
+        return {**export_review(song,{**automatic,'lyric_task_id':identifier},yaml),'yaml_frozen_at_alignment':yaml is not None}
 
     def preview_alignment(self,gid,data):
         """Validate a read-only merge against the current, possibly unsaved draft."""

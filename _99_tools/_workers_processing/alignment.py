@@ -96,8 +96,9 @@ def recover_silero_cache(torch):
 
 
 def match_words(expected, recognised, duration=None):
+    from bisect import bisect_left,bisect_right
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-    from _gbr_alignment import normalized,ordered_matches,ordered_timings,lane,timed
+    from _gbr_alignment import normalized,ordered_matches,ordered_timings,lane,timed,backing_context
     duration=duration if duration is not None else max([w.get('end',0) or 0 for w in recognised+expected if type(w.get('end')) in (int,float) and math.isfinite(w['end'])]+[1])
     result=[dict(w) for w in expected];used=set()
     # A fresh run must not retain guessed positions from the current timeline.
@@ -107,12 +108,16 @@ def match_words(expected, recognised, duration=None):
     observed=sorted([(i,w) for i,w in enumerate(recognised) if timed(w,duration)],key=lambda item:(item[1]['start'],item[1]['end']))
     # Recognition calls the token "word"; timing validation only needs its clock.
     for backing in (False,True):
+        context=backing_context(result,duration) if backing else {}
         indices=[i for i,w in enumerate(result) if not w.get('omitted') and lane(w)==backing]
         anchors=[p for p,i in enumerate(indices) if result[i].get('confirmed')]
         for left,right in zip([-1,*anchors],[*anchors,len(indices)]):
             indexes=indices[left+1:right];lo=result[indices[left]]['end'] if left>=0 else 0;hi=result[indices[right]]['start'] if right<len(indices) else duration
-            found=[(i,w) for i,w in observed if w['start']>=lo and w['end']<=hi]
-            a=[normalized(result[i]['text']) for i in indexes];b=[normalized(w.get('word','')) for _,w in found];pairs=list(ordered_matches(a,b));counts_a=Counter(a);counts_b=Counter(b)
+            found=[(i,w) for i,w in observed if w['start']>=lo and w['end']<=hi and (not backing or i not in used)]
+            a=[normalized(result[i]['text']) for i in indexes];b=[normalized(w.get('word','')) for _,w in found]
+            starts=[w['start'] for _,w in found]
+            bounds=[(bisect_left(starts,left),bisect_right(starts,right)) for left,right in (context.get(i,(lo,hi)) for i in indexes)] if backing else None
+            pairs=list(ordered_matches(a,b,bounds));counts_a=Counter(a);counts_b=Counter(b)
             credible=set();run=[]
             for pair in pairs:
                 if run and pair!=(run[-1][0]+1,run[-1][1]+1):
@@ -182,7 +187,8 @@ def run(request):
     from copy import deepcopy
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from alignment_refinement import refine
-    words=deepcopy(request['recipe']['words']);unmatched=[]
+    words=deepcopy(request['recipe']['words']);unmatched=[];recognition=[]
+    window_seconds=request['recipe'].get('alignment_window_seconds',24)
     if not request['recipe'].get('refine'):
         for word in words:
             if not word.get('confirmed') and not word.get('omitted'):word.update(start=None,end=None,confidence=None,estimated=True,alignment_anchor=False)
@@ -200,21 +206,24 @@ def run(request):
             aligner,metadata=whisperx.load_align_model(language_code=language,device=device)
             report(request,'alignment','Aligning recognised words to the audio')
             aligned=whisperx.align(transcript['segments'],aligner,metadata,speech,device,return_char_alignments=False)
-            words,unmatched=match_words(words,aligned.get('word_segments',[]),request['duration'])
+            recognition=[{key:w[key] for key in ('word','start','end','score') if key in w} for w in aligned.get('word_segments',[])]
+            words,unmatched=match_words(words,recognition,request['duration'])
             del aligner;gc.collect()
             if device=='cuda':torch.cuda.empty_cache()
         except ValueError as error:
             print('Initial alignment model unavailable: '+str(error),file=sys.stderr)
+    coarse=deepcopy(words)
     words,refinement=refine(words,speech,request['duration'],whisperx,torch,device,
                            lambda phase,message,**values:report(request,phase,message,**values),language,
-                           only_missing=not request['recipe'].get('refine'))
+                           only_missing=not request['recipe'].get('refine'),window_seconds=window_seconds)
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     from _gbr_alignment import prepare_alignment
     words,order=prepare_alignment(words,request['duration']);refinement.update(order)
     matched=sum(w.get('start') is not None and not w.get('estimated') for w in words if not w.get('omitted'))
     if words and not matched:raise RuntimeError('WhisperX matched 0 of '+str(len(words))+' supplied words. Check the language and worker log; the visible word positions remain estimates.')
     data={'format':'gbr-lyrics-v1','source_sha256':request['source_sha256'],'language':request['recipe']['language'],'words':words,
-          'unmatched_recognition':unmatched,'alignment_version':3,'method':'WhisperX with source-ordered known-text refinement, independent vocal lanes and checked timing anchors',
+          'unmatched_recognition':unmatched,'recognition':recognition,'coarse_words':coarse,'alignment_version':4,
+          'method':'WhisperX with source-ordered vocal lanes and backing searches guided by lead timing',
           'refinement':refinement,
           'approved':False}
     path=out/'lyrics.json';path.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8')

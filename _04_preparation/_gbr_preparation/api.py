@@ -19,6 +19,7 @@ class Job(BaseModel):
     force:StrictBool=False
     refine:StrictBool=False
     stems_only:StrictBool=False
+    alignment_window_seconds:StrictInt=Field(default=24,ge=6,le=48)
     device:Literal['auto','cpu']='auto'
     mix: dict=Field(default_factory=dict)
     start: float=Field(default=0,ge=0,allow_inf_nan=False)
@@ -179,6 +180,8 @@ def router(root,review,local):
         return service.editorial(gid,artifact,alignment_only=alignment_only,alignment_language=language,alignment_task=task)
     @routes.post('/projects/{gid}/alignment-preview')
     def alignment_preview(gid:str,body:AlignmentPreview):return service.preview_alignment(gid,body.model_dump())
+    @routes.get('/projects/{gid}/alignment-review')
+    def alignment_review(gid:str):return service.alignment_review(gid)
     @routes.get('/projects/{gid}/waveform')
     def waveform(gid: str,artifact: str | None=None):
         from .waveform import waveform as build_waveform

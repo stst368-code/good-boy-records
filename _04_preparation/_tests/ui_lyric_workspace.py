@@ -113,8 +113,23 @@ def main():
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             if args.screenshots:
                 args.screenshots.mkdir(parents=True,exist_ok=True);page.locator('#songTimeline').scroll_into_view_if_needed();page.screenshot(path=str(args.screenshots/f'lyric-workspace-{args.width}.png'),full_page=True)
+            published={**prep.projects()['projects'][0],'title':'Synced after D1','status':'published','published_visibility':'hidden'}
+            def cloud_published(route):
+                if 'published=true' in route.request.url:route.fulfill(json={'enabled':True,'cloud':True,'projects':[published]})
+                else:route.continue_()
+            def cloud_bootstrap(route):
+                response=route.fetch();data=response.json();data['cloud']={'configured':True}
+                route.fulfill(response=response,json=data)
+            page.route('**/api/preparation/projects?*',cloud_published)
+            page.route('**/api/bootstrap?*',cloud_bootstrap)
+            page.evaluate('history.replaceState(null,"","#listen/library")');page.reload()
+            page.locator('#libraryRecordings').get_by_role('button',name='▸ Synced after D1').click()
+            page.locator('#libraryRecordings').get_by_role('button',name='Manage').click()
+            page.locator('#libraryEditorContainer:not([hidden]) #prepWorkspace:not([inert])').wait_for()
+            assert page.locator('#prepComplete').text_content()=='Update published recording'
+            assert page.locator('#prepReleaseVisibility').input_value()=='hidden'
             assert not errors,errors
-            print(json.dumps({'passed':True,'width':args.width,'checks':['full-width timeline','compact readable controls','shared website renderer parity','read-only vocal previews','draggable highlight divider','waveform snapping','divider constraints','undo and saved reload']}))
+            print(json.dumps({'passed':True,'width':args.width,'checks':['full-width timeline','compact readable controls','shared website renderer parity','read-only vocal previews','draggable highlight divider','waveform snapping','divider constraints','undo and saved reload','D1 publication opens in its original room']}))
             browser.close()
     finally:
         if server:server.should_exit=True;thread.join(timeout=10)

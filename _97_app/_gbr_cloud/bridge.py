@@ -44,9 +44,17 @@ class Bridge:
             def process():
                 from .worker import run
                 while not worker_stop.is_set():
-                    try:run(self.config,self.root/'_97_app/_runtime/cloud-media',alignment=True,stop=worker_stop)
+                    try:run(self.config,self.root/'_97_app/_runtime/cloud-media',alignment=True,stop=worker_stop,externally_busy=self.local_generation_busy)
                     except (OSError,ValueError,RuntimeError) as error:self.error=str(error);worker_stop.wait(10)
             self.worker=threading.Thread(target=process,daemon=True,name='gbr-cloud-processor');self.worker.start()
+    def local_generation_busy(self):
+        if not self.controller:return False
+        from _gbr_generation.workers import is_local
+        for task in self.controller.generation.tasks(include_logs=False):
+            connection=task.get('connection') or {}
+            on_this_machine=connection.get('backend')=='local' or (connection.get('backend')=='comfyui' and is_local(connection.get('address','')))
+            if on_this_machine and (task.get('active') or any(r['status']=='running' for r in task.get('runs',[]))):return True
+        return False
     def close(self):
         if self.controller:self.controller.close()
         self.stop.set();self.processor_stop.set();self.wake.set()

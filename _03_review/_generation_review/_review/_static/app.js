@@ -472,7 +472,7 @@ const definition = {
     onListChange: () => player.refresh(),
   })],
   library: ['/tools/preparation/library.js', prepCss, m=>m.initLibrary({
-    api, toast, onEdit: openPublishedRecording,
+    api, toast, onEdit: openPublishedRecording, cloudConnected: () => state.cloud,
     onPlay: (items, index) => playCollection({items}, index),
     onListChange: () => player.refresh(),
   })],

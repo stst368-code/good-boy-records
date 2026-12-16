@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS gbr_desktop_ranges (
 );
 CREATE INDEX IF NOT EXISTS gbr_desktop_range_queue ON gbr_desktop_ranges(device_id,state,expires);
 CREATE INDEX IF NOT EXISTS idx_cloud_dispatch_worker ON gbr_cloud_dispatch(worker_id,lease_until);
+CREATE TABLE IF NOT EXISTS gbr_cloud_worker_runs (
+ attempt_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES processing_tasks(id),worker_id TEXT NOT NULL,
+ hardware_id TEXT NOT NULL,hardware_json TEXT NOT NULL,kind TEXT NOT NULL,requirements_json TEXT NOT NULL,
+ queued_at REAL NOT NULL,started_at REAL NOT NULL,finished_at REAL,status TEXT NOT NULL,compute_seconds REAL
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_worker_runs ON gbr_cloud_worker_runs(worker_id,hardware_id,kind,started_at);
+CREATE INDEX IF NOT EXISTS idx_cloud_worker_runs_task ON gbr_cloud_worker_runs(task_id,started_at);
 CREATE INDEX IF NOT EXISTS idx_cloud_assets_generation ON gbr_cloud_assets(generation_id,kind);
 CREATE TABLE IF NOT EXISTS gbr_cloud_uploads (
  id TEXT PRIMARY KEY,device_id TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,

@@ -4,12 +4,13 @@ from copy import deepcopy
 from datetime import datetime,timezone
 import hashlib
 import json
+import math
 import secrets
 import time
 import uuid
 
 from .codec import canonical,sha,pack,unpack,put_json,get_json,MAX_JSON
-from _gbr_render_policy import assess,requirements,pickup,KINDS
+from _gbr_render_policy import assign_requests,requirements,pickup,KINDS
 from _gbr_preparation.project_model import validate,duration
 from _gbr_preparation.mastering import preset_catalogue
 
@@ -85,6 +86,16 @@ class CloudStudio:
                 'alignment_warnings':data.get('refinement',{}).get('warnings',[])}
         raise ValueError('No completed alignment is available for this audio and language. Check Activity.')
 
+    async def alignment_review(self,gid,revision=None):
+        from _gbr_alignment_study import export_review
+        song=await self.project(gid,revision)
+        identifier=song['project'].get('alignment_task_id') or song['lyric_task_id']
+        if not identifier:raise ValueError('Load an automatic alignment and save a version before exporting the comparison')
+        automatic=await self.alignment(gid,identifier=identifier)
+        task=await self.task(identifier)
+        snapshot=task['recipe'].get('alignment_yaml')
+        return {**export_review(song,automatic,snapshot),'yaml_frozen_at_alignment':snapshot is not None}
+
     async def track_censor_rules(self, gid, edit=None):
         from _gbr_preparation.track_censorship import SONG_ID, READ_RULES, rule_prefix, phrases, edit_rule, confirm_edit
         prefix=rule_prefix(await self.one(SONG_ID,(gid,)))
@@ -106,13 +117,15 @@ class CloudStudio:
         versions=await self.db.all("SELECT id,created_at,json_extract(recipe_json,'$.label') label FROM processing_tasks WHERE generation_id=? AND kind='song_project' AND status='done' ORDER BY rowid DESC LIMIT 100",(gid,))
         return {'revision_id':identifier,'source_sha256':head['source_sha256'],'source_duration':json.loads(head['source_json'])['duration'],
                 'source_artifact_id':recipe.get('input_artifact_id'),'lyrics_sha256':recipe.get('lyrics_sha256'),
-                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,'duration':duration(document),'versions':versions}
+                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,
+                'artwork_layers_supported':True,'alignment_study_supported':True,
+                'duration':duration(document),'versions':versions}
 
     async def encoded_recipe(self,value):
         raw=canonical(value)
         if len(raw.encode())<=16000:return raw,None
         ref=await put_json(self.bucket,value)
-        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','stems_only','zone_id','import_asset_id','target_device_id'] if k in value}
+        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','stems_only','zone_id','import_asset_id','target_device_id','published_visibility'] if k in value}
         return canonical({**summary,'payload':ref}),ref
 
     def ref_statements(self,identifier,ref):
@@ -125,9 +138,15 @@ class CloudStudio:
         if body.get('source_sha256')!=head['source_sha256'] or body.get('input_artifact_id')!=current['source_artifact_id']:
             raise Conflict('The working audio changed. Reload this recording')
         clean=validate(body.get('project'),current['source_duration'],current['project']['words'])
+        alignment=clean.get('alignment_task_id')
+        if alignment and not await self.one("SELECT 1 FROM processing_tasks WHERE id=? AND generation_id=? AND input_sha256=? AND kind='lyric_alignment' AND status='done' AND coalesce(json_extract(recipe_json,'$.stems_only'),0)=0",(alignment,gid,head['source_sha256'])):
+            raise ValueError('Choose a completed alignment of this recording')
         art=clean.get('artwork_id')
         if art and not await self.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind IN ('album_artwork','cover_artwork')",(art,gid)):
             raise ValueError('Choose artwork belonging to this recording')
+        for role,identifier in clean.get('artwork_layers',{}).items():
+            if not await self.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='artwork_layer' AND json_extract(metadata_json,'$.layer_role')=?",(identifier,gid,role)):
+                raise ValueError('Choose a matching background, middle or foreground layer belonging to this recording')
         clips={}
         for identifier in {s['clip_id'] for s in clean['sounds']}:
             clip=await self.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND kind='sound_clip'",(identifier,))
@@ -197,6 +216,8 @@ class CloudStudio:
     async def projects(self,focused=None,published=False,flagged_only=True):
         rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
+            ,(SELECT t.id FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
+            ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
@@ -215,6 +236,9 @@ class CloudStudio:
                 value['promotion']={'status':'waiting for source upload'}
             if row.get('display_name'):value['title']=row['display_name']
             if raw and detailed==row['generation_id']:
+                if published and row['published_task_id'] and not row['published_visibility']:
+                    release=await self.task(row['published_task_id'])
+                    value['published_visibility']=release['recipe'].get('release_options',{}).get('visibility')
                 _,manifest=await self.manifest(row['generation_id'])
                 tasks=await self.db.all("SELECT t.* FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? ORDER BY t.rowid DESC LIMIT 50",(row['generation_id'],))
                 assets=await self.db.all('SELECT * FROM gbr_cloud_assets WHERE generation_id=?',(row['generation_id'],))
@@ -244,11 +268,18 @@ class CloudStudio:
             number(body.get('start',0),0,project['duration'],'preview start')
             number(body.get('seconds',30),1,60,'preview length')
         if kind=='lyric_alignment':
-            body={**body,'language':project['project']['language']}
+            from _gbr_alignment_study import window_seconds
+            body={**body,'language':project['project']['language'],
+                  'alignment_window_seconds':window_seconds(body.get('alignment_window_seconds',24)),
+                  'alignment_yaml':manifest.get('yaml',{}).get('yaml')}
             if 'stems_only' in body:
                 if not isinstance(body['stems_only'],bool):raise ValueError('Invalid separation mode')
                 if body['stems_only']:body.update(refine=False,vocals_only=False)
         required=requirements(kind,project['project'],json.loads(head['source_json']))
+        if kind=='mix_preview':
+            required['work_units']*=min(1,body.get('seconds',30)/required['duration'])
+        if kind=='lyric_alignment' and body.get('stems_only'):
+            required['work_units']*=.5
         if body.get('target_device_id'):required['target_device_id']=body['target_device_id']
         recipe={'version':1,**body,'song_project_id':revision,'song_project':project['project'],
                 'mix':project['project']['mix'],'source_duration':project['source_duration'],
@@ -278,52 +309,94 @@ class CloudStudio:
         return [{k:v for k,v in {**row,'online':time.time()-row['last_seen']<30,**json.loads(row['capabilities_json'])}.items() if k!='capabilities_json'} for row in rows]
 
     async def heartbeat(self,identifier,body):
-        allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor','on_battery','busy'}
+        allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
+                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only'}
         values={k:v for k,v in body.items() if k in allowed}
         if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
-        for name in ['memory_available_bytes','scratch_available_bytes']:
-            if name in values and (type(values[name]) is not int or values[name]<0):raise ValueError('Invalid worker resources')
+        for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
+            if name in values and (type(values[name]) is not int or not 0<=values[name]<=2**55):raise ValueError('Invalid worker resources')
+        if values.get('cpu_cores',0)>4096:raise ValueError('Invalid CPU core count')
+        if 'cpu_name' in values:
+            if not isinstance(values['cpu_name'],str):raise ValueError('Invalid CPU name')
+            values['cpu_name']=values['cpu_name'][:160]
+        speed=values.get('audio_realtime_factor')
+        if speed is not None and (type(speed) not in (int,float) or not 0<speed<=10000):raise ValueError('Invalid audio benchmark')
+        for key in ('on_battery','busy','fallback_only'):
+            if key in values and type(values[key]) is not bool:raise ValueError('Invalid worker status')
+        gpu=values.get('gpu')
+        if gpu is not None:
+            if not isinstance(gpu,dict) or not isinstance(gpu.get('name'),str) or not gpu['name'].strip():raise ValueError('Invalid GPU report')
+            if type(gpu.get('vram_bytes')) is not int or not 0<gpu['vram_bytes']<=2**50:raise ValueError('Invalid GPU memory')
+            values['gpu']={'name':gpu['name'][:160],'vram_bytes':gpu['vram_bytes']}
+        values['capabilities']=sorted(set(values['capabilities']))
         await self.db.batch([('UPDATE gbr_cloud_devices SET capabilities_json=?,last_seen=? WHERE id=? AND revoked=0',(canonical(values),time.time(),identifier))])
         return {'accepted':True}
 
     async def recover(self):
         stamp=time.time()
         await self.db.batch([("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='A newer timeline version was saved; request a render of the current version' WHERE status='waiting' AND id IN (SELECT d.task_id FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id JOIN gbr_cloud_projects p ON p.generation_id=t.generation_id WHERE d.revision_id IS NOT p.head_id)",(now(),)),
+                             ("UPDATE gbr_cloud_worker_runs SET finished_at=?,status='interrupted' WHERE finished_at IS NULL AND attempt_id IN (SELECT lease_sha256 FROM gbr_cloud_dispatch WHERE lease_until<?)",(stamp,stamp)),
                              ("UPDATE processing_tasks SET status='waiting',started_at=NULL,telemetry_json=? WHERE status='running' AND id IN (SELECT task_id FROM gbr_cloud_dispatch WHERE lease_until<?)",
                               (canonical({'phase':'waiting_worker','message':'Previous machine disconnected; waiting for a suitable machine'}),stamp)),
                              ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL,publishing=0 WHERE lease_until<?',(stamp,))])
 
     async def claim(self,device_id):
         await self.recover()
-        device=next((d for d in await self.devices() if d['id']==device_id and d['online']),None)
-        if not device or device.get('busy'):return {'task':None}
-        if await self.one('SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?',(device_id,time.time())):return {'task':None}
-        supported=device.get('capabilities') or []
-        if not supported:return {'task':None}
-        candidates=await self.db.all("""SELECT t.id,d.request_json,d.allow_low_power FROM processing_tasks t
+        stamp=time.time()
+        busy={row['worker_id'] for row in await self.db.all('SELECT worker_id FROM gbr_cloud_dispatch WHERE lease_until>?',(stamp,))}
+        available=[device for device in await self.devices() if device['online'] and not device.get('busy') and device['id'] not in busy and device.get('capabilities')]
+        device=next((device for device in available if device['id']==device_id),None)
+        if device is None:return {'task':None}
+        supported=sorted({capability for worker in available for capability in worker['capabilities']})
+        candidates=await self.db.all("""SELECT t.id,t.kind,d.request_json,d.allow_low_power,
+             (SELECT r.worker_id FROM gbr_cloud_worker_runs r WHERE r.task_id=t.id AND r.status='interrupted' ORDER BY r.started_at DESC LIMIT 1) interrupted_worker,
+             coalesce((julianday(t.created_at)-2440587.5)*86400,?) queued_at FROM processing_tasks t
              JOIN gbr_cloud_dispatch d ON d.task_id=t.id
              WHERE t.status='waiting' AND d.pickup='automatic' AND d.worker_id IS NULL
-             AND json_extract(d.request_json,'$.capability') IN ("""+','.join('?' for _ in supported)+") AND json_extract(d.request_json,'$.memory_bytes')<=? AND json_extract(d.request_json,'$.scratch_bytes')<=? ORDER BY t.rowid LIMIT 100",
-             (*supported,device.get('memory_available_bytes',2**50),device.get('scratch_available_bytes',2**50)))
-        for row in candidates:
-            advice=assess(device,json.loads(row['request_json']))
-            if not advice['eligible'] or (advice['low_power'] and not row['allow_low_power']):continue
-            token=secrets.token_urlsafe(32);stamp=time.time()
-            try:
-                await self.db.batch([
-                    ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.worker_id IS NULL) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?) THEN 1 ELSE 0 END",(row['id'],row['allow_low_power'],device_id,stamp)),
-                    ("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'transferring','message':'Downloading inputs on '+device['name'],'estimated_seconds':advice.get('estimated_seconds')}),row['id'])),
-                    ('UPDATE gbr_cloud_dispatch SET worker_id=?,lease_sha256=?,lease_until=? WHERE task_id=?',(device_id,sha(token.encode()),stamp+120,row['id'])),
-                    ('DELETE FROM gbr_cloud_guards',())])
-            except Exception as exc:
-                if 'CHECK constraint' in str(exc):continue
-                raise
-            task=await self.task(row['id']);head,manifest=await self.manifest(task['generation_id'])
-            task.update(lease=token,worker_id=device_id,source=json.loads(head['source_json']),source_asset=head['source_asset'],manifest=manifest,
-                        requirements=json.loads(row['request_json']))
-            task['assets']=await self.db.all('SELECT a.*,o.size_bytes size,o.mime FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE generation_id=? OR kind=\'sound_clip\'',(task['generation_id'],))
-            return {'task':task}
-        return {'task':None}
+             AND json_extract(d.request_json,'$.capability') IN ("""+','.join('?' for _ in supported)+") AND json_extract(d.request_json,'$.memory_bytes')<=? AND json_extract(d.request_json,'$.scratch_bytes')<=? ORDER BY t.rowid LIMIT 200",
+             (stamp,*supported,max(w.get('memory_available_bytes',2**50) for w in available),
+              max(w.get('scratch_available_bytes',2**50) for w in available)))
+        for row in candidates:row['requirements']=json.loads(row['request_json'])
+        assignment=assign_requests(available,candidates,stamp).get(device_id)
+        if not assignment:return {'task':None}
+        row,advice=assignment
+        token=secrets.token_urlsafe(32);attempt=sha(token.encode())
+        hardware={key:device[key] for key in ('cpu_name','cpu_cores','ram_total_bytes','gpu') if key in device}
+        hardware_id=sha(canonical(hardware).encode()) if hardware else 'unknown'
+        report=canonical({**hardware,'audio_realtime_factor':device.get('audio_realtime_factor')})
+        try:
+            await self.db.batch([
+                ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.worker_id IS NULL) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?) AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>? AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END",(row['id'],row['allow_low_power'],device_id,stamp,device_id,stamp-30)),
+                ("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'transferring','message':'Downloading inputs on '+device['name'],'estimated_seconds':advice.get('estimated_seconds')}),row['id'])),
+                ('UPDATE gbr_cloud_dispatch SET worker_id=?,lease_sha256=?,lease_until=? WHERE task_id=?',(device_id,attempt,stamp+120,row['id'])),
+                ("INSERT INTO gbr_cloud_worker_runs VALUES(?,?,?,?,?,?,?,?,?,NULL,'running',NULL)",
+                 (attempt,row['id'],device_id,hardware_id,report,row['kind'],row['request_json'],row['queued_at'],stamp)),
+                ('DELETE FROM gbr_cloud_guards',())])
+        except Exception as exc:
+            if 'CHECK constraint' in str(exc):return {'task':None}
+            raise
+        task=await self.task(row['id']);head,manifest=await self.manifest(task['generation_id'])
+        task.update(lease=token,worker_id=device_id,source=json.loads(head['source_json']),source_asset=head['source_asset'],manifest=manifest,
+                    requirements=row['requirements'])
+        task['assets']=await self.db.all("SELECT a.*,o.size_bytes size,o.mime FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE generation_id=? OR kind='sound_clip'",(task['generation_id'],))
+        return {'task':task}
+
+    async def worker_timings(self):
+        return await self.db.all("""SELECT r.worker_id,d.name,r.hardware_id,r.kind,count(*) runs,
+            sum(r.status='done') completed,round(avg(r.started_at-r.queued_at),2) mean_queue_seconds,
+            round(avg(CASE WHEN r.status='done' THEN r.finished_at-r.started_at END),2) mean_elapsed_seconds,
+            round(avg(r.compute_seconds),2) mean_compute_seconds
+            FROM gbr_cloud_worker_runs r JOIN gbr_cloud_devices d ON d.id=r.worker_id
+            WHERE r.finished_at IS NOT NULL GROUP BY r.worker_id,r.hardware_id,r.kind ORDER BY d.name,r.kind""")
+
+    async def worker_attempts(self):
+        rows=await self.db.all("""SELECT r.task_id,r.worker_id,d.name,r.hardware_id,r.hardware_json,r.kind,r.requirements_json,
+            r.queued_at,r.started_at,r.finished_at,r.status,r.compute_seconds FROM gbr_cloud_worker_runs r
+            JOIN gbr_cloud_devices d ON d.id=r.worker_id WHERE r.finished_at IS NOT NULL ORDER BY r.started_at DESC LIMIT 2000""")
+        for row in rows:
+            row['hardware']=json.loads(row.pop('hardware_json'))
+            row['requirements']=json.loads(row.pop('requirements_json'))
+        return rows
 
     async def lease(self,identifier,device_id,token):
         row=await self.one('SELECT d.*,t.status,t.generation_id,t.kind,t.input_sha256 FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id JOIN gbr_cloud_devices w ON w.id=d.worker_id AND w.revoked=0 WHERE d.task_id=?',(identifier,))
@@ -346,6 +419,7 @@ class CloudStudio:
         if await self.one('SELECT 1 FROM gbr_cloud_dispatch WHERE task_id=? AND publishing=1 AND lease_until>?',(identifier,time.time())):raise Conflict('The website catalogue is being updated; wait for publication to finish')
         if action=='cancel':
             await self.db.batch([("UPDATE processing_tasks SET status='cancelled',completed_at=? WHERE id=? AND status IN ('waiting','queued','running')",(now(),identifier)),
+                                 ("UPDATE gbr_cloud_worker_runs SET status='cancelled',finished_at=? WHERE task_id=? AND finished_at IS NULL",(time.time(),identifier)),
                                  ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL WHERE task_id=?',(identifier,))])
         elif action in {'start','defer','retry'}:
             if task['status']=='running':raise Conflict('Cancel the running request before changing pickup')
@@ -475,6 +549,7 @@ class CloudStudio:
         head,_=await self.manifest(task['generation_id'])
         if lease['revision_id']!=head['head_id']:
             await self.db.batch([("UPDATE processing_tasks SET status='cancelled',completed_at=?,error=? WHERE id=?",(now(),'A newer project version was saved; this result was retained without becoming the current master',identifier)),
+                ("UPDATE gbr_cloud_worker_runs SET status='superseded',finished_at=? WHERE attempt_id=?",(time.time(),sha(token.encode()))),
                 ('UPDATE gbr_cloud_dispatch SET lease_until=NULL,lease_sha256=NULL,worker_id=NULL WHERE task_id=?',(identifier,))])
             raise Conflict('A newer project version superseded this render')
         assets=body.get('assets',[])
@@ -520,18 +595,22 @@ class CloudStudio:
                 await self.progress(identifier,device,token,{'phase':'publishing','message':'Copying approved release assets and updating the website catalogue'})
                 from .publication import publish
                 track=await publish(self,self.public,task,assets,device,token)
-                recipe={**task['recipe'],'track':track};encoded,ref=await self.encoded_recipe(recipe)
+                recipe={**task['recipe'],'track':track,'published_visibility':track['visibility']};encoded,ref=await self.encoded_recipe(recipe)
                 statements.extend([('UPDATE processing_tasks SET recipe_json=? WHERE id=?',(encoded,identifier)),
                     ("DELETE FROM _gbr_payload_refs WHERE table_name='processing_tasks' AND row_id=(SELECT rowid FROM processing_tasks WHERE id=?) AND column_name='recipe_json'",(identifier,)),
                     *self.ref_statements(identifier,ref),
                     ("UPDATE publishing_selection SET status='published',updated_at=? WHERE generation_id=?",(now(),task['generation_id']))])
             except Exception as exc:
                 await self.db.batch([("UPDATE processing_tasks SET status='failed',completed_at=?,error=? WHERE id=?",(now(),str(exc)[:2000],identifier)),
+                    ("UPDATE gbr_cloud_worker_runs SET status='failed',finished_at=? WHERE attempt_id=?",(time.time(),sha(token.encode()))),
                     ('UPDATE gbr_cloud_dispatch SET publishing=0,lease_until=NULL,lease_sha256=NULL WHERE task_id=?',(identifier,))])
                 raise
         measured=body.get('measurements',{})
         if not isinstance(measured,dict) or len(canonical(measured))>16000:raise ValueError('Processing measurements exceed their size limit')
+        elapsed=measured.get('compute_seconds')
+        if type(elapsed) not in (int,float) or not math.isfinite(elapsed) or not 0<=elapsed<=86400:elapsed=None
         statements.extend([("UPDATE processing_tasks SET status='done',completed_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'complete','fraction':1,'message':'Processing complete','measurements':measured}),identifier)),
+                           ("UPDATE gbr_cloud_worker_runs SET status='done',finished_at=?,compute_seconds=? WHERE attempt_id=?",(time.time(),elapsed,sha(token.encode()))),
                            ('UPDATE gbr_cloud_dispatch SET lease_until=NULL,lease_sha256=NULL,publishing=0 WHERE task_id=?',(identifier,)),('DELETE FROM gbr_cloud_guards',())])
         await self.db.batch(statements)
         return {'accepted':True,'id':identifier}
@@ -540,5 +619,6 @@ class CloudStudio:
         await self.lease(identifier,device,token)
         await self.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id WHERE d.task_id=? AND d.worker_id=? AND d.lease_sha256=? AND d.lease_until>? AND d.publishing=0 AND t.status=\'running\') THEN 1 ELSE 0 END',(identifier,device,sha(token.encode()),time.time())),
                              ("UPDATE processing_tasks SET status='failed',completed_at=?,error=? WHERE id=?",(now(),str(message)[:3000],identifier)),
+                             ("UPDATE gbr_cloud_worker_runs SET status='failed',finished_at=? WHERE attempt_id=?",(time.time(),sha(token.encode()))),
                              ('UPDATE gbr_cloud_dispatch SET lease_until=NULL,lease_sha256=NULL WHERE task_id=?',(identifier,)),('DELETE FROM gbr_cloud_guards',())])
         return {'accepted':True}

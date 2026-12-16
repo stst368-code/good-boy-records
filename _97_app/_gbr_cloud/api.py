@@ -186,6 +186,11 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.get('/api/cloud/devices')
     async def devices(request:Request):return {'devices':await studio(request).devices()}
 
+    @app.get('/api/cloud/worker-timings')
+    async def worker_timings(request:Request):
+        s=studio(request)
+        return {'timings':await s.worker_timings(),'recent_attempts':await s.worker_attempts()}
+
     @app.post('/api/cloud/admin/devices/{identifier}/revoke')
     async def revoke(identifier:str,request:Request):
         await studio(request).db.batch([('UPDATE gbr_cloud_devices SET revoked=1 WHERE id=?',(identifier,))]);return {'revoked':True}
@@ -451,6 +456,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return {**manifest['editorial'],'words':project['project']['words'],'approved':project['project']['approved'],
                 'source_sha256':project['source_sha256'],'song_project_id':project['revision_id']}
 
+    @app.get('/api/preparation/projects/{gid}/alignment-review')
+    async def alignment_review(gid:str,request:Request):return await studio(request).alignment_review(gid)
+
     @app.post('/api/preparation/projects/{gid}/alignment-preview')
     async def alignment_preview(gid:str,request:Request):
         from _gbr_alignment import merge_alignment
@@ -508,13 +516,17 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if not 0<len(raw)<=14*1024**2:raise ValueError('Import an image up to 14 MiB')
         mime='image/png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if raw.startswith(b'\xff\xd8\xff') else 'image/webp' if raw[:4]==b'RIFF' and raw[8:12]==b'WEBP' else None
         if not mime:raise ValueError('Import a PNG, JPEG or WebP image')
+        role=value.get('layer')
+        if role is not None and (role not in ('background','middle','foreground') or mime not in ('image/png','image/webp')):
+            raise ValueError('Use PNG or WebP for a background, middle or foreground artwork layer')
         from .images import dimensions
         width,height=dimensions(raw)
         digest=sha(raw);key='gbr/studio/objects/'+digest[:2]+'/'+digest;identifier=uuid.uuid4().hex
         await s.bucket.put(key,raw,mime);await s.register_object(digest,key,len(raw),mime)
-        meta=canonical({'source_generation_id':gid,'width':width,'height':height})
-        await s.db.batch([('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?)',(identifier,gid,'cover_artwork',digest,meta)),
-                          ('INSERT INTO generation_artifacts VALUES(?,NULL,?,?,?,?,NULL,?)',(identifier,'cover_artwork',digest,'r2://gbr-studio-data/'+key,len(raw),meta))])
+        meta=canonical({'source_generation_id':gid,'width':width,'height':height,**({'layer_role':role} if role else {})})
+        kind='artwork_layer' if role else 'cover_artwork'
+        await s.db.batch([('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?)',(identifier,gid,kind,digest,meta)),
+                          ('INSERT INTO generation_artifacts VALUES(?,NULL,?,?,?,?,NULL,?)',(identifier,kind,digest,'r2://gbr-studio-data/'+key,len(raw),meta))])
         return {'id':identifier}
 
     @app.post('/api/preparation/sounds/import')

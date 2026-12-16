@@ -165,6 +165,14 @@ low-power override before automatic pickup.
 - **Manual start:** stays deferred even when a suitable machine comes online.
 - **Cancel:** removes the request without changing the saved project.
 
+Automatic pickup reserves detected GPUs for diffusion and ranks eligible idle
+workers according to the job. CPU audio renders use the FFmpeg benchmark, while
+alignment also considers CPU cores and memory. The Windows work PC can opt in to
+last-resort pickup with `--fallback-only`. It remains eligible when normal
+workers are offline, occupied or unable to take a request. Worker timing history
+records queue wait and run time per worker and hardware configuration. Open
+**Workers → Download processing times** to export the private summary.
+
 Activity shows start/finish times, real processing stages and FFmpeg progress.
 No machine online means “waiting”, never “running”. A stopped machine's lease
 expires after two minutes and eligible automatic work becomes available again.
@@ -187,6 +195,10 @@ py -3 _97_app/run_gbr.py cloud-worker --alignment
 
 Cloud-queued alignment uses the CPU so it can coexist with desktop diffusion.
 No model environment or weights are installed automatically by this command.
+On a CPU-only spare machine, first run `setup-processing --cpu`, then run
+`cloud-worker --alignment --fallback-only`. A connected desktop's Library
+includes Cloud Studio publications. Open one to edit its saved timeline and
+keep its existing website destination.
 For crop animation on an already running local ComfyUI instance:
 
 ```powershell

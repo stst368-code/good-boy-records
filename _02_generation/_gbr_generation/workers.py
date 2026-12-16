@@ -36,6 +36,14 @@ def is_local(address):
         return False
 
 
+def generation_worker_order(pair):
+    _,report=pair
+    hardware=report.get('hardware') or {}
+    vram=hardware.get('usable_vram_bytes') or 0
+    # CUDA generation needs its model to fit. Keep cold/unknown capacity behind ready GPUs.
+    return (bool(report.get('busy')),-vram,-(hardware.get('cpu_logical_cores') or 0))
+
+
 def launcher_settings(value, connection):
     value = dict(value or {})
     if set(value) - {'path', 'args', 'cwd', 'python', 'auto_start'}:
@@ -389,8 +397,11 @@ class Workers:
                 ensure_comfy(connection, {**entry['launcher'], 'auto_start': True}, self.generation.runtime)
             report = self.inspect(entry)
             if connection['backend'] == 'comfyui':
+                from client import gpu_available
                 models = report.get('models', {})
-                report['compatible'] = not report.get('missing_nodes') and all(models.get(k) for k in ('text_encoders', 'diffusion_models', 'vaes'))
+                report['gpu_blocked']=not gpu_available(report.get('system') or {})
+                report['compatible'] = not report['gpu_blocked'] and not report.get('missing_nodes') and all(models.get(k) for k in ('text_encoders', 'diffusion_models', 'vaes'))
+                if report['gpu_blocked']:report['error']='Music diffusion requires a detected GPU on this ComfyUI instance.'
                 if report['compatible'] and entry.get('runpod'):
                     from client import Client
                     inventory=deepcopy(report['_inventory']);inventory['capabilities']={**inventory.get('capabilities',{}),'checkpoint_sha256':False}
@@ -434,13 +445,13 @@ class Workers:
                 reports = list(pool.map(self.query, entries))
             candidates = [(e, r) for e, r in zip(entries, reports) if r['online'] and r.get('compatible', True)]
             if candidates:
-                entry, report = min(candidates, key=lambda pair: bool(pair[1]['busy']))
+                entry, report = min(candidates,key=generation_worker_order)
                 return entry, report
             # Auto-start a configured local server only when no worker is online.
             entries = [e for e in entries if e['launcher']['auto_start']]
         for entry in entries:
             report = self.query(entry, activate=entry['launcher']['auto_start'])
-            if report['online'] and (not automatic and not entry.get('runpod') or report.get('compatible', True)):
+            if report['online'] and not report.get('gpu_blocked') and (not automatic and not entry.get('runpod') or report.get('compatible', True)):
                 return entry, report
             if not automatic:
                 # Native setup belongs to the background controller. Explicitly
@@ -460,4 +471,4 @@ class Workers:
                 r=self.query(e,activate=True)
                 if r['online'] and r.get('compatible',True):candidates.append((e,r))
         if not candidates:raise ValueError('No compatible enabled workers are online. Query workers in Settings.')
-        return sorted(candidates,key=lambda pair:bool(pair[1]['busy']))
+        return sorted(candidates,key=generation_worker_order)

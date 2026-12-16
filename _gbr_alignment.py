@@ -17,18 +17,20 @@ def normalized(text):
     return ''.join(c for c in unicodedata.normalize('NFKC',str(text)).casefold() if c.isalnum())
 
 
-def ordered_matches(expected,recognized):
+def ordered_matches(expected,recognized,candidate_ranges=None):
     """Maximum ordered literal matches (LCS), without greedy repeated-line jumps.
 
     Hunt–Szymanski uses matching token positions rather than a lyrics² matrix.
     Pathological repeated input is bounded to nearby candidates; an unmatched
     token remains unknown instead of being attached to an arbitrary occurrence.
     """
+    def allowed(i,j):
+        return candidate_ranges is None or candidate_ranges[i][0]<=j<candidate_ranges[i][1]
     first=0
-    while first<min(len(expected),len(recognized)) and expected[first] and expected[first]==recognized[first]:
+    while first<min(len(expected),len(recognized)) and expected[first] and expected[first]==recognized[first] and allowed(first,first):
         yield first,first;first+=1
     suffix=0
-    while suffix<min(len(expected),len(recognized))-first and expected[-1-suffix] and expected[-1-suffix]==recognized[-1-suffix]:suffix+=1
+    while suffix<min(len(expected),len(recognized))-first and expected[-1-suffix] and expected[-1-suffix]==recognized[-1-suffix] and allowed(len(expected)-1-suffix,len(recognized)-1-suffix):suffix+=1
     a=expected[first:len(expected)-suffix or None] if len(expected)>suffix else []
     b=recognized[first:len(recognized)-suffix or None] if len(recognized)>suffix else []
     positions=defaultdict(list)
@@ -38,6 +40,9 @@ def ordered_matches(expected,recognized):
     tails=[];paths=[];nodes=[]
     for i,t in enumerate(a):
         candidates=positions.get(t,())
+        if candidate_ranges is not None:
+            lo,hi=candidate_ranges[first+i]
+            candidates=candidates[bisect_left(candidates,lo-first):bisect_left(candidates,hi-first)]
         if edges>2000000 and len(candidates)>limit:
             centre=bisect_left(candidates,i*max(0,len(b)-1)/max(1,len(a)-1))
             left=max(0,min(len(candidates)-limit,centre-limit//2));candidates=candidates[left:left+limit]
@@ -64,6 +69,27 @@ def lane(word):
 def timed(word,duration):
     a,b=word.get('start'),word.get('end')
     return all(isinstance(t,Real) and not isinstance(t,bool) and math.isfinite(t) for t in (a,b)) and 0<=a<b<=duration
+
+
+def backing_context(words,duration):
+    """Locate backing phrases near their surrounding primary words in the YAML.
+
+    Extra room permits vocal overlap. These are search hints, never replacement
+    timings for checked backing vocals or an ordering constraint between lanes.
+    """
+    lead=[i for i,w in enumerate(words) if not lane(w) and not w.get('omitted') and timed(w,duration)
+          and (w.get('confirmed') or not w.get('estimated') and w.get('alignment_anchor',True))]
+    if not lead:return {}
+    result={}
+    for i,word in enumerate(words):
+        if word.get('omitted') or not lane(word):continue
+        after=bisect_right(lead,i)
+        previous=words[lead[after-1]] if after else None
+        following=words[lead[after]] if after<len(lead) else None
+        lo=max(0.,previous['start']-1.5) if previous else 0.
+        hi=min(duration,following['end']+1.5) if following else duration
+        if hi>lo:result[i]=(lo,hi)
+    return result
 
 
 def bind_words(expected,actual):
@@ -138,14 +164,37 @@ def ordered_timings(words,duration):
 
 def position_missing(words,duration):
     result=deepcopy(words)
+    context=backing_context(result,duration)
     for backing in (False,True):
-        active=[w for w in result if not w.get('omitted') and lane(w)==backing];index=0
+        indices=[i for i,w in enumerate(result) if not w.get('omitted') and lane(w)==backing]
+        active=[result[i] for i in indices];index=0
         while index<len(active):
             if timed(active[index],duration):index+=1;continue
             first=index
             while index<len(active) and not timed(active[index],duration):index+=1
             lo=active[first-1]['end'] if first else 0.;hi=active[index]['start'] if index<len(active) else duration
             if hi<=lo:continue
+            if backing and any(i in context for i in indices[first:index]):
+                # Allocate each phrase in its own neighbourhood where possible,
+                # with disjoint boundaries even if two search contexts overlap.
+                from itertools import groupby
+                groups=[]
+                for bounds,group in groupby(indices[first:index],key=lambda i:context.get(i,(lo,hi))):
+                    group=list(group);left,right=max(lo,bounds[0]),min(hi,bounds[1])
+                    groups.append((group,left,right) if right>left else (group,lo,hi))
+                cursor=lo;reserve=(hi-lo)*.001/(index-first);remaining=index-first
+                for ordinal,(group,left,right) in enumerate(groups):
+                    remaining-=len(group)
+                    upper=hi-remaining*reserve
+                    if ordinal+1<len(groups):
+                        _,next_left,next_right=groups[ordinal+1]
+                        upper=min(upper,(left+right+next_left+next_right)/4)
+                    upper=max(cursor+len(group)*reserve,upper)
+                    start=min(upper-len(group)*reserve,max(cursor,left));end=max(start+len(group)*reserve,min(upper,right))
+                    step=(end-start)/len(group)
+                    for offset,i in enumerate(group):result[i].update(start=start+offset*step,end=start+(offset+.9)*step,estimated=True,confidence=None,confirmed=False)
+                    cursor=end
+                continue
             step=(hi-lo)/(index-first)
             for offset,w in enumerate(active[first:index]):w.update(start=lo+offset*step,end=lo+(offset+.9)*step,estimated=True,confidence=None,confirmed=False)
     return result

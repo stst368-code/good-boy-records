@@ -71,7 +71,7 @@ def validate(project, source_duration, baseline):
     from .editorial import validate_lyrics
     from .mastering import validate_effects
     from .mastering import mix_recipe
-    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts'}:
+    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts','alignment_task_id','artwork_layers'}:
         raise ValueError('Invalid song project')
     if project.get('version') != 1:
         raise ValueError('Unsupported song project version')
@@ -147,6 +147,12 @@ def validate(project, source_duration, baseline):
         if effect.get('range',{}).get('end',0)>total or any(p['time']>total for p in effect.get('automation',[])):
             raise ValueError('Mastering effects must fit inside the song timeline')
     result['stem_task_id']=identity(project['stem_task_id']) if project.get('stem_task_id') else None
+    if project.get('alignment_task_id'):
+        result['alignment_task_id']=identity(project['alignment_task_id'])
+    if 'artwork_layers' in project:
+        layers=project['artwork_layers']
+        if not isinstance(layers,dict) or set(layers)-{'background','middle','foreground'}:raise ValueError('Invalid artwork layer roles')
+        if layers:result['artwork_layers']={role:identity(value) for role,value in layers.items()}
     if (result['mix']['vocal_db'] or result['mix']['accompaniment_db']) and not result['stem_task_id']:
         raise ValueError('Run lyric alignment and enable the separated stems to use vocal/accompaniment faders')
     cuts=project.get('vocal_cuts',[])

@@ -81,13 +81,24 @@ async function devices(){
  workerStatus.update(value.devices);
 }
 function paintDevices(rows){
- q('cloudDevices').innerHTML=rows.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
+ q('cloudDevices').innerHTML=rows.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}${d.fallback_only?' · Fallback only':''}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
  for(const button of q('cloudDevices').querySelectorAll('[data-revoke]'))button.onclick=async()=>{await send('/cloud/admin/devices/'+button.dataset.revoke+'/revoke',{});await devices();};
 }
 q('cloudSettings').onclick=()=>q('cloudDeviceDialog').showModal();
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
 q('cloudWorkersDialog').querySelector('[data-close]').onclick=()=>q('cloudWorkersDialog').close();
 q('cloudWorkersRefresh').onclick=()=>devices().catch(e=>toast(e.message));
+q('cloudWorkerTimings').onclick=async()=>{
+ const status=q('cloudWorkerTimingsStatus');
+ try{
+  const report=await send('/cloud/worker-timings');
+  if(!report.timings.length){status.textContent='Processing times appear after a worker finishes a job.';return;}
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download='gbr-worker-timings.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='';
+ }catch(error){status.textContent=error.message;}
+};
+
 q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');await caches.delete('gbr-cloud-offline-v1');location.reload();};

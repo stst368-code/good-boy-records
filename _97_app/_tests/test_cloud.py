@@ -162,6 +162,31 @@ def test_low_power_machine_is_advised_not_silently_used(cloud):
     assert run(core.claim(identifier))['task']['id']==queued['id']
 
 
+def test_heavy_work_reserves_fast_worker_and_reports_completed_attempts(cloud):
+    core,_=cloud;version=save(core)['revision_id']
+    spare,_=device(core,'Always on');fast,_=device(core,'Dorne')
+    for identifier,cores,speed,fallback in ((spare,4,2,True),(fast,16,12,False)):
+        run(core.heartbeat(identifier,{'capabilities':['audio_render','lyric_alignment'],'cpu_name':'Test CPU','cpu_cores':cores,
+            'ram_total_bytes':32*2**30,'memory_available_bytes':20*2**30,'scratch_available_bytes':20*2**30,
+            'audio_realtime_factor':speed,'fallback_only':fallback}))
+    preview=run(core.enqueue('generation','mix_preview',{'song_project_id':version}))
+    heavy=run(core.enqueue('generation','lyric_alignment',{'song_project_id':version}))
+    light_task=run(core.claim(spare))['task'];assert light_task['id']==preview['id']
+    heavy_task=run(core.claim(fast))['task'];assert heavy_task['id']==heavy['id']
+    run(core.fail(light_task['id'],spare,light_task['lease'],'test interruption'))
+    timing=run(core.worker_timings())[0]
+    assert timing['name']=='Always on' and timing['kind']=='mix_preview' and timing['runs']==1 and timing['completed']==0
+    assert timing['hardware_id']!='unknown' and timing['mean_queue_seconds']>=0
+
+
+def test_diffusion_requires_reported_gpu_even_with_low_power_permission():
+    from _gbr_render_policy import assess,requirements
+    required=requirements('video_clip',{'segments':[]},{'duration':12})
+    worker={'capabilities':['video_generate'],'memory_available_bytes':32*2**30,'scratch_available_bytes':32*2**30}
+    assert required['gpu_required'] and not assess(worker,required)['eligible']
+    assert assess({**worker,'gpu':{'name':'A40','vram_bytes':48*2**30}},required)['eligible']
+
+
 def test_claim_is_exclusive_and_expired_worker_cannot_complete(cloud):
     core,_=cloud;value=save(core);first,_=device(core);second,_=device(core,'Desktop')
     queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
@@ -320,6 +345,12 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         assert client.request(scopes,{'action':'add','phrase':'HELLO world'})=={'phrases':['hello world']}
         assert client.request(scopes)=={'phrases':['hello world']}
         assert all(word.get('censor_override','auto')=='auto' for word in run(core.project('generation'))['project']['words'])
+        layers={}
+        for role,alpha in [('background',255),('middle',170),('foreground',100)]:
+            layer=io.BytesIO();Image.new('RGBA',(64,64),(20,40,90,alpha)).save(layer,format='PNG')
+            layers[role]=client.request('/api/preparation/projects/generation/artwork/import',{'layer':role,'content':base64.b64encode(layer.getvalue()).decode()})['id']
+        saved=run(core.save_project('generation',{'parent_revision_id':saved['revision_id'],'source_sha256':value['source_sha256'],
+            'input_artifact_id':None,'project':{**changed,'artwork_layers':layers}}))
         release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
         assert not public.files
         task=run(core.claim(identifier))['task'];assert task['id']==release['id']
@@ -329,12 +360,17 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         track=catalogue['tracks'][0]
         assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
         from urllib.parse import urlsplit
+        assert track['artwork_url'] and set(track['artwork_layers'])==set(layers)
+        foreground=public.files[urlsplit(track['artwork_layers']['foreground']).path.lstrip('/')]
+        with Image.open(io.BytesIO(foreground)) as layer:assert layer.mode=='RGBA' and layer.getpixel((0,0))[-1]==100
         timed=json.loads(public.files[urlsplit(track['lyrics_url']).path.lstrip('/')])
         masked={w['text'] for line in timed['lines'] for w in line['words'] if w.get('censor_override')=='always'}
         assert masked=={'hello','world'}
         assert track['release_date']==catalogue['generated_at'][:10]
         assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='published'
-        assert run(core.projects(published=True))['projects'][0]['generation_id']=='generation'
+        published=run(core.projects(published=True))['projects'][0]
+        assert published['generation_id']=='generation' and published['published_visibility']=='public'
+        assert any(t['completed'] and t['mean_compute_seconds'] is not None for t in run(core.worker_timings()))
 
 
 def test_wrong_or_out_of_order_alignment_cannot_corrupt_source_words(cloud):

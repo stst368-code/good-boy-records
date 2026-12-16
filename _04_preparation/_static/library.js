@@ -1,5 +1,5 @@
 import {catalogueTable} from '/static/catalogue-table.js';
-export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
+export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected=()=>false}){
  const root=document.getElementById('libraryView'),q=id=>root.querySelector('#'+id);
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  root.innerHTML=`<div id="libraryManager"><p id="libraryStatus" role="status"></p>
@@ -9,7 +9,7 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  <section data-library-panel="settings" hidden><h2>Library defaults</h2><div class="library-form"><label>Overall lighting sensitivity<input id="librarySensitivity" type="range" min="0.25" max="3" step="0.05"><output id="librarySensitivityValue"></output></label><label>Display order<select id="libraryOrder"><option value="genre">Genre</option><option value="title">Title</option><option value="album">Album</option><option value="newest">Newest</option><option value="manual">Display position</option></select></label><label>Default room<select id="libraryDefaultRoom"></select></label><label><input id="libraryFlac" type="checkbox"> Include lossless FLAC when available</label><label><input id="libraryTimedLyrics" type="checkbox"> Include approved lyric timings by default</label></div><button id="librarySaveSettings">Save defaults &amp; sync website</button><div class="prep-actions"><button id="libraryResearch">Publish research snapshot</button></div></section>
  <section data-library-panel="import" hidden><h2>One-time porto showcase import</h2><p>Imports existing releases into this Library, keeps old public identities, and moves verified local files into the recording folders. MP3-only recordings remain labelled as lossy sources.</p><label>Old showcase directory<input id="libraryImportPath"></label><label class="library-check"><input id="libraryImportSync" type="checkbox" checked> Align imported releases with R2</label><button id="libraryImportStart">Import / resume showcase</button><p id="libraryImportStatus" role="status"></p><progress id="libraryImportProgress" max="1" value="0"></progress><div id="libraryImportIssues"></div></section>
  </div><div id="libraryEditorContainer" hidden></div>`;
- let config=null,items=[],selected=null,baseline={},timer,busy=false,publishingRevision=false;
+ let config=null,items=[],cloudItems=[],selected=null,baseline={},timer,busy=false,publishingRevision=false;
  let actionQueue=Promise.resolve(),queuedActions=0;
  const action=fn=>{queuedActions++;busy=true;actionQueue=actionQueue.then(fn).catch(error=>{q('libraryStatus').textContent=error.message;q('libraryEditStatus').textContent=error.message;}).finally(()=>{busy=--queuedActions>0;});return actionQueue;};
  const roomOptions=(value,onlyEnabled=true)=>config.settings.rooms.filter(r=>!onlyEnabled||r.enabled||r.id===value).map(r=>{const option=new Option(r.name+(r.enabled?'':' · disabled'),r.id,false,r.id===value);option.disabled=!r.enabled;return option;});
@@ -56,7 +56,14 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
   onListChange();
  }
  function styleOptions(value){const styles=config.genres[q('libraryCluster').value]||[];if(value&&!styles.includes(value))styles.push(value);q('libraryStyle').replaceChildren(...styles.map(v=>new Option(v,v)));if(value)q('libraryStyle').value=value;}
+ async function editTimeline(item){
+  q('libraryManager').hidden=true;
+  q('libraryEditorContainer').hidden=false;
+  await onEdit(item);
+ }
  async function detail(gid){
+  const remote=items.find(item=>item.generation_id===gid&&item.cloud);
+  if(remote){selected=null;q('libraryEdit').hidden=true;return editTimeline({generation_id:gid,room:remote.publishedRoom});}
   selected=await api(`/releases/library/recordings/${gid}`);publishingRevision=false;const track=selected.track,draft=selected.draft.changes;
   baseline={title:track.displayTitle,cluster:track.genre?.parent_genre||'',style:track.genre?.child_genre||track.variant||'',language:track.language||'en',explicit:['yes',true].includes(track.explicit)?'yes':'no',lyrics:track.lyrics?.raw||'',album_name:track.album?.name||'',album_position:track.album?.position??null,display_order:track.display_order??null,...draft};
   q('libraryEdit').hidden=false;q('libraryEditHeading').textContent=track.displayTitle;
@@ -81,7 +88,7 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  }
  q('libraryCluster').onchange=()=>styleOptions();q('librarySave').onclick=()=>action(save);
  q('libraryPublish').onclick=()=>action(async()=>{await save();await api(`/releases/library/recordings/${selected.generation_id}/prepare`,{room:q('libraryRoom').value,...(q('libraryArtwork').value?{artwork_id:q('libraryArtwork').value}:{})});publishingRevision=true;q('libraryEditStatus').textContent='Release revision queued. Existing audio is reused when unchanged.';});
- q('libraryTimeline').onclick=()=>action(async()=>{await save();q('libraryManager').hidden=true;q('libraryEditorContainer').hidden=false;await onEdit({...selected,room:q('libraryRoom').value});});
+ q('libraryTimeline').onclick=()=>action(async()=>{await save();await editTimeline({...selected,room:q('libraryRoom').value});});
  q('libraryArtworkFile').onchange=()=>action(async()=>{if(!selected)return;const file=q('libraryArtworkFile').files[0];if(!file||file.size>10*1024**2)throw Error('Choose artwork under 10 MiB');const content=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});const result=await api(`/preparation/projects/${selected.generation_id}/artwork/import`,{content});q('libraryArtwork').append(new Option('New artwork',result.id,true,true));q('libraryArtworkFile').value='';});
  q('libraryWithdraw').onclick=()=>action(async()=>{if(!selected)return;await api(`/releases/${selected.prepared_id}/withdraw`,{});selected=null;q('libraryEdit').hidden=true;await refresh();});
  function rooms(){q('libraryRooms').innerHTML=config.settings.rooms.map((room,index)=>`<article class="library-room" data-room="${esc(room.id)}"><label>Name<input data-field="name" value="${esc(room.name)}"></label><label>Cover entrance<select data-field="entry_track_id"><option value="">No cover entrance</option>${config.covers.map(c=>`<option value="${esc(c.id)}">${esc(c.title)} · ${esc(c.variant)}</option>`).join('')}</select></label><label class="library-check"><input data-field="enabled" type="checkbox" ${room.enabled?'checked':''} ${room.id==='public'?'disabled':''}> Enabled</label><div><button data-up="${index}" ${index===0?'disabled':''} aria-label="Move room up">↑</button><button data-down="${index}" ${index===config.settings.rooms.length-1?'disabled':''} aria-label="Move room down">↓</button></div><small>${esc(room.id)}</small></article>`).join('');
@@ -99,7 +106,31 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange}){
  for(const button of root.querySelectorAll('[data-library-tab]'))button.onclick=()=>{for(const panel of root.querySelectorAll('[data-library-panel]'))panel.hidden=panel.dataset.libraryPanel!==button.dataset.libraryTab;for(const b of root.querySelectorAll('[data-library-tab]'))b.setAttribute('aria-pressed',String(b===button));};
  for(const id of ['libraryRoomFilter','librarySongFilter','libraryClusterFilter'])q(id).onchange=list;
  q('librarySearch').oninput=list;
- async function refresh(){items=(await api('/releases/library')).items;const counts=new Map();for(const i of items)counts.set(i.visibility,(counts.get(i.visibility)||0)+1);options('libraryRoomFilter',config.settings.rooms.filter(r=>counts.has(r.id)).map(r=>({value:r.id,label:r.name+' · '+counts.get(r.id)})),'All rooms');options('librarySongFilter',[...new Set(items.map(i=>i.track.group_title||i.track.displayTitle))].sort(),'All songs');options('libraryClusterFilter',[...new Set(items.map(i=>i.track.genre?.parent_genre).filter(Boolean))].sort(),'All clusters');list();importStatus(await api('/releases/library/import'));if(selected){const latest=await api(`/releases/library/recordings/${selected.generation_id}`);work(latest);if(publishingRevision&&latest.publication_id!==selected.publication_id&&latest.draft.applied){publishingRevision=false;selected=latest;q('libraryEditStatus').textContent='Website updated. Published recording is current.';}}}
+ async function refresh(){
+  const [local,remote]=await Promise.allSettled([
+   api('/releases/library'),cloudConnected()?api('/preparation/projects?published=true'):null,
+  ]);
+  if(local.status==='rejected')throw local.reason;
+  const byGeneration=new Map(local.value.items.map(item=>[item.generation_id,item]));
+  if(remote.status==='fulfilled')cloudItems=remote.value?.projects||[];
+  q('libraryStatus').textContent=remote.status==='rejected'?'Cloud Studio published recordings could not refresh. '+remote.reason.message:'';
+  for(const row of cloudItems){
+   if(!row.ready)continue;
+   const gid=row.generation_id,previous=byGeneration.get(gid),genre=row.preview_genre;
+   const publishedRoom=row.published_visibility||previous?.visibility;
+   byGeneration.set(gid,{...previous,generation_id:gid,prepared_id:previous?.prepared_id||gid,cloud:true,publishedRoom,
+    visibility:publishedRoom||'',playback_url:previous?.playback_url||'/api/preparation/audio/'+encodeURIComponent(gid),
+    track:{...previous?.track,displayTitle:row.title,group_title:previous?.track?.group_title||row.title,
+     duration:row.duration,variant:row.style||previous?.track?.variant,genre:previous?.track?.genre||{parent_genre:genre?.parent_genre||row.cluster}}});
+  }
+  items=[...byGeneration.values()];
+  const counts=new Map();for(const item of items)counts.set(item.visibility,(counts.get(item.visibility)||0)+1);
+  options('libraryRoomFilter',config.settings.rooms.filter(r=>counts.has(r.id)).map(r=>({value:r.id,label:r.name+' · '+counts.get(r.id)})),'All rooms');
+  options('librarySongFilter',[...new Set(items.map(i=>i.track.group_title||i.track.displayTitle))].sort(),'All songs');
+  options('libraryClusterFilter',[...new Set(items.map(i=>i.track.genre?.parent_genre).filter(Boolean))].sort(),'All clusters');
+  list();importStatus(await api('/releases/library/import'));
+  if(selected){const latest=await api(`/releases/library/recordings/${selected.generation_id}`);work(latest);if(publishingRevision&&latest.publication_id!==selected.publication_id&&latest.draft.applied){publishingRevision=false;selected=latest;q('libraryEditStatus').textContent='Website updated. Published recording is current.';}}
+ }
  q('libraryRefresh').onclick=()=>action(refresh);
  return {
   async open() {

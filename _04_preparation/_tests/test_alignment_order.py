@@ -25,6 +25,30 @@ def assert_ordered(words,duration):
         assert all(a['end']<=b['start']+1e-8 for a,b in zip(active,active[1:]))
 
 
+def test_backing_vocals_do_not_reuse_lead_recognition_and_stay_near_their_phrase():
+    words=lyric_words('hello\n(hello again)\nnew chorus\n(another echo)\nfinale')
+    recognized=[{'word':text,'start':at,'end':at+.25,'score':.96} for text,at in
+                [('hello',2),('hello',3),('again',3.3),('new',8),('chorus',8.3),('another',9),('echo',9.3),('finale',18)]]
+    observed,_=worker('alignment').match_words(words,recognized,20)
+    assert [w['start'] for w in observed if lane(w)]==[3,3.3,9,9.3]
+    sparse,_=worker('alignment').match_words(words,[r for r in recognized if r['start']!=3],20)
+    assert next(w for w in sparse if lane(w) and w['text']=='(hello')['start'] is None
+    placed,_=prepare_alignment(sparse,20)
+    assert_ordered(placed,20)
+
+
+def test_study_compares_timing_by_word_and_omits_already_checked_anchors():
+    from _gbr_alignment_study import comparison
+    words=lyric_words('hello (again)')
+    for i,word in enumerate(words):word.update(start=1+i,end=1.3+i,estimated=False)
+    edited=deepcopy(words);edited[1].update(start=2.25,end=2.6,confirmed=True)
+    summary,changes=comparison({'words':words,'refinement':{'window_seconds':12}}, {'words':edited},10)
+    assert summary['window_seconds']==12 and summary['lanes']['secondary']['start_error_ms']==250
+    assert summary['lanes']['secondary']['adjusted']==1 and changes[1]['end_delta_ms']==300
+    words[1]['confirmed']=True
+    assert comparison({'words':words},{'words':edited},10)[0]['lanes']['secondary']['compared']==0
+
+
 def test_automatic_outlier_cannot_drag_following_source_lines_backwards():
     words=lyric_words('first verse\nsecond verse\nthird verse\nlast chorus')
     for i,w in enumerate(words):w.update(start=i+1,end=i+1.6,confidence=.9,estimated=False)
