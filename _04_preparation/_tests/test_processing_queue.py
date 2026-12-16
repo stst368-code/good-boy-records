@@ -32,11 +32,15 @@ def test_stale_generation_records_do_not_block_but_live_worker_locks_do(prepared
 
 def test_ten_alignment_requests_admit_one_and_remain_visible_in_order(prepared,monkeypatch):
     review,prep,_,_,gid,_=prepared;promote(prepared)
+    original=review.db.one("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment'",(gid,))
+    frozen=json.loads(original['recipe_json'])
+    assert frozen['alignment_window_seconds']==24 and 'first line' in frozen['alignment_yaml']
     monkeypatch.setattr(prep,'alignment_python',lambda:Path(sys.executable))
     monkeypatch.setattr(prep,'local_generation_busy',lambda:False)
     submitted=[];monkeypatch.setattr(prep.pool,'submit',lambda fn,identifier:submitted.append(identifier))
     requests=[prep.submit(gid,'lyric_alignment',{'language':lang}) for lang in ['en','de','fr','es','it','ja','ko','pl','ro','uk']]
     assert len(submitted)==1 and len({r['id'] for r in requests})==10
+    assert requests[0]['id']==original['id']==submitted[0]
     status=prep.processing.status()
     assert status['pending']==10 and len(status['items'])==10
     assert sorted(r['position'] for r in status['items'])==list(range(1,11))

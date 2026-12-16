@@ -87,7 +87,11 @@ class Preparation:
         from _gbr_lyrics import language_value
         data=self.metadata.read(gid)
         text=data['metadata'].get('lyrics','');language=language_value(recipe.get('language') or data['metadata'].get('language'),text)
-        return {**recipe,'alignment_version':4,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
+        result={**recipe,'alignment_version':4,'language':language,'lyrics_sha256':data['lyrics_sha256'],'words':lyric_words(text,language)}
+        if not result.get('stems_only'):
+            from _gbr_alignment_study import window_seconds
+            result.update(alignment_window_seconds=window_seconds(result.get('alignment_window_seconds',24)),alignment_yaml=data.get('yaml'))
+        return result
 
     def close(self):
         self.closed=True
@@ -382,6 +386,7 @@ class Preparation:
             language=data.get('language') or json.loads(row['parsed_json']).get('language') or 'en'
             recipe={'version':2,'language':language_value(language),'refine':bool(data.get('refine'))}
             if data.get('stems_only'):recipe.update(stems_only=True,refine=False)
+            else:recipe['alignment_window_seconds']=data.get('alignment_window_seconds',24)
             if data.get('device')=='cpu':recipe['execution_device']='cpu'
             recipe=self.lyric_recipe(gid,recipe)
             if data.get('song_project_id'):
@@ -391,11 +396,7 @@ class Preparation:
                 recipe.update(words=saved['project']['words'],language=language_value(saved['project']['language']),
                               project_revision_id=saved['revision_id'])
             from _gbr_alignment import ordered_timings
-            if not recipe.get('stems_only'):
-                from _gbr_alignment_study import window_seconds
-                ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
-                recipe.update(alignment_window_seconds=window_seconds(data.get('alignment_window_seconds',24)),
-                              alignment_yaml=self.metadata.read(gid).get('yaml'))
+            if not recipe.get('stems_only'):ordered_timings(recipe['words'],row['duration'])  # Reject contradictory checked anchors before loading GPU models.
             if recipe.get('refine'):
                 for previous in self.db.all("SELECT id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? ORDER BY rowid DESC LIMIT 10",(gid,digest(source))):
                     owner=json.loads(previous['recipe_json']).get('reuse_stem_task_id') or previous['id']
