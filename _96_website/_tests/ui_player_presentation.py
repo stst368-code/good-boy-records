@@ -115,21 +115,16 @@ def main():
                     rack = metrics['rack']
                 if width in (1440, 390):
                     page.locator('#filterButton').click()
-                    page.locator('#releaseDateFrom').fill('2026-12-02')
-                    assert page.locator('#filterEligibleCount').inner_text() == '0 / 1'
-                    page.locator('#releaseDateFrom').fill('2026-12-01')
-                    page.locator('#releaseDateTo').fill('2026-12-01')
+                    assert page.locator('#releaseDateFrom').is_disabled()
+                    assert page.locator('#releaseDateTo').is_disabled()
+                    assert page.locator('#releaseDateFromLabel').inner_text() == '1 Dec 2026'
+                    assert page.locator('#releaseDateToLabel').inner_text() == '1 Dec 2026'
                     assert page.locator('#filterEligibleCount').inner_text() == '1 / 1'
                     page.locator('#panelClose').click()
                     page.locator('#tracksButton').click()
                     release=page.locator('.track-version-row time')
                     assert release.get_attribute('datetime') == '2026-12-01'
                     assert release.inner_text() == '1 Dec 2026'
-                    page.locator('#panelClose').click()
-                    page.locator('#filterButton').click()
-                    page.locator('#releaseDateClear').click()
-                    assert page.locator('#releaseDateFrom').input_value() == ''
-                    assert page.locator('#releaseDateTo').input_value() == ''
                     page.locator('#panelClose').click()
                     assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
                     assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
