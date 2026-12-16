@@ -90,6 +90,7 @@ def test_real_web_package_strips_private_tags_preserves_source_and_pcm(publicati
     pid,recipe=prepare(publication)
     assert not store.objects
     assert recipe['track']['displayTitle']=='Moses-Supposes' and recipe['track']['album']['name']=='Dog Days'
+    assert all(recipe['track']['generation_lineage'][level]==1 for level in ('overall','song','variant','cluster','style'))
     assert 'private' not in json.dumps(recipe['track']).lower() and 'yamlUrl' not in recipe['track']
     flac=next(Path(i['path']) for i in recipe['files'] if i['path'].endswith('.flac'))
     assert not FLAC(flac).tags and not FLAC(flac).pictures
@@ -217,12 +218,18 @@ def test_share_token_matches_existing_catalogue_algorithm():
 
 
 def test_research_snapshot_uses_existing_public_projection_without_private_data(publication):
-    review,_,publisher,store,_,source,_=publication
+    review,_,publisher,store,gid,source,_=publication
     publisher.root=ROOT
+    audio_id=review.db.one('SELECT audio_id FROM generations WHERE id=?',(gid,))['audio_id']
+    released='gbr-13-2-'+audio_id[:16]
+    store.objects[POINTER]=encoded({'format':'gbr-public-releases-v1','tracks':[{'id':released}], 'withdrawn':[]})
     result=publisher.publish_research()
     assert result['recordings']==1
     pointer=json.loads(store.objects['gbr/v2/research.json'])
     assert pointer['sha256']==result['sha256']
+    assert pointer['generation_lineage'][released]['overall']==1
+    assert pointer['generation_lineage'][released]['scope']=='studio'
+    assert audio_id.encode() not in store.objects['gbr/v2/research.json']
     raw=store.objects['gbr/v2/research/'+result['sha256']+'.json']
     assert b'PRIVATE_REASON' not in raw and str(source).encode() not in raw
     assert json.loads(raw)['review_model']=='four-metric-0-5'

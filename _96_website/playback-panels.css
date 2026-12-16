@@ -263,6 +263,25 @@ html.gbr-player[data-player-layout=desktop] #sidePanel .queue-copy b { font-size
 .drawer-article { display: flex; flex: 1; min-height: 0; }
 .drawer-article iframe { width: 100%; height: 100%; border: 0; border-radius: 4px; background: #10110f; }
 .drawer-explore { align-self: start; margin-bottom: 8px; }
+.story-lineage dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(118px,100%),1fr));
+  gap: 6px;
+  margin: 0;
+}
+.story-lineage dl > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb,var(--accent) 23%,#3e342b);
+  border-radius: 4px;
+  background: #171512;
+}
+.story-lineage dd { margin: 0; color: #f3e1ca; font: 700 23px/1.1 Georgia,serif; }
+.story-lineage dt,.story-lineage > p { color: #c6b6a3; font: 12px/1.25 system-ui,sans-serif; }
+.story-lineage > p { margin: 8px 0 5px; }
 
 html.gbr-player .hardware .legend,
 html.gbr-player .desktop-volume-control small { font-size: 11px !important; }

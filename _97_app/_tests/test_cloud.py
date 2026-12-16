@@ -359,6 +359,7 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         assert len(catalogue['tracks'])==1
         track=catalogue['tracks'][0]
         assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
+        assert track['generation_lineage']['scope']=='synced' and track['generation_lineage']['overall']==1
         from urllib.parse import urlsplit
         assert track['artwork_url'] and set(track['artwork_layers'])==set(layers)
         foreground=public.files[urlsplit(track['artwork_layers']['foreground']).path.lstrip('/')]

@@ -4987,6 +4987,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="showcase-host.js?v=20261025-eggs"></script>
 <script src="releases.js?v=2"></script>
 <script src="release-dates.js"></script>
+<script src="release-lineage.js"></script>
 <script src="gallery.js?v=20261202"></script>
 <script src="rooms.js"></script>
 <script src="censor-words.js?v=20261202-modes"></script>
@@ -6844,6 +6845,42 @@ function provenanceSection(label,story,inspiration,inspirationUrl,yamlUrl,compar
   if(yamlUrl)bits.push(`<div class="story-source">${provenanceLink('source YAML',yamlUrl)}</div>`);
   return `<section class="story-section"><h2>${escapeHtml(label)}</h2>${bits.join('')}</section>`
 }
+const lineageScopes={studio:'Studio ledger',synced:'Synced ledger',archive:'Public research archive'};
+const ordinalRules=new Intl.PluralRules('en-GB',{type:'ordinal'});
+const ordinalSuffix={one:'st',two:'nd',few:'rd',other:'th'};
+let lineageRequest,lineageSnapshot;
+
+function lineageSection(track){
+  const choices=[lineageSnapshot?.[track.id],track.generation_lineage,window.GBRArchiveLineage?.[track.id]];
+  const history=choices.filter(rank=>Object.hasOwn(lineageScopes,rank?.scope)&&Number.isSafeInteger(rank.overall)&&rank.overall>0&&
+    typeof rank.through==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(rank.through)&&Number.isFinite(Date.parse(rank.through)))
+    .sort((a,b)=>Object.keys(lineageScopes).indexOf(a.scope)-Object.keys(lineageScopes).indexOf(b.scope)||b.through.localeCompare(a.through))[0];
+  if(!history)return '';
+  const levels=[['overall','All recorded takes'],['song','This song'],['variant','This song + variant'],
+    ['cluster','This variant + cluster'],['style','This variant + cluster + style']];
+  const position=value=>value.toLocaleString('en-GB')+ordinalSuffix[ordinalRules.select(value)];
+  const cells=[];
+  let previous=history.overall;
+  for(const [key,label] of levels){
+    const rank=history[key];
+    if(!Number.isSafeInteger(rank)||rank<1||rank>previous)break;
+    cells.push(`<div><dt>${label}</dt><dd>${position(rank)}</dd></div>`);
+    previous=rank;
+  }
+  const date=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(history.through));
+  return `<section class="story-section story-lineage"><h2>Generation lineage</h2><dl>${cells.join('')}</dl>
+    <p>${lineageScopes[history.scope]} through ${date}</p></section>`;
+}
+function loadLineageSnapshot(){
+  if(lineageRequest||!window.GBR_RELEASE_RESEARCH)return;
+  lineageRequest=fetch(window.GBR_RELEASE_RESEARCH,{cache:'no-store',signal:AbortSignal.timeout(4000)})
+    .then(response=>response.ok?response.json():null).then(snapshot=>{
+      if(snapshot?.format==='gbr-public-research-v1'&&snapshot.generation_lineage){
+        lineageSnapshot=snapshot.generation_lineage;
+        if(openTab==='story')renderStoryPanel();
+      }
+    }).catch(()=>{});
+}
 function renderStoryPanel(){
   const t=tracks[index];if(!t){ui.panelBody.innerHTML='<div class="track-empty">NO TRACK SELECTED</div>';return}
   const p=t.provenance||{},song=p.song||{},version=p.version||{};
@@ -6884,10 +6921,14 @@ function renderStoryPanel(){
     ['Batch size',g.batchSize]
   ].filter(([,v])=>v!==''&&v!==null&&v!==undefined);
   const factHtml=facts.length?`<section class="story-section story-facts"><h2>Parameters</h2><dl>${facts.map(([k,v])=>`<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl></section>`:'';
-  const empty=!songBlock&&!versionBlock&&!factHtml;
-  ui.panelBody.innerHTML=`<article class="story-panel"><header class="story-hero"><small>BEHIND THE SONG</small><h1>${escapeHtml(titleOf(t))}</h1><p>${escapeHtml(variantOf(t))}</p></header>${empty?'<div class="track-empty">No story or inspiration has been added for this track yet.</div>':songBlock+versionBlock+factHtml}</article>`
+  const lineage=lineageSection(t);
+  const empty=!songBlock&&!versionBlock&&!factHtml&&!lineage;
+  ui.panelBody.innerHTML=`<article class="story-panel"><header class="story-hero"><small>BEHIND THE SONG</small><h1>${escapeHtml(titleOf(t))}</h1><p>${escapeHtml(variantOf(t))}</p></header>${empty?'<div class="track-empty">No story or inspiration has been added for this track yet.</div>':lineage+songBlock+versionBlock+factHtml}</article>`
 }
-function openStoryPanel(){openSidePanel('story','Behind the Song',renderStoryPanel);}
+function openStoryPanel(){
+  openSidePanel('story','Behind the Song',renderStoryPanel);
+  if(openTab==='story')loadLineageSnapshot();
+}
 function trackValue(t,key){if(key==='title')return titleOf(t);if(key==='variant')return variantOf(t);if(key==='parent')return t.genre?.parent_genre||'';if(key==='child')return t.genre?.child_genre||'';if(key==='order')return Number(t.genre?.taxonomy_order??1e9);return''}
 function renderTrackBrowser(){
   const body=$('drawerTracks');

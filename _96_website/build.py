@@ -71,6 +71,9 @@ def stage(root, target):
     history = root / '_data/release-dates.json'
     release_dates = json.loads(read_json(history)) if history.is_file() else {}
     (target / 'release-dates.js').write_text('window.GBRReleaseDates='+json.dumps(release_dates,ensure_ascii=True,separators=(',',':'))+';\n',encoding='utf-8')
+    lineage_file = root / '_data/release-lineage.json'
+    lineage = json.loads(read_json(lineage_file))['tracks'] if lineage_file.is_file() else {}
+    (target / 'release-lineage.js').write_text('window.GBRArchiveLineage='+json.dumps(lineage,ensure_ascii=True,separators=(',',':'))+';\n',encoding='utf-8')
     shutil.copyfile(root / 'showcase-host.js', target / 'showcase-host.js')
     shutil.copyfile(root / 'releases.js', target / 'releases.js')
     shutil.copyfile(root / 'gallery.js', target / 'gallery.js')
@@ -87,7 +90,7 @@ def stage(root, target):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
-        for asset in ('release-dates.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js','play-queue.js','playback-panels.css'):
+        for asset in ('release-dates.js','release-lineage.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js','play-queue.js','playback-panels.css'):
             digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
         (target/name).write_text(html,encoding='utf-8')

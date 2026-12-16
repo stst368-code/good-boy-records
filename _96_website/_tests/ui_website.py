@@ -100,6 +100,18 @@ def main():
                 page.locator('#panelClose').click()
                 page.locator('#storyButton').click()
                 assert page.locator('#panelBody').inner_text().strip()
+                page.evaluate('''()=>{
+                    const earlier=tracks.findIndex(track=>track.id==='dogtushya-operatic');
+                    if(earlier>=0)select(earlier,false);
+                }''')
+                archive=page.locator('.story-lineage')
+                assert '15 Nov 2026' in archive.inner_text()
+                assert archive.locator('dd').all_text_contents()==['91st','4th']
+                page.evaluate('''()=>{
+                    tracks[index].generation_lineage={scope:'studio',through:'2026-12-16',overall:3000,song:50,variant:13,cluster:2,style:1};
+                    renderStoryPanel();
+                }''')
+                assert archive.locator('dd').all_text_contents()==['3,000th','50th','13th','2nd','1st']
                 page.evaluate('Object.assign(tracks[index],{song_id:"13",variant_id:"2",explicit:false,generation_datetime:"2610190201"});renderStoryPanel()')
                 facts=page.locator('#panelBody').inner_text()
                 for label in ['Song ID','Variant ID','Explicit','No','2610190201']:

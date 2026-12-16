@@ -1,5 +1,6 @@
 """Explicit publication copies verified assets; private preparation never enters a catalogue."""
 import json
+from _gbr_generation_lineage import LEDGER_ROWS, projection, rank_history
 from .codec import canonical,sha,MAX_JSON
 from .core import Conflict,now
 from _gbr_preparation.release_catalogue import (FIRST_PUBLICATION_SQL,destination,display_title,
@@ -41,10 +42,14 @@ async def options(studio,gid,value):
         from _gbr_alignment_study import comparison
         automatic=await studio.alignment(gid,identifier=current['project']['alignment_task_id'])
         study,_=comparison(automatic,current['project'],current['source_duration'])
+    lineage=projection(manifest.get('generation_lineage'))
+    if lineage is None:
+        rows=await studio.db.all(LEDGER_ROWS)
+        lineage=rank_history(rows,scope='synced',through=now()[:10]).get(manifest['recording']['audio_id'])
     return {'master_id':master['id'],'artwork_id':art,'artwork_layers':layers,'alignment_analysis':study,'include_flac':value.get('include_flac',True) is True,
         'timed_lyrics':value.get('timed_lyrics') is True,'visibility':visibility,'metadata':meta,
         'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id'],
-        'track_censor_phrases':await studio.track_censor_rules(gid) if value.get('timed_lyrics') is True else []}
+        'track_censor_phrases':await studio.track_censor_rules(gid) if value.get('timed_lyrics') is True else [],'generation_lineage':lineage}
 
 
 async def publish(studio,public,task,assets,device,token):
@@ -99,6 +104,11 @@ async def publish(studio,public,task,assets,device,token):
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
     if layers:track['artwork_layers']={role:urls[logical] for role,logical in depth_files.items()}
     if study:=settings.get('alignment_analysis'):track['alignment_analysis']=study
+    lineage=projection(settings.get('generation_lineage'))
+    previous_lineage=projection(old.get('generation_lineage'))
+    if previous_lineage and (not lineage or previous_lineage['scope']=='studio' and lineage['scope']!='studio'):
+        lineage=previous_lineage
+    if lineage:track['generation_lineage']=lineage
     for key in ('legacy_id','story','provenance','model','generation'):
         if key in old:track[key]=old[key]
     if 'model' not in track:

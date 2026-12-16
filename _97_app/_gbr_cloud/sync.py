@@ -44,7 +44,9 @@ def related_records(database,gid,*,bookmark=False):
 
 
 def bundle(prep,gid,*,bookmark=False):
+    from _gbr_generation_lineage import LEDGER_ROWS,rank_history
     from _gbr_preparation.waveform import waveform
+    from .core import now
     import soundfile as sf
     if bookmark:
         row=prep.capture.recording(gid)
@@ -81,6 +83,10 @@ def bundle(prep,gid,*,bookmark=False):
     payload={'recording':recording,'source':source_info,'song':{**song,'input_artifact_id':song.get('source_artifact_id')},'task_summaries':summaries,
              'initial_revision_id':song['revision_id'],'assets':assets,'waveform':waveform(prep,gid,source_id,ready=not bookmark),
              'editorial':prep.editorial(gid,source_id,ready=not bookmark),'yaml':meta,'identity':prep.metadata.catalogue(gid),'records':related_records(prep.db.path,gid,bookmark=bookmark)}
+    if not bookmark:
+        lineage=rank_history(prep.db.all(LEDGER_ROWS),scope='studio',through=now()[:10]).get(recording['audio_id'])
+        if lineage:
+            payload['generation_lineage']=lineage
     return payload,paths
 
 

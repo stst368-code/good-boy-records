@@ -20,6 +20,7 @@ from .service import canonical, digest, now
 from .editorial import lighting
 from .release_catalogue import (POINTER, FIRST_PUBLICATION_SQL, destination, display_title,
                                 read_catalogue, remove_other, release_url, retain_release_date)
+from _gbr_generation_lineage import LEDGER_ROWS, public_lineage, rank_history
 
 PUBLIC_BASE = 'https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
 DEFAULTS = {'endpoint': '', 'bucket': '', 'public_base': PUBLIC_BASE,
@@ -264,9 +265,27 @@ class Publisher:
             store.upload({'path':str(path),'key':key,'sha256':sha,'size':path.stat().st_size,'content_type':'application/json'})
             origin=urlparse(settings['website_url']);store.public_check(settings['public_base']+'/'+key,origin.scheme+'://'+origin.netloc)
             manifest={'format':'gbr-public-research-v1','url':settings['public_base']+'/'+key,'sha256':sha,'recordings':payload['count'],'generated_at':payload['generated_at']}
+            manifest['generation_lineage']=self.research_lineage(store,payload['generated_at'][:10])
             store.compare_put(pointer,encoded(manifest),etag=etag)
         self.db.execute("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))
         return manifest
+
+    def research_lineage(self,store,through):
+        live,_=read_catalogue(store)
+        catalogue=self.root/'_96_website/_data/catalogue.json'
+        historical=self.root/'_96_website/_data/_analytics/generations.json'
+        saved=json.loads(catalogue.read_text(encoding='utf-8-sig')).get('tracks',[]) if catalogue.is_file() else []
+        legacy_rows=json.loads(historical.read_text(encoding='utf-8')).get('generations',[]) if historical.is_file() else []
+        active={track['id']:track for track in [*saved,*live['tracks']]}
+        for identifier in live.get('withdrawn',[]):
+            active.pop(identifier,None)
+        records=self.db.all(LEDGER_ROWS)
+        receipts=self.db.all("""SELECT g.audio_id recording_id,
+            coalesce(json_extract(t.recipe_json,'$.track.id'),json_extract(t.recipe_json,'$.legacy_track.id')) release_id
+            FROM processing_tasks t JOIN generations g ON g.id=t.generation_id
+            WHERE t.status='done' AND t.kind IN ('release_prepare','showcase_move')""")
+        ranks=rank_history(records,scope='studio',through=through)
+        return public_lineage(active.values(),records,ranks,legacy_rows=legacy_rows,receipts=receipts)
 
     def eligible(self, gid):
         self.prep.require()
@@ -611,6 +630,9 @@ class Publisher:
                     if key in old:track[key]=old[key]
                 if track.get('lyrics_url') and old.get('lyrics',{}).get('wordTiming') and not options.get('timed_lyrics'):
                     track['lyrics']['wordTiming']={**old['lyrics']['wordTiming'],'src':track['lyrics_url']}
+            history=rank_history(self.db.all(LEDGER_ROWS),scope='studio',through=now()[:10])
+            if lineage:=history.get(row['audio_id']):
+                track['generation_lineage']=lineage
             recipe={'options':options,'track':track,'files':files,'source_sha256':task['input_sha256'],
                     'yaml_sha256':row['yaml_sha256'],'editorial':{k:editorial[k] for k in ('lyric_task_id','lighting_task_id','feature_artifact_id')},
                     'destination':{k:settings[k] for k in ('endpoint','bucket','public_base','website_url')}}
