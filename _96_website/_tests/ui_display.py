@@ -113,11 +113,12 @@ def main():
                 page.locator('.track-song-group summary').first.click()
                 assert page.locator('.track-version-row:visible').count() > 0
                 page.locator('#panelClose').click()
-                page.locator('#filterButton').click()
+                page.locator('#tracksButton').click();page.locator('.track-filter-details > summary').click()
+                page.locator('.drawer-filter-choices details').first.locator('summary').click()
                 before = page.evaluate('tracks.filter(isTrackEligible).length')
-                page.locator('.filter-clusters button').first.click()
+                page.locator('#drawerFilters input[data-filter-type=cluster]').first.click()
                 assert page.evaluate('tracks.filter(isTrackEligible).length') < before
-                page.locator('.filter-clusters button').first.click()
+                page.locator('#drawerFilters input[data-filter-type=cluster]').first.click()
                 page.locator('#panelClose').click()
                 if width >= 1440:
                     # Canvas painting and pointer selection must agree at the
@@ -135,21 +136,21 @@ def main():
                 frame.locator('#sideCount').wait_for(state='attached')
                 if width > 900:
                     layout = frame.locator('.lab-body').bounding_box()
-                    assert layout['width'] >= width * .98
-                    assert frame.locator('.lab-side').bounding_box()['x'] <= 1
+                    assert layout['width'] >= page.locator('#sidePanel').bounding_box()['width'] - 40
+                    assert frame.locator('.lab-side').bounding_box()['x'] >= layout['x']-1
                     frame.locator('[data-open-choose]').first.click()
                     frame.locator('.ef-palette').wait_for()
                     palette = frame.locator('.ef-palette').bounding_box()
                     assert palette['x'] >= 0 and palette['x']+palette['width'] <= width+1
                     assert palette['y'] >= 0 and palette['y']+palette['height'] <= height+1
                 frame.locator('.home-link').click()
-                page.wait_for_function('!document.body.classList.contains("gbr-observatory-open")')
+                page.wait_for_function('openTab===null')
                 if width == 3840:
                     # Moving a window to a smaller display must recompute both
                     # geometry and the phone dock, without a reload.
                     page.set_viewport_size({'width':390,'height':844})
                     page.wait_for_function('document.querySelector("#playingCoverScreen").getBoundingClientRect().width===252')
-                    assert page.locator('.hardware').bounding_box()['height'] == 164
+                    assert page.locator('.hardware').bounding_box()['height'] == 88
                 results.append({'width':width,'height':height,'density':density,'sleeve':sleeve['width'],'passed':True})
                 print(json.dumps(results[-1]), flush=True)
                 page.close()

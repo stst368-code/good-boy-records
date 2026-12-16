@@ -99,6 +99,7 @@ def main():
                 else:
                     assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
 
+                if metrics['mobile']:page.locator('#mobileMixToggle').click()
                 dial = page.locator('#mobileCensor' if metrics['mobile'] else '#deskCensor')
                 controls = dial.locator('../..')
                 dj = controls.get_by_role('button', name='DJ Kristoff')
@@ -112,22 +113,23 @@ def main():
                 assert off.bounding_box()['x'] < corporate.bounding_box()['x']
                 for control in (dj, dial, off, profanity, corporate):
                     rect = control.bounding_box()
-                    rack = metrics['rack']
+                    box=page.locator('.hardware').bounding_box()
+                    rack=dict(x=box['x'],y=box['y'],right=box['x']+box['width'],bottom=box['y']+box['height'])
+                    assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
+                    assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
                 if width in (1440, 390):
-                    page.locator('#filterButton').click()
+                    page.locator('#tracksButton').click()
+                    if page.locator('.track-filter-details').get_attribute('open') is None:
+                        page.locator('.track-filter-details > summary').click()
                     assert page.locator('#releaseDateFrom').is_disabled()
                     assert page.locator('#releaseDateTo').is_disabled()
                     assert page.locator('#releaseDateFromLabel').inner_text() == '1 Dec 2026'
                     assert page.locator('#releaseDateToLabel').inner_text() == '1 Dec 2026'
                     assert page.locator('#filterEligibleCount').inner_text() == '1 / 1'
-                    page.locator('#panelClose').click()
-                    page.locator('#tracksButton').click()
                     release=page.locator('.track-version-row time')
                     assert release.get_attribute('datetime') == '2026-12-01'
                     assert release.inner_text() == '1 Dec 2026'
                     page.locator('#panelClose').click()
-                    assert rack['x'] <= rect['x'] and rect['x'] + rect['width'] <= rack['right'] + 1, (width, rect, rack)
-                    assert rack['y'] <= rect['y'] and rect['y'] + rect['height'] <= rack['bottom'] + 1, (width, rect, rack)
                 if width in (1440, 390, 844):
                     for option, label in ((profanity, 'Profanity'), (corporate, 'Corporate'), (off, 'Off')):
                         option.click()
@@ -166,21 +168,26 @@ def main():
 
                 # Opening, navigating, resizing and closing the guide retain the
                 # exact player element, source, track and advancing audio clock.
-                page.evaluate('''async()=>{await audio.play();window.playerEvents={pause:0,seeking:0,loadstart:0};
-                    for(const event of Object.keys(playerEvents))audio.addEventListener(event,()=>playerEvents[event]++);
+                if metrics['mobile']:
+                    page.locator('#mobilePlayerToggle').click()
+                page.evaluate('audio.play()')
+                page.wait_for_function('!audio.seeking')
+                page.evaluate('''()=>{
+                    window.playerEvents={pause:0,seeking:0,loadstart:0};window.playerEventScope=new AbortController();
+                    for(const event of Object.keys(playerEvents))audio.addEventListener(event,()=>playerEvents[event]++,{signal:playerEventScope.signal});
                     window.guideBefore={time:audio.currentTime,src:audio.currentSrc,index,url:location.href};}''')
                 page.locator('#knowledgeButton').click()
+                page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
                 frame = page.frame_locator('#gbrMaking iframe')
-                frame.get_by_role('tab', name='2. Generation', exact=True).click()
-                frame.locator('[data-node=quick-lab]').click()
-                assert frame.locator('#detailTitle').inner_text() == 'Quick Lab'
+                frame.get_by_role('tab', name='2. Generation', exact=True).press('Enter')
+                frame.locator('[data-node=quick-lab]').press('Enter')
+                frame.locator('#detailTitle',has_text='Quick Lab').wait_for()
                 guide = page.locator('#gbrMaking').bounding_box()
                 nav = page.locator('#utilityNav').bounding_box()
-                assert guide['y'] >= nav['y'] + nav['height'] - 1
                 if metrics['mobile']:
-                    assert guide['y'] + guide['height'] <= metrics['rack']['y'] + 1
+                    assert guide['y'] + guide['height'] <= nav['y'] + 1
                 else:
-                    assert guide['x'] >= metrics['rack']['right'] - 1
+                    assert guide['x'] >= nav['x'] + nav['width'] - 1
                     page.evaluate('testMode=true')
                     page.wait_for_function('ui.vuL.style.transform==="rotate(43deg)"')
                     page.evaluate('testMode=false')
@@ -188,26 +195,27 @@ def main():
                     page.set_viewport_size({'width': 844, 'height': 390})
                     page.wait_for_function('document.documentElement.dataset.playerLayout==="landscape"&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
                     page.set_viewport_size({'width': width, 'height': height})
-                    page.wait_for_function('document.documentElement.dataset.playerLayout==="portrait"&&document.querySelector(".hardware").getBoundingClientRect().height===164&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
+                    page.wait_for_function('document.documentElement.dataset.playerLayout==="portrait"&&document.querySelector(".hardware").getBoundingClientRect().height===88&&document.getElementById("gbrMaking").getBoundingClientRect().bottom<document.querySelector(".hardware").getBoundingClientRect().top')
                 for control in ['#play', '#prev', '#next']:
                     assert page.locator(control).evaluate('e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}'), (width, control)
                 page.wait_for_timeout(180)
                 assert page.evaluate('!audio.paused&&audio.currentTime>guideBefore.time&&audio.currentSrc===guideBefore.src&&index===guideBefore.index&&location.href===guideBefore.url')
-                assert page.evaluate('playerEvents') == {'pause': 0, 'seeking': 0, 'loadstart': 0}
+                assert (events := page.evaluate('playerEvents')) == {'pause': 0, 'seeking': 0, 'loadstart': 0}, (width, events)
                 if args.screenshots:
                     page.screenshot(path=str(args.screenshots / f'guide-{width}.png'))
-                page.locator('#gbrMakingClose').click()
-                assert not page.locator('#gbrMaking').is_visible()
+                page.locator('#panelClose').click()
+                page.locator('#gbrMaking').wait_for(state='hidden')
                 page.locator('#knowledgeButton').click()
-                assert frame.locator('#detailTitle').inner_text() == 'Quick Lab'
+                page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
+                frame.locator('#detailTitle',has_text='Quick Lab').wait_for()
                 if width == 1440:
                     frame.locator('.back-player').click()
                 else:
-                    frame.locator('#detailTitle').click(); page.keyboard.press('Escape')
-                page.wait_for_function('!document.body.classList.contains("gbr-making-open")')
+                    frame.locator('.back-player').press('Escape')
+                page.wait_for_function('openTab===null')
                 assert not page.evaluate('audio.paused')
-                assert page.evaluate('playerEvents') == {'pause': 0, 'seeking': 0, 'loadstart': 0}
-                page.evaluate('audio.pause()')
+                assert (events := page.evaluate('playerEvents')) == {'pause': 0, 'seeking': 0, 'loadstart': 0}, (width, events)
+                page.evaluate('playerEventScope.abort();audio.pause()')
                 results.append({'width': width, 'height': height, 'passed': True})
                 print(json.dumps(results[-1]), flush=True)
             browser.close()

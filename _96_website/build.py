@@ -120,11 +120,7 @@ def stage(root, target):
         shutil.copyfile(document, path)
     subprocess.run([sys.executable, str(root / '_tools/build_knowledge_manifest.py'),
                     str(target / 'knowledge-manifest.json')], cwd=root, check=True)
-    subprocess.run([sys.executable, str(root / '_tools/integrate_analytics.py'),
-                    str(target / 'index.html'), str(target / 'landscape.html')], cwd=root, check=True)
     making = stage_making(root, target)
-    subprocess.run([sys.executable, str(root / '_tools/integrate_making.py'),
-                    str(target / 'index.html'), str(target / 'landscape.html')], check=True)
     # A separate unlisted page reuses the player and its public asset allow-list.
     hidden_page=(target/'index.html').read_text(encoding='utf-8')
     hidden_page=hidden_page.replace('<body data-power="on">','<body data-power="on" data-library="hidden">',1)
@@ -135,7 +131,7 @@ def stage(root, target):
     (target/'easter.html').write_text(easter_page,encoding='utf-8')
     (target / '.nojekyll').write_text('', encoding='utf-8')
     player = (target / 'index.html').read_text(encoding='utf-8')
-    for anchor in ('crossorigin="anonymous"', 'id="knowledgeButton"', 'FALLBACK_ART', 'id="gbrAnalyticsButton"', 'id="gbrObservatory"'):
+    for anchor in ('crossorigin="anonymous"', 'id="knowledgeButton"', 'FALLBACK_ART', 'id="gbrAnalyticsButton"', 'id="sidePanel"'):
         if anchor not in player:
             raise ValueError('Player integration missing: ' + anchor)
     knowledge = json.loads(read_json(target / 'knowledge-manifest.json'))

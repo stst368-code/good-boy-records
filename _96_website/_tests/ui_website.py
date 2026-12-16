@@ -90,11 +90,12 @@ def main():
                 assert page.locator('.track-song-group').count()>0
                 page.locator('#tracksButton').click()
                 page.wait_for_function('openTab===null')
-                page.locator('#filterButton').click()
+                page.locator('#tracksButton').click();page.locator('.track-filter-details > summary').click()
+                page.locator('.drawer-filter-choices details').first.locator('summary').click()
                 before = page.evaluate('tracks.filter(isTrackEligible).length')
-                page.locator('.filter-clusters button').first.click()
+                page.locator('#drawerFilters input[data-filter-type=cluster]').first.click()
                 assert page.evaluate('tracks.filter(isTrackEligible).length') < before
-                page.locator('.filter-clusters button').first.click()
+                page.locator('#drawerFilters input[data-filter-type=cluster]').first.click()
                 assert page.evaluate('tracks.filter(isTrackEligible).length') == before
                 page.locator('#panelClose').click()
                 page.locator('#storyButton').click()
@@ -109,7 +110,7 @@ def main():
                 guide.locator('[role=tab]').first.wait_for()
                 assert guide.locator('[role=tab]').count() == 5
                 guide.locator('.back-player').click()
-                page.wait_for_function('!document.body.classList.contains("gbr-making-open")')
+                page.wait_for_function('openTab===null')
                 for hidden in (False, True):
                     page.evaluate('setEasterState('+str(hidden).lower()+');select('+('0' if hidden else 'Math.min(4,tracks.length-1)')+',false)')
                     identifier = page.evaluate('tracks[index].id')
@@ -144,7 +145,7 @@ def main():
                 assert '0' in frame.locator('#metrics').inner_text()
                 frame.locator('#reset').click()
                 frame.locator('.home-link').click()
-                page.wait_for_function('!document.body.classList.contains("gbr-observatory-open")')
+                page.wait_for_function('openTab===null')
                 completed.append({'route':prefix,'width':width,'passed':True})
                 print(json.dumps(completed[-1]),flush=True)
                 context.close()

@@ -58,3 +58,6 @@ body.explorer-active.ef-filters-open .filter-bank,body.explorer-active.ef-filter
 .research-source [hidden],.research-tag-controls[hidden],#tagsNav[hidden]{display:none!important}
 .tag-positive{color:#a7c993}.tag-negative{color:#e19b8b}.research-table small{white-space:nowrap}
 @media(max-width:700px){.research-table th,.research-table td{display:table-cell!important}.research-table{min-width:650px}.research-source{grid-template-columns:minmax(0,1fr)}.research-tag-controls{grid-template-columns:minmax(0,1fr)}}
+
+body.alignment-active :is(.filter-bank,.research-source,#metrics){display:none!important}
+body.alignment-active .research-table th,body.alignment-active .research-table td{white-space:nowrap}

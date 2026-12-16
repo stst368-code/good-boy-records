@@ -118,3 +118,39 @@ function researchDetail(row){
  const definitions=new Map(researchSources.platform.tag_definitions.map(t=>[t.id,t]));
  return `<div class="drawer-grid">${fields.map(([key,value])=>`<div class="drawer-field"><small>${safe(key)}</small><strong>${safe(value??'—')}</strong></div>`).join('')}</div><h3>Current review observations</h3>${row.current_reviews.map(r=>`<p>${safe(r.review_id.slice(0,8))} · revision ${r.revision} · ${r.tags.length?r.tags.map(t=>`<span class="tag-${t.polarity}">${t.polarity==='positive'?'+':'−'} ${safe(definitions.get(t.tag_id)?.label||t.tag_id)}</span>`).join(' · '):r.tags_recorded?'No tags selected':'Tag capture unavailable'}</p>`).join('')||'<p>Awaiting review.</p>'}`;
 }
+
+let alignmentReleases=null,alignmentRequest=null;
+
+function alignmentResearch(){
+ if(alignmentReleases===null){
+  alignmentRequest||=GBRloadReleases({tracks:[]}).then(result=>{
+   alignmentReleases=result.tracks.map(track=>track.alignment_analysis).filter(report=>report?.version===1&&report.lanes);
+   if(view==='alignment')render();
+  });
+  return '<p class="notice">Loading published alignment comparisons…</p>';
+ }
+ if(!alignmentReleases.length)return '<p class="notice">Publish a track with approved lyrics and a recorded alignment comparison to start this dataset.</p>';
+ const duration=report=>report.audio_seconds<180?'Under 3 minutes':report.audio_seconds<300?'3 to under 5 minutes':'5 minutes and longer';
+ const byWindow=report=>report.window_seconds?report.window_seconds+' seconds':'Earlier alignment';
+ function cohortTable(group){
+  const cohorts=new Map();
+  for(const report of alignmentReleases){
+   const category=group(report);
+   if(!cohorts.has(category))cohorts.set(category,[]);
+   cohorts.get(category).push(report);
+  }
+  const lines=[];
+  for(const [category,reports] of cohorts)for(const id of ['primary','secondary']){
+   const lanes=reports.map(report=>report.lanes[id]||{});
+   const sum=key=>lanes.reduce((total,lane)=>total+(Number(lane[key])||0),0);
+   const compared=sum('compared'),adjusted=sum('adjusted');
+   const songs=lanes.filter(lane=>lane.compared||lane.estimated_initially).length;
+   if(!songs)continue;
+   lines.push(`<tr><td>${safe(category)}</td><td>${id==='primary'?'Primary':'Backing'}</td><td>${songs}</td><td>${compared}</td><td>${adjusted}</td><td>${compared?Math.round(sum('start_error_ms')/compared)+' ms':'—'}</td><td>${compared?Math.round(sum('end_error_ms')/compared)+' ms':'—'}</td><td>${sum('estimated_initially')}</td></tr>`);
+  }
+  return `<div class="plot"><table class="vault-table research-table"><thead><tr><th>Cohort</th><th>Vocals</th><th>Tracks</th><th>Compared words</th><th>Adjusted</th><th>Mean start change</th><th>Mean end change</th><th>Initial estimates</th></tr></thead><tbody>${lines.join('')}</tbody></table></div>`;
+ }
+ const note='Adjustments count changes of at least 20 ms. Mean changes use all compared words. Initial estimates and timings already checked when alignment ran are excluded from those means.';
+ return panel('By track length',alignmentReleases.length+' PUBLISHED COMPARISONS',cohortTable(duration),note,true)+
+        panel('By refinement window','CONFIGURED PRIMARY WINDOW',cohortTable(byWindow),'Backing searches use windows of up to 12 seconds. Song selection and manual editing also affect these comparisons.',true);
+}

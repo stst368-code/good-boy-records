@@ -109,9 +109,9 @@ def main():
             assert page.locator('#knowledgeButton').text_content()=='How it’s made'
             page.locator('#knowledgeButton').click();frame=page.frame_locator('#gbrMaking iframe');frame.locator('[role=tab]').first.wait_for()
             assert page.locator('body').get_attribute('data-view')=='tracks'
-            frame.locator('.back-player').click();page.wait_for_function('!document.body.classList.contains("gbr-making-open")')
+            frame.locator('.back-player').click();page.wait_for_function('openTab===null')
             page.keyboard.press('k');frame.get_by_role('button',name='Evidence & analytics',exact=True).click();frame.get_by_role('link',name='Open the Signal Observatory →',exact=True).click()
-            page.wait_for_function('document.body.classList.contains("gbr-observatory-open") && !document.body.classList.contains("gbr-making-open")')
+            page.wait_for_function('openTab==="analytics"')
             page.close();browser.close()
         server.shutdown()
     assert not errors,errors

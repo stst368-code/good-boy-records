@@ -60,12 +60,15 @@ def main():
                 profanity=page.locator('.censor-dial:has(#mobileCensor) [data-censor-detent=profanity]')
                 corporate=page.locator('.censor-dial:has(#mobileCensor) [data-censor-detent=corporate]')
                 if mobile:
+                    page.locator('#mobileMixToggle').click()
                     off.click()
                     assert off.get_attribute('aria-pressed')=='true'
                 else:
                     dial.press('Home')
                     assert dial.get_attribute('aria-valuetext')=='Off'
+                if mobile:page.locator('#mobilePlayerToggle').click()
                 page.locator('#play').click();page.wait_for_function('()=>!audio.paused&&audio.currentTime>.3')
+                if mobile:page.locator('#mobileMixToggle').click()
                 page.evaluate('updateLyrics(true)')
                 assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='fuck'
                 assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='death'

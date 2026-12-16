@@ -16,6 +16,8 @@ window.GBRloadReleases=async function(base,{hidden=false,room=null}={}){
     for(const track of data.tracks){
       if(!track||!validId(track.id)||!(track.id.startsWith('gbr-')||track.legacy_id===track.id&&/^[a-zA-Z0-9]{8}$/.test(track.shareToken||''))||ids.has(track.id)||typeof track.displayTitle!=='string'||
          !track.audio?.sources?.mp3||![track.audio.sources.mp3,track.audio.sources.flac,track.artwork_url,track.lyrics_url,track.playback_url].every(safeUrl))throw Error('Invalid public release');
+      const layers=track.artwork_layers;
+      if(layers&&!['background','middle','foreground'].every(role=>typeof layers[role]==='string'&&safeUrl(layers[role])))delete track.artwork_layers;
       ids.add(track.id);
     }
     if(data.withdrawn!==undefined&&(!Array.isArray(data.withdrawn)||!data.withdrawn.every(validId)))throw Error('Invalid withdrawal list');

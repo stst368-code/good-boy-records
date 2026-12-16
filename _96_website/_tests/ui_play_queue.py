@@ -92,11 +92,11 @@ def main():
                 page.goto(f'http://127.0.0.1:{server.server_port}/')
                 page.wait_for_function('tracks.length===5 && audio.readyState>=1')
                 page.evaluate("window.GBRReleaseDates.amber='2026-09-01'")
-                nav = page.locator('#utilityNav button')
+                nav = page.locator('#utilityNav button:visible')
                 assert all(0 <= (b := item.bounding_box())['x'] and b['x'] + b['width'] <= width + 1
                            for item in nav.all())
 
-                page.locator('#filterButton').click()
+                page.locator('#tracksButton').click();page.locator('.track-filter-details > summary').click()
                 lower = page.get_by_role('slider', name='Release date from')
                 upper = page.get_by_role('slider', name='Release date to')
                 assert lower.get_attribute('min') == str(day('2026-09-01'))
@@ -134,7 +134,15 @@ def main():
                     return page.evaluate('tracks[index].id')
 
                 assert set(queued()) == {'coast', 'dust'} - {selected()}
-                page.locator('#filterButton').click()
+                assert page.locator('#drawerTracks').is_visible() is not mobile
+                if mobile:
+                    page.locator('#mobileMixToggle').click()
+                    assert page.locator('#mobileCensor').is_visible()
+                    assert page.locator('#mobileDjKristoff').is_visible()
+                    page.locator('#mobilePlayerToggle').click()
+                    assert page.locator('#play').is_visible()
+                    page.locator('#queueButton').click()
+                page.locator('#tracksButton').click()
                 page.locator('#releaseDateClear').click()
                 page.locator('#queueButton').click()
                 order = page.locator('#queueSort')

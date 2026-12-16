@@ -53,7 +53,7 @@ class BuildTests(unittest.TestCase):
         website.build(self.root)
         self.assertEqual(first, fingerprints(self.root / '_site'))
         self.assertEqual((self.root / '_site/index.html').read_text().count('id="gbrAnalyticsButton"'), 1)
-        self.assertNotIn('id="gbrAnalyticsButton"', (self.root / '_templates/landscape.html').read_text())
+        self.assertIn('id="gbrAnalyticsButton"', (self.root / '_templates/landscape.html').read_text())
 
     def test_bad_catalogue_keeps_previous_completed_build(self):
         website.build(self.root)
