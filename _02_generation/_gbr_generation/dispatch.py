@@ -172,8 +172,9 @@ class Dispatcher:
             known=set()
             for task in batch_tasks:
                 identifier=task.get('worker_id') or connection_key(task['connection'])
-                paused=task['status']=='paused' or (self.g.runtime/'app_jobs'/task['id']/'pause').exists()
-                if task['active'] or (paused and identifier not in explicit):known.add(identifier)
+                if task['active'] or (identifier not in explicit and
+                        (task['status']=='paused' or (self.g.runtime/'app_jobs'/task['id']/'pause').exists())):
+                    known.add(identifier)
             selected=manifest.get('selection',{}).get('resolved_worker_id')
             candidates={e['id']:e for e in entries} if automatic else {}
             candidates.update({e['id']:e for e in registered if e['enabled'] and

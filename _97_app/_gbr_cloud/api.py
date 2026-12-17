@@ -410,8 +410,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def finish(gid:str,request:Request):
         from .publication import options
         s=studio(request);value=await body(request);checked=await options(s,gid,value)
-        return await s.enqueue(gid,'release_prepare',{'release_options':checked,'song_project_id':checked['song_project_id'],
-            'pickup':value.get('pickup','automatic'),'allow_low_power':value.get('allow_low_power') is True})
+        revision=checked.pop('song_project_id')
+        return await s.enqueue(gid,'release_prepare',{'release_options':checked,'pickup':value.get('pickup','automatic'),
+            'allow_low_power':value.get('allow_low_power') is True},expected_revision=revision)
     @app.get('/api/preparation/projects/{gid}/render-advice')
     async def render_advice(gid:str,request:Request,kind:str='mix_master'):
         from _gbr_render_policy import requirements,assess

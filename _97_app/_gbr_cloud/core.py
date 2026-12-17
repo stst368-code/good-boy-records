@@ -255,10 +255,11 @@ class CloudStudio:
             result.append(value)
         return {'enabled':True,'projects':result,'ffmpeg':True,'cloud':True,'reference_root':'','worker_root':''}
 
-    async def enqueue(self,gid,kind,body):
+    async def enqueue(self,gid,kind,body,*,expected_revision=None):
         head,manifest=await self.manifest(gid);project=await self.project(gid)
         revision=body.get('song_project_id') or project['revision_id']
-        if revision!=project['revision_id']:raise Conflict('Save and render the latest project version')
+        if revision!=project['revision_id'] or (expected_revision is not None and revision!=expected_revision):
+            raise Conflict('Save and render the latest project version')
         if kind not in KINDS:raise ValueError('Unknown processing operation')
         mode=pickup(body.get('pickup','automatic'))
         # A fixed saved revision is required; later edits never alter this request.
