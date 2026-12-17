@@ -51,7 +51,7 @@ def build(destination=None):
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py']:
         shutil.copyfile(ROOT/name,code/name)
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_tempo.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:

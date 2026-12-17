@@ -141,6 +141,13 @@ def check(folder,url):
     assert owner.request(take+'/audio',headers={**guest_headers,'Range':'bytes=0-6'},raw=True)==b'example'
     review=owner.request(take+'/review',{'audio_quality':4,'composition':5,'consistency':4,'realism':3},headers=guest_headers)
     assert review['revision']==1
+    assert owner.request(take+'/waveform',headers=guest_headers)['peaks']
+    assert owner.request(take+'/queue',{'field':'bookmarked','enabled':True},headers=guest_headers)['bookmarked']
+    assert owner.request('/api/collaboration/takes?queue=bookmarked',headers=guest_headers)['takes'][0]['generation_id']==gid
+    marker={'id':'1'*32,'seconds':2.5,'category':'glitch'}
+    defects=owner.request(take+'/defects',{'revision':0,'completed':True,'markers':[marker]},headers=guest_headers)
+    assert defects=={'revision':1,'completed':True,'markers':[marker]}
+    assert owner.request(take+'/defects',headers=guest_headers)==defects
     print('Real Workers sign-in, D1 revisions and permissions, private R2 uploads and scoped audio access passed.')
 
 

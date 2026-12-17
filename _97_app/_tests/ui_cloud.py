@@ -61,7 +61,7 @@ def scrub_waveform(page,mobile):
 def main():
     from fastapi.responses import FileResponse,Response
     import uvicorn
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--width',type=int,default=1440)
     parser.add_argument('--height',type=int,default=1050);parser.add_argument('--touch',action='store_true');parser.add_argument('--screenshots',type=Path)
     args=parser.parse_args();errors=[];failed=[]
@@ -300,6 +300,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 link=team.get_by_label('Private setup link').input_value()
                 team.get_by_role('button',name='Close',exact=True).click()
                 page.locator('#cloudReviewTab').click()
+                page.locator('.cloud-review-queue summary').click()
                 page.locator('#reviewList button').click()
                 page.locator('#reviewShare').click()
                 page.get_by_role('button',name='Hide from team').wait_for()
@@ -311,12 +312,18 @@ AudioContext.prototype.createBufferSource=function(...args){
                 guest.get_by_text('Password set. Sign in to Studio.').wait_for()
                 guest.locator('#loginPassword').fill('fixture-reviewer-password')
                 guest.get_by_role('button',name='Sign in',exact=True).click()
-                guest.locator('#reviewList button').click()
+                guest.locator('#reviewTitle').wait_for()
                 assert guest.locator('#preparationTab,#publishedTab,#desktopTab,#workersButton,#reviewShare,#reviewFlag').evaluate_all(
                     'buttons=>buttons.every(button=>button.hidden)')
-                for label in ('Audio quality','Composition','Consistency','Realism'):
-                    guest.locator('#cloudTakeReview').get_by_label(label).select_option('4')
-                guest.get_by_label('Notes',exact=True).fill('Good candidate')
+                guest.locator('#reviewAutoSave').uncheck()
+                for label in ('Audio Quality','Composition','Consistency','Realism'):
+                    guest.locator('#cloudTakeReview').get_by_role('button',name=label+': 4 out of 5').click()
+                guest.locator('#reviewBookmark').click()
+                expect(guest.locator('#reviewBookmark')).to_have_attribute('aria-pressed','true')
+                guest.locator('#reviewDefects summary').click()
+                guest.get_by_role('button',name='Mark review complete').click()
+                guest.get_by_text('Complete · No defects',exact=True).wait_for()
+                guest.get_by_label('Reason',exact=True).fill('Good candidate')
                 guest.get_by_role('button',name='Save review').click()
                 guest.get_by_text('Review saved.',exact=True).wait_for()
                 page.locator('#reviewFeedback').click()

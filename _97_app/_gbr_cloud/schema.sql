@@ -57,6 +57,18 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_take_reviews (
  review_json TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,
  PRIMARY KEY(generation_id,username)
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_review_queue (
+ generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
+ bookmarked INTEGER NOT NULL DEFAULT 0 CHECK(bookmarked IN (0,1)),
+ skipped INTEGER NOT NULL DEFAULT 0 CHECK(skipped IN (0,1)),
+ rejected INTEGER NOT NULL DEFAULT 0 CHECK(rejected IN (0,1)),
+ PRIMARY KEY(generation_id,username)
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_review_defects (
+ generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
+ revision INTEGER NOT NULL,completed INTEGER NOT NULL CHECK(completed IN (0,1)),
+ markers_json TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(generation_id,username)
+);
 CREATE TABLE IF NOT EXISTS gbr_desktop_host (
  slot INTEGER PRIMARY KEY CHECK(slot=1),device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
  last_seen REAL NOT NULL,snapshot_json TEXT NOT NULL DEFAULT '{}'

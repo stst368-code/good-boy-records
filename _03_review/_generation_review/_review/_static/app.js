@@ -1,3 +1,4 @@
+import {mountReviewRatings,REVIEW_SCORES} from '/static/review-ratings.js';
 import {toggleChoices,selectChoices} from "/static/choices.js";
 import {initDefectReview} from "/static/defect-review.js";
 import {formatTime as fmt, initPlayer} from "/static/player.js";
@@ -19,7 +20,7 @@ const studioWorkers=initWorkerStatus({button:$('workersButton'),getWorkers:async
   return rows;
 },open:async()=> (await loadTool('workers')).open()});
 const audio=$('audio'), canvas=$('waveform');
-const DIMENSIONS=['audio_quality','composition','consistency','realism'];
+const DIMENSIONS=REVIEW_SCORES.map(([key])=>key);
 const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
 let toastTimer, loadSequence=0, prefetchTimer, heartbeatTimer, reviewerChanging=false;
 let reviewAudio = null;
@@ -79,16 +80,14 @@ new ResizeObserver(([entry]) => {
   document.documentElement.style.setProperty('--player-height', entry.target.offsetHeight + 'px');
 }).observe($('nowPlaying'));
 function ratingButtons(){
-  for(const row of document.querySelectorAll('.rating')){
-    for(let score=0;score<=5;score++){
-      const button=document.createElement('button');button.type='button';button.textContent=score;button.dataset.score=score;button.setAttribute('aria-pressed','false');const group=[...row.querySelectorAll(".rating-anchor")].find(item=>score>=Number(item.dataset.scoreMin)&&score<=Number(item.dataset.scoreMax));const anchor=group?.querySelector(".anchor-label")?.textContent;button.setAttribute('aria-label',`${row.querySelector('.rating-label span').textContent}: ${score} out of 5${anchor?' — '+anchor:''}`);
-      button.addEventListener('click',guarded(async()=>{
-        if(state.loadingReview||state.submitting||state.advancePending||state.reservationLost||!state.track)return;
-        state.scores[row.dataset.dimension]=score;const missing=DIMENSIONS.findIndex(d=>state.scores[d]===undefined);if(missing>=0)state.ratingIndex=missing;paintRatings();
-        if(state.autoSubmit&&DIMENSIONS.every(d=>state.scores[d]!==undefined))await submitReview();
-      }));row.querySelector('.rating-values').append(button);
-    }
-  }
+  mountReviewRatings($('ratings'),guarded(async(key,score)=>{
+    if(state.loadingReview||state.submitting||state.advancePending||state.reservationLost||!state.track)return;
+    state.scores[key]=score;
+    const missing=DIMENSIONS.findIndex(d=>state.scores[d]===undefined);
+    if(missing>=0)state.ratingIndex=missing;
+    paintRatings();
+    if(state.autoSubmit&&DIMENSIONS.every(d=>state.scores[d]!==undefined))await submitReview();
+  }));
   for(const button of document.querySelectorAll('.help'))button.onclick=()=>toast(button.title);
 }
 function paintRatings(){

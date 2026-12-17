@@ -17,8 +17,19 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .cloud-review-header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .cloud-review-header h1{margin:.4rem 0;font-size:1.5rem}
 #reviewStatus:empty{display:none}
-.cloud-review-layout{display:grid;grid-template-columns:minmax(16rem,1fr) minmax(0,1.5fr);gap:1rem;margin-top:1rem}
-.cloud-review-layout>section,.cloud-review-generation{min-width:0;padding:1rem;border:1px solid #354653;border-radius:9px;background:#14212b}
+.cloud-review-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,25%);align-items:start;gap:1rem;margin-top:1rem}
+#reviewTake{grid-column:1;grid-row:1;min-width:0}
+.cloud-review-queue{grid-column:2;grid-row:1;min-width:0;padding:.65rem;border:1px solid var(--line);border-radius:.55rem;background:var(--panel)}
+.cloud-review-queue label{margin-top:.55rem}
+.cloud-review-queue summary{cursor:pointer;font-weight:650}
+#reviewQueueCount{font-weight:400;color:var(--muted)}
+#cloudReview .autoplay-label{display:inline-flex;align-items:center;gap:.45rem}
+#reviewWaveform{display:block;width:100%;height:100%;min-height:78px;touch-action:pan-y;cursor:crosshair}
+#reviewWaveform[data-selecting=true]{touch-action:none}
+.cloud-wave-status{position:absolute;top:.55rem;left:.65rem;pointer-events:none}
+#cloudReview [data-listen-mode][aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#reviewTake .review-tools{margin:.65rem 0}
+.cloud-review-generation{min-width:0;padding:1rem;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
 #cloudReview h2{margin:0;font-size:1.2rem}
 #cloudReview label,#cloudTeamDialog label:not(.cloud-check){display:grid;gap:.3rem;min-width:0}
 #cloudReview select,#cloudReview textarea,#cloudTeamDialog input:not([type=checkbox]),#cloudTeamDialog select{width:100%;min-width:0;box-sizing:border-box}
@@ -27,7 +38,6 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 button.cloud-take{display:grid;width:100%;gap:.3rem;text-align:left;padding:.7rem;overflow-wrap:anywhere}
 .cloud-take span,#reviewDetails,#reviewFeedbackList article p{font-size:.85rem;color:#b3c8d1}
 .cloud-take[aria-pressed=true]{border-color:#d5ad61;background:#372d1e}
-#reviewAudio{width:100%;height:48px}
 #cloudTakeReview,.team-form{display:grid;gap:.75rem;margin-top:1rem}
 #cloudTakeReview>button{justify-self:start}
 .team-grid,.team-permissions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
@@ -41,7 +51,8 @@ button.cloud-take{display:grid;width:100%;gap:.3rem;text-align:left;padding:.7re
 @media(max-width:640px){
  #cloudReview{padding:.65rem}
  .cloud-review-layout{grid-template-columns:minmax(0,1fr);gap:.65rem}
- .cloud-review-layout>section{padding:.75rem}
+ .cloud-review-queue{grid-column:1;grid-row:1}
+ #reviewTake{grid-column:1;grid-row:2}
  #reviewList{max-height:30dvh;overflow:auto}
  #cloudReview button,#cloudTeamDialog button{min-height:40px}
 }

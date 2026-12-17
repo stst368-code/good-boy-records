@@ -3,6 +3,7 @@ import json
 import re
 
 from fastapi import APIRouter, HTTPException, Request
+from _gbr_review_defects import Assessment, validated_markers
 
 from .access import allowed, may_listen, shared_take, song_key
 from .codec import canonical, sha
@@ -72,13 +73,23 @@ def router(studio,body,media):
         return {'generation_id':gid,'source_sha256':head['source_sha256']}
 
     @routes.get('/takes')
-    async def takes(request:Request,before:int|None=None,track:str|None=None):
+    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all'):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
         if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None}
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
+        filters_sql={
+            'all':'1=1',
+            'unreviewed':'r.revision IS NULL AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0',
+            'reviewed':'r.revision IS NOT NULL',
+            'bookmarked':'q.bookmarked=1',
+            'skipped':'q.skipped=1',
+            'rejected':'q.rejected=1',
+        }
+        if queue not in filters_sql:raise ValueError('Choose a review queue')
         rows=await s.db.all('''SELECT t.rowid AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
             coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
-            json_extract(c.source_json,'$.recording.style') style,
+            json_extract(c.source_json,'$.recording.style') style,s.cluster,
+            coalesce(q.bookmarked,0) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
             coalesce(p.status,'not_selected') publication_status,r.review_json,r.revision review_revision,
             CASE WHEN p.status='selected' THEN (SELECT asset.id FROM gbr_cloud_assets asset
                 JOIN processing_tasks job ON job.id=json_extract(asset.metadata_json,'$.processing_task_id')
@@ -89,8 +100,9 @@ def router(studio,body,media):
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
             LEFT JOIN publishing_selection p USING(generation_id)
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
-            WHERE (? IS NULL OR t.rowid<?) AND (? IS NULL OR t.song_key=?) AND ('''+scope+''')
-            ORDER BY t.rowid DESC LIMIT 31''',(name,before,before,track,track,full,name))
+            LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
+            WHERE (? IS NULL OR t.rowid<?) AND (? IS NULL OR t.song_key=?) AND ('''+scope+') AND ('+filters_sql[queue]+''')
+            ORDER BY t.rowid DESC LIMIT 31''',(name,name,before,before,track,track,full,name))
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
             ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
@@ -106,6 +118,49 @@ def router(studio,body,media):
         await shared_take(s,profile,gid)
         head=await s.one('SELECT source_asset FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
         return await media(request,head['source_asset'])
+
+    @routes.get('/takes/{gid}/waveform')
+    async def waveform(gid:str,request:Request):
+        s=studio(request);profile=member(request)
+        if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
+        await shared_take(s,profile,gid)
+        _,manifest=await s.manifest(gid)
+        return manifest['waveform']
+
+    @routes.post('/takes/{gid}/queue')
+    async def queue_state(gid:str,request:Request):
+        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid)
+        value=await body(request,2048)
+        field=value.get('field');enabled=value.get('enabled')
+        if field not in ('bookmarked','skipped','rejected') or type(enabled) is not bool:
+            raise ValueError('Choose a review queue action')
+        await s.db.batch([(f"""INSERT INTO gbr_cloud_review_queue(generation_id,username,{field})
+            VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET {field}=excluded.{field}""",
+            (gid,profile['username'],int(enabled)))])
+        return {field:enabled}
+
+    @routes.get('/takes/{gid}/defects')
+    async def defects(gid:str,request:Request):
+        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid)
+        row=await s.one('SELECT revision,completed,markers_json FROM gbr_cloud_review_defects WHERE generation_id=? AND username=?',
+                        (gid,profile['username']))
+        if row:return {'revision':row['revision'],'completed':bool(row['completed']),'markers':json.loads(row['markers_json'])}
+        return {'revision':0,'completed':False,'markers':[]}
+
+    @routes.post('/takes/{gid}/defects')
+    async def save_defects(gid:str,request:Request):
+        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid)
+        assessment=Assessment.model_validate(await body(request,96*1024))
+        duration=await s.one('SELECT a.duration FROM generations g JOIN audio a ON a.id=g.audio_id WHERE g.id=?',(gid,))
+        markers=validated_markers(assessment,duration['duration'])
+        user=profile['username']
+        changed=await s.one("""INSERT INTO gbr_cloud_review_defects(generation_id,username,revision,completed,markers_json,updated_at)
+            SELECT ?,?,1,?,?,? WHERE coalesce((SELECT revision FROM gbr_cloud_review_defects WHERE generation_id=? AND username=?),0)=?
+            ON CONFLICT(generation_id,username) DO UPDATE SET revision=gbr_cloud_review_defects.revision+1,
+            completed=excluded.completed,markers_json=excluded.markers_json,updated_at=excluded.updated_at RETURNING revision""",
+            (gid,user,int(assessment.completed),canonical(markers),now(),gid,user,assessment.revision))
+        if not changed:raise Conflict('This enhanced review changed in another window. Reload its markers.')
+        return {'revision':changed['revision'],'completed':assessment.completed,'markers':markers}
 
     @routes.post('/takes/{gid}/share')
     async def share(gid:str,request:Request):

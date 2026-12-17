@@ -318,6 +318,20 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
         assert stream.status_code==206 and stream.content==b'example'
         assert member.head(prefix+shared+'/audio').headers['content-length']==str(payload['source']['size'])
         assert member.get(prefix+hidden+'/audio').status_code==member.get(prefix+other+'/audio').status_code==404
+        assert member.get(prefix+shared+'/waveform').json()['peaks']==payload['waveform']['peaks']
+        assert member.get(prefix+other+'/waveform').status_code==404
+        state={'field':'bookmarked','enabled':True}
+        assert member.post(prefix+other+'/queue',json=state).status_code==404
+        assert member.post(prefix+shared+'/queue',json=state).json()=={'bookmarked':True}
+        assert member.get('/api/collaboration/takes?queue=bookmarked').json()['takes'][0]['generation_id']==shared
+        assert owner.get('/api/collaboration/takes?queue=bookmarked').json()['takes']==[]
+        marker={'id':'a'*32,'seconds':1.5,'category':'glitch'}
+        defects={'revision':0,'completed':True,'markers':[marker]}
+        assert member.post(prefix+other+'/defects',json=defects).status_code==404
+        assert member.post(prefix+shared+'/defects',json=defects).json()['revision']==1
+        assert member.post(prefix+shared+'/defects',json=defects).status_code==409
+        assert member.get(prefix+shared+'/defects').json()=={**defects,'revision':1}
+        assert owner.get(prefix+shared+'/defects').json()['markers']==[]
         assert member.get('/api/preparation/audio/'+shared,params={'artifact':'cloud-source-'+other}).status_code==404
         assert member.get('/api/preparation/artifacts/cloud-source-'+other).status_code==404
         assert member.get('/api/preparation/projects?flagged_only=false').json()['projects'][0]['generation_id']==shared
