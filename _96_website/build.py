@@ -95,7 +95,8 @@ def stage(root, target):
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
         (target/name).write_text(html,encoding='utf-8')
     (target / 'analytics').mkdir()
-    for name in ('index.html', 'analytics.js', 'analytics.css', 'platform.js'):
+    analytics_assets = ('analytics.js', 'analytics.css', 'platform.js', 'timeline.js')
+    for name in analytics_assets:
         shutil.copyfile(root / '_analytics' / name, target / 'analytics' / name)
     # Unlisted standalone story: independent of the existing Analytics workspace.
     story_target = target / 'analytics-story'
@@ -113,7 +114,11 @@ def stage(root, target):
     page = target / 'analytics/index.html'
     availability = 'available' if (destination / 'cost-analysis.json').is_file() else 'absent'
     platform_available = 'available' if (destination / 'platform.json').is_file() else 'absent'
-    page.write_text(page.read_text(encoding='utf-8').replace('<body>', '<body data-cost-export="' + availability + '" data-platform-export="' + platform_available + '">', 1), encoding='utf-8')
+    html = (root / '_analytics/index.html').read_text(encoding='utf-8')
+    for asset in analytics_assets:
+        digest = hashlib.sha256((target / 'analytics' / asset).read_bytes()).hexdigest()[:16]
+        html = html.replace(f'"./{asset}"', f'"./{asset}?v={digest}"')
+    page.write_text(html.replace('<body>', '<body data-cost-export="' + availability + '" data-platform-export="' + platform_available + '">', 1), encoding='utf-8')
     source = root / '_content/_folders'
     for document in sorted(source.rglob('*.md')):
         if document.is_symlink():

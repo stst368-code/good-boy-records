@@ -18,7 +18,7 @@ function installResearch(archive,current){
  const nav=document.createElement('button');nav.type='button';nav.dataset.view='tags';nav.id='tagsNav';
  nav.innerHTML='<span class="idx">05</span><span>Review observations<small>Positive / negative tags</small></span><span class="arrow">↗</span>';
  document.getElementById('nav').append(nav);
- nav.onclick=()=>{view='tags';page=0;render()};
+ nav.onclick=()=>{view='tags';apply()};
  document.getElementById('researchSource').onchange=e=>chooseResearch(e.target.value);
  document.getElementById('reviewResponse').onchange=e=>{researchMetric=e.target.value;refreshResearch()};
  for(const id of ['reviewTag','tagPolarity'])document.getElementById(id).onchange=apply;
@@ -29,13 +29,12 @@ function chooseResearch(source){
  researchSource=source;researchMetric='average';
  for(const id of ['search','song','cluster','captionSource','grade','reviewTag','tagPolarity'])document.getElementById(id).value='';
  document.getElementById('researchSource').value=source;document.getElementById('reviewResponse').value='average';
- document.getElementById('responseLabel').hidden=!isPlatform();
  document.getElementById('tagControls').hidden=!isPlatform();document.getElementById('tagsNav').hidden=!isPlatform();
  if(!isPlatform()&&view==='tags')view='archive';
  const tags=document.getElementById('reviewTag');tags.replaceChildren(new Option('All tags / untagged',''));
  for(const tag of researchSources[source].tag_definitions||[])tags.append(new Option(`${tag.category} / ${tag.label}${tag.active?'':' [inactive]'}`,tag.id));
  const grade=document.getElementById('grade');grade.replaceChildren(new Option('All scores / unreviewed',''));
- for(let i=5;i>=0;i--)grade.append(new Option(isPlatform()?(i===5?'5':`${i} to <${i+1}`):`${i} / 5`,String(i)));
+ for(let i=5;i>=0;i--)grade.append(new Option(`${i} / 5`,String(i)));
  captionFilter='all';
  refreshResearch();
 }
@@ -43,6 +42,7 @@ function chooseResearch(source){
 function refreshResearch(){
  const data=researchSources[researchSource];
  rows=data.generations.map(r=>({...r,...(r.review_metrics||{}),
+  overall_score:r.quality_score,generation_day:generationDay(r),
   vram_gib:observed(r.usable_vram_bytes)?r.usable_vram_bytes/2**30:null,
   peak_vram_gib:observed(r.peak_observed_device_bytes)?r.peak_observed_device_bytes/2**30:null,
   quality_score:isPlatform()?(researchMetric==='average'?r.quality_score:r.review_metrics[researchMetric]):r.quality_score}));
@@ -67,7 +67,20 @@ function researchMatches(r){
 
 function researchGrade(r,grade){
  if(!grade)return true;
+ if(view==='timeline')return timelineRating(r)===Number(grade);
  return isPlatform()?rated(r)&&score(r)>=Number(grade)&&score(r)<Number(grade)+1:String(score(r))===grade;
+}
+
+function updateResearchView(){
+ const response=document.getElementById('responseLabel');
+ if(!response)return;
+ const timeline=view==='timeline';
+ response.hidden=timeline||!isPlatform();
+ for(const option of document.getElementById('grade').options){
+  if(!option.value)continue;
+  const grade=Number(option.value);
+  option.textContent=isPlatform()&&!timeline?(grade===5?'5':`${grade} to <${grade+1}`):`${grade} / 5`;
+ }
 }
 
 function reviewTags(){
