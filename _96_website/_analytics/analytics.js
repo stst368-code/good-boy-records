@@ -157,7 +157,7 @@ function detail(id) {
     ...(Number.isFinite(row.porto_grade)?[['Porto single grade',fixed(row.porto_grade)+' / 5']]:[]),
     ...(comfyGPU(row)?[['GPU',comfyHardware(row.gpu_name)],['VRAM available',vramRange([row])]]:[]),
     ...(comfyTimed(row)?[['ComfyUI time',duration(row.wall_seconds)]]:[]),
-    ...[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS]
+    ...[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS,...HISTORICAL_MEASUREMENTS]
       .filter(([key])=>Number.isFinite(audioMeasurements(row)[key]))
       .map(([key,label,unit])=>[label,[fixed(audioMeasurements(row)[key]),unit].filter(Boolean).join(' ')]),
   ];
@@ -240,13 +240,14 @@ function installFilters() {
 }
 
 async function start() {
-  const [{platform,porto,compute},catalogue]=await Promise.all([researchData(),publishedData().catch(()=>null)]);
+  const [{platform,porto,compute,historicalAudio},catalogue]=await Promise.all([researchData(),publishedData().catch(()=>null)]);
   if(!platform){
     $('dataStamp').textContent='Research snapshot unavailable';
     $('viewContent').innerHTML=empty('Refresh Analytics to try again.');
     return;
   }
-  rows=mergeCompute(mergePorto(platform.generations,porto),compute);
+  rows=mergeCompute(mergePorto(platform.generations,porto),compute).map(row=>
+    ({...row,historical_audio:historicalAudio?.[row.id]?.measurements}));
   releases=catalogue?publishedRecordings(catalogue,rows):null;
   alignmentReports=(releases||[]).map(row=>row.alignment).filter(report=>report?.version===1&&report.lanes);
   nav.find(button=>button.dataset.view==='precision').hidden=!rows.some(comfyGPU);

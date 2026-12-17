@@ -1,0 +1,230 @@
+{
+  "format": "gbr-audio-history-v1",
+  "recordings": {
+    "020dfaa3c675c54a05002691a421afb328bb0da9456048948cbe567ee6ec018b": {
+      "measurements": {
+        "estimated_tempo": 83.35434,
+        "historical_onsets_per_second": 3.85057,
+        "spectral_bandwidth": 2402.657,
+        "spectral_rolloff_85": 5058.45
+      },
+      "method": "porto-file-sha256"
+    },
+    "076c4a327b74056d5f0cb196c8d3734e30845abfaa4a4b4a98a238d983533afa": {
+      "measurements": {
+        "estimated_tempo": 95.70312,
+        "historical_onsets_per_second": 3.97536,
+        "spectral_bandwidth": 2646.378,
+        "spectral_rolloff_85": 5183.956
+      },
+      "method": "filename-duration"
+    },
+    "0e5ac645797c1fbe439d478a4ee7ab1c9bb5c52156e1f3ad6da8377437f90874": {
+      "measurements": {
+        "estimated_tempo": 117.45383,
+        "historical_onsets_per_second": 3.1179,
+        "spectral_bandwidth": 2325.361,
+        "spectral_rolloff_85": 4732.354
+      },
+      "method": "porto-file-sha256"
+    },
+    "10e6c03309b2c7c36dc858b6cf591d826e8a74d313eefbb583e5d76d0630f202": {
+      "measurements": {
+        "estimated_tempo": 151.99908,
+        "historical_onsets_per_second": 4.29319,
+        "spectral_bandwidth": 2642.011,
+        "spectral_rolloff_85": 5258.112
+      },
+      "method": "porto-file-sha256"
+    },
+    "2048dc4677d9e2cdf50b54a399cd0a4f6c32f54ca9ed307e363a33e7fd5ab3bc": {
+      "measurements": {
+        "estimated_tempo": 123.04688,
+        "historical_onsets_per_second": 1.80153,
+        "spectral_bandwidth": 1858.806,
+        "spectral_rolloff_85": 3019.13
+      },
+      "method": "porto-file-sha256"
+    },
+    "219b9acd0c3c3bd5324e73b5bfef9297766e221975ea2e3f69482f54b72fe64b": {
+      "measurements": {
+        "estimated_tempo": 86.13281,
+        "historical_onsets_per_second": 3.85963,
+        "spectral_bandwidth": 2164.129,
+        "spectral_rolloff_85": 3880.309
+      },
+      "method": "porto-file-sha256"
+    },
+    "285927bc35b6af7e9585e8422fb0ec44aa2204910d8a602c34c4f4130b1e01c2": {
+      "measurements": {
+        "estimated_tempo": 89.10291,
+        "historical_onsets_per_second": 2.80728,
+        "spectral_bandwidth": 1708.873,
+        "spectral_rolloff_85": 2628.633
+      },
+      "method": "porto-file-sha256"
+    },
+    "2f80d675d919674ba659969cefa3f30432eaec5dc1a82bfbebfe1eea55f01270": {
+      "measurements": {
+        "estimated_tempo": 89.10291,
+        "historical_onsets_per_second": 4.25931,
+        "spectral_bandwidth": 2457.136,
+        "spectral_rolloff_85": 4766.649
+      },
+      "method": "porto-file-sha256"
+    },
+    "3e854fc3cf255197b3f5e13f80945dc698004a159421abef6fb0544545697a00": {
+      "measurements": {
+        "estimated_tempo": 89.10291,
+        "historical_onsets_per_second": 3.18088,
+        "spectral_bandwidth": 2527.923,
+        "spectral_rolloff_85": 5447.428
+      },
+      "method": "porto-file-sha256"
+    },
+    "4c8a17d843dee8bfa5fba3cfe602f3c776a4f87ca96c8a569d9c06930f8230d2": {
+      "measurements": {
+        "estimated_tempo": 103.35938,
+        "historical_onsets_per_second": 4.28662,
+        "spectral_bandwidth": 2415.334,
+        "spectral_rolloff_85": 4699.007
+      },
+      "method": "porto-file-sha256"
+    },
+    "5178e34b5437b43c0cce576824d32b1c53d212e4ab0e13efad054f64a370e383": {
+      "measurements": {
+        "estimated_tempo": 117.45383,
+        "historical_onsets_per_second": 3.70959,
+        "spectral_bandwidth": 2939.594,
+        "spectral_rolloff_85": 6952.115
+      },
+      "method": "porto-file-sha256"
+    },
+    "534cc7b4a0ed06be7c35097a55f3c6ff3d8e5f84cda26ae84cee4bf2c8360b03": {
+      "measurements": {
+        "estimated_tempo": 129.19922,
+        "historical_onsets_per_second": 2.85503,
+        "spectral_bandwidth": 2194.43,
+        "spectral_rolloff_85": 3928.124
+      },
+      "method": "porto-file-sha256"
+    },
+    "586751222bbb20839e375e80f716d3f486b02e455c46d5b5ad3c8dda211f17c0": {
+      "measurements": {
+        "estimated_tempo": 161.49902,
+        "historical_onsets_per_second": 4.26266,
+        "spectral_bandwidth": 2360.261,
+        "spectral_rolloff_85": 4533.363
+      },
+      "method": "filename-duration"
+    },
+    "736850c3ba276ef19375cd12e9a99a26ddf42239a8296516bc163489322bcac2": {
+      "measurements": {
+        "estimated_tempo": 89.10291,
+        "historical_onsets_per_second": 3.13609,
+        "spectral_bandwidth": 2318.556,
+        "spectral_rolloff_85": 4067.555
+      },
+      "method": "porto-file-sha256"
+    },
+    "8b23254ce1ba70fcfca1ecf58b358375ec59c3cd24b3c13d7a5c90b9802248a4": {
+      "measurements": {
+        "estimated_tempo": 89.10291,
+        "historical_onsets_per_second": 3.13109,
+        "spectral_bandwidth": 2379.46,
+        "spectral_rolloff_85": 5054.39
+      },
+      "method": "porto-file-sha256"
+    },
+    "8b59337eb67bc3fee190880b10d2d722bedc8b0e5b7cb2a80c1c8eb3c28ece16": {
+      "measurements": {
+        "estimated_tempo": 112.34715,
+        "historical_onsets_per_second": 3.21447,
+        "spectral_bandwidth": 2006.714,
+        "spectral_rolloff_85": 3397.472
+      },
+      "method": "porto-file-sha256"
+    },
+    "8d8ca6cf1b499b140a98801f489b57427318289b8d5c98b95dc012da9c15895d": {
+      "measurements": {
+        "estimated_tempo": 123.04688,
+        "historical_onsets_per_second": 3.77876,
+        "spectral_bandwidth": 2621.215,
+        "spectral_rolloff_85": 5374.739
+      },
+      "method": "porto-file-sha256"
+    },
+    "99299d8bf9ac05bcf5a4154bf6a80b73b5562c4ab9120032600c8366eba5b048": {
+      "measurements": {
+        "estimated_tempo": 117.45383,
+        "historical_onsets_per_second": 2.75544,
+        "spectral_bandwidth": 2401.176,
+        "spectral_rolloff_85": 4558.156
+      },
+      "method": "porto-file-sha256"
+    },
+    "9ee17e1f1e5df7e6296e0020f8ed65c43ef5806a6c75b026b7ed810c39a631a4": {
+      "measurements": {
+        "estimated_tempo": 64.59961,
+        "historical_onsets_per_second": 2.72243,
+        "spectral_bandwidth": 2267.32,
+        "spectral_rolloff_85": 3908.777
+      },
+      "method": "porto-file-sha256"
+    },
+    "b38a98b23453389d4926473eb80233be8923eba525c762bdaf6548ae0ca57422": {
+      "measurements": {
+        "estimated_tempo": 95.70312,
+        "historical_onsets_per_second": 3.81609,
+        "spectral_bandwidth": 2572.953,
+        "spectral_rolloff_85": 5057.729
+      },
+      "method": "porto-file-sha256"
+    },
+    "c49bed602f5c25457d9fb34a54994481e8fca9c039bf613499b7154b722b65bc": {
+      "measurements": {
+        "estimated_tempo": 151.99908,
+        "historical_onsets_per_second": 1.95083,
+        "spectral_bandwidth": 1620.715,
+        "spectral_rolloff_85": 2601.616
+      },
+      "method": "porto-file-sha256"
+    },
+    "c84453047995207b92352775182b13175cc329c1335b3dd5d7e90a7bdeb31c82": {
+      "measurements": {
+        "estimated_tempo": 172.26562,
+        "historical_onsets_per_second": 1.98013,
+        "spectral_bandwidth": 1771.41,
+        "spectral_rolloff_85": 3205.892
+      },
+      "method": "porto-file-sha256"
+    },
+    "e141ff1a55f40cbaeca07e4410a7d7fbee5ff6e630378a5755dd0ac3ae0a3608": {
+      "measurements": {
+        "estimated_tempo": 123.04688,
+        "historical_onsets_per_second": 3.00724,
+        "spectral_bandwidth": 2388.603,
+        "spectral_rolloff_85": 5037.049
+      },
+      "method": "porto-file-sha256"
+    },
+    "e3a447266d02e78c1c4abc05f0574ec6a176dc0b584334daa1598d5e8d804730": {
+      "measurements": {
+        "estimated_tempo": 112.34715,
+        "historical_onsets_per_second": 3.67467,
+        "spectral_bandwidth": 2756.855,
+        "spectral_rolloff_85": 6035.011
+      },
+      "method": "porto-file-sha256"
+    },
+    "e83480840ca7f5d9c9516619646eb577b29fc2539ffbc5e55d8c3d8ffe9996bc": {
+      "measurements": {
+        "estimated_tempo": 123.04688,
+        "historical_onsets_per_second": 3.08914,
+        "spectral_bandwidth": 2573.331,
+        "spectral_rolloff_85": 4986.02
+      },
+      "method": "filename-duration"
+    }
+  }
+}

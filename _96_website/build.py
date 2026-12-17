@@ -117,7 +117,7 @@ def stage(root, target):
     if compute.is_file():
         with gzip.open(compute,'rb') as source, (destination/'compute-history.json').open('wb') as output:
             shutil.copyfileobj(source,output)
-    for name in ('generations.json', 'summary.json', 'platform.json'):
+    for name in ('generations.json', 'summary.json', 'platform.json', 'audio-history.json'):
         source = root / '_data/_analytics' / name
         if source.is_file():
             if name == 'platform.json':

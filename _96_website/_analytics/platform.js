@@ -14,6 +14,12 @@ const ARCHIVE_AUDIO_METRICS = [
   ['bpm','Porto estimated tempo','BPM'], ['rms_db','Porto RMS level','dBFS'], ['peak_db','Porto peak','dBFS'],
   ['onset_density','Porto onset density','/ s'],
 ];
+const HISTORICAL_MEASUREMENTS = [
+  ['estimated_tempo','Historical estimated tempo','BPM'],
+  ['spectral_bandwidth','Historical spectral bandwidth','Hz'],
+  ['spectral_rolloff_85','Historical 85% spectral roll-off','Hz'],
+  ['historical_onsets_per_second','Historical detected onsets','/ s'],
+];
 const GENRE_ALIASES = new Map([
   ['metal','Metal & Heavy Rock'], ['rap / hip hop','Hip-Hop & Rap'], ['jazz','Jazz, Swing & Big Band'],
   ['country','Country & Americana'], ['opera','Traditional Vocal & Stage'], ['soul','Soul, Blues & Gospel'],
@@ -72,7 +78,7 @@ function validPlatform(data) {
 }
 
 async function researchData() {
-  const [archive,saved,live,history]=await Promise.allSettled([
+  const [archive,saved,live,history,audioHistory]=await Promise.allSettled([
     getResearchJSON('../data/analytics/generations.json'),
     document.body.dataset.platformExport==='available'&&getResearchJSON('../data/analytics/platform.json'),
     (async()=>{
@@ -82,11 +88,13 @@ async function researchData() {
       return getResearchJSON(pointer.url,8000,'default');
     })(),
     getResearchJSON('../data/analytics/compute-history.json',4000,'default'),
+    getResearchJSON('../data/analytics/audio-history.json',4000,'default'),
   ]);
   const platform=[saved.value,live.value].filter(validPlatform).sort((a,b)=>Date.parse(b.generated_at)-Date.parse(a.generated_at))[0];
   const porto=archive.value?.format==='gbr-generation-analytics-v1'&&Array.isArray(archive.value.generations)?archive.value.generations:[];
   const compute=history.value?.format==='gbr-compute-history-v1'?history.value.recordings:{};
-  return {platform,porto,compute};
+  const historicalAudio=audioHistory.value?.format==='gbr-audio-history-v1'?audioHistory.value.recordings:{};
+  return {platform,porto,compute,historicalAudio};
 }
 
 function mergeCompute(rows,history){
@@ -137,11 +145,11 @@ function minutesSeconds(value) {
 }
 
 function audioMeasurements(row) {
-  return {...row.porto_audio_analysis,...row.audio_analysis};
+  return {...row.historical_audio,...row.porto_audio_analysis,...row.audio_analysis};
 }
 
 function audioView() {
-  const definitions=[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS];
+  const definitions=[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS,...HISTORICAL_MEASUREMENTS];
   const metrics=definitions.map(([id,label,unit])=>{
     const values=filtered.map(row=>audioMeasurements(row)[id]).filter(Number.isFinite);
     return [label,unit,values];
