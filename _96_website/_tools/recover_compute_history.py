@@ -12,7 +12,7 @@ GPU_NAMES={
     'a40':'NVIDIA A40','rtx a5000':'NVIDIA RTX A5000','rtx a6000':'NVIDIA RTX A6000',
     'rtx 3090':'NVIDIA GeForce RTX 3090','rtx 5090 32gb':'NVIDIA GeForce RTX 5090',
     'rtx 4000 ada':'NVIDIA RTX 4000 Ada Generation','rtx a4500':'NVIDIA RTX A4500',
-    'l4':'NVIDIA L4','local 12gb gpu':'Local 12 GB GPU',
+    'l4':'NVIDIA L4','local 12gb gpu':'NVIDIA GeForce RTX 4070 Ti','b300':'NVIDIA B300',
 }
 FULL='full_generation_total'
 SPLIT={'conditioning_total','sampling_total'}
@@ -56,12 +56,13 @@ def recover(recordings,timings):
         order={name:index for index,name in enumerate(('conditioning_total','sampling_total',FULL))}
         stages.sort(key=lambda row:order[row['stage']])
         if not matches(stages[-1],recording):continue
-        gpu=[GPU_NAMES.get(row['gpu_name'].casefold(),row['gpu_name']) for row in stages]
+        sampling=stages[-1]['gpu_name']
+        gpu=GPU_NAMES.get(sampling.casefold(),sampling)
         estimates=[number(row['estimated_cost']) for row in stages
                    if row['cost_currency']=='USD' and 'local' not in row['gpu_name'].casefold()]
         cost=sum(estimates) if len(estimates)==len(stages) and all(value is not None for value in estimates) else None
         recovered[recording['id']]={
-            'gpu_name':' → '.join(gpu),'wall_seconds':round(sum(float(row['duration_seconds']) for row in stages),3),
+            'gpu_name':gpu,'wall_seconds':round(sum(float(row['duration_seconds']) for row in stages),3),
             'estimated_cost_usd':round(cost,7) if cost is not None else None,
         }
     return {'format':'gbr-compute-history-v1','recordings':recovered}

@@ -651,6 +651,10 @@ html.gbr-player[data-player-layout=desktop] .desktop-master-panel {
 .console-test[aria-pressed=true] { border-color: var(--accent); color: #fff1dc; }
 html.gbr-player[data-player-layout=desktop] .desktop-master-panel .desktop-volume-control { grid-area: 1 / 2 / 3 / 3 !important; }
 
+html.gbr-player[data-player-layout=landscape] body[data-rack-page=controls] { --mobile-dock: 136px !important; }
+html.gbr-player[data-player-layout=landscape] body[data-rack-page=controls] .master-module .mobile-master-controls {
+  grid-template: 32px 32px minmax(0,1fr) / minmax(128px,.97fr) minmax(0,1.03fr) !important;
+}
 .story-inputs details { padding: 10px 0; }
 .story-inputs summary { cursor: pointer; font-weight: 700; }
 .story-inputs pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; }

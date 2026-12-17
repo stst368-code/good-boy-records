@@ -101,7 +101,7 @@ function mergeCompute(rows,history){
   return rows.map(row=>{
     const old=history?.[row.id];
     if(!old||!Number.isFinite(old.wall_seconds))return row;
-    if(comfyTimed(row))return {...row,historical_cost:old.gpu_name===comfyHardware(row.gpu_name)?old.estimated_cost_usd:null};
+    if(comfyTimed(row))return {...row,historical_cost:comfyHardware(old.gpu_name)===comfyHardware(row.gpu_name)?old.estimated_cost_usd:null};
     return {...row,...old,compute_recovered:true,historical_cost:old.estimated_cost_usd};
   });
 }
@@ -175,7 +175,12 @@ function comfyTimed(row) {
 }
 
 function comfyHardware(name) {
-  return name.replace(/^cuda:\d+\s+/i,'').replace(/\s*:\s*cudaMalloc(?:Async)?$/i,'').trim();
+  const sampling=String(name||'').split(/\s*(?:→|->)\s*/).at(-1);
+  const model=sampling.replace(/^cuda:\d+\s+/i,'').replace(/\s*:\s*cudaMalloc(?:Async)?$/i,'')
+    .replace(/\s+MIG(?:\s+.*)?$/i,'').trim();
+  if(/^local\s+12\s*gb\s+gpu$/i.test(model))return 'NVIDIA GeForce RTX 4070 Ti';
+  if(/^(?:NVIDIA\s+)?B300(?:\s+SXM6(?:\s+AC)?)?$/i.test(model))return 'NVIDIA B300';
+  return model;
 }
 
 function vramRange(takes) {
@@ -205,7 +210,7 @@ function computeView() {
   ]);
   const unlinked=filtered.filter(row=>!row.run_id).length;
   const recovered=timed.filter(row=>row.compute_recovered).length;
-  const note=[groups.size?'USD estimates use recorded job prices and generated audio length. Split runs list the encoder GPU first.':'',
+  const note=[groups.size?'Timed and priced runs include all generation stages. Split runs are grouped by the sampling GPU.':'',
     recovered?`${number(recovered)} takes matched to historical timings.`:'',
     unlinked?`${number(unlinked)} takes have no verified run link in this snapshot.`:''].filter(Boolean).join(' ');
   return panel('Generation hardware',stats.length?table(['GPU','Timed takes','VRAM available','Median time per minute of audio','Est. USD per minute of audio'],stats):empty('No hardware timings in this selection.'),
