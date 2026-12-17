@@ -233,6 +233,39 @@ export function initCloudReview({send,api,openPreparation}){
    event.preventDefault();ratingIndex=(ratingIndex+SCORES.length+(event.key==='ArrowDown'?1:-1))%SCORES.length;paintScores();
   }
  });
+ q('reviewShare').onclick=action(async()=>{
+  const take=selected;const value=await send(takePath(take,'share'),{shared:!take.shared});
+  take.shared=value.shared;list();actions();status.textContent=value.shared?'Available to the assigned team.':'Take is private.';
+ });
+ q('reviewFeedback').onclick=action(async()=>{
+  const data=await send(takePath(selected,'feedback')),feedback=q('reviewFeedbackList');
+  feedback.innerHTML=data.reviews.length?data.reviews.map(review=>`<article><strong>${esc(review.reviewer)}</strong>
+   <p>${SCORES.map(([key,label])=>esc(label+' '+review[key]+'/5')).join(' · ')}</p>
+   ${review.note?'<p>'+esc(review.note)+'</p>':''}</article>`).join(''):'<p>No reviews yet.</p>';
+  feedback.hidden=false;
+ });
+ q('reviewFlag').onclick=action(async()=>{
+  const take=selected;
+  await send(takePath(take,'flag'),{});take.publication_status='selected';list();actions();status.textContent='Flagged for publishing.';
+ });
+ q('reviewPrep').onclick=action(async()=>{
+  const take=selected;
+  await openPreparation(take.publication_status==='published'?{published:take.generation_id,onBack:()=>q('cloudReviewTab').click()}:{recording:take.generation_id});
+ });
+ q('reviewFinish').onclick=action(async()=>{
+  const take=selected,gid=encodeURIComponent(take.generation_id);
+  const [details,{settings}]=await Promise.all([
+   api('/preparation/projects/'+gid+'/editorial?'+new URLSearchParams({artifact:take.master_id})),
+   api('/releases/library/settings'),
+  ]);
+  if(settings.timed_lyrics&&(details.lyric_task_id||details.lyric_revision_missing)&&!details.approved)throw Error('Approve the saved lyric timings in Preparation before publishing.');
+  const destination=settings.rooms.find(room=>room.id===settings.default_room&&room.enabled);
+  if(!destination)throw Error('Ask the Studio owner to choose a release destination.');
+  if(!confirm('Publish '+take.title+' to '+destination.name+'?'))return;
+  await api('/releases/projects/'+gid+'/finish',{master_id:take.master_id,include_flac:settings.include_flac,
+   timed_lyrics:settings.timed_lyrics&&details.approved,visibility:destination.id});
+  status.textContent='Publication queued.';document.dispatchEvent(new CustomEvent('gbr-activity'));
+ });
  q('reviewGeneration').ontoggle=()=>{if(q('reviewGeneration').open&&can('generate'))loadGeneration().catch(error=>{q('reviewGenerationStatus').textContent=error.message;});};
  generation.onsubmit=action(async()=>{
   const values=Object.fromEntries(new FormData(generation));
