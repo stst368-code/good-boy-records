@@ -87,6 +87,30 @@ def test_listing_overlays_live_generation_without_requerying_gpu_or_reading_hist
         assert next(w for w in workers.list() if w['id']==entry['id'])['status']['busy'] is False
 
 
+def test_desktop_renders_ignore_interrupted_local_generation(app, monkeypatch):
+    generation = app.generation
+    batch = generation.start(app.preview()['token'])
+    generation.review.db.execute("UPDATE generation_runs SET status='running' WHERE batch_id=?", (batch['batch_id'],))
+    task_id = 'a' * 32
+    folder = generation.runtime / 'app_jobs' / task_id
+    folder.mkdir(parents=True)
+    connection = {'backend':'comfyui', 'address':'http://127.0.0.1:8188'}
+    task = {**app.launched[0], 'connection':connection, 'worker_id':None}
+    (folder / 'task.json').write_text(json.dumps(task), encoding='utf-8')
+    (folder / 'state.json').write_text('{"status":"running"}', encoding='utf-8')
+    interrupted, = generation.tasks(include_logs=False)
+    assert interrupted['status'] == 'interrupted'
+    assert interrupted['runs'][0]['status'] == 'running'
+
+    bridge = app.app.state.cloud
+    assert not bridge.local_generation_busy()
+    monkeypatch.setitem(generation.processes, task_id, SimpleNamespace(poll=lambda: None))
+    assert bridge.local_generation_busy()
+    connection['address'] = 'https://remote.example.com'
+    (folder / 'task.json').write_text(json.dumps(task), encoding='utf-8')
+    assert not bridge.local_generation_busy()
+
+
 def test_automatic_prefers_online_idle_then_busy_skips_offline_disabled_and_incompatible(app):
     g = app.generation
     with server(busy=True) as (busy_url, _), server() as (idle_url, _):

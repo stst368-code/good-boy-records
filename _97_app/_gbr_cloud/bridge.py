@@ -50,10 +50,11 @@ class Bridge:
     def local_generation_busy(self):
         if not self.controller:return False
         from _gbr_generation.workers import is_local
-        for task in self.controller.generation.tasks(include_logs=False):
+        # Interrupted attempts can still be marked running in the generation ledger.
+        for task in self.controller.generation.tasks(include_logs=False,live_only=True):
             connection=task.get('connection') or {}
             on_this_machine=connection.get('backend')=='local' or (connection.get('backend')=='comfyui' and is_local(connection.get('address','')))
-            if on_this_machine and (task.get('active') or any(r['status']=='running' for r in task.get('runs',[]))):return True
+            if on_this_machine:return True
         return False
     def close(self):
         if self.controller:self.controller.close()
