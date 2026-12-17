@@ -12,6 +12,7 @@ import {createSongPlayer} from '/song-player.js';
 window.fixture={source:'first',resolve:{},played:[]};
 window.fetch=async url=>({ok:true,arrayBuffer:async()=>({label:url})});
 window.Audio=class {
+ constructor(){fixture.previewAudio=this;}
  paused=true;currentTime=0;duration=5;src='';
  play=async()=>{this.paused=false;fixture.played.push('preview:'+this.src)};
  pause=()=>{this.paused=true};load=()=>{};removeAttribute=name=>{if(name==='src')this.src=''};
@@ -27,7 +28,7 @@ window.player=createSongPlayer({getProject:()=>song,sourceUrl:()=>fixture.source
 window.ready=true;
 </script>'''
     assets=ROOT/'_04_preparation/_static'
-    modules={name:(assets/name).read_text() for name in ('song-model.js','song-scrub.js','waveform-tools.js')}
+    modules={name:(assets/name).read_text() for name in ('song-model.js','song-scrub.js','song-tempo.js','waveform-tools.js')}
     modules['song-player.js']=module
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=browser_path,headless=True,args=['--no-sandbox'])
@@ -61,6 +62,15 @@ window.ready=true;
  player.close();fixture.source='fourth';await player.play();player.pause();
 }''')
         assert page.evaluate('fixture.played')==['preview:old-preview','third','preview:another-preview','fourth'],page.evaluate('fixture.played')
+        projected=page.evaluate("""async()=>{
+ player.preview('tempo-preview',2,4,{percent:120,sections:[]});player.setMode('processed');
+ player.seek(3);await player.play();
+ const seek=fixture.previewAudio.currentTime;
+ fixture.previewAudio.currentTime=.5;
+ return {seek,at:player.time()};
+}""")
+        assert abs(projected['seek']-1/1.2)<1e-8,projected
+        assert abs(projected['at']-2.6)<1e-8,projected
         browser.close()
 
 
