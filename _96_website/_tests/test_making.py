@@ -42,7 +42,7 @@ class ProcessGuideTests(unittest.TestCase):
             data=deepcopy(self.payload)
             if kind=='stage':data['stages'][1]['id']=data['stages'][0]['id']
             elif kind=='node':data['stages'][0]['nodes'][1]['id']='idea'
-            elif kind=='topic':data['topics'][1]['id']='platform'
+            elif kind=='topic':data['topics'][1]['id']=data['topics'][0]['id']
             else:data['stages'][0]['nodes'][0]['body'].append({'type':'stage-link','stage':'writing','node':'missing','label':'bad'})
             with self.subTest(kind=kind),self.assertRaises(ValueError):making.validate(data,self.source)
 

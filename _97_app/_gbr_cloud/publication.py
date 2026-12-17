@@ -4,11 +4,37 @@ from _gbr_generation_lineage import LEDGER_ROWS, projection, rank_history
 from .codec import canonical,sha,MAX_JSON
 from .core import Conflict,now
 from _gbr_preparation.release_catalogue import (FIRST_PUBLICATION_SQL,destination,display_title,
-                                                release_genre,retain_release_date,share_token)
+                                                generation_inputs,release_genre,retain_release_date,share_token)
 from _gbr_preparation.project_model import projected_words,raw_lyrics,duration
 
 PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
 LAYER_ROLES=('background','middle','foreground')
+
+
+async def backfill_story_inputs(studio):
+    if not studio.public:raise ValueError('Public release storage is unavailable')
+    path,fmt=destination('public')
+    for _ in range(4):
+        raw,etag=await studio.public.read_version(path,MAX_JSON)
+        if not raw:return {'updated':0,'remaining':0}
+        catalogue=json.loads(raw)
+        if catalogue.get('format')!=fmt or not isinstance(catalogue.get('tracks'),list):raise ValueError('Unknown release catalogue format')
+        tracks=[track for track in catalogue['tracks'] if not track.get('generation_inputs') and track.get('release_id')]
+        rows=await studio.db.all('''SELECT m.rowid __rid,m.parsed_json,t.id release_id FROM generation_metadata m
+            JOIN processing_tasks t USING(generation_id) WHERE t.kind='release_prepare' AND t.status='done'
+            AND t.id IN (SELECT value FROM json_each(?))''',(canonical([track['release_id'] for track in tracks]),))
+        by_release={row['release_id']:row for row in rows}
+        updated=0
+        for track in tracks:
+            row=by_release.get(track['release_id'])
+            if row and (inputs:=generation_inputs((await studio.hydrate('generation_metadata',row))['parsed_json'])):
+                track['generation_inputs']=inputs;updated+=1
+        if not updated:return {'updated':0,'remaining':len(tracks)}
+        catalogue['generated_at']=now()
+        encoded=(canonical(catalogue)+'\n').encode()
+        await studio.public.put('gbr/v2/catalogues/'+sha(encoded)+'.json',encoded,'application/json')
+        if await studio.public.compare_put(path,encoded,etag):return {'updated':updated,'remaining':len(tracks)-updated}
+    raise Conflict('The public catalogue changed during the update. Try again.')
 
 
 async def options(studio,gid,value):
@@ -103,6 +129,16 @@ async def publish(studio,public,task,assets,device,token):
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
     if layers:track['artwork_layers']={role:urls[logical] for role,logical in depth_files.items()}
+    original=await studio.one('SELECT rowid __rid,* FROM generation_metadata WHERE generation_id=?',(gid,))
+    original=await studio.hydrate('generation_metadata',original)
+    if original and (inputs:=generation_inputs(original.get('parsed_json'))):track['generation_inputs']=inputs
+    credit=await studio.one('''SELECT json_extract(input.value,'$.credits') credit
+        FROM gbr_desktop_host d JOIN gbr_desktop_catalogue c USING(device_id), json_each(c.inputs_json) input
+        WHERE d.slot=1 AND json_extract(input.value,'$.song_key')=?
+        AND json_extract(input.value,'$.variant_id') IN (?,'1') AND json_type(input.value,'$.credits')='object'
+        ORDER BY json_extract(input.value,'$.variant_id')=? DESC LIMIT 1''',
+        (str(meta['song_id']),str(meta['variant_id']),str(meta['variant_id'])))
+    if credit:track['credits']=json.loads(credit['credit'])
     if study:=settings.get('alignment_analysis'):track['alignment_analysis']=study
     lineage=projection(settings.get('generation_lineage'))
     previous_lineage=projection(old.get('generation_lineage'))

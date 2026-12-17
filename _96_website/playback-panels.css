@@ -292,7 +292,7 @@ html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape])
   --rack-nav-height: 76px;
 }
 html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) body[data-rack-page=controls] {
-  --mobile-dock: 136px !important;
+  --mobile-dock: 167px !important;
 }
 html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) #utilityNav {
   position: fixed !important;
@@ -407,7 +407,7 @@ html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape])
 }
 html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) body[data-rack-page=controls] .master-module .mobile-master-controls {
   display: grid !important;
-  grid-template: 32px 32px minmax(0,1fr) / minmax(128px,.97fr) minmax(0,1.03fr) !important;
+  grid-template: 32px 32px minmax(0,1fr) 30px / minmax(128px,.97fr) minmax(0,1.03fr) !important;
   width: 100% !important;
   height: 100% !important;
   min-height: 0 !important;
@@ -558,7 +558,7 @@ html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape])
 
 html.gbr-player[data-player-layout=desktop] .desktop-master-panel {
   display: grid !important;
-  grid-template: minmax(0,1fr) minmax(0,1.2fr) / minmax(0,1fr) 47px !important;
+  grid-template: minmax(0,1fr) minmax(0,1.2fr) 32px / minmax(0,1fr) 47px !important;
   gap: 7px !important;
 }
 .master-switches,.master-adjustments {
@@ -650,6 +650,49 @@ html.gbr-player[data-player-layout=desktop] .desktop-master-panel {
 }
 .console-test[aria-pressed=true] { border-color: var(--accent); color: #fff1dc; }
 html.gbr-player[data-player-layout=desktop] .desktop-master-panel .desktop-volume-control { grid-area: 1 / 2 / 3 / 3 !important; }
+
+.speed-control {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template: minmax(12px,1fr) 9px / auto minmax(0,1fr) 4ch;
+  align-items: center;
+  column-gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid #e8cfb01b;
+  border-radius: 5px;
+  background: #131211;
+  color: #e4d6c2;
+  font: 600 10px/1 var(--mono,monospace);
+}
+.speed-control input { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
+.speed-control output { text-align: right; color: var(--accent); }
+.speed-detents { grid-area: 2 / 2; display: flex; justify-content: space-between; font-size: 8px; }
+html.gbr-player[data-player-layout=landscape] body[data-rack-page=controls] { --mobile-dock: 136px !important; }
+html.gbr-player[data-player-layout=landscape] body[data-rack-page=controls] .master-module .mobile-master-controls {
+  grid-template: 32px 32px minmax(0,1fr) / minmax(128px,.97fr) minmax(0,1.03fr) minmax(100px,.65fr) !important;
+}
+html.gbr-player[data-player-layout=landscape] .mobile-master-controls .speed-control {
+  grid-area: 1 / 3 / 4 / 4;
+  align-self: center;
+  grid-template: 17px 18px 11px / minmax(0,1fr) 4ch;
+}
+html.gbr-player[data-player-layout=landscape] .mobile-master-controls .speed-control input { grid-area: 2 / 1 / 3 / 3; }
+html.gbr-player[data-player-layout=landscape] .mobile-master-controls .speed-control output { grid-area: 1 / 2; }
+html.gbr-player[data-player-layout=landscape] .mobile-master-controls .speed-detents { grid-area: 3 / 1 / 4 / 3; }
+.story-inputs details { padding: 10px 0; }
+.story-inputs summary { cursor: pointer; font-weight: 700; }
+.story-inputs pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; }
+.track-grouping,.roster-directory nav { display: flex; flex-wrap: wrap; gap: 5px; }
+.track-grouping [aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.track-grouping button:last-child { margin-inline-start: auto; }
+.roster-directory { display: grid; gap: 16px; max-width: 840px; margin: 8px auto; }
+.roster-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(135px,100%),1fr)); gap: 8px; }
+.roster-choices button { display: grid; gap: 8px; align-content: center; padding: 10px; }
+.roster-directory img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+.roster-profile img { width: min(144px,35%); float: left; margin: 0 15px 8px 0; }
+.roster-profile p { white-space: pre-wrap; }
+.roster-releases { display: grid; gap: 5px; }
+.roster-releases button { text-align: left; }
 html.gbr-player[data-player-layout=desktop] .hardware .transport-module {
   grid-template-rows: minmax(0,1fr) 22px !important;
   gap: 5px !important;

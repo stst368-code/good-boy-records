@@ -8,6 +8,15 @@ from pathlib import Path
 
 POINTER = 'gbr/v2/catalogue.json'
 HIDDEN_POINTER = 'gbr/v2/hidden/catalogue.json'
+ROSTER_POINTER = 'gbr/v2/roster.json'
+
+
+def generation_inputs(parsed):
+    """Public Story fields from the immutable generation metadata row."""
+    if isinstance(parsed, str):parsed=json.loads(parsed)
+    if not isinstance(parsed, dict):return {}
+    return {key:parsed[key] for key in ('caption','lyrics')
+            if isinstance(parsed.get(key),str) and parsed[key].strip()}
 
 # A library import records when an old release was imported into Studio.
 # Only completed publication receipts are evidence of when the website release went live.

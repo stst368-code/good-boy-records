@@ -109,6 +109,11 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1,'paired':bool(request.state.device),
                 'cloud_review':bool(await s.one("SELECT 1 FROM sqlite_schema WHERE name='gbr_cloud_review_takes'"))}
 
+    @app.post('/api/cloud/admin/stories/publish')
+    async def publish_story_inputs(request:Request):
+        from .publication import backfill_story_inputs
+        return await backfill_story_inputs(studio(request))
+
     from .controller_api import router as controller_router
     app.include_router(controller_router(studio,body))
     from .members import issue_invite,router as member_router,setup

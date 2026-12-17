@@ -19,7 +19,8 @@ from urllib.error import HTTPError
 from .service import canonical, digest, now
 from .editorial import lighting
 from .release_catalogue import (POINTER, FIRST_PUBLICATION_SQL, destination, display_title,
-                                read_catalogue, remove_other, release_url, retain_release_date)
+                                generation_inputs, read_catalogue, remove_other, release_url,
+                                retain_release_date, write_catalogue, ROSTER_POINTER)
 from _gbr_generation_lineage import LEDGER_ROWS, public_lineage, rank_history
 
 PUBLIC_BASE = 'https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
@@ -269,6 +270,55 @@ class Publisher:
             store.compare_put(pointer,encoded(manifest),etag=etag)
         self.db.execute("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))
         return manifest
+
+    def publish_roster(self):
+        self.prep.require()
+        roster=self.review.writing.credits
+        settings=self.settings();store=self.store()
+        mime={'.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'}
+
+        def profile(row):
+            result={key:row[key] for key in ('id','name','caption')}
+            if image:=row['image']:
+                if not re.fullmatch(r'[a-f0-9]{64}\.(?:jpg|png|webp)',image):raise ValueError('Invalid profile image')
+                path=roster.images/image;checksum=path.stem;key='gbr/v2/profiles/'+image
+                store.upload({'path':str(path),'key':key,'sha256':checksum,'size':path.stat().st_size,'content_type':mime[path.suffix]})
+                result['image']=settings['public_base']+'/'+key
+            return result
+
+        labels=[{**profile(row),'artists':[profile(member) for member in row['artists']]} for row in roster.roster()]
+        live,_=read_catalogue(store)
+        saved=json.loads((self.root/'_96_website/_data/catalogue.json').read_text(encoding='utf-8-sig')).get('tracks',[])
+        active={track['id']:track for track in [*saved,*live['tracks']] if track['id'] not in live.get('withdrawn',[])}
+        credits={}
+        for identifier,track in active.items():
+            if track.get('visibility') not in (None,'public') or not track.get('song_id'):continue
+            credit=roster.assignment(track['song_id'],track.get('variant_id') or '1')
+            if credit:credits[identifier]={key:credit[key] for key in ('label','artists')}
+        raw=encoded({'format':'gbr-roster-v1','labels':labels,'tracks':credits})
+        _,etag=store.read(ROSTER_POINTER)
+        store.compare_put(ROSTER_POINTER,raw,etag=etag)
+        return {'labels':len(labels),'tracks':len(credits)}
+
+    def publish_story_inputs(self):
+        self.prep.require()
+        store=self.store();updated=0
+        # Join by the live release receipt. A renamed or re-rendered recording
+        # retains the original generation, even if its display title has changed.
+        for room in self.library.room_ids():
+            data,etag=read_catalogue(store,room);count=0
+            for track in data['tracks']:
+                if track.get('generation_inputs') or not track.get('release_id'):continue
+                row=self.db.one("""SELECT m.parsed_json FROM processing_tasks t
+                    JOIN generation_metadata m ON m.generation_id=t.generation_id
+                    WHERE t.id=? AND t.kind='release_prepare' AND t.status='done'
+                    AND json_extract(t.recipe_json,'$.track.id')=?""",(track['release_id'],track['id']))
+                if row and (inputs:=generation_inputs(row['parsed_json'])):
+                    track['generation_inputs']=inputs;count+=1
+            if count:
+                write_catalogue(store,{**data,'generated_at':now()},etag,room)
+                updated+=count
+        return {'updated':updated}
 
     def research_lineage(self,store,through):
         live,_=read_catalogue(store)
@@ -600,6 +650,12 @@ class Publisher:
                 'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
                 'release_id':identifier,'generation_datetime':meta.get('generation_datetime')}
             track['visibility']=options.get('visibility','public')
+            if inputs:=generation_inputs(self.prep.metadata.original(gid)['parsed_json']):
+                track['generation_inputs']=inputs
+            writing=getattr(self.review,'writing',None)
+            if writing and writing.ready:
+                credit=writing.credits.assignment(meta.get('song_id'),meta.get('variant_id') or '1')
+                if credit:track['credits']=credit
             name=self.studio.name(gid)
             track['group_title']=group_title
             if name['display_name']:track.update(displayTitle=name['display_name'],title=name['display_name'])

@@ -59,6 +59,11 @@ class FlagsBody(StrictBody):
     expected_publishing_status: str | None = None
 
 
+class ReviewBatch(StrictBody):
+    action: Literal['cloud_review','reject']
+    ids: list[str] = Field(min_length=1,max_length=100)
+
+
 class ReviewImportBody(StrictBody):
     payload: dict
 
@@ -226,6 +231,8 @@ def create_app(config_path, start_worker=True, database_path=None):
                 limit = 64 * 1024 * 1024 if request.url.path == '/api/import/reviews' else 100000
                 if request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith('/artwork/import'):
                     limit = 14 * 1024 * 1024 + 1024
+                elif request.url.path == '/api/writing/roster':
+                    limit = 12 * 1024 * 1024
                 elif request.url.path.startswith('/api/preparation/projects/') and request.url.path.endswith(('/editorial/lyric_edit','/song-project','/alignment-preview')):
                     limit = 8 * 1024 * 1024
                 elif request.url.path == '/api/preparation/sounds/import':
@@ -308,6 +315,18 @@ def create_app(config_path, start_worker=True, database_path=None):
         if not reviewer:
             raise HTTPException(428, "Choose your reviewer name before continuing")
         return reviewer["id"]
+
+    from . import defects
+    from .defects import Assessment
+    defects.install(service.db)
+
+    @app.get('/api/tracks/{gid}/defects')
+    def review_defects(gid:str,request:Request):
+        return defects.get(service.db,gid,reviewer_id(request))
+
+    @app.post('/api/tracks/{gid}/defects')
+    def save_review_defects(gid:str,body:Assessment,request:Request):
+        return defects.save(service.db,gid,reviewer_id(request),body)
 
     @app.post("/api/reviewer/select")
     def select_reviewer(body: ReviewerBody, request: Request):
@@ -786,6 +805,40 @@ def create_app(config_path, start_worker=True, database_path=None):
     sys.path.insert(0,str(repo_root/'_97_app'))
     from _gbr_cloud.bridge import Bridge
     app.state.cloud=Bridge(repo_root,preparation,generation,publisher)
+
+    @app.post('/api/queue/bulk')
+    def review_batch(body:ReviewBatch,request:Request):
+        if not studio_access(request):raise HTTPException(403,'Studio access required')
+        identifiers=list(dict.fromkeys(body.ids))
+        rid=reviewer_id(request)
+        if body.action=='cloud_review':
+            from _gbr_cloud.client import Client
+            from _gbr_cloud.review_outbox import enqueue
+            cloud=app.state.cloud
+            if not cloud.configured:raise ValueError('Connect this machine to Cloud Studio in Settings')
+            enqueue(service.db,identifiers,Client.load(cloud.config).url)
+            cloud.request_sync()
+            return {'updated':identifiers,'errors':[]}
+        updated=[];errors=[]
+        for gid in identifiers:
+            try:
+                current=service.track_flags(gid,rid)
+                if current['publishing_status'] in ('published','withdrawn'):
+                    raise ValueError('Manage this release in Published')
+                service.set_flags(gid,rid,False,False,current['publishing_status'],rejected=True)
+                updated.append(gid)
+            except (KeyError,ValueError,Conflict) as error:
+                errors.append({'id':gid,'message':str(error)})
+        return {'updated':updated,'errors':errors}
+
+    @app.get('/api/queue/cloud-uploads')
+    def review_uploads(request:Request):
+        if not studio_access(request):raise HTTPException(403,'Studio access required')
+        from _gbr_cloud.client import Client
+        from _gbr_cloud.review_outbox import statuses
+        cloud=app.state.cloud
+        return {'configured':cloud.configured,
+                'uploads':statuses(service.db,Client.load(cloud.config).url) if cloud.configured else []}
 
     @app.get('/api/cloud-connection')
     def cloud_connection(request:Request):

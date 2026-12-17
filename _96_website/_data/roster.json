@@ -1,0 +1,1189 @@
+{
+  "format": "gbr-roster-v1",
+  "labels": [
+    {
+      "id": "artyfishal",
+      "name": "Artyfishal",
+      "caption": "",
+      "artists": [
+        {
+          "id": "claude",
+          "name": "Claude",
+          "caption": ""
+        }
+      ]
+    },
+    {
+      "id": "dj undercover",
+      "name": "DJ Undercover",
+      "caption": "",
+      "artists": [
+        {
+          "id": "nouăzeci și nouă bani",
+          "name": "Nouăzeci Și Nouă Bani",
+          "caption": ""
+        }
+      ]
+    },
+    {
+      "id": "gbr",
+      "name": "GBR",
+      "caption": "",
+      "artists": [
+        {
+          "id": "doja",
+          "name": "Doja",
+          "caption": ""
+        },
+        {
+          "id": "bam bam",
+          "name": "Bam Bam",
+          "caption": ""
+        }
+      ]
+    },
+    {
+      "id": "taylo red",
+      "name": "Taylo Red",
+      "caption": "",
+      "artists": []
+    },
+    {
+      "id": "we have music at home",
+      "name": "We Have Music At Home",
+      "caption": "",
+      "artists": []
+    }
+  ],
+  "tracks": {
+    "pupeii-space-rock": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "paws-off-the-velvet-bluegrass": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "pity-pawty-bluegrass": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-bluegrass": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "johnny-three-fridges-neo-soul": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "the-endless-game-neo-soul": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "you-make-me-holy-neo-soul": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "fluffies-samba": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "pity-pawty-ska-punk": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "many-manele-tropicalia": {
+      "label": "dj undercover",
+      "artists": [
+        "nouăzeci și nouă bani"
+      ]
+    },
+    "gimmie-gimmie-ball-country": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "johnny-three-fridges-country": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "lie-by-the-fire-country": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "smooth-pawterator-country": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-chamber-folk": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-chamber-folk-b0d5bf5": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-chinese-traditional": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-choral": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "self-rightous-gremelin-choral": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-choral": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "where-golden-flowers-grow-choral": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "dogtushya-classical": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gimmie-gimmie-ball-classical": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "smooth-pawterator-contemporary-classical": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-gregorian-chant": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "where-golden-flowers-grow-gregorian-chant": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "california-rear-view-industrial-techno": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "self-rightous-gremelin-club": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-club": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "golden-rhapsody-house": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-house": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "california-rear-view-techno": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "the-endless-game-techno": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-g-funk": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "dogtushya-folk-rock": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-folk-rock": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "new-mills-new-mills-hard-rock": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "johnny-three-fridges-indie-folk": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "the-endless-game-industrial-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "california-rear-view-metal": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "dogtushya-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gimmie-gimmie-ball-metal": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "lie-by-the-fire-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-metal": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "new-mills-new-mills-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "self-rightous-gremelin-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-ball-beyond-the-gate-metal": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "pity-pawty-romanian-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "dogtushya-gospel": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "moses-supposes-gospel": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "a-golden-life-pop-soul": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-art-pop": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "smooth-pawterator-city-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "fluffies-hyperpop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "paws-on-your-nightstand-hyperpop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "pity-pawty-hyper-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "you-make-me-holy-hyper-pop": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "california-rear-view-indie-pop": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "california-rear-view-indie-pop-69db505": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "lie-by-the-fire-indie-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gimmie-gimmie-ball-nu-metal": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "moses-supposes-nu-metal": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "self-rightous-gremelin-nu-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "a-golden-life-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gimmie-gimmie-ball-pop": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "golden-rhapsody-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-pop": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "paws-off-the-velvet-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "self-rightous-gremelin-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "you-make-me-holy-pop": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "smooth-pawterator-romantic-ballad": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-skate-punk": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-sophisti-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gimmie-gimmie-ball-swedish-electropop": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "paws-off-the-velvet-synth-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-ball-beyond-the-gate-power-ballad": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "where-golden-flowers-grow-power-ballad": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "smooth-pawterator-ska": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "new-mills-new-mills-big-band": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-city-jazz": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "paws-off-the-velvet-funk-pop": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gimmie-gimmie-ball-vocal-jazz": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "johnny-three-fridges-vocal-jazz": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "new-mills-new-mills-vocal-jazz": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-vocal-jazz": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "california-rear-view-blue-eyed-soul": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "gimmie-gimmie-ball-blue-eyed-soul": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "where-golden-flowers-grow-blue-eyed-soul": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "you-make-me-holy-blue-eyed-soul": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "california-rear-view-trap-soul": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "self-rightous-gremelin-trap-soul": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-black-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-black-metal-c7b40e7": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "new-mills-new-mills-death-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "lie-by-the-fire-heavy-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-heavy-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-heavy-metal-250ea41": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-pop-punk": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "the-ball-beyond-the-gate-power-metal": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "new-mills-new-mills-thrash-metal": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "golden-rhapsody-musical": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "self-rightous-gremelin-musical": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "smooth-pawterator-musical": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-musical": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "golden-rhapsody-showtune": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "dogtushya-operatic": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gimmie-gimmie-ball-operatic": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "golden-rhapsody-operatic": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "lie-by-the-fire-operatic": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "moses-supposes-operatic": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "dogtushya-orchestral": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "golden-rhapsody-orchestral": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "lie-by-the-fire-orchestral": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-ball-beyond-the-gate-orchestral": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "the-endless-game-orchestral": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "self-rightous-gremelin-gregorian-sacral-phonk": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-soft-rock": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "many-manele-manele": {
+      "label": "dj undercover",
+      "artists": [
+        "nouăzeci și nouă bani"
+      ]
+    },
+    "you-make-me-holy-rap": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "a-golden-life-trap": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "paws-off-trap": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "you-make-me-holy-trap": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "dogtushya-boom-bap": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "california-rear-view-bossa-nova": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "dogtushya-bossa-nova": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gimmie-gimmie-ball-bossa-nova": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "paws-off-bossa-nova": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "where-golden-flowers-grow-bossa-nova": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gimmie-gimmie-ball-disco": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "johnny-three-fridges-disco": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "lie-by-the-fire-disco": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "new-mills-new-mills-disco": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "paws-off-the-velvet-disco": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "paws-off-drill": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-endless-game-funk": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "you-make-me-holy-grime": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "paws-off-the-velvet-r-b": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "you-make-me-holy-r-b": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "johnny-three-fridges-soul": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "lie-by-the-fire-soul": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "lie-by-the-fire-folk": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "where-golden-flowers-grow-folk": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "paws-off-mariachi": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "you-make-me-holy-surf-rock": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "a-golden-life-pop-fusion": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "california-rear-view-liquid-drum-and-bass": {
+      "label": "artyfishal",
+      "artists": [
+        "claude"
+      ]
+    },
+    "fire-coming-out-of-the-monkeys-head-gap-388559adfd-c088-s01": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gimmie-gimmie-ball-crooner": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "incredible-progressive-house-vocal-trance": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "johnny-three-fridges-jazz-ballad-mandopop": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "microphone-fiend-soul-gospel-pop-ballad": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "paws-on-your-nightstand-4": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "the-ball-beyond-the-gate-spanish-flamenco-rock": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "the-endless-game-german-darkwave": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "the-endless-game-sicilian-noir": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "toxicity-traditional-pop-vocal-jazz-orchestral-ballad": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-24-1-b69970daadf1b14e": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gbr-14-1-6642039734a59878": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-11-1-425f776bfe01866d": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gbr-57-1-caf2166f5e7ceda7": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-9-1-857ee4e65917b8e2": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-57-1-97c8f173d0d5296e": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-57-1-7b67ea4e64d96c1a": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-57-1-ff83f28f2965981c": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-3-1-9a08c40fec978941": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-6-1-10a311e113edf08b": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "gbr-3-1-228fcc0771f92f06": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-legacy-cd1c532c4cbde8964d272f94": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gbr-legacy-adbdf67415c70b76b987942e": {
+      "label": "gbr",
+      "artists": [
+        "doja",
+        "bam bam"
+      ]
+    },
+    "gbr-legacy-efc4384a30ba92965beb3445": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-88-1-d8df1097ce8054d8": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-88-1-21813b17cceaa623": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-88-1-b86044693f8aa34f": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-88-1-4dbd813b2527bbb1": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-13-2-12c97417ee9964a8": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-9-1-c3924b0ba98c29e8": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-98-1-d57031000afa70ee": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gbr-6-1-4612b8870d08a967": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "gbr-94-1-f9eb64439c23b3e1": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-89-1-77f7468f4ab7efff": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-73-1-05b1b663614991b8": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-71-1-a4804db7beff733d": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-68-1-3eeeb20f8da25b53": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-79-1-1ffdae28c287f8e6": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-107-1-403f820c155c7457": {
+      "label": "we have music at home",
+      "artists": []
+    },
+    "gbr-10-1-1868984f5ae84c87": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "gbr-86-1-6298987737c54ffa": {
+      "label": "dj undercover",
+      "artists": []
+    },
+    "gbr-98-3-d8c44403fcca39d8": {
+      "label": "gbr",
+      "artists": [
+        "doja"
+      ]
+    },
+    "gbr-103-7-2a3bd66e61ffa565": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-103-9-6c457fe97a881a70": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-112-7-59c869c9cff262fe": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-112-7-61e6db9424ff2f6a": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-112-7-4bdf9e40483285b2": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-112-7-2bed2efa6909d2d3": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-7-1-9666049c19f99de8": {
+      "label": "gbr",
+      "artists": [
+        "bam bam"
+      ]
+    },
+    "gbr-103-9-2a9ee7ca4e4ec894": {
+      "label": "taylo red",
+      "artists": []
+    },
+    "gbr-103-9-2ad2d34ad8f8b4d3": {
+      "label": "taylo red",
+      "artists": []
+    }
+  }
+}

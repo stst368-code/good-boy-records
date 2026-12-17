@@ -2,6 +2,7 @@ import {catalogueTable} from '/static/catalogue-table.js';
 import {lyricEditor} from './lyric-editor.js';
 import {selectChoices} from '/static/choices.js';
 import {captionDocument,replaceCaptionField} from './caption-text.js';
+import {initRoster} from './roster.js';
 
 export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   const assistant=root.querySelector('.writing-grid');
@@ -11,7 +12,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   base.innerHTML=`<div class="writing-heading"><h2>Lyrics</h2><span class="subtle small">Write, revise and save song variants</span></div>
     <label>Start from<select id="baseSource"><option value="">New song</option></select></label>
     <div class="writing-base-grid"><label>Song name<input id="baseTitle" maxlength="500" autocomplete="off"></label><label class="base-lyrics">Lyrics<textarea id="baseLyrics" rows="18" spellcheck="false"></textarea></label>
-    <div class="base-metadata"><label>Languages<input id="baseLanguage" value="en" placeholder="en, ro, de" maxlength="500"></label><p class="subtle small">Separate codes with commas. In the lyrics, {en} or {ro} changes the language for following words. These markers stay out of music generation.</p><label>Writing / author<input id="baseAuthor" value="gbr"></label><label>Inspiration artist<input id="baseInspirationAuthor"></label><label>Song inspiration<input id="baseInspirationTrack"></label><label>Album<input id="baseAlbum" list="writingAlbums" autocomplete="off"><datalist id="writingAlbums"></datalist></label><label>Album position<input id="basePosition" type="number" min="1" step="1"></label></div></div>
+    <div class="base-metadata"><label>Languages<input id="baseLanguage" value="en" placeholder="en, ro, de" maxlength="500"></label><p class="subtle small">Separate codes with commas. In the lyrics, {en} or {ro} changes the language for following words. These markers stay out of music generation.</p><label>Label<select id="baseLabel" required><option value="">Choose a label</option></select></label><label>Artist<select id="baseArtists" multiple size="3"></select></label><div class="actions"><button id="baseRoster" type="button">Labels &amp; artists</button><button id="baseSaveCredits" type="button" hidden>Save credits</button></div><label>Inspiration artist<input id="baseInspirationAuthor"></label><label>Song inspiration<input id="baseInspirationTrack"></label><label>Album<input id="baseAlbum" list="writingAlbums" autocomplete="off"><datalist id="writingAlbums"></datalist></label><label>Album position<input id="basePosition" type="number" min="1" step="1"></label></div></div>
     <div class="writing-heading"><span class="subtle small">Keeps lyric capitalisation, normalises section tags and saves a new variant without replacing its source.</span><button id="baseSave" class="primary" type="button">Save new song</button></div><p id="baseStatus" role="status" class="small"></p>`;
   const caption=document.createElement('section');caption.id='writingCaptions';caption.hidden=true;
   caption.innerHTML=`<div class="generation-panel"><div class="writing-heading"><h2>Caption builder</h2><button id="captionClear" type="button">Clear caption</button></div>
@@ -83,6 +84,20 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   newSong.onclick=()=>{$('baseSource').value='';$('baseSource').dispatchEvent(new Event('change'));chooseSource.textContent='Browse songs & variants';};
 
   const changed=()=>{baseRequest=null;};
+  const selectedArtists=()=>[...$('baseArtists').selectedOptions].map(option=>option.value);
+  function paintArtists(values=[]){
+    const label=options?.labels.find(row=>row.id===$('baseLabel').value);
+    $('baseArtists').replaceChildren(...(label?.artists||[]).map(artist=>new Option(artist.name,artist.id,false,values.includes(artist.id))));
+    $('baseArtists').disabled=!label?.artists.length;
+  }
+  function paintLabels(value=$('baseLabel').value,artists=selectedArtists()){
+    $('baseLabel').replaceChildren(new Option('Choose a label',''),...(options?.labels||[]).map(row=>new Option(row.name,row.id)));
+    $('baseLabel').value=value;paintArtists(artists);
+  }
+  const roster=initRoster({api,onChange:labels=>{if(options){options.labels=labels;paintLabels();}}});
+  $('baseRoster').onclick=()=>roster.open();
+  $('baseLabel').onchange=()=>{paintArtists();changed();};
+  $('baseArtists').onchange=changed;
   const captionChanged=()=>{captionRequest=null;};
   for(const node of base.querySelectorAll('input,textarea'))node.addEventListener('input',changed);
   for(const node of caption.querySelectorAll('input,select'))node.addEventListener('input',captionChanged);
@@ -187,6 +202,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
     $('writingAlbums').replaceChildren(...options.albums.map(value=>new Option(value,value)));
     $('writingClusters').replaceChildren(...options.clusters.map(value=>new Option(value,value)));
     selectChoices($('captionSong'),tracks().filter(t=>t.variant_id==='1').map(t=>({value:t.song_id,label:t.title+' · #'+t.song_id})),{empty:'Unlinked · available for any song'});
+    paintLabels();
   }
   $('baseSource').onchange=async()=>{
     const file=$('baseSource').value;source=null;baseRequest=null;$('baseSave').disabled=true;
@@ -196,19 +212,27 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
       $('baseTitle').value=values.title||metadata.song_name||'';$('baseLyrics').value=values.lyrics||'';
       $('baseLanguage').value=Array.isArray(values.language)?values.language.join(', '):values.language||'en';
       $('baseLyrics').dispatchEvent(new Event('input',{bubbles:true}));
-      for(const [id,name,fallback] of [['baseAuthor','author','gbr'],['baseInspirationAuthor','inspiration_author',''],['baseInspirationTrack','inspiration_track',''],['baseAlbum','album_name',''],['basePosition','album_position','']])$(id).value=metadata[name]||fallback;
+      for(const [id,name] of [['baseInspirationAuthor','inspiration_author'],['baseInspirationTrack','inspiration_track'],['baseAlbum','album_name'],['basePosition','album_position']])$(id).value=metadata[name]||'';
+      paintLabels(source?.credits?.label||'',source?.credits?.artists||[]);
+      $('baseSaveCredits').hidden=!file;
       $('baseSave').textContent=file?'Save as new variant':'Save new song';$('baseStatus').textContent=file?'The selected source is preserved. Saving creates the next variant.':'';
     }catch(error){$('baseStatus').textContent=error.message;toast(error.message);}finally{$('baseSave').disabled=!!file&&!source;}
   };
   $('baseSave').onclick=guard($('baseSave'),$('baseStatus'),async()=>{
     if($('baseSource').value&&!source)throw new Error('Reload the selected track before saving');
+    if(!$('baseLabel').value)throw new Error('Choose a label before saving');
     const request=baseRequest||{request_id:key(),file:$('baseSource').value,source_sha256:source?.sha256||'',title:$('baseTitle').value,lyrics:$('baseLyrics').value,preserve_case:true,language:$('baseLanguage').value,
-      author:$('baseAuthor').value,inspiration_author:$('baseInspirationAuthor').value,inspiration_track:$('baseInspirationTrack').value,album_name:$('baseAlbum').value,album_position:$('basePosition').value?Number($('basePosition').value):null};
+      label:$('baseLabel').value,artists:selectedArtists(),inspiration_author:$('baseInspirationAuthor').value,inspiration_track:$('baseInspirationTrack').value,album_name:$('baseAlbum').value,album_position:$('basePosition').value?Number($('basePosition').value):null};
     baseRequest=request;const result=await api('/writing/base',request);
     $('baseTitle').value=result.values.title;$('baseLyrics').value=result.values.lyrics;
     // Keep the request and saved result together; editing creates a new request.
     options=await api('/writing/authoring');buildOptions();await refreshDrafts();onPublished?.('track');
     $('baseStatus').textContent=`Saved #${result.publication.song_id} · variant ${result.publication.variant_id} · ${result.publication.target}`;toast('Song saved to Built and the catalogue.');
+  });
+  $('baseSaveCredits').onclick=guard($('baseSaveCredits'),$('baseStatus'),async()=>{
+    if(!source||!$('baseLabel').value)throw Error('Choose a label for the selected song');
+    source=await api('/writing/base/credits',{file:source.file,label:$('baseLabel').value,artists:selectedArtists()});
+    onPublished?.('track');$('baseStatus').textContent='Credits saved.';toast('Credits saved.');
   });
   function fields(){return Object.fromEntries([...caption.querySelectorAll('[data-caption-field]')].map(node=>[node.dataset.captionField,node.value]));}
   function sections(){

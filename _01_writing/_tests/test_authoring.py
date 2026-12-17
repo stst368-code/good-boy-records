@@ -13,7 +13,7 @@ from _gbr_generation.yaml_document import YamlDocument
 from _gbr_writing.authoring import SECTIONS, split_caption, compose
 from _gbr_writing.lyrics import normalize_lyrics
 
-HEADERS='song_id,song_name,filename,author,inspiration_author,inspiration_track,album_bool,album_name,album_position,styles_linked,original_cluster,original_style'
+HEADERS='song_id,song_name,filename,label,inspiration_author,inspiration_track,album_bool,album_name,album_position,artist'
 
 
 def setup(f):
@@ -27,7 +27,7 @@ def setup(f):
 
 
 def base(**changes):
-    return {'request_id':uuid.uuid4().hex,'title':'My ÉCHO Song','lyrics':'\n[VERSE]\n\nSING TO ME\n  \nÉCHO\n','author':'GBR',
+    return {'request_id':uuid.uuid4().hex,'title':'My ÉCHO Song','lyrics':'\n[VERSE]\n\nSING TO ME\n  \nÉCHO\n','label':'gbr',
             'inspiration_author':'Artist A','inspiration_track':'Song B','album_name':'First ALBUM','album_position':2,**changes}
 
 
@@ -49,7 +49,7 @@ def test_base_normalises_and_registers_yaml_csv_shared_db_once(app):
     target=Path(result['publication']['target']);assert target.name=='my-écho-song.yaml'
     assert b'\r\n' in target.read_bytes() and f.source.read_bytes()==f.original
     row=w.review.db.one('SELECT * FROM catalogue_songs WHERE song_id=?',(song,));metadata=json.loads(row['metadata_json'])
-    assert metadata['author']=='gbr' and metadata['inspiration_author']=='artist a' and metadata['inspiration_track']=='song b'
+    assert metadata['label']=='gbr' and metadata['artist']=='' and metadata['inspiration_author']=='artist a' and metadata['inspiration_track']=='song b'
     assert metadata['album_bool']=='t' and metadata['album_name']=='first album' and metadata['album_position']=='2'
     assert w.review.db.one('SELECT filename FROM catalogue_variants WHERE song_id=? AND variant_id=?',(song,'1'))['filename']=='_yaml/my-écho-song.yaml'
     assert post(f,'base',request)['id']==result['id']

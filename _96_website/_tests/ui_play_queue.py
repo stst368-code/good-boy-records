@@ -5,7 +5,9 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 import io
 from pathlib import Path
+import re
 import threading
+from urllib.parse import parse_qs,urlsplit
 import wave
 
 from playwright.sync_api import sync_playwright
@@ -72,7 +74,13 @@ def main():
         elif url.endswith('/queue.png'):
             route.fulfill(content_type='image/png', body=IMAGE)
         else:
-            route.fulfill(content_type='audio/wav', body=raw.getvalue())
+            audio=raw.getvalue()
+            requested=re.fullmatch(r'bytes=(\d+)-(\d*)',route.request.headers.get('range',''))
+            if requested:
+                lo=int(requested[1]);hi=min(len(audio)-1,int(requested[2]) if requested[2] else len(audio)-1)
+                route.fulfill(status=206,content_type='audio/wav',body=audio[lo:hi+1],headers={
+                    'Accept-Ranges':'bytes','Content-Range':f'bytes {lo}-{hi}/{len(audio)}'})
+            else:route.fulfill(content_type='audio/wav',body=audio,headers={'Accept-Ranges':'bytes'})
 
     with ThreadingHTTPServer(('127.0.0.1', 0), partial(Routes, directory=str(ROOT / '_site'))) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -217,6 +225,26 @@ def main():
                 assert selected() == choices[0]['id'] and not queued()
                 page.evaluate("audio.dispatchEvent(new Event('ended'))")
                 assert selected() == choices[0]['id']
+                page.locator('#panelClose').click()
+                if mobile:page.locator('#mobileMixToggle').click()
+                speed=page.locator('[data-speed]:visible')
+                speed.fill('120');assert page.evaluate('audio.playbackRate')==1.2
+                assert page.evaluate('audio.preservesPitch')
+                page.wait_for_function('audio.readyState>=1')
+                page.evaluate("playbackQueue.restore(['dust','coast','dust']);audio.pause();audio.currentTime=9;setLamp(.7);setFxSensitivity(.62);setCensorMode('corporate');setKristoff(true)")
+                page.wait_for_function('!audio.seeking && Math.abs(audio.currentTime-9)<.05')
+                expected_queue=page.evaluate('playbackQueue.items.slice()')
+                expected_link=page.evaluate('currentShareUrl()')
+                assert parse_qs(urlsplit(expected_link).fragment)['p']==['9.0'],expected_link
+                page.locator('#shareButton').click()
+                page.wait_for_function('async expected=>await navigator.clipboard.readText()===expected',arg=expected_link)
+                shared=page.evaluate('navigator.clipboard.readText()')
+                page.evaluate("localStorage.removeItem('gbr:playback-speed');localStorage.removeItem('gbr-censor-mode');localStorage.removeItem('gbr-dj-kristoff')")
+                page.goto(shared)
+                page.wait_for_function('audio.readyState>=1 && Math.abs(audio.currentTime-9)<.05')
+                assert selected()==choices[0]['id'] and page.evaluate('playbackQueue.items')==expected_queue
+                assert page.evaluate('[audio.paused,audio.playbackRate,censorMode,lamp,fxSensitivity]')==[True,1.2,'corporate',.7,.62]
+                assert page.locator('#djKristoff').get_attribute('aria-pressed')=='true'
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 assert not errors, errors
                 page.close()

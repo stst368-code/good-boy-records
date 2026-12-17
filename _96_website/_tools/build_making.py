@@ -125,6 +125,16 @@ def validate(payload, source):
             elif kind == 'analytics-link':
                 require(text(block.get('label')), 'analytics-link needs a label')
                 require(block.get('view','overview') in {'overview','timeline','parameters'}, 'invalid analytics view')
+            elif kind == 'workflow':
+                nodes=block.get('nodes')
+                require(isinstance(nodes,list) and 1<=len(nodes)<=20,'workflow needs 1–20 nodes')
+                require(all(isinstance(node,dict) and identifier(node.get('id')) and all(text(node.get(key)) for key in ('label','stage','summary'))
+                            for node in nodes),'invalid workflow node')
+                node_ids={node['id'] for node in nodes}
+                require(len(node_ids)==len(nodes),'duplicate workflow node')
+                edges=block.get('edges')
+                require(isinstance(edges,list) and all(isinstance(edge,list) and len(edge)==3 and isinstance(edge[0],str)
+                    and isinstance(edge[1],str) and edge[0] in node_ids and edge[1] in node_ids and text(edge[2]) for edge in edges),'invalid workflow connection')
             elif kind == 'experiment':
                 require(identifier(block.get('id')) and block['id'] not in experiments, 'invalid or duplicate experiment ID')
                 experiments.add(block['id'])

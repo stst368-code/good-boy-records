@@ -1,5 +1,6 @@
 """Manual bases and composable captions, journalled in the existing writing ledger."""
 import json
+from pathlib import Path
 import re
 import unicodedata
 
@@ -8,9 +9,10 @@ from _gbr_generation.yaml_document import YamlDocument
 from _gbr_worker.hardware import gpu_lock
 from _review.reviewers import Conflict
 from _review.util import now
-from .service import packed, patch_fields, sha
+from .service import csv_bytes, packed, patch_fields, sha
 from .lyrics import normalize_lyrics
 from _gbr_lyrics import language_value
+from _review.util import atomic_text
 
 
 SECTIONS = [
@@ -64,6 +66,7 @@ class Authoring:
         rows=self.w.catalogue()['inputs']
         styles=Styles(self.w.root/'_01_writing/_references/styles.csv')
         return {'tracks':rows,'albums':sorted({r['metadata'].get('album_name','') for r in rows}-{''}),
+                'labels':self.w.credits.roster(),
                 'clusters':sorted({r['cluster'] for r in styles.rows if r['cluster']}),
                 'sections':[{'name':name,'fields':[{'key':k,'label':v} for k,v in fields]} for name,fields in SECTIONS]}
 
@@ -72,7 +75,22 @@ class Authoring:
         row=next((r for r in self.w.catalogue()['inputs'] if r['file']==file),None)
         if not row or not row['song_id']:raise ValueError('Choose a registered track or variant')
         values=YamlDocument(raw).values
-        return {'values':values,'metadata':row['metadata'],'file':file,'sha256':sha(raw)}
+        return {'values':values,'metadata':row['metadata'],'credits':self.w.credits.assignment(row['song_id'],row['variant_id']),
+                'file':file,'sha256':sha(raw)}
+
+    def save_credits(self,file,label,artists):
+        label,artists=self.w.credits.checked(label,artists)
+        with self.w.lock,gpu_lock('gbr-writing-catalogue:'+str(self.w.built.resolve())):
+            path,raw=self.w.source(file)
+            values=YamlDocument(raw).values
+            song,variant=identifier(values.get('song_id')),identifier(values.get('variant_id'))
+            catalogue=self.w.built/('track_list.csv' if variant=='1' else 'variant_list.csv')
+            updated=csv_bytes(catalogue.read_bytes(),{'label':label,'artist':', '.join(artists)},Path(path).name)
+            atomic_text(catalogue,updated.decode('utf-8'))
+            with self.w.review.db.transaction() as connection:
+                self.w.credits.store(connection,song,variant,label,artists)
+                self.w.credits.catalogue_metadata(connection,song,variant,label,artists)
+        return self.source(file)
 
     def existing(self,request):
         key=request['request_id']
@@ -101,13 +119,18 @@ class Authoring:
                 if any(char in title for char in '/\\\x00'):raise ValueError('Song name cannot contain directory separators')
                 # Only the expressly edited writing fields change in a variant.
                 source,raw=self.w.source(request['file']) if request.get('file') else (None,self.w.template)
+                fallback=None
                 if source:
                     if not request.get('source_sha256') or sha(raw)!=request['source_sha256']:
                         raise Conflict('Source YAML changed; reload the selected song before saving a variant')
-                    self.source(request['file'])
+                    fallback=self.source(request['file']).get('credits')
                 album=normal(request.get('album_name',''));position=request.get('album_position')
                 if position is not None and not album:raise ValueError('Choose an album before setting its position')
-                metadata={k:normal(request.get(k,'')) for k in ('author','inspiration_author','inspiration_track')}
+                label,artists=self.w.credits.checked(
+                    request.get('label') if request.get('label') is not None else (fallback or {}).get('label') or 'gbr',
+                    request.get('artists') if request.get('artists') is not None else (fallback or {}).get('artists',[]))
+                metadata={k:normal(request.get(k,'')) for k in ('inspiration_author','inspiration_track')}
+                metadata.update(label=label,artist=', '.join(artists))
                 metadata.update(album_bool='t' if album else 'f',album_name=album,album_position=str(position) if position else '')
                 languages=request.get('language')
                 if languages is None:languages=YamlDocument(raw).values.get('language') or 'en'

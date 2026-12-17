@@ -136,6 +136,10 @@ def project(conn, style_sources=None):
     reviews = defaultdict(list)
     for review in records(conn, 'SELECT * FROM latest_reviewer_reviews ORDER BY revision,id'):
         reviews[review['audio_id']].append(review)
+    defects=defaultdict(list)
+    if 'review_defects' in tables:
+        for assessment in records(conn,'SELECT generation_id,markers_json FROM review_defects WHERE completed=1'):
+            defects[assessment['generation_id']].append(json.loads(assessment['markers_json']))
     generations = defaultdict(list)
     for generation in records(conn, '''SELECT g.*,s.title,s.genre,s.cluster,m.parsed_json,m.embedded_json,m.metadata_status,m.yaml_sha256,
             m.model,m.dit,m.text_encoder,m.encoder_cfg,m.encoder_seed,m.top_k,m.sampler,m.scheduler,m.sampler_cfg,
@@ -214,6 +218,12 @@ def project(conn, style_sources=None):
             'peak_allocated_bytes': actual['peak_allocated_bytes'] if actual else None,
             'peak_observed_device_bytes': actual['peak_observed_device_bytes'] if actual else None,
             'attempts': attempts, **values}
+        if assessed:=defects.get(generation['id']):
+            row['defect_review']={
+                'passes':len(assessed),'clean_passes':sum(not markers for markers in assessed),
+                'counts':{category:sum(marker['category']==category for markers in assessed for marker in markers)
+                          for category in ('glitch','inconsistency','invented_lyrics','breakdown')},
+            }
         if 'analyses' in tables:
             analysis = conn.execute('SELECT metrics_json FROM analyses WHERE audio_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1', (audio['id'],)).fetchone()
             metrics_json = object_json(analysis[0]) if analysis else {}

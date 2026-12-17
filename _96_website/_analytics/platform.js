@@ -72,7 +72,7 @@ function validPlatform(data) {
 }
 
 async function researchData() {
-  const [archive,saved,live]=await Promise.allSettled([
+  const [archive,saved,live,history]=await Promise.allSettled([
     getResearchJSON('../data/analytics/generations.json'),
     document.body.dataset.platformExport==='available'&&getResearchJSON('../data/analytics/platform.json'),
     (async()=>{
@@ -81,10 +81,21 @@ async function researchData() {
       if(pointer?.format!=='gbr-public-research-v1'||new URL(pointer.url).protocol!=='https:')return null;
       return getResearchJSON(pointer.url,8000,'default');
     })(),
+    getResearchJSON('../data/analytics/compute-history.json',4000,'default'),
   ]);
   const platform=[saved.value,live.value].filter(validPlatform).sort((a,b)=>Date.parse(b.generated_at)-Date.parse(a.generated_at))[0];
   const porto=archive.value?.format==='gbr-generation-analytics-v1'&&Array.isArray(archive.value.generations)?archive.value.generations:[];
-  return {platform,porto};
+  const compute=history.value?.format==='gbr-compute-history-v1'?history.value.recordings:{};
+  return {platform,porto,compute};
+}
+
+function mergeCompute(rows,history){
+  return rows.map(row=>{
+    const old=history?.[row.id];
+    if(!old||!Number.isFinite(old.wall_seconds))return row;
+    if(comfyTimed(row))return {...row,historical_cost:old.gpu_name===comfyHardware(row.gpu_name)?old.estimated_cost_usd:null};
+    return {...row,...old,compute_recovered:true,historical_cost:old.estimated_cost_usd};
+  });
 }
 
 async function publishedData() {
@@ -119,6 +130,12 @@ function duration(value) {
   return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 }
 
+function minutesSeconds(value) {
+  if(!Number.isFinite(value))return '—';
+  const seconds=Math.round(value);
+  return `${Math.floor(seconds/60)} min ${seconds%60} sec`;
+}
+
 function audioMeasurements(row) {
   return {...row.porto_audio_analysis,...row.audio_analysis};
 }
@@ -142,7 +159,7 @@ function audioView() {
 }
 
 function comfyGPU(row) {
-  return row.execution_mode==='comfyui'&&typeof row.gpu_name==='string'&&row.gpu_name.trim().length>0;
+  return (row.execution_mode==='comfyui'||row.compute_recovered)&&typeof row.gpu_name==='string'&&row.gpu_name.trim().length>0;
 }
 
 function comfyTimed(row) {
@@ -165,15 +182,25 @@ function computeView() {
   const groups=groupBy(linked,row=>comfyHardware(row.gpu_name));
   const stats=[...groups].map(([gpu,takes])=>{
     const measured=takes.filter(comfyTimed);
-    const realTime=measured.filter(r=>r.duration>0).map(r=>r.wall_seconds/r.duration*60);
-    return {gpu,count:measured.length,total:takes.length,vram:vramRange(takes),seconds:fixed(median(realTime),1)};
-  }).sort((a,b)=>b.count-a.count||b.total-a.total).map(({gpu,count,total,vram,seconds})=>[
-    gpu,count===total?number(count):`${number(count)} / ${number(total)}`,vram,seconds,
+    const outputs=measured.filter(r=>r.duration>0);
+    const realTime=outputs.map(r=>r.wall_seconds/r.duration*60);
+    const prices=outputs.flatMap(row=>{
+      const attempt=row.attempts?.findLast(item=>item.status==='succeeded');
+      const estimated=attempt?.pricing_complete?attempt.estimated_cost_usd:row.historical_cost;
+      return Number.isFinite(estimated)?[estimated/row.duration*60]:[];
+    });
+    const cost=median(prices);
+    return {gpu,count:measured.length,total:takes.length,vram:vramRange(takes),seconds:minutesSeconds(median(realTime)),
+      cost:Number.isFinite(cost)?`$${cost.toFixed(4)} · ${number(prices.length)} takes`:'—'};
+  }).sort((a,b)=>b.count-a.count||b.total-a.total).map(({gpu,count,total,vram,seconds,cost})=>[
+    gpu,count===total?number(count):`${number(count)} / ${number(total)}`,vram,seconds,cost,
   ]);
   const unlinked=filtered.filter(row=>!row.run_id).length;
-  const note=[groups.size?'VRAM is the capacity reported by the worker. Ranges reflect different device configurations.':'',
+  const recovered=timed.filter(row=>row.compute_recovered).length;
+  const note=[groups.size?'USD estimates use recorded job prices and generated audio length. Split runs list the encoder GPU first.':'',
+    recovered?`${number(recovered)} takes matched to historical timings.`:'',
     unlinked?`${number(unlinked)} takes have no verified run link in this snapshot.`:''].filter(Boolean).join(' ');
-  return panel('ComfyUI hardware',stats.length?table(['GPU','Timed takes','VRAM available','Median seconds per minute of audio'],stats):empty('No ComfyUI hardware in this selection.'),
+  return panel('Generation hardware',stats.length?table(['GPU','Timed takes','VRAM available','Median time per minute of audio','Est. USD per minute of audio'],stats):empty('No hardware timings in this selection.'),
     `${number(timed.length)} timed takes across ${number(groups.size)} GPU models`,note);
 }
 

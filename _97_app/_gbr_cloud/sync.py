@@ -43,7 +43,7 @@ def related_records(database,gid,*,bookmark=False):
         return ordered
 
 
-def bundle(prep,gid,*,bookmark=False):
+def bundle(prep,gid,*,bookmark=False,include_library=True):
     from _gbr_generation_lineage import LEDGER_ROWS,rank_history
     from _gbr_preparation.waveform import waveform
     from .core import now
@@ -61,9 +61,11 @@ def bundle(prep,gid,*,bookmark=False):
     info=sf.info(source);checksum=digest(source)
     source_info={'sha256':checksum,'size':source.stat().st_size,'duration':info.duration,'sample_rate':info.samplerate,'channels':info.channels}
     assets=[];paths={checksum:source}
+    clips={sound['clip_id'] for sound in song['project']['sounds']}
     for item in prep.db.all('''SELECT DISTINCT a.* FROM generation_artifacts a LEFT JOIN processing_tasks t
          ON t.id=json_extract(a.metadata_json,'$.processing_task_id')
          WHERE t.generation_id=? OR json_extract(a.metadata_json,'$.source_generation_id')=? OR a.kind='sound_clip' ''',(gid,gid)):
+        if not include_library and item['kind']=='sound_clip' and item['id'] not in clips:continue
         path=Path(item['uri'])
         if not path.is_file():continue
         checksum=digest(path)
@@ -71,7 +73,8 @@ def bundle(prep,gid,*,bookmark=False):
         assets.append({'id':item['id'],'kind':item['kind'],'sha256':checksum,'size':path.stat().st_size,'metadata':json.loads(item['metadata_json'])})
         paths[checksum]=path
     # Seeded clips are ordinary library assets, included once by their content hash.
-    for sound in prep.sounds.list()['sounds']:
+    for sound in prep.sounds.list()['sounds'] if include_library or clips else []:
+        if not include_library and sound['id'] not in clips:continue
         if any(a['id']==sound['id'] for a in assets):continue
         path=prep.sounds.audio(sound['id']);checksum=digest(path);paths[checksum]=path
         assets.append({'id':sound['id'],'kind':'sound_clip','sha256':checksum,'size':path.stat().st_size,'metadata':{k:v for k,v in sound.items() if not k.startswith('_')}})

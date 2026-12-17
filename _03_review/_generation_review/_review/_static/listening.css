@@ -316,3 +316,15 @@ body { padding-bottom: var(--player-height); }
 .capture-clip { padding: .7rem 0; border-bottom: 1px solid #ffffff22; }
 .capture-clip small { display: block; margin-top: .2rem; }
 .capture-clip input { width: 6rem; }
+.enhanced-review { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-top: 8px; }
+.enhanced-review summary { cursor: pointer; font-weight: 650; }
+.enhanced-review > .actions { gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.enhanced-review button { min-height: 34px; }
+#defectControls button { border-inline-start: 3px solid var(--marker-colour); }
+.defect-timeline { position: absolute; inset: 0 7px; pointer-events: none; overflow: visible; }
+.defect-timeline button { position: absolute; top: 0; translate: -50%; border: 0; border-top: 7px solid var(--marker-colour);
+  background: transparent; padding: 0; width: 15px; height: 28px; min-height: 0; border-radius: 3px 3px 0 0; pointer-events: auto; }
+.defect-timeline button::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 2px solid var(--marker-colour); }
+.defect-row { display: grid; grid-template-columns: auto minmax(0,6em) minmax(0,1fr) auto; gap: 6px;
+  align-items: center; margin-block: 6px; border-inline-start: 2px solid var(--marker-colour); padding-inline-start: 6px; }
+.defect-row :is(input,select,button) { min-width: 0; }

@@ -116,6 +116,9 @@ stages:
               - label: ComfyUI project
                 url: https://github.com/Comfy-Org/ComfyUI
                 description: The node workflow engine used by this execution path.
+          - type: topic-link
+            topic: diffusion
+            label: Explore the annotated MiniMax workflow
         next:
           - to: conditioning
       - id: conditioning
@@ -358,6 +361,54 @@ stages:
             view: timeline
         next: []
 topics:
+  - id: diffusion
+    title: MiniMax audio diffusion
+    short: Inside the ComfyUI workflow
+    body:
+      - type: paragraph
+        text: Select a node from the GBR MiniMax workflow to see what it receives and passes on.
+      - type: workflow
+        nodes:
+          - {id: text-loader, stage: Inputs, label: CLIP Loader, summary: Loads the MiniMax text encoder checkpoint.}
+          - {id: dit-loader, stage: Inputs, label: UNET Loader, summary: Loads the MiniMax diffusion transformer checkpoint that KSampler uses.}
+          - {id: vae-loader, stage: Inputs, label: VAE Loader, summary: Loads the decoder used to turn sampled latents into audio.}
+          - {id: encode, stage: Conditioning, label: MiniMax Music 3 Encode, summary: Encodes the caption and lyrics. This node supplies the conditioning and the duration for the empty latent.}
+          - {id: zero, stage: Conditioning, label: Conditioning Zero Out, summary: Creates the zeroed conditioning supplied to the negative input of KSampler.}
+          - {id: latent, stage: Conditioning, label: Empty MiniMax Music 3 Latent Audio, summary: Creates an unfilled latent at the requested length so the sampler knows the size of the recording.}
+          - {id: sample, stage: Audio, label: KSampler, summary: Starts from seeded noise and uses the diffusion transformer and conditioning to produce the latent recording.}
+          - {id: decode, stage: Audio, label: VAE Decode Audio, summary: Decodes the latent to a waveform.}
+          - {id: save, stage: Audio, label: Save Audio Advanced, summary: Writes the decoded recording to an audio file.}
+        edges:
+          - [text-loader, encode, Text encoder]
+          - [encode, zero, Positive conditioning]
+          - [encode, latent, Duration]
+          - [encode, sample, Positive conditioning]
+          - [zero, sample, Negative conditioning]
+          - [latent, sample, Empty latent]
+          - [dit-loader, sample, Diffusion model]
+          - [sample, decode, Sampled latent]
+          - [vae-loader, decode, VAE]
+          - [decode, save, Decoded waveform]
+      - type: heading
+        text: Tokens, embeddings and conditioning
+      - type: paragraph
+        text: The tokenizer breaks the caption and lyrics into token IDs using the encoder’s vocabulary. The text encoder maps them to numerical vectors called embeddings. Its output gives the sampler conditioning, which carries information about the intended words and sound while the recording is generated.
+      - type: heading
+        text: Weights, precision and model files
+      - type: paragraph
+        text: Weights are learned numerical parameters. Precision describes how those numbers are represented, such as FP32, FP16 or BF16. Quantisation stores some values with fewer bits, often lowering memory use. It can change the sound or speed depending on the model and hardware. A safetensors file is a container for tensor values and metadata. Its extension alone does not identify the precision or whether it holds the encoder, diffusion model or VAE.
+      - type: heading
+        text: Diffusion in the latent
+      - type: paragraph
+        text: The sampler starts with pseudorandom noise in a compressed representation of audio called the latent. Over successive steps the DiT predicts how to change that latent, guided by the conditioning. The sampler defines how to use each prediction. The scheduler sets the sequence of noise levels. The VAE decodes the finished latent to audio before the save node writes it.
+      - type: heading
+        text: Seeds, guidance and steps
+      - type: paragraph
+        text: This workflow exposes separate encoder and sampler seeds. The sampler seed determines its initial noise. Encoder CFG and top K shape the encoding stage, while sampler CFG controls the strength of text guidance during sampling. Steps set the number of sampling stages. To hear what one setting changes, hold the model, precision, caption, lyrics, length and both seeds fixed.
+      - type: stage-link
+        stage: generation
+        node: sampling
+        label: Compare sampling steps
   - id: platform
     title: Studio and storage
     short: Studio and storage

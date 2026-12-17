@@ -95,6 +95,7 @@ function paintAccess(){
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
+ q('cloudStoryInputs').hidden=session.role!=='owner';
  q('cloudWorkerTabs').querySelector('[aria-controls=cloudWorkerSetup]').hidden=session.role!=='owner';
  workerStatus.enable(staff());activity.enable(can('prepare')||can('edit_published')||can('publish'));
  network();
@@ -161,6 +162,12 @@ setupForm.onsubmit=async event=>{
  }catch(error){q('accountSetupMessage').textContent=error.message;}
 };
 q('cloudTeamButton').onclick=()=>{q('cloudDeviceDialog').close();void team.open();};
+q('cloudStoryInputs').onclick=async event=>{
+ const button=event.currentTarget,status=q('cloudStoryStatus');button.disabled=true;status.textContent='Publishing…';
+ try{const result=await send('/cloud/admin/stories/publish',{});status.textContent=`Updated ${result.updated} releases. ${result.remaining} await their source recording.`;}
+ catch(error){status.textContent=error.message;}
+ finally{button.disabled=false;}
+};
 q('cloudReviewTab').onclick=()=>showReview().catch(e=>toast(e.message));
 q('desktopTab').onclick=()=>{try{view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
 q('preparationTab').onclick=()=>showPreparation().catch(e=>toast(e.message));

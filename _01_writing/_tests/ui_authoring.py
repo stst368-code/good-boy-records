@@ -31,6 +31,7 @@ def main():
             page.goto('http://127.0.0.1:18773');page.locator('#knownReviewers button',has_text='Simon').click();page.locator('#writingTab').click()
             page.wait_for_selector('#baseTitle');assert page.locator('#writingBase').is_visible() and not page.locator('#writingAssistant').is_visible()
             page.locator('#baseTitle').fill('MY ÉCHO Song');page.locator('#baseLyrics').fill('[VERSE]\n\nÉCHO SING\n')
+            page.locator('#baseLabel').select_option('gbr')
             page.locator('#baseAlbum').fill('First ALBUM');page.locator('#basePosition').fill('3');page.locator('#baseSave').click()
             page.wait_for_function("()=>document.getElementById('baseStatus').textContent.startsWith('Saved #')")
             assert page.locator('#baseTitle').input_value()=='my-écho-song'

@@ -1,5 +1,7 @@
+import re
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .service import WritingService
 from .authoring import Authoring
@@ -26,6 +28,8 @@ class Submit(Body):
     use_styles: StrictBool = True
     use_lyrics: StrictBool = True
     template_ids: list[str] = Field(default_factory=list,max_length=3)
+    label: str = Field(default='gbr',max_length=120)
+    artists: list[str] = Field(default_factory=list,max_length=30)
 
 class Edit(Body):
     changes: dict[str,str]
@@ -50,6 +54,8 @@ class BaseSave(Body):
     preserve_case: bool = Field(default=False,strict=True)
     language: str | None = Field(default=None,max_length=500)
     author: str = Field(default='gbr',max_length=1000)
+    label: str | None = Field(default=None,max_length=120)
+    artists: list[str] | None = Field(default=None,max_length=30)
     inspiration_author: str = Field(default='',max_length=1000)
     inspiration_track: str = Field(default='',max_length=1000)
     album_name: str = Field(default='',max_length=1000)
@@ -61,6 +67,17 @@ class CaptionSave(Body):
     version: str = Field(default='',max_length=500)
     song_id: str = Field(default='',max_length=30)
     fields: dict[str,str] = Field(max_length=12)
+
+class TrackCredits(Body):
+    file: str = Field(min_length=1,max_length=2000)
+    label: str = Field(min_length=1,max_length=120)
+    artists: list[str] = Field(default_factory=list,max_length=30)
+
+class Profile(Body):
+    label: str = Field(min_length=1,max_length=120)
+    artist: str = Field(default='',max_length=120)
+    caption: str = Field(default='',max_length=5000)
+    image: str = Field(default='',max_length=12*1024**2)
 
 
 class CaptionRevision(Body):
@@ -87,6 +104,18 @@ def router(root, review, local, reviewer_id):
     def source(file: str):return authoring.source(file)
     @routes.post('/base')
     def save_base(body: BaseSave,request: Request):return authoring.save_base(body.model_dump(),reviewer_id(request))
+    @routes.post('/base/credits')
+    def save_credits(body:TrackCredits):return authoring.save_credits(**body.model_dump())
+    @routes.get('/roster')
+    def roster():return {'labels':service.credits.roster()}
+    @routes.post('/roster')
+    def profile(body:Profile):return {'labels':service.credits.profile(body.model_dump())}
+    @routes.get('/roster/image/{name}')
+    def profile_image(name:str):
+        if not re.fullmatch(r'[a-f0-9]{64}\.(?:png|jpg|webp)',name):raise HTTPException(404,'Profile image unavailable')
+        file=service.credits.images/name
+        if not file.is_file():raise HTTPException(404,'Profile image unavailable')
+        return FileResponse(file)
     @routes.get('/caption-examples')
     def examples(field: str,q: str='',cluster: str=''):return authoring.examples(field,q,cluster)
     @routes.get('/caption-auditions')

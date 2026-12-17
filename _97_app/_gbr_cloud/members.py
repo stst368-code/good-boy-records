@@ -45,10 +45,12 @@ async def setup(studio,value):
 
 
 async def desktop_inputs(studio):
-    host=await studio.one('''SELECT h.snapshot_json,h.last_seen FROM gbr_desktop_host h
-        JOIN gbr_cloud_devices d ON d.id=h.device_id WHERE h.slot=1 AND d.revoked=0''')
+    host=await studio.one('''SELECT h.snapshot_json,h.last_seen,c.inputs_json FROM gbr_desktop_host h
+        JOIN gbr_cloud_devices d ON d.id=h.device_id
+        LEFT JOIN gbr_desktop_catalogue c ON c.device_id=h.device_id WHERE h.slot=1 AND d.revoked=0''')
     if not host:return [],False
-    return json.loads(host['snapshot_json']).get('inputs',[]),host['last_seen']>time.time()-20
+    inputs=json.loads(host['inputs_json']) if host['inputs_json'] is not None else json.loads(host['snapshot_json']).get('inputs',[])
+    return inputs,host['last_seen']>time.time()-20
 
 
 def router(studio,body):

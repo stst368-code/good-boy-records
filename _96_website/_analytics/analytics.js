@@ -99,11 +99,12 @@ function experimentsView() {
     <label class="field">Rows${settings('compareRows',comparison.vertical)}</label>
     <label class="field">Columns${settings('compareColumns',comparison.horizontal)}</label>
     <label class="field">Show<select id="compareMeasure">
-    ${[['average','Mean rating'],['count','Take count'],['high','Rated 4 or higher']].map(([value,label])=>`<option value="${value}" ${value===comparison.measure?'selected':''}>${label}</option>`).join('')}</select></label>
+    ${[['average','Mean rating'],['count','Take count'],['high','Rated 4 or higher'],['glitch','Audio glitches per review'],['inconsistency','Inconsistencies per review'],['invented_lyrics','Invented lyrics per review'],['breakdown','Breakdowns per review']].map(([value,label])=>`<option value="${value}" ${value===comparison.measure?'selected':''}>${label}</option>`).join('')}</select></label>
   </div>`;
   const {vertical,horizontal,measure}=comparison;
+  const isDefect=['glitch','inconsistency','invented_lyrics','breakdown'].includes(measure);
   const hasSetting=value=>value!==null&&value!==undefined&&value!=='';
-  const measured=filtered.filter(row=>hasSetting(row[vertical])&&hasSetting(row[horizontal]));
+  const measured=filtered.filter(row=>hasSetting(row[vertical])&&hasSetting(row[horizontal])&&(!isDefect||row.defect_review?.passes));
   if(!measured.length)return panel('Settings compared',controls+empty('No takes with both settings in this selection.'));
   const valuesFor=key=>[...groupBy(measured,row=>String(row[key]))].sort((a,b)=>b[1].length-a[1].length);
   const verticals=valuesFor(vertical),horizontals=valuesFor(horizontal);
@@ -117,6 +118,11 @@ function experimentsView() {
   }</tr></thead><tbody>${lines.map(line=>`<tr><th scope="row">${safe(line)}</th>${cols.map(col=>{
     const takes=pairs.get(JSON.stringify([line,col]))||[];
     const rated=takes.map(reviewScore).filter(Number.isFinite);
+    if(isDefect){
+      const passes=takes.reduce((sum,row)=>sum+row.defect_review.passes,0);
+      const events=takes.reduce((sum,row)=>sum+(row.defect_review.counts[measure]||0),0);
+      return passes?`<td style="--shade:${Math.round(8+Math.min(events/passes,5)*10)}%">${fixed(events/passes)}<small>${number(passes)} completed</small></td>`:'<td>—</td>';
+    }
     const mean=average(rated),high=rated.length?rated.filter(value=>value>=4).length/rated.length:NaN;
     const value=measure==='count'?number(takes.length):measure==='high'?(Number.isFinite(high)?fixed(high*100,0)+'%':'—'):fixed(mean);
     const shade=measure==='count'?takes.length/peak:measure==='high'?high:mean/5;
@@ -234,13 +240,13 @@ function installFilters() {
 }
 
 async function start() {
-  const [{platform,porto},catalogue]=await Promise.all([researchData(),publishedData().catch(()=>null)]);
+  const [{platform,porto,compute},catalogue]=await Promise.all([researchData(),publishedData().catch(()=>null)]);
   if(!platform){
     $('dataStamp').textContent='Research snapshot unavailable';
     $('viewContent').innerHTML=empty('Refresh Analytics to try again.');
     return;
   }
-  rows=mergePorto(platform.generations,porto);
+  rows=mergeCompute(mergePorto(platform.generations,porto),compute);
   releases=catalogue?publishedRecordings(catalogue,rows):null;
   alignmentReports=(releases||[]).map(row=>row.alignment).filter(report=>report?.version===1&&report.lanes);
   nav.find(button=>button.dataset.view==='precision').hidden=!rows.some(comfyGPU);

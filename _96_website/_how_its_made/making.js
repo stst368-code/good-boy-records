@@ -196,6 +196,37 @@
     select.addEventListener('change',choose);retry.onclick=()=>{experimentCatalogue=null;load();};
     queueMicrotask(load);return host;
   }
+  function workflow(block) {
+    const section=el('section','workflow-guide'),grid=el('div','workflow-columns'),detail=el('div','workflow-detail');
+    const nodes=new Map(block.nodes.map(node=>[node.id,node])),buttons=new Map();
+    function select(id){
+      const node=nodes.get(id);
+      for(const [key,button] of buttons)button.setAttribute('aria-pressed',String(key===id));
+      detail.replaceChildren(el('h4','',node.label),el('p','',node.summary));
+      for(const [direction,label] of [[1,'Receives from'],[0,'Sends to']]){
+        const edges=block.edges.filter(edge=>edge[direction]===id);
+        if(!edges.length)continue;
+        const list=el('ul','workflow-connections');
+        for(const edge of edges){
+          const other=nodes.get(edge[1-direction]),row=el('li'),button=el('button','quiet-button',other.label);
+          button.type='button';button.onclick=()=>select(other.id);
+          row.append(button,el('span','',edge[2]));list.append(row);
+        }
+        detail.append(el('h4','',label),list);
+      }
+    }
+    for(const stage of new Set(block.nodes.map(node=>node.stage))){
+      const column=el('section','workflow-column');column.append(el('h4','',stage));
+      for(const node of block.nodes.filter(node=>node.stage===stage)){
+        const button=el('button','quiet-button',node.label);button.type='button';button.onclick=()=>select(node.id);
+        buttons.set(node.id,button);column.append(button);
+      }
+      grid.append(column);
+    }
+    section.append(grid,detail);select(block.nodes.find(node=>node.id==='encode')?.id||block.nodes[0].id);
+    return section;
+  }
+
   function blocks(items,target) {
     for(const block of items||[]){
       if(block.type==='paragraph')target.append(el('p','',block.text));
@@ -203,6 +234,7 @@
       else if(block.type==='note')target.append(el('div','block-note',block.text));
       else if(block.type==='code'){const pre=el('pre'),code=el('code','',block.text);pre.append(code);target.append(pre);}
       else if(block.type==='media')target.append(media(block));
+      else if(block.type==='workflow')target.append(workflow(block));
       else if(block.type==='experiment')target.append(block.published_slot?publishedExperiment(block):experiment(block));
       else if(block.type==='links'){const list=el('ul','resource-links');for(const item of block.items){const row=el('li'),link=el('a','',item.label);link.href=source(item.url);link.target='_blank';link.rel='noopener noreferrer';row.append(link);if(item.description)row.append(el('small','',item.description));list.append(row);}target.append(list);}
       else if(block.type==='stage-link'){const button=el('button','quiet-button',block.label);button.type='button';button.onclick=()=>{if($('topicDialog').open)$('topicDialog').close();navigate(block.stage,block.node);};target.append(button);}

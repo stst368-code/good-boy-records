@@ -478,6 +478,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       ].includes(element.id)
     )
       element.addEventListener("input", invalidate);
+  let starting=null;
   return {
     section:()=>root.dataset.generationSection||activePanel,
     async showSection(name){
@@ -485,7 +486,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       if(status){nextQueueStatus=status;await showPanel('queue');}
       else if(['setup','lab','experiments'].includes(name))await showPanel(name);
     },
-    remix:loadRemix,
+    async remix(...args){if(starting)await starting;return loadRemix(...args);},
     reloadWorkers,
     close() {
       clearInterval(state.poll);
@@ -494,33 +495,33 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       for (const audio of root.querySelectorAll('audio')) audio.pause();
     },
     writingChanged(kind) {if(kind==='track')state.catalogueDirty=true;state.templatesDirty=true;invalidate();},
-    async open() {
-      const panels = (activePanel === 'setup' ? ratingOptions() : activePanel === 'lab' ? lab.open() : jobs()).catch(error => {
-        if (!root.hidden) toast(error.message);
-      });
-      if (!state.loaded) {
-        const [prefs, templates] = await Promise.all([api("/generation/preferences"), api("/generation/templates")]);
-        $("genRoot").value = prefs.input_root;
-        state.paths = prefs;
-        purposeNotice();
-        restoreControls(prefs.controls);
-        $("genLayout").value=prefs.layout;
-        captionPicker.load(templates.templates);
-        await Promise.all([scan(), reloadWorkers(true).then(() => {
-          if (state.workers.some(w => w.id === prefs.worker_id)) $('genWorker').value = prefs.worker_id;
-          return chooseWorker();
-        }), panels]);
-        state.loaded = true;
-        if (!prefs.shared_database_ready)
-          toast(
-            "Generation needs the shared platform database. Open GBR through _97_app.",
-          );
-        state.catalogueDirty=false;state.templatesDirty=false;
+    open() {
+      function failure(error){if(!root.hidden)toast(error.message);}
+      void (activePanel==='setup'?ratingOptions():activePanel==='lab'?lab.open():jobs()).catch(failure);
+      if(!starting&&(!state.loaded||state.catalogueDirty||state.templatesDirty)){
+        $('genPreview').disabled=true;
+        $('genConnectionStatus').textContent='Loading generation settings…';
+        starting=(async()=>{
+          if(!state.loaded){
+            const [prefs,templates]=await Promise.all([api('/generation/preferences'),api('/generation/templates'),reloadWorkers()]);
+            $('genRoot').value=prefs.input_root;state.paths=prefs;purposeNotice();
+            restoreControls(prefs.controls);$('genLayout').value=prefs.layout;
+            captionPicker.load(templates.templates);
+            if(state.workers.some(w=>w.id===prefs.worker_id))$('genWorker').value=prefs.worker_id;
+            const worker=state.workers.find(w=>w.id===$('genWorker').value);
+            state.resolved=worker||null;refreshChoices();
+            $('genConnectionStatus').textContent=worker?workerLabel(worker):'Enabled online workers share this queue.';
+            await scan();state.loaded=true;state.catalogueDirty=state.templatesDirty=false;
+            if(!prefs.shared_database_ready)toast('Generation needs the shared platform database. Open GBR through _97_app.');
+          }else{
+            if(state.catalogueDirty){await scan();state.catalogueDirty=false;}
+            if(state.templatesDirty){const result=await api('/generation/templates');captionPicker.load(result.templates);state.templatesDirty=false;}
+            $('genConnectionStatus').textContent='';
+          }
+        })().catch(error=>{$('genConnectionStatus').textContent=error.message;failure(error);})
+          .finally(()=>{starting=null;$('genPreview').disabled=false;});
       }
-      if(state.catalogueDirty){await scan();state.catalogueDirty=false;}
-      if(state.templatesDirty){const result=await api('/generation/templates');captionPicker.load(result.templates);state.templatesDirty=false;}
-      await panels;
-      await refreshSubmissions();
+      void refreshSubmissions().catch(failure);
       clearInterval(state.poll);
       let ticks = 0;
       let polling = false;

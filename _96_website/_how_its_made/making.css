@@ -923,3 +923,16 @@ body.embedded .back-player { padding: 4px 7px; }
   .step-node strong { font-size: 12px; }
   .step-detail { padding: 13px; }
 }
+.workflow-guide { display: grid; gap: 10px; }
+.workflow-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.workflow-column { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.workflow-column button { min-height: 42px; overflow-wrap: anywhere; }
+.workflow-column button[aria-pressed=true] { border-color: #9ed7cd; color: #b6eee4; }
+.workflow-detail { border: 1px solid #46605b; border-radius: 6px; padding: 10px; }
+.workflow-connections { list-style: none; margin: 4px 0; padding: 0; }
+.workflow-connections li { display: flex; align-items: center; gap: 7px; margin: 4px 0; }
+@media (max-width:460px) {
+  .workflow-columns { grid-template-columns: 1fr; }
+  .workflow-column { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .workflow-column h4 { grid-column: 1 / -1; }
+}

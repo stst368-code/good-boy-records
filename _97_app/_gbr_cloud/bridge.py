@@ -28,7 +28,7 @@ class Bridge:
         config=self.settings()
         return {'configured':bool(config),'url':config.get('url'),'name':config.get('name'),
                 'render':config.get('render',False),'syncing':self.active,'last_sync':self.last_sync,'error':self.error,
-                'desktop_controller_error':self.controller.failure if self.controller else ''}
+                'desktop_controller_error':(self.controller.failure or self.controller.catalogue_error) if self.controller else ''}
     def start(self):
         if not self.configured:return
         if self.controller:self.controller.start()
@@ -87,6 +87,10 @@ class Bridge:
         from .core import now
         if not self.configured:return
         client=Client.load(self.config)
+        from .generation_upload import upload_pending
+        from .review_outbox import upload_pending as upload_review_copies
+        errors=upload_review_copies(self.prep,client,self.stop)
+        errors.extend(upload_pending(self.prep.db,client,self.root/'_02_generation'/'_runtime'/'cloud-review',self.stop))
         state=client.request('/api/cloud/sync-state')
         cloud={r['generation_id']:r for r in state['projects']}
         rows=self.prep.db.all("""WITH saved_bookmarks AS (
@@ -104,8 +108,6 @@ class Bridge:
             ORDER BY CASE WHEN b.updated_at IS NOT NULL AND lower(replace(s.title,' ','-'))='good-boy-records' THEN 0
                           WHEN p.status IN ('selected','published') THEN 1 ELSE 2 END,
                      coalesce(b.updated_at,p.selected_at) DESC,g.id""")
-        from .generation_upload import upload_pending
-        errors=upload_pending(self.prep.db,client,self.root/'_02_generation'/'_runtime'/'cloud-review',self.stop)
         if not state.get('bookmark_sync') and any(row['bookmarked_at'] and row['status'] not in {'selected','published'} for row in rows):
             errors.append('Update the hosted Cloud Studio to sync bookmarks')
         for row in rows:

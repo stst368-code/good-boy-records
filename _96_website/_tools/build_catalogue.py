@@ -455,6 +455,7 @@ def build_track(
             ),
         },
         "lyrics_url": timing_url,
+        "generation_inputs": {key:raw[key] for key in ('caption','lyrics') if isinstance(raw.get(key),str) and raw[key].strip()},
         "yamlUrl": showcase_url(yaml_path),
         "story": version_story or song_story,
         "style": {

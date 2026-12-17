@@ -343,6 +343,11 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
         poll='/api/controller/poll'
         snapshot={'inputs':[{'song_key':str(key),'file':f'{key}.yaml','title':'Track '+str(key),'version':'Main'} for key in (11,12)]}
         assert owner.post(poll,headers=device_headers,json={'snapshot':snapshot}).status_code==200
+        newer=[*snapshot['inputs'],{'song_key':'113','variant_id':'1','file':'shesupply.yaml','title':'SheSupply','version':'Main'}]
+        assert member.post('/api/controller/catalogue',json={'inputs':newer}).status_code==403
+        assert owner.post('/api/controller/catalogue',headers=device_headers,json={'inputs':newer}).json()['count']==3
+        assert owner.post(poll,headers=device_headers,json={'snapshot':{'inputs':[]}}).status_code==200
+        assert {'id':'113','title':'SheSupply'} in owner.get('/api/cloud/admin/users').json()['tracks']
         choices=member.get('/api/collaboration/generation').json()['inputs']
         assert [row['title'] for row in choices]==['Track 11']
         for identifier in ('4'*32,'5'*32):

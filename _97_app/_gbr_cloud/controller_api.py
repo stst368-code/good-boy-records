@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
 from .codec import canonical
-from .core import Conflict
+from .core import Conflict, now
 
 
 COMMANDS = frozenset({'generate', 'review_next', 'review_open', 'review_save', 'review_skip', 'review_heartbeat',
@@ -75,8 +75,45 @@ def router(studio, body):
         host=await s.one('''SELECT h.* FROM gbr_desktop_host h JOIN gbr_cloud_devices d ON d.id=h.device_id
                            WHERE h.slot=1 AND d.revoked=0''')
         rows=await s.db.all("SELECT id,action,state,error FROM gbr_desktop_commands WHERE username=? AND action<>'review_heartbeat' ORDER BY created DESC LIMIT 20", (user,))
+        snapshot=json.loads(host['snapshot_json']) if host else {}
+        if host:
+            catalogue=await s.one('SELECT inputs_json,updated_at FROM gbr_desktop_catalogue WHERE device_id=?',(host['device_id'],))
+            if catalogue:snapshot.update(inputs=json.loads(catalogue['inputs_json']),catalogue_updated_at=catalogue['updated_at'])
         return {'online':bool(host and host['last_seen'] > time.time()-ONLINE_WINDOW),
-                'snapshot':json.loads(host['snapshot_json']) if host else {},'commands':[command_response(row,include_result=False) for row in rows]}
+                'snapshot':snapshot,'commands':[command_response(row,include_result=False) for row in rows]}
+
+    @routes.post('/catalogue')
+    async def save_catalogue(request:Request):
+        device=await controller(request);s=studio(request)
+        value=await body(request,768*1024)
+        inputs=value.get('inputs') if isinstance(value,dict) else None
+        if not isinstance(inputs,list) or len(inputs)>5000:raise ValueError('Invalid writing catalogue')
+        clean=[];seen=set()
+        for entry in inputs:
+            file=entry.get('file') if isinstance(entry,dict) else None
+            if not isinstance(file,str) or not file or len(file)>2000 or file in seen:
+                raise ValueError('Each writing source needs a unique filename')
+            row={key:entry.get(key) for key in ('file','title','version','song_key')}
+            if not isinstance(row['song_key'],str) or not re.fullmatch(r'[1-9][0-9]{0,15}',row['song_key']):
+                raise ValueError('Each writing source needs a master song ID')
+            if any(not isinstance(row[key],str) or len(row[key])>500 for key in ('title','version')):
+                raise ValueError('Invalid writing track title or variant')
+            if 'variant_id' in entry:
+                if not isinstance(entry['variant_id'],str) or not re.fullmatch(r'[1-9][0-9]{0,15}',entry['variant_id']):
+                    raise ValueError('Each writing source needs a valid variant ID')
+                row['variant_id']=entry['variant_id']
+            if 'credits' in entry:
+                credit=entry['credits'];artists=credit.get('artists') if isinstance(credit,dict) else None
+                if not isinstance(artists,list) or len(artists)>32 or any(not isinstance(name,str) or not 1<=len(name)<=120 for name in [credit.get('label'),*artists]):
+                    raise ValueError('Invalid writing credits')
+                row['credits']={'label':credit['label'],'artists':artists}
+            seen.add(file);clean.append(row)
+        raw=canonical(clean)
+        if len(raw.encode())>700*1024:raise ValueError('The writing catalogue exceeds the sync size limit')
+        updated=now()
+        await s.db.batch([('''INSERT INTO gbr_desktop_catalogue VALUES(?,?,?) ON CONFLICT(device_id)
+            DO UPDATE SET inputs_json=excluded.inputs_json,updated_at=excluded.updated_at''',(device,raw,updated))])
+        return {'count':len(clean),'updated_at':updated}
 
     @routes.post('/commands')
     async def enqueue(request: Request):

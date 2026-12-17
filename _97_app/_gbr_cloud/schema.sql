@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS gbr_desktop_host (
  slot INTEGER PRIMARY KEY CHECK(slot=1),device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
  last_seen REAL NOT NULL,snapshot_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS gbr_desktop_catalogue (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),
+ inputs_json TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS gbr_desktop_commands (
  id TEXT PRIMARY KEY,username TEXT NOT NULL,action TEXT NOT NULL,payload_json TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'waiting',created REAL NOT NULL,updated REAL NOT NULL,

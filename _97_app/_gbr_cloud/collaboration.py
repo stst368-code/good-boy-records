@@ -62,6 +62,15 @@ def router(studio,body,media):
         if not receipt or receipt['source_sha256']!=digest:raise Conflict('Cloud review identity changed during upload')
         return receipt
 
+    @routes.post('/takes/{gid}/register')
+    async def register(gid:str,request:Request):
+        if not request.state.device:raise HTTPException(403,'Register from a paired Studio machine')
+        s=studio(request);head,manifest=await s.manifest(gid)
+        key=song_key(manifest['yaml']['metadata'].get('song_id'))
+        await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
+            (gid,key,now()))])
+        return {'generation_id':gid,'source_sha256':head['source_sha256']}
+
     @routes.get('/takes')
     async def takes(request:Request,before:int|None=None,track:str|None=None):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff

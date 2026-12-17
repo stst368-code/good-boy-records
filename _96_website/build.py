@@ -1,5 +1,6 @@
 """Build or preview the public GBR website without staging the private repository."""
 import argparse
+import gzip
 import hashlib
 import re
 from functools import partial
@@ -68,6 +69,12 @@ def stage(root, target):
         raise ValueError('Analytics count does not match its recordings')
     # Explicit public allow-list; never copy the repository, database or media.
     shutil.copyfile(root / '_data/catalogue.json', target / 'catalogue.json')
+    stories=root/'_data/story-inputs.json.gz'
+    if stories.is_file():
+        with gzip.open(stories,'rb') as source, (target/'story-inputs.json').open('wb') as output:
+            shutil.copyfileobj(source,output)
+    roster=root/'_data/roster.json'
+    if roster.is_file():shutil.copyfile(roster,target/'roster.json')
     history = root / '_data/release-dates.json'
     release_dates = json.loads(read_json(history)) if history.is_file() else {}
     (target / 'release-dates.js').write_text('window.GBRReleaseDates='+json.dumps(release_dates,ensure_ascii=True,separators=(',',':'))+';\n',encoding='utf-8')
@@ -77,6 +84,7 @@ def stage(root, target):
     shutil.copyfile(root / 'showcase-host.js', target / 'showcase-host.js')
     shutil.copyfile(root / 'releases.js', target / 'releases.js')
     shutil.copyfile(root / 'gallery.js', target / 'gallery.js')
+    shutil.copyfile(root / 'roster.js', target / 'roster.js')
     for name in ('gallery-previews.json', 'gallery-previews.webp'):
         shutil.copyfile(root / '_data' / name, target / name)
     shutil.copyfile(root / 'easter-egg.js', target / 'easter-egg.js')
@@ -90,7 +98,7 @@ def stage(root, target):
         shutil.copyfile(root / name, target / name)
     for name in ('index.html', 'landscape.html'):
         html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
-        for asset in ('release-dates.js','release-lineage.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js','play-queue.js','playback-panels.css'):
+        for asset in ('release-dates.js','release-lineage.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js','play-queue.js','playback-panels.css','roster.js'):
             digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
         (target/name).write_text(html,encoding='utf-8')
@@ -105,6 +113,10 @@ def stage(root, target):
         shutil.copyfile(root / '_analytics_story' / name, story_target / name)
     destination = target / 'data/analytics'
     destination.mkdir(parents=True)
+    compute=root/'_data/_analytics/compute-history.json.gz'
+    if compute.is_file():
+        with gzip.open(compute,'rb') as source, (destination/'compute-history.json').open('wb') as output:
+            shutil.copyfileobj(source,output)
     for name in ('generations.json', 'summary.json', 'platform.json'):
         source = root / '_data/_analytics' / name
         if source.is_file():

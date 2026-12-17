@@ -3,7 +3,7 @@ import argparse,io,json,sys,threading,wave
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs,urlsplit
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -19,7 +19,8 @@ def main():
     track={'id':identifier,'shareToken':token,'release_id':'new-release','displayTitle':'New web release','title':'New web release',
         'variant':'Punk','language':'en','duration':8,'genre':{'parent_genre':'Rock','child_genre':'Punk','parent_colour':'#a89069','child_colour':'#c4aa82'},
         'audio':{'sources':{'mp3':'https://test-media.example/audio.mp3','flac':None}},'artwork_url':None,
-        'lyrics':{'raw':'first line\nnext line'},'lyrics_url':'https://test-media.example/lyrics.json','playback_url':'https://test-media.example/playback.json'}
+        'lyrics':{'raw':'first line\nnext line'},'lyrics_url':'https://test-media.example/lyrics.json','playback_url':'https://test-media.example/playback.json',
+        'generation_inputs':{'caption':'Vocal Details\n  Keep the original phrasing.\n','lyrics':'[Verse]\nBefore the edit\n'}}
     buffer=io.BytesIO()
     with wave.open(buffer,'wb') as audio:audio.setnchannels(2);audio.setsampwidth(2);audio.setframerate(44100);audio.writeframes(b'\0'*44100*4*8)
     def media(route):
@@ -42,11 +43,16 @@ def main():
                 page.goto(f'http://127.0.0.1:{server.server_port}{route}?s={token}',wait_until='domcontentloaded')
                 page.wait_for_function('typeof tracks!=="undefined"&&tracks[index]?.id==='+json.dumps(identifier),timeout=30000)
                 assert page.evaluate('mainTracks.length')==len(baseline['tracks'])+1 and page.evaluate('easterTracks.length')==len(baseline['easter']['tracks'])
-                assert urlsplit(page.url).query=='' and page.evaluate('currentShareUrl()').endswith('?s='+token)
+                shared=urlsplit(page.evaluate('currentShareUrl()'))
+                assert urlsplit(page.url).query=='' and parse_qs(shared.query)['s']==[token] and parse_qs(shared.fragment)['listen']==['1']
                 assert page.evaluate('audioPools(tracks[index]).flac.length')==0
                 page.wait_for_function('audio.readyState>=1');page.evaluate('setPower(true)');page.locator('#play').click()
                 page.wait_for_function('!audio.paused&&lyricLines.length===1&&activePlaybackVisuals?.dance?.events.length===1')
                 assert page.evaluate('audio.src')=='https://test-media.example/audio.mp3'
+                page.locator('#storyButton').click()
+                page.get_by_text('Original lyrics',exact=True).click()
+                assert page.locator('[data-input=lyrics] pre').text_content()=='[Verse]\nBefore the edit\n'
+                assert page.locator('[data-input=caption] pre').text_content()=='Vocal Details\n  Keep the original phrasing.\n'
                 context.close()
                 print(f'Public release browser passed: {route} at {width}px',flush=True)
             browser.close()

@@ -11,3 +11,15 @@ CREATE TABLE IF NOT EXISTS writing_tasks (
  publication_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_writing_created ON writing_tasks(created_at);
+CREATE TABLE IF NOT EXISTS record_labels (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', image TEXT
+);
+CREATE TABLE IF NOT EXISTS record_artists (
+ label_id TEXT NOT NULL REFERENCES record_labels(id), id TEXT NOT NULL, name TEXT NOT NULL,
+ caption TEXT NOT NULL DEFAULT '', image TEXT, PRIMARY KEY(label_id,id)
+);
+CREATE TABLE IF NOT EXISTS record_credits (
+ song_id TEXT NOT NULL, variant_id TEXT NOT NULL, label_id TEXT NOT NULL REFERENCES record_labels(id),
+ artists_json TEXT NOT NULL, caption_template TEXT,
+ PRIMARY KEY(song_id,variant_id)
+);

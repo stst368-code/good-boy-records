@@ -153,16 +153,18 @@ class GenerationService:
         root = self.root / '_01_writing/_references'
         return root, Styles(root / 'styles.csv')
 
-    def catalogue(self, root=None):
+    def catalogue(self, root=None, *, lightweight=False):
         catalogue = Catalogue(self.catalogue_root(root))
         rows = []
         for item in catalogue.inputs:
-            try:
-                document = YamlDocument(item.path.read_bytes())
-                title = document.values.get('title')
-                title = title if isinstance(title, str) else item.path.stem
-            except (OSError, ValueError):
-                title = item.path.stem
+            if lightweight:title=item.metadata.get('song_name') or item.path.stem
+            else:
+                try:
+                    document = YamlDocument(item.path.read_bytes())
+                    title = document.values.get('title')
+                    title = title if isinstance(title, str) else item.path.stem
+                except (OSError, ValueError):
+                    title = item.path.stem
             rows.append({**item.summary(), 'relative': str(item.path.relative_to(catalogue.root)), 'title': title,
                          'album': item.metadata.get('album_name') or '', 'exists': item.path.is_file()})
         return {'root': str(catalogue.root), 'inputs': rows,
@@ -435,6 +437,11 @@ class GenerationService:
                     source = YamlDocument(item.path.read_bytes()).values
                     if not str(source.get('caption') or '').strip() and not source.get('cluster') and not source.get('style'):
                         template_id = item.metadata.get('original_style') or None
+                        if not template_id and getattr(getattr(self.review,'writing',None),'ready',False):
+                            saved=self.review.db.one('''SELECT caption_template FROM record_credits
+                                WHERE song_id=? AND variant_id IN (?, '1') AND caption_template IS NOT NULL
+                                ORDER BY variant_id=? DESC LIMIT 1''',(item.song_id,item.variant_id,item.variant_id))
+                            template_id=saved['caption_template'] if saved else None
                 except (OSError, ValueError):
                     pass
             if template_id:

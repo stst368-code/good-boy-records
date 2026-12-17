@@ -102,9 +102,28 @@ export function initWriting({api,toast,onPublished}) {
   $('writeCancel').onclick=guard(async()=>{paint(await api('/writing/tasks/'+state.current.id+'/action',{action:'cancel'}));await refresh();});
   window.addEventListener('beforeunload',event=>{if(state.dirty){event.preventDefault();event.returnValue='';}});
   const authoring=initAuthoring({root,api,toast,onPublished,refreshDrafts:refresh});
-  return {openSettings,showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),async open(){
-    await authoring.open();
-    await scan();state.templates=(await api('/generation/templates')).templates;templatePicker.load(state.templates.map(t=>({value:t.id,label:t.cluster+' / '+t.style+' · '+(t.version||t.id)})));styleChoices('writeCluster','writeStyle');styleChoices('writeDraftCluster','writeDraftStyle');state.loaded=true;
-    await refresh();mode();clearInterval(state.timer);state.timer=setInterval(()=>{if(root.hidden){clearInterval(state.timer);return;}if(document.hidden)return;refresh().catch(error=>toast(error.message));},2500);
+  let starting=null,assistantLoading=null;
+  function loadAssistant(){
+    if(assistantLoading)return;
+    const tasks=[scan(),refresh()];
+    if(!state.loaded)tasks.push(api('/generation/templates').then(result=>{
+      state.templates=result.templates;
+      templatePicker.load(state.templates.map(t=>({value:t.id,label:t.cluster+' / '+t.style+' · '+(t.version||t.id)})));
+      styleChoices('writeCluster','writeStyle');styleChoices('writeDraftCluster','writeDraftStyle');state.loaded=true;
+    }));
+    assistantLoading=Promise.allSettled(tasks).then(results=>{
+      const failure=results.find(result=>result.status==='rejected');
+      if(failure)$('writeMessage').textContent=failure.reason.message;
+    }).finally(()=>assistantLoading=null);
+  }
+  root.addEventListener('workspace-section-change',()=>{if(authoring.section()==='assistant')loadAssistant();});
+  return {openSettings,showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),open(){
+    if(!starting)starting=authoring.open().catch(error=>{$('baseStatus').textContent=error.message;}).finally(()=>starting=null);
+    mode();if(authoring.section()==='assistant')loadAssistant();
+    clearInterval(state.timer);state.timer=setInterval(()=>{
+      if(root.hidden){clearInterval(state.timer);return;}
+      if(document.hidden||authoring.section()!=='assistant'||assistantLoading)return;
+      refresh().catch(error=>{$('writeStatus').textContent=error.message;});
+    },2500);
   }};
 }

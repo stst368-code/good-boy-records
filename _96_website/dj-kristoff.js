@@ -27,7 +27,7 @@
     return free;
   }
 
-  function plan(track, catalogue, seconds, lines) {
+  function plan(track, catalogue, seconds, lines, rate = 1) {
     seconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
     const genre = root(track);
     if (!genre || genre === 'unclassified') return [];
@@ -41,17 +41,18 @@
     const available = seconds && Array.isArray(lines) ? gaps(lines, seconds) : [];
     const output = [];
     const boundary = Math.min(14, seconds / 3);
+    const songLength = clip => length(clip) * rate;
 
     function fit(role, minimum, maximum, placement) {
       for (const clip of order()) {
         const options = available.flatMap(([left, right], index) => {
           const start = Math.max(minimum, left), end = Math.min(maximum, right);
-          return end - start >= length(clip) + .18 ? [{index, start:placement(start, end, clip), end}] : [];
+          return end - start >= songLength(clip) + .18 ? [{index, start:placement(start, end, clip), end}] : [];
         }).sort((a, b) => role === 'closer' ? b.start - a.start : role === 'opener' ? a.start - b.start : Math.abs(a.start - (minimum + maximum) / 2) - Math.abs(b.start - (minimum + maximum) / 2));
         if (!options.length) continue;
         const {index, start, end} = options[0];
         const [left, right] = available[index];
-        available.splice(index, 1, [left, start - .18], [start + length(clip) + .18, right]);
+        available.splice(index, 1, [left, start - .18], [start + songLength(clip) + .18, right]);
         used.add(clip.id);
         return {role, clip, at:start, end};
       }
@@ -66,10 +67,10 @@
     }
 
     output.push(bookend('opener', fit('opener', 0, boundary, start => start)));
-    output.push(bookend('closer', fit('closer', seconds - boundary, seconds, (_, end, clip) => end - length(clip) - .18)));
+    output.push(bookend('closer', fit('closer', seconds - boundary, seconds, (_, end, clip) => end - songLength(clip) - .18)));
     for (let target = 60; target + boundary < seconds; target += 60) {
-      const drop = fit('drop', target - 16, target + 16, (start, end, clip) => Math.max(start, Math.min(target, end - length(clip) - .18)));
-      if (drop) output.push(drop);
+      const drop = fit('drop', target - 16, target + 16, (start, end, clip) => Math.max(start, Math.min(target, end - songLength(clip) - .18)));
+      if (drop) output.push({...drop, slot:target});
     }
     return output;
   }
@@ -95,7 +96,7 @@
     }
     function rebuild() {
       if (!enabled || !track) return;
-      ready = plan(track, catalogue.filter(permitted), Number(audio.duration) || Number(track.duration), timings);
+      ready = plan(track, catalogue.filter(permitted), Number(audio.duration) || Number(track.duration), timings, audio.playbackRate);
       for (const {clip} of ready) prepare(clip);
     }
     function prepare(clip) {
@@ -137,7 +138,7 @@
           if (overSong) duck(false);
           resolve();
         };
-        current = {source, level, finish};
+        current = {source, level, finish, end:overSong ? item.end : null, until:ac.currentTime+buffer.duration};
         source.onended = finish;
         try { source.start(); } catch { finish(); }
       });
@@ -146,8 +147,8 @@
       const time = audio.currentTime;
       if (!enabled || audio.paused || audio.seeking) return;
       for (const item of ready) {
-        if (item.at === null || consumed.has(item.role === 'drop' ? item.at : item.role) || item.at > time || item.at < Math.min(previous, time) - .12) continue;
-        consumed.add(item.role === 'drop' ? item.at : item.role);
+        if (item.at === null || consumed.has(item.slot ?? item.role) || item.at > time || item.at < Math.min(previous, time) - .12) continue;
+        consumed.add(item.slot ?? item.role);
         void play(item, true);
       }
       previous = time;
@@ -162,6 +163,10 @@
     audio.addEventListener('timeupdate', tick);
     audio.addEventListener('playing', tick);
     audio.addEventListener('pause', stop);
+    audio.addEventListener('ratechange', () => {
+      if (current?.end != null && audio.currentTime + (current.until - context().currentTime) * audio.playbackRate > current.end) stop();
+      rebuild();
+    });
     function suspend() { ++generation; finishing = false; stop(); }
     audio.addEventListener('seeking', () => { suspend(); previous = audio.currentTime; });
     audio.addEventListener('volumechange', () => { if (current) current.level.gain.value = volume() * .78; });

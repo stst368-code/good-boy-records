@@ -73,6 +73,18 @@ def router(root,review,preparation,local):
     def retry_activity(identifier:str):return service.studio.retry(identifier)
     @routes.post('/vocal-backfill')
     def vocal_backfill():return service.studio.backfill(repeat=True)
+    @routes.post('/roster/publish')
+    def publish_roster():
+        try:return service.publish_roster()
+        except Exception as exc:
+            from .publishing import error_text
+            raise HTTPException(400,error_text(exc)) from exc
+    @routes.post('/stories/publish')
+    def publish_stories():
+        try:return service.publish_story_inputs()
+        except Exception as exc:
+            from .publishing import error_text
+            raise HTTPException(400,error_text(exc)) from exc
     @routes.get('/projects/{gid}/display-name')
     def recording_name(gid:str):return service.studio.name(gid)
     @routes.post('/projects/{gid}/display-name')

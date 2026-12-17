@@ -59,6 +59,11 @@
       this.items = [];
     }
 
+    restore(items) {
+      this.clear();
+      this.items = [...new Set(items)].filter(id => id !== this.current);
+    }
+
     queueNext(id) {
       if (id === this.current || this.items[0] === id) return false;
       this.automatic = false;

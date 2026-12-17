@@ -21,6 +21,7 @@ from _gbr_worker.llama import LlamaClient, address
 from _review.reviewers import Conflict
 from _review.util import now
 from .references import retrieve, prompt
+from .credits import Credits, members
 
 FIELDS = {'title','lyrics','caption','story','language','cluster','style','explicit'}
 KINDS = {'new':{'title','lyrics','caption','story'}, 'lyrics':{'lyrics'}, 'caption':{'caption'},
@@ -70,9 +71,14 @@ class WritingService:
         self.root, self.review = Path(root), review
         self.lock = threading.RLock();self.futures = {};self.pool = ThreadPoolExecutor(max_workers=1,thread_name_prefix='gbr-writing')
         self.ready = bool(review.db.one("SELECT 1 FROM sqlite_master WHERE name='worker_sessions'"))
+        self.credits=Credits(self.root,review.db)
         if self.ready:
             with review.db.transaction() as connection:
                 connection.executescript((Path(__file__).resolve().parents[2]/'_98_database/_gbr_database/writing.sql').read_text(encoding="utf-8"))
+            with gpu_lock('gbr-writing-catalogue:'+str(self.built.resolve())):
+                # Pending writes still refer to the old CSV bytes and can finish first.
+                if not review.db.one("SELECT 1 FROM writing_tasks WHERE status='publishing' LIMIT 1"):
+                    self.credits.migrate(self.built,Path(__file__).resolve().parents[1]/'_references'/'catalogue-credits.csv')
 
     def close(self):self.pool.shutdown(wait=False,cancel_futures=True)
     @property
@@ -113,6 +119,7 @@ class WritingService:
         if not self.ready:raise ValueError('Writing drafts use the migrated shared database; launch GBR through _97_app')
         kind = request['kind']
         if kind not in KINDS:raise ValueError('Unknown writing operation')
+        if kind=='new':self.credits.checked(request.get('label','gbr'),request.get('artists'))
         if not request.get('brief','').strip():raise ValueError('Enter a writing brief first')
         if kind == 'translate' and not request.get('language'):raise ValueError('Choose a target language for translation')
         files = request.get('files',[])
@@ -257,23 +264,30 @@ class WritingService:
                 number = 1;catalogue = master;target = self.built/'_yaml'/((title_key(values['title']) or 'song')+'.yaml');row = {}
             if target.exists() and target != source:raise ValueError('Destination YAML already exists; choose another title or fix the catalogue')
             raw = patch_fields(raw,{'song_id':song,'variant_id':number},self.template)
-            row.setdefault('author','gbr')
             row.update(song_id=str(song),variant_id=str(number),filename=str(target.relative_to(self.built)).replace('\\','/'),
                        song_name=values['title'])
-            row.update(json.loads(task['request_json']).get('catalogue_metadata',{}))
+            draft=json.loads(task['request_json'])
+            supplied=draft.get('catalogue_metadata',{})
+            row.update(supplied)
+            inherited=self.credits.assignment(song,old_variant if source else '1')
+            label=row.get('label') or draft.get('label') or (inherited or {}).get('label') or 'gbr'
+            artist=members(row.get('artist') if row.get('label') else draft.get('artists') or (inherited or {}).get('artists'))
+            label,artist=self.credits.checked(label,artist)
+            row.update(label=label,artist=', '.join(artist))
             original_values = YamlDocument(task['source_yaml']).values
             if not source or any(values.get(k) != original_values.get(k) for k in ('cluster','style')):
                 cluster,style = values.get('cluster') or '',values.get('style') or ''
                 if bool(cluster) != bool(style):raise ValueError('Set both cluster and style, or leave both blank')
                 matches = Styles(self.root/'_01_writing/_references/styles.csv').candidates(cluster,style) if cluster else []
                 if cluster and not matches:raise ValueError('Cluster/style must match styles.csv; save the caption as an LLM template first for a new style')
-                selected = json.loads(task['request_json']).get('template_ids',[])
+                selected = draft.get('template_ids',[])
                 preferred = next((r for r in matches if r['ID'] in selected), matches[0] if matches else None)
                 row.update(original_cluster=cluster,original_style=preferred['ID'] if preferred else '')
             before = catalogue.read_bytes();after = csv_bytes(before,row,source.name if source and mode == 'archive_replace' else None)
             plan = {'target':str(target),'catalogue':str(catalogue),'before_sha':sha(before),'after_csv':after.decode('utf8'),
                     'archive':str(self.root/'_01_writing/_archive'/identifier/source.name) if source and mode == 'archive_replace' else None,
-                    'source':str(source) if source else None,'mode':mode,'song_id':song,'variant_id':number}
+                    'source':str(source) if source else None,'mode':mode,'song_id':song,'variant_id':number,
+                    'credits':{'label':label,'artists':artist,'template':row.get('original_style')}}
             with self.review.db.transaction() as connection:
                 connection.execute("UPDATE writing_tasks SET status='publishing',publication_json=?,result_yaml=? WHERE id=?",(packed(plan),raw,identifier))
             return self.finish_publication(identifier)
@@ -318,6 +332,8 @@ class WritingService:
             record=next(r for r in (masters if plan['variant_id']==1 else variants) if str(r['song_id'])==str(plan['song_id']) and (plan['variant_id']==1 or str(r['variant_id'])==str(plan['variant_id'])))
             connection.execute('INSERT INTO catalogue_variants VALUES(?,?,?,?) ON CONFLICT(song_id,variant_id) DO UPDATE SET filename=excluded.filename,metadata_json=excluded.metadata_json',
                                (str(plan['song_id']),str(plan['variant_id']),record['filename'],packed(record)))
+            credits=plan.get('credits')
+            if credits:self.credits.store(connection,plan['song_id'],plan['variant_id'],credits['label'],credits['artists'],credits.get('template'))
             plan.pop('after_csv',None)
             plan['published_at'] = now()
             connection.execute("UPDATE writing_tasks SET status='published',publication_json=? WHERE id=?",(packed(plan),identifier))

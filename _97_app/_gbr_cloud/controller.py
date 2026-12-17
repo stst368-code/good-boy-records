@@ -26,6 +26,8 @@ class DesktopController:
         self.failure = ''
         self._catalogue = []
         self._catalogue_due = 0
+        self._catalogue_sent = None
+        self.catalogue_error = ''
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -53,13 +55,6 @@ class DesktopController:
             local_comfy=backend=='comfyui' and is_local(connection['address']) and bool(entry['launcher']['path'])
             workers.append({'id':entry['id'],'label':entry.get('name') or entry.get('label') or backend,
                             'online':report.get('online'), 'busy':bool(report.get('busy')), 'local_comfy':local_comfy})
-        if time.monotonic() >= self._catalogue_due:
-            inputs=self.generation.catalogue()['inputs']
-            self._catalogue=[{'file':row['relative'],'title':row['title'],
-                              'version':row.get('variant_name') or row.get('version') or Path(row['relative']).stem,
-                              'song_key':row.get('song_id')}
-                             for row in inputs if row['exists']]
-            self._catalogue_due=time.monotonic()+60
         submissions=self.generation.submissions.listing()['submissions']
         jobs=[{key:row[key] for key in ('id','status','queued','checked','total','invalid','batch_id')} for row in submissions[:8]]
         for job in jobs:
@@ -70,16 +65,45 @@ class DesktopController:
                                    SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
                                AND NOT EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=g.id AND p.status='published')
                                ORDER BY g.rowid DESC LIMIT 30''')
-        snapshot={'workers':workers,'inputs':self._catalogue,'jobs':jobs,'recent':latest,'worker_queue_supported':True}
+        # Older hosted builds still read this snapshot. Put every master ahead
+        # of variants so new tracks remain assignable while the Worker updates.
+        legacy_inputs=[{key:row[key] for key in ('file','title','version','song_key')} for row in self._catalogue]
+        snapshot={'workers':workers,'inputs':legacy_inputs,'jobs':jobs,'recent':latest,'worker_queue_supported':True}
         # Cap the catalogue per D1 row. The local app retains the full list.
         while len(canonical(snapshot).encode())>85*1024 and snapshot['inputs']:
             snapshot['inputs']=snapshot['inputs'][:max(0,len(snapshot['inputs'])-50)]
         return snapshot
 
+    def sync_catalogue(self,client):
+        try:
+            writing=getattr(self.review,'writing',None)
+            credits=writing.credits.assignments() if writing and writing.ready else {}
+            available=[row for row in self.generation.catalogue(lightweight=True)['inputs']
+                       if row['exists'] and row.get('song_id') and row.get('variant_id') and not row['issues']]
+            available.sort(key=lambda row:(row['variant_id']!='1',-int(row['song_id']),int(row['variant_id'])))
+            inputs=[]
+            for row in available:
+                song,variant=row['song_id'],row['variant_id']
+                item={'file':row['relative'],'title':row['title'],'version':Path(row['relative']).stem,
+                      'song_key':song,'variant_id':variant}
+                if credit:=credits.get((song,variant)) or credits.get((song,'1')):item['credits']=credit
+                inputs.append(item)
+            self._catalogue=inputs
+            signature=(client.url,client.token,canonical(inputs))
+            if signature!=self._catalogue_sent:
+                try:client.request('/api/controller/catalogue',{'inputs':inputs})
+                except CloudError as error:
+                    if error.status==404:return  # The rolling snapshot still carries the writing tracks.
+                    raise
+                self._catalogue_sent=signature
+            self.catalogue_error=''
+        except (OSError,ValueError,RuntimeError,KeyError) as error:
+            self.catalogue_error='Writing catalogue: '+str(error)
+
     def run(self):
         snapshot_due=0; last_stream=0
-        with ThreadPoolExecutor(max_workers=2,thread_name_prefix='gbr-desktop-request') as pool:
-            command=stream=None
+        with ThreadPoolExecutor(max_workers=3,thread_name_prefix='gbr-desktop-request') as pool:
+            command=stream=catalogue=None
             while not self.stop.is_set():
                 try:
                     client=Client.load(self.bridge.config)
@@ -92,6 +116,9 @@ class DesktopController:
                         try:poll.update(snapshot=self.snapshot(),cleanup=True)
                         except (ValueError,OSError,RuntimeError):LOG.exception('Could not refresh the desktop snapshot')
                     result=client.request('/api/controller/poll',poll)
+                    if stamp>=self._catalogue_due and (catalogue is None or catalogue.done()):
+                        catalogue=pool.submit(self.sync_catalogue,client)
+                        self._catalogue_due=stamp+10
                     if 'snapshot' in poll:snapshot_due=stamp+10
                     if result['commands']:command=pool.submit(self.execute,client,result['commands'][0])
                     if result['streams']:

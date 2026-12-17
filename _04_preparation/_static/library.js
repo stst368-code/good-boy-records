@@ -101,6 +101,13 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
  async function saveSettings(){Object.assign(config.settings,{sensitivity:Number(q('librarySensitivity').value),display_order:q('libraryOrder').value,default_room:q('libraryDefaultRoom').value,include_flac:q('libraryFlac').checked,timed_lyrics:q('libraryTimedLyrics').checked});config=await api('/releases/library/settings',config.settings);rooms();settings();await api('/releases/library/settings/sync',{});q('libraryStatus').textContent='Library settings and room entrances saved to the website.';}
  q('librarySaveRooms').onclick=()=>action(saveSettings);q('librarySaveSettings').onclick=()=>action(saveSettings);
  q('libraryResearch').onclick=()=>action(async()=>{await api('/releases/research',{});toast('Research snapshot published.');});
+ const stories=document.createElement('button');stories.type='button';stories.textContent='Publish original Story inputs';
+ q('libraryResearch').after(stories);
+ stories.onclick=()=>action(async()=>{
+  stories.disabled=true;
+  try{const result=await api('/releases/stories/publish',{});toast(`Original inputs published for ${result.updated} recordings.`);}
+  finally{stories.disabled=false;}
+ });
  function importStatus(state){q('libraryImportStatus').textContent=`${state.status.replaceAll('_',' ')} · ${state.completed||0}/${state.items?.length||0} imported · ${state.failed||0} issues${state.message?' · '+state.message:''}${state.sync?' · R2: '+(state.sync.done||0)+' aligned, '+(state.sync.failed||0)+' failed':''}`;q('libraryImportProgress').max=state.items?.length||1;q('libraryImportProgress').value=state.completed||0;q('libraryImportStart').disabled=state.status==='running';q('libraryImportIssues').innerHTML=(state.items||[]).filter(i=>i.error||i.result?.notes?.length||i.cleanup_pending?.length).map(i=>`<div class="prep-task"><strong>${esc(i.title)}</strong><p>${esc(i.error||i.result?.notes?.join('; ')||'Close file handles and resume to finish source cleanup.')}</p></div>`).join('');}
  q('libraryImportStart').onclick=()=>action(async()=>{const result=await api('/releases/library/import',{directory:q('libraryImportPath').value,synchronise:q('libraryImportSync').checked});importStatus(result);});
  for(const button of root.querySelectorAll('[data-library-tab]'))button.onclick=()=>{for(const panel of root.querySelectorAll('[data-library-panel]'))panel.hidden=panel.dataset.libraryPanel!==button.dataset.libraryTab;for(const b of root.querySelectorAll('[data-library-tab]'))b.setAttribute('aria-pressed',String(b===button));};
