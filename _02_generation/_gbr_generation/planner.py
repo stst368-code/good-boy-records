@@ -184,6 +184,10 @@ def ensure_queue_order(conn):
         run_id TEXT PRIMARY KEY REFERENCES generation_runs(id) ON DELETE CASCADE,
         position INTEGER NOT NULL
     )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS generation_run_routing (
+        run_id TEXT PRIMARY KEY REFERENCES generation_runs(id) ON DELETE CASCADE,
+        worker_id TEXT, priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN -1 AND 2)
+    )""")
     conn.execute('CREATE INDEX IF NOT EXISTS idx_runs_batch_status ON generation_runs(batch_id,status)')
 
 

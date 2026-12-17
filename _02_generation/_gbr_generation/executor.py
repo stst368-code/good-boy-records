@@ -378,7 +378,7 @@ def execute(manifest_path, *, worker_python=None, limit=1, retry_failed=False, t
         raise ValueError("limit must be a positive integer")
     manifest_path = Path(manifest_path).resolve(strict=True)
     manifest = verify_plan(manifest_path,verify_inputs=preflight_all)
-    from .assignments import runs_for
+    from .assignments import runs_for,target_id
     runs,worker_id=runs_for(manifest_path,manifest,worker_id)
     manifest={**manifest,'runs':runs}
     # Resolving a venv's interpreter symlink would select its base environment on POSIX.
@@ -404,13 +404,18 @@ def execute(manifest_path, *, worker_python=None, limit=1, retry_failed=False, t
         remaining_runs = {run["id"]:run for run in manifest["runs"] if run['id'] not in excluded}
         while remaining_runs and len(results) < limit:
             conn.execute("BEGIN IMMEDIATE")
-            promoted = conn.execute("""SELECT q.run_id FROM generation_queue_order q
-                JOIN generation_runs r ON r.id=q.run_id
-                WHERE r.batch_id=? AND r.status='prepared' ORDER BY q.position,r.rowid""",
-                (manifest["batch_id"],)).fetchall()
-            run_id = next((row[0] for row in promoted if row[0] in remaining_runs), None)
-            run = remaining_runs.pop(run_id or next(iter(remaining_runs)))
-            status = conn.execute("SELECT status FROM generation_runs WHERE id=?", (run["id"],)).fetchone()[0]
+            ordered = conn.execute("""SELECT r.id,r.status,p.worker_id FROM generation_runs r
+                LEFT JOIN generation_queue_order q ON q.run_id=r.id LEFT JOIN generation_run_routing p ON p.run_id=r.id
+                WHERE r.batch_id=? ORDER BY r.status<>'prepared',coalesce(p.priority,0) DESC,
+                    p.worker_id IS NULL,coalesce(q.position,r.rowid),r.rowid""",(manifest['batch_id'],)).fetchall()
+            choice = next((row for row in ordered if row['id'] in remaining_runs and
+                           (row['status']!='prepared' or not row['worker_id'] or
+                            row['worker_id']==(worker_id or target_id(remaining_runs[row['id']])))),None)
+            if choice is None:
+                conn.rollback()
+                break
+            run = remaining_runs.pop(choice['id'])
+            status = choice['status']
             backend, address = execution_target(run["execution"])
             if status in {'succeeded','cancelled'} or status == "failed" and not retry_failed:
                 conn.rollback()

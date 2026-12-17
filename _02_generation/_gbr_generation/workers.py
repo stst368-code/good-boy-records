@@ -418,9 +418,9 @@ class Workers:
         if cache:self.reports[entry['id']] = report
         return report
 
-    def list(self, refresh=False):
+    def list(self, refresh=False, *, include_stopped=False):
         entries = [entry for entry in self.entries()
-                   if not entry.get('runpod') or entry['runpod'].get('state') in LIVE_POD_STATES]
+                   if include_stopped or not entry.get('runpod') or entry['runpod'].get('state') in LIVE_POD_STATES]
         if refresh and entries:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(self.query, entries))

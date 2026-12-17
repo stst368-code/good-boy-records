@@ -8,7 +8,14 @@ import {initCapture} from '/static/capture.js';
 const $=id=>document.getElementById(id);
 const reviewTags=new ReviewTags($("tagGroups"),$("clearTags"));
 const studioActivity=initActivity({api,toast,navigate:view=>navigate(view)});
-const studioWorkers=initWorkerStatus({button:$('workersButton'),getWorkers:async()=> (await api('/generation/workers')).workers,open:async()=> (await loadTool('workers')).open()});
+const studioWorkers=initWorkerStatus({button:$('workersButton'),getWorkers:async()=> {
+  const requests=[api('/generation/workers').then(data=>data.workers)];
+  if(state.cloud)requests.push(api('/cloud/devices').then(data=>data.devices));
+  else requests.push(api('/local-processing/worker-queue').then(data=>data.workers));
+  const results=await Promise.allSettled(requests),rows=results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+  if(results.every(r=>r.status==='rejected'))throw results[0].reason;
+  return rows;
+},open:async()=> (await loadTool('workers')).open()});
 const audio=$('audio'), canvas=$('waveform');
 const DIMENSIONS=['audio_quality','composition','consistency','realism'];
 const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
@@ -481,7 +488,7 @@ const definition = {
     onPublished: kind=>{tools.generation?.writingChanged(kind);if(kind==='track')tools.yaml?.invalidateCatalogue();},
   })],
   workers: ['/tools/generation/workers.js', generationCss, m=>m.initWorkers({
-    api, toast, onChange: ()=>tools.generation?.reloadWorkers(),
+    api, toast, cloudConnected:()=>state.cloud, onChange: ()=>tools.generation?.reloadWorkers(),
     configureWriting: async ()=>(await loadTool('writing')).openSettings(),
   })],
   generation: ['/tools/generation/generation.js', generationCss, m=>m.initGeneration({

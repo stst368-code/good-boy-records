@@ -815,6 +815,16 @@ def create_app(config_path, start_worker=True, database_path=None):
     def cloud_processing(body:dict,request:Request):
         if not authenticated(request) or not local(request):raise HTTPException(403,'Configure processing from this computer')
         return app.state.cloud.processing(body.get('enabled') is True)
+
+    @app.get('/api/local-processing/worker-queue')
+    def local_worker_queue(request:Request):
+        if not studio_access(request):raise HTTPException(403,'Studio access required')
+        return preparation.processing.worker_queue()
+
+    @app.post('/api/local-processing/worker-queue/{identifier}')
+    def local_worker_schedule(identifier:str,body:dict,request:Request):
+        if not studio_access(request):raise HTTPException(403,'Studio access required')
+        return preparation.processing.schedule(identifier,body)
     from _gbr_generation.experiment_publishing import ExperimentPublisher
     generation.experiment_publisher=ExperimentPublisher(generation,publisher)
     app.mount('/tools/preparation', StaticFiles(directory=preparation_root / '_static'), name='preparation')

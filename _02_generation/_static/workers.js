@@ -1,4 +1,5 @@
 import {selectChoices} from "/static/choices.js";
+import {cloudWorkerQueue,initWorkerWorkspace,loadWorkerSources} from '/static/worker-workspace.js';
 import {initRunpod} from './runpod.js';
 export function workerLabel(worker) {
   const c = worker.connection||{backend:'unknown'};
@@ -7,7 +8,7 @@ export function workerLabel(worker) {
   return `${worker.runpod?.name||name||'Unknown pod'}${c.address ? ' · ' + c.address : ''}${worker.enabled === false ? ' · disabled' : s?.online ? s.busy ? ' · busy' : ' · idle' : s?.online === false ? ' · offline' : ' · unchecked'}`;
 }
 
-export function initWorkers({api, toast, onChange, configureWriting}) {
+export function initWorkers({api, toast, onChange, configureWriting, cloudConnected=()=>false}) {
   const root = document.getElementById('workerSettingsDialog');
   root.innerHTML = `<div class="dialog-heading"><h2>Workers</h2><button id="workersClose" class="close" aria-label="Close worker settings">×</button></div><button id="workerWritingSettings" type="button">Writing model · llama.cpp</button>
   <div class="generation-inline"><label class="flex">Saved worker<select id="workerSaved"></select></label><button id="workerNew" type="button">Add worker</button><button id="workersRefresh" type="button">Query all</button></div>
@@ -93,7 +94,7 @@ export function initWorkers({api, toast, onChange, configureWriting}) {
     entries = (await api('/generation/workers'+(refresh ? '?refresh=true' : ''))).workers;
     $('workerSaved').replaceChildren(new Option('New worker', ''), ...entries.map(e => new Option(workerLabel(e), e.id)));
     $('workerSaved').value = current || '';
-    paintOverview();document.dispatchEvent(new CustomEvent('gbr:workers',{detail:entries}));
+    if(root.open)await workspace.refresh();document.dispatchEvent(new CustomEvent('gbr:workers',{detail:entries}));
     await onChange?.();
   }
   function body() {
@@ -125,28 +126,24 @@ export function initWorkers({api, toast, onChange, configureWriting}) {
   $('workerPrepare').onclick = guarded(async () => {await save(); await api('/generation/workers/prepare', {worker_id:current}); toast('Worker preparation started. Progress appears in Generation jobs.');});
   $('workerDelete').onclick = guarded(async () => {if (!current) return; await api('/generation/workers/remove', {worker_id:current}); current = null; await load(); fill();});
   const runpod=initRunpod({root,api,toast,onChange:()=>load()});
-  const overview=document.createElement('section'),editor=document.createElement('section'),tabs=document.createElement('div');
+  const overview=document.createElement('section'),editor=document.createElement('section'),jobs=document.createElement('section'),tabs=document.createElement('div');
   overview.id='workerOverview';editor.id='workerEditor';tabs.className='worker-global-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Worker management');
-  overview.innerHTML='<div class="worker-overview-actions"><strong id="workerOverviewStatus"></strong></div><div class="worker-overview-scroll"><table class="worker-overview-table"><thead><tr><th>Worker</th><th>Status</th><th>GPU</th><th></th></tr></thead><tbody id="workerOverviewRows"></tbody></table></div>';
+  overview.innerHTML='<div class="worker-overview-actions"></div>';jobs.id='workerJobs';
   const account=root.querySelector('.runpod-account');account.id='workerRunpod';
   editor.append($('workerSaved').closest('.generation-inline'),root.querySelector('.generation-grid'),$('workerWritingSettings'));
-  root.append(overview,editor);root.querySelector('.dialog-heading').after(tabs);
+  root.append(overview,jobs,editor);root.querySelector('.dialog-heading').after(tabs);
   overview.querySelector('.worker-overview-actions').append($('workerNew'),$('workersRefresh'));
-  const panes=[['overview','All workers',overview],['editor','Worker setup',editor],['runpod','RunPod',account]];
+  const panes=[['overview','All workers',overview],['jobs','Jobs',jobs],['editor','Worker setup',editor],['runpod','RunPod',account]];
   function setPane(name){for(const [key,,panel] of panes){panel.hidden=key!==name;tabs.querySelector('[data-worker-pane='+key+']').setAttribute('aria-selected',String(key===name));}if(name==='runpod')$('runpodAccount').open=true;}
   for(const [name,label,panel] of panes){const tab=document.createElement('button');tab.type='button';tab.role='tab';tab.textContent=label;tab.dataset.workerPane=name;tab.setAttribute('aria-controls',panel.id);tab.onclick=()=>setPane(name);tabs.append(tab);panel.setAttribute('role','tabpanel');}
   $('workerNew').addEventListener('click',()=>setPane('editor'));
-  function paintOverview(){
-    const rows=$('workerOverviewRows');if(!rows)return;rows.replaceChildren();
-    const online=entries.filter(w=>w.enabled!==false&&w.status?.online&&w.status?.compatible!==false&&(!w.runpod||w.runpod.eligible));
-    $('workerOverviewStatus').textContent=online.filter(w=>w.status.busy).length+' active / '+online.length+' available';
-    for(const entry of entries){
-      const row=document.createElement('tr'),status=entry.status||{};
-      for(const text of [entry.runpod?.name||entry.connection?.address||'Native · this PC',entry.enabled===false?'Disabled':status.online?(status.busy?'Processing':'Ready'):'Offline / unchecked',status.hardware?.gpu_name||entry.runpod?.gpu_name||'—']){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}
-      const cell=document.createElement('td'),edit=document.createElement('button');edit.type='button';edit.textContent='Edit';edit.onclick=()=>{fill(entry);setPane('editor');};cell.append(edit);row.append(cell);rows.append(row);
-    }
-    if(!entries.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4;cell.textContent='No workers configured. Add a worker or connect RunPod.';row.append(cell);rows.append(row);}
-  }
+  const workspace=initWorkerWorkspace({overview,jobsPanel:jobs,toast,showJobs:()=>setPane('jobs'),
+    editWorker:id=>{const entry=entries.find(w=>w.id===id);if(entry){fill(entry);setPane('editor');}},
+    load:()=>loadWorkerSources({generation:api('/generation/worker-queue'),local:api('/local-processing/worker-queue'),
+      ...(cloudConnected()?{cloud:cloudWorkerQueue(api)}:{})}),
+    submit:(source,id,changes)=>api((source==='generation'?'/generation/worker-queue/':source==='local'?'/local-processing/worker-queue/':'/cloud/tasks/')+
+      encodeURIComponent(id)+(source==='cloud'?'/schedule':''),changes),
+  });
   setPane('overview');
   return {async open() {
     root.showModal();

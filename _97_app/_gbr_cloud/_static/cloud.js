@@ -1,6 +1,7 @@
 import {initPreparation} from '/tools/preparation/preparation.js';
 import {initActivity} from '/static/studio-ui.js';
 import {initWorkerStatus} from '/static/worker-status.js';
+import {cloudWorkerQueue,initWorkerWorkspace,loadWorkerSources} from '/static/worker-workspace.js';
 import {renderChoice,processingKind} from '/static/cloud-controls.js';
 import {initDesktop} from '/desktop.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -10,7 +11,8 @@ function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')
 function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
 async function send(path,body){
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
- const value=await response.json();if(!response.ok){const error=Error(value.detail||'Studio request failed');error.status=response.status;throw error;}
+ const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
+ if(!response.ok){const error=Error(value.detail||'Studio request failed ('+response.status+')');error.status=response.status;throw error;}
  if(body===undefined&&!navigator.onLine&&path.startsWith('/preparation/projects?'))value.projects=value.projects.filter(p=>offlineRecordings().includes(p.generation_id));
  return value;
 }
@@ -61,8 +63,35 @@ async function show(){
 }
 const activity=initActivity({api,toast,navigate:()=>q('preparationTab').click()});
 const desktop=initDesktop({send,toast});
-const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=> (await send('/cloud/devices')).devices,
- open:async()=>{q('cloudWorkersDialog').showModal();await devices();},onSnapshot:rows=>{if(q('cloudWorkersDialog').open)paintDevices(rows);}});
+const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
+function workerTab(id){
+ for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active;}
+ if(id==='cloudWorkerSetup')devices().catch(error=>toast(error.message));
+}
+workerTabs.forEach(tab=>{tab.onclick=()=>workerTab(tab.getAttribute('aria-controls'));});
+const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
+ showJobs:()=>workerTab('cloudWorkerJobs'),
+ async load(){
+  const remote=send('/controller/status').then(async ({online,snapshot})=>{
+   if(!online||!snapshot.worker_queue_supported)return {workers:(snapshot.workers||[]).map(w=>({...w,name:w.label,online:online&&w.online})),jobs:[],
+    note:online?'Update desktop Studio to assign or list its generation jobs.':'Desktop is offline. Cloud processing remains available.'};
+   const first=await desktop.command('worker_queue',{offset:0}),jobs=[...first.jobs];let offset=first.next_offset;
+   while(offset!=null){const page=await desktop.command('worker_queue',{offset});jobs.push(...page.jobs);offset=page.next_offset;}
+   return {...first,jobs};
+  });
+  const result=await loadWorkerSources({generation:remote,cloud:cloudWorkerQueue(send)});
+  if(result.sources.generation?.local_processing)result.sources.local=result.sources.generation.local_processing;
+  return result;
+ },
+ submit:(source,id,changes)=>source==='cloud'?send('/cloud/tasks/'+encodeURIComponent(id)+'/schedule',changes):
+  desktop.command(source==='generation'?'generation_schedule':'local_processing_schedule',{job_id:id,change:changes}),
+});
+const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=>{
+  const [paired,host]=await Promise.allSettled([send('/cloud/devices'),send('/controller/status')]);
+  if(paired.status==='rejected'&&host.status==='rejected')throw paired.reason;
+  const desktopWorkers=host.value?.online?host.value.snapshot?.workers||[]:[];
+  return [...(paired.value?.devices||[]),...desktopWorkers];
+ },open:async()=>{q('cloudWorkersDialog').showModal();workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
 q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{username:q('loginUsername').value,password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
 q('alexSetup').onsubmit=async event=>{event.preventDefault();const form=event.target;try{
  const {code,password}=Object.fromEntries(new FormData(form));await send('/cloud/setup-account',{code:code.trim(),password});
@@ -78,7 +107,7 @@ q('preparationTab').onclick=async()=>{published=false;q('preparationTab').setAtt
 q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 async function devices(){
  const value=await send('/cloud/devices');
- workerStatus.update(value.devices);
+ paintDevices(value.devices);workerStatus.refresh();
 }
 function paintDevices(rows){
  q('cloudDevices').innerHTML=rows.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}${d.fallback_only?' · Fallback only':''}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
@@ -87,7 +116,7 @@ function paintDevices(rows){
 q('cloudSettings').onclick=()=>q('cloudDeviceDialog').showModal();
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
 q('cloudWorkersDialog').querySelector('[data-close]').onclick=()=>q('cloudWorkersDialog').close();
-q('cloudWorkersRefresh').onclick=()=>devices().catch(e=>toast(e.message));
+q('cloudWorkersRefresh').onclick=()=>cloudWorkers.refresh();
 q('cloudWorkerTimings').onclick=async()=>{
  const status=q('cloudWorkerTimingsStatus');
  try{

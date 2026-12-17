@@ -136,9 +136,12 @@ class Preparation:
         if reason:
             self.db.execute("UPDATE processing_tasks SET error=? WHERE id=? AND status='waiting'",(reason,task['id']))
             return {**task,'error':reason}
-        if self.db.execute("UPDATE processing_tasks SET status='queued',error=NULL,telemetry_json=? WHERE id=? AND status='waiting'",(canonical({'owner':self.owner()}),task['id'])):
+        if self.db.execute("""UPDATE processing_tasks SET status='queued',error=NULL,telemetry_json=?
+                WHERE id=? AND status='waiting' AND coalesce(json_extract(telemetry_json,'$.queue_worker'),'@local')='@local'""",
+                (canonical({'owner':self.owner()}),task['id'])):
             self.submitted.add(task['id']);self.pool.submit(self._run,task['id'])
-        return {'id':task['id'],'status':'queued'}
+            return {'id':task['id'],'status':'queued'}
+        return self.db.one('SELECT id,status FROM processing_tasks WHERE id=?',(task['id'])) or task
 
     def auto_align(self,gid):
         if self.closed or not self.enabled:return

@@ -187,6 +187,15 @@ can instead run only the processor, without a database copy:
 py -3 _97_app/run_gbr.py cloud-worker
 ```
 
+**Workers** shows generation and processing capabilities, active work and jobs
+assigned to each machine. In **Jobs**, drag a queued job onto a compatible worker
+or use the assignment menu. Choose **Automatic pickup** to release an assignment.
+Priority affects cloud pickup and the order of pending generations within each
+batch. Running jobs keep their worker. A queued generation can be targeted to a
+worker checked for its frozen recipe, and hard resource limits still apply to
+explicit assignments. Generation controls in hosted Studio require an updated,
+connected desktop.
+
 CPU alignment additionally needs the existing processing model environment:
 
 ```powershell

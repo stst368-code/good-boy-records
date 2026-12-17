@@ -353,6 +353,12 @@ def router(root, review_service, local):
               order:Literal['newest','dispatch']='newest'):
         return jobs_service.queue(status,max(0,offset),batch_id=batch,search=q,order=order)
 
+    @routes.get('/worker-queue')
+    def worker_queue():return jobs_service.worker_queue()
+
+    @routes.post('/worker-queue/{run_id}')
+    def schedule_worker(run_id:str,body:dict):return jobs_service.schedule(run_id,body)
+
     @routes.post('/queue/cancel')
     def cancel_selected(body:QueueCancel):return jobs_service.cancel_selected(body.run_ids)
 

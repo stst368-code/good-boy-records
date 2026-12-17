@@ -147,6 +147,7 @@ export function initDesktop({send, toast}) {
     audioUrl:async (generation_id,clip_id,trim)=>`/api/controller/audio/${(await command('capture_audio',{generation_id,clip_id,...trim})).id}`});
 
   return {
+    command,
     open() {
       panel.hidden=false;
       refresh().catch(e=>toast(e.message));

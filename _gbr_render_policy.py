@@ -12,6 +12,12 @@ def pickup(value):
     return value
 
 
+def job_priority(value):
+    if type(value) is not int or value not in (-1, 0, 1, 2):
+        raise ValueError('Choose Low, Normal, High or Urgent priority')
+    return value
+
+
 def requirements(kind,project,source):
     if kind not in KINDS:raise ValueError('Unsupported processing operation')
     seconds=float(source['duration'])
@@ -82,7 +88,7 @@ def assign_requests(devices,rows,stamp):
         # Long-waiting requests regain FIFO order even during a steady run of heavy jobs.
         aged=stamp-row['queued_at']>=120
         work=required.get('work_units') or required.get('duration') or 0
-        return (not aged,0 if aged else -int(required['capability']=='video_generate'),0 if aged else -work,row['queued_at'])
+        return (-required.get('priority',0),not aged,0 if aged else -int(required['capability']=='video_generate'),0 if aged else -work,row['queued_at'])
 
     available={device['id']:device for device in devices}
     assigned={}

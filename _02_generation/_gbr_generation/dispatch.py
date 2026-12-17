@@ -9,7 +9,7 @@ import uuid
 from .assignments import admission,policy
 from .cancellation import CancellationRecovery
 from .connections import execution,connection_key
-from .planner import open_database,sha,json_text,write_new
+from .planner import ensure_queue_order,open_database,sha,json_text,write_new
 from _gbr_worker.contract import SMOKE_MODEL_REVISION
 from _gbr_worker.hardware import gpu_lock
 
@@ -128,7 +128,11 @@ class Dispatcher:
                         registry[worker_id]={'file':str(file.relative_to(path.parent)).replace('\\','/'),'sha256':sha(raw)}
                         db.execute('UPDATE generation_batches SET policy_json=? WHERE id=?',(json_text(saved),batch_id))
                     except BaseException:file.unlink(missing_ok=True);raise
-            waiting={r['id'] for r in self.g.review.db.all("SELECT id FROM generation_runs WHERE batch_id=? AND status='prepared'",(batch_id,))}
+            with closing(open_database(manifest['database'])) as db,db:
+                ensure_queue_order(db)
+                waiting={r['id'] for r in db.execute('''SELECT r.id FROM generation_runs r
+                    LEFT JOIN generation_run_routing p ON p.run_id=r.id WHERE r.batch_id=? AND r.status='prepared'
+                    AND (p.worker_id IS NULL OR p.worker_id=?)''',(batch_id,worker_id))}
             if not waiting.intersection(options):raise ValueError('No compatible queued configurations remain for this worker')
             if self.stop.is_set():raise ValueError('GBR is closing; no worker was started')
             launched=self.g.launch({'manifest':str(path),'batch_id':batch_id,'connection':entry['connection'],'launcher':entry.get('launcher'),
@@ -147,8 +151,16 @@ class Dispatcher:
         with self.g.lock:requested=set(self.recover_pending)
         active={t.get('batch_id') for t in tasks if t['active'] and t.get('batch_id')}|requested
         if not active:return
-        entries=[e for e in self.g.workers.entries() if self.g.workers.automatic(e)]
-        for batch_id in active:
+        registered=self.g.workers.entries()
+        entries=[e for e in registered if self.g.workers.automatic(e)]
+        pinned={}; priorities={}
+        with closing(open_database(self.g.review.config.database)) as db,db:
+            ensure_queue_order(db)
+            for row in db.execute('''SELECT r.batch_id,p.worker_id,max(p.priority) priority FROM generation_run_routing p
+                                     JOIN generation_runs r ON r.id=p.run_id WHERE r.status='prepared' GROUP BY r.batch_id,p.worker_id'''):
+                if row['worker_id']:pinned.setdefault(row['batch_id'],set()).add(row['worker_id'])
+                priorities[row['batch_id']]=max(priorities.get(row['batch_id'],row['priority']),row['priority'])
+        for batch_id in sorted(active,key=lambda key:(-priorities.get(key,0),key)):
             if self.stop.is_set():return
             if not self.g.review.db.one("SELECT 1 FROM generation_runs WHERE batch_id=? AND status='prepared'",(batch_id,)):
                 with self.g.lock:self.recover_pending.discard(batch_id)
@@ -156,10 +168,17 @@ class Dispatcher:
             path,manifest=Jobs(self.g).batch(batch_id)
             automatic=self.automatic(manifest)
             batch_tasks=[t for t in tasks if t.get('batch_id')==batch_id]
-            known={t.get('worker_id') or connection_key(t['connection']) for t in batch_tasks if t['active'] or t['status']=='paused' or (self.g.runtime/'app_jobs'/t['id']/'pause').exists()}
+            explicit=pinned.get(batch_id,set())
+            known=set()
+            for task in batch_tasks:
+                identifier=task.get('worker_id') or connection_key(task['connection'])
+                paused=task['status']=='paused' or (self.g.runtime/'app_jobs'/task['id']/'pause').exists()
+                if task['active'] or (paused and identifier not in explicit):known.add(identifier)
             selected=manifest.get('selection',{}).get('resolved_worker_id')
-            candidates=entries if automatic else [e for e in self.g.workers.entries() if e['enabled'] and e['id']==selected] if batch_id in requested else []
-            for entry in candidates:
+            candidates={e['id']:e for e in entries} if automatic else {}
+            candidates.update({e['id']:e for e in registered if e['enabled'] and
+                               (e['id'] in explicit or (not automatic and batch_id in requested and e['id']==selected))})
+            for entry in candidates.values():
                 if self.stop.is_set():return
                 if entry['id'] in known:continue
                 if any(not t['active'] and (t.get('worker_id') or connection_key(t['connection']))==entry['id'] and any(r['status'] in {'running','publishing','cancel_requested'} for r in t.get('runs',[])) for t in tasks):

@@ -48,7 +48,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  const sessionDrafts=new Map();
  let censorAnnotations=new Map();
  let censorSaving=false;
- let trackPhrases=[],trackRulesStatus='loading',trackCensorSaving=false,trackCensorIds=new Set();
+ let trackPhrases=[],trackRulesStatus='loading',trackCensorSaving=false,trackCensorIds=new Set(),nextTrackRulesRead=0;
  let previewCensorCache=null;
  function refreshCensor(){
   const original=document?.words||[],effective=applyTrackCensorship(original,trackPhrases);
@@ -302,7 +302,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
     if(word.end<viewStart||word.start>viewStart+viewSpan)continue;
     const x=X(word.start),right=X(word.end),index=occupied.findIndex(end=>end<=x+.01),lane=index<0?0:index;occupied[lane]=right;
     const y=base+16+lane*wordPitch,width=Math.max(3,right-x),chosen=wordSelection.has(word.source_id),playing=player.time()>=word.start&&player.time()<word.end;
-    if(word===guidedWord)dragGuide={x,y};
+    if(word===guidedWord)dragGuide={x,right,y};
     box(x,y,width,wordHeight,playing?'#8c6a2c':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':censorAnnotations.get(word.source_id||word.id)?.modes.length?'#c87566':'#6b6653',{kind:'word',id:word.id,left:x,right});
     if(width>=18){
      ctx.fillStyle=chosen?'#ffd07966':'#d2c4a333';
@@ -348,7 +348,13 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    if(drag?.mode==='light'&&drag.hit.id===cue.index)dragGuide={x:left,y};
   }
   if(range.end>range.start){ctx.fillStyle='#e5b56513';ctx.fillRect(X(range.start),25,X(range.end)-X(range.start),h-25);ctx.strokeStyle='#c79e5b';ctx.strokeRect(X(range.start),25,X(range.end)-X(range.start),h-25);}
-  if(dragGuide){ctx.save();ctx.strokeStyle='#ffd079';ctx.lineWidth=1;ctx.beginPath();const guideX=(Math.floor(dragGuide.x*dpr)+.5)/dpr;ctx.moveTo(guideX,dragGuide.y);ctx.lineTo(guideX,musicLane.y+1);ctx.stroke();ctx.restore();}
+  if(dragGuide){
+   const pixel=x=>(Math.floor(x*dpr)+.5)/dpr, left=pixel(dragGuide.x), top=musicLane.y+1;
+   ctx.save();ctx.strokeStyle='#ffd079';ctx.lineWidth=1;ctx.beginPath();
+   ctx.moveTo(left,dragGuide.y);ctx.lineTo(left,top);
+   if(dragGuide.right!=null){const right=pixel(dragGuide.right);ctx.lineTo(right,top);ctx.lineTo(right,dragGuide.y);}
+   ctx.stroke();ctx.restore();
+  }
   if(drag?.snap){const x=X(drag.snap.timeline);ctx.save();ctx.strokeStyle='#80e3d4';ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(x,26);ctx.lineTo(x,h);ctx.stroke();ctx.restore();label('Snap '+stamp(drag.snap.timeline),Math.min(w-110,Math.max(94,x+5)),34,105,'#a5f5e9');}
   const playhead=X(player.time());ctx.strokeStyle='#f9ebd1';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(playhead,24);ctx.lineTo(playhead,h);ctx.stroke();ctx.lineWidth=1;ctx.restore();preview.update();
  }
@@ -377,6 +383,12 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   if(selected?.kind!=='word')return new Set();
   if(!wordSelection.size){const word=wordOccurrence(selected.id);if(word)wordSelection.add(word.source_id);}
   return wordSelection;
+ }
+ function selectedCueWord(){
+  const word=selected?.kind==='word'?wordOccurrence(selected.id):null;
+  if(!word||word.outside||!Number.isFinite(word.start)||!Number.isFinite(word.end))return null;
+  const length=word.end-word.start;
+  return length>=.01-1e-8&&length<=120?word:null;
  }
  function selectWord(occurrence,event={}){
   if(!occurrence)return;
@@ -436,6 +448,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
       <button type="button" data-object="deleteWords">Delete text only</button><button type="button" data-object="switchLane">Switch to ${word.backing?'Primary':'Secondary'}</button>
       <button type="button" data-object="lineSplit">Break before selection</button><button type="button" data-object="lineJoin">Join previous line</button>
       <button type="button" data-object="lineSplitAfter">Break after selection</button><button type="button" data-object="lineJoinNext">Join next line</button><button type="button" data-object="muteWords">Remove vocal audio</button>
+      <button id="songWordLight" type="button" data-object="wordLight" ${selectedCueWord()?'':'disabled'}>Add light cue for word</button>
      </div>
      <label>Language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label>
     </fieldset>
@@ -634,6 +647,11 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
 
   const action=event.target.closest('[data-object]')?.dataset.object;if(!action||!selected)return;
   if(action==='muteWords'){await requestVocalCuts(selectedWords(document,wordIds()).map(w=>({start:w.start,end:w.end,word_ids:[w.id]})));return;}
+  if(action==='wordLight'){
+   const word=selectedCueWord();
+   if(word)mutate(()=>addLightCue(word.start,Math.max(.01,word.end-word.start)));
+   return;
+  }
   if(action==='listenWord'){const word=wordOccurrence(selected.id);if(!word||word.outside)throw Error('This word is outside the song arrangement');player.pause();player.seek(word.start);player.setStop(word.end);await player.play();return;}
   if(action==='revealEffect'){root.querySelector('#prepEffectChain').children[selected.id]?.scrollIntoView({behavior:'smooth',block:'center'});return;}
   mutate(()=>{
@@ -874,11 +892,14 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   selected={kind:'music',id};range={start:Math.max(0,at-.5),end:Math.min(duration(document),at+length+1)};
  });
  q('songGesture').onchange=()=>{const mode=q('songGesture').value;if(mode)mutate(()=>gesture(document,range.start,range.end,mode));q('songGesture').value='';};
- q('songAddLight').onclick=()=>mutate(()=>{
+ function addLightCue(at,length){
   if(document.lighting.cues.length>=200)throw Error('Use up to 200 light cues');
-  const total=duration(document),at=clamp(player.time(),0,Math.max(0,total-.01));
-  document.lighting.cues.push({segment_id:null,at,offset:0,duration:Math.min(2,total-at),boost:1.5,label:'Light cue'});
+  document.lighting.cues.push({segment_id:null,at,offset:0,duration:length,boost:1.5,label:'Light cue'});
   selected={kind:'light',id:document.lighting.cues.length-1};wordSelection.clear();wordAnchor=null;
+ }
+ q('songAddLight').onclick=()=>mutate(()=>{
+  const total=duration(document),at=clamp(player.time(),0,Math.max(0,total-.01));
+  addLightCue(at,Math.min(2,total-at));
  });
  for(const suffix of suffixes){q('songUndo'+suffix).onclick=()=>history(true);q('songRedo'+suffix).onclick=()=>history(false);}q('songSave').onclick=guard(()=>save());
  q('songLanguage').onchange=()=>mutate(()=>{document.language=q('songLanguage').value;document.approved=false;});
@@ -1121,6 +1142,8 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  const resize=new ResizeObserver(()=>draw());resize.observe(canvas);
  const visibility=new IntersectionObserver(([entry])=>{canvasOnscreen=entry.isIntersecting;if(canvasOnscreen)draw();});visibility.observe(canvas);
  async function loadTrackRules(request){
+  if(Date.now()<nextTrackRulesRead||trackCensorSaving)return;
+  nextTrackRulesRead=Date.now()+30000;
   try{
    const result=await api(endpoint('/track-censorship'));
    if(request!==ticket)return;
@@ -1129,6 +1152,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
   }catch(error){
    if(request!==ticket)return;
    trackRulesStatus='unavailable';
+   nextTrackRulesRead=Date.now()+60000;
   }
   inspect();
   draw();
@@ -1161,7 +1185,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    cache();
    const request=++ticket;loadingProject=true;host.inert=true;resetPlayback();gid=project.generation_id;document=null;data=null;dirty=false;wave=null;detailLoading=false;detailFailed=false;canvas.dataset.waveform='loading';selected=null;wordSelection.clear();wordAnchor=null;q('songInspector').replaceChildren();refreshWordInspector=false;undo=[];redo=[];releaseMaster='';masterSignature='';knownVersions='';renderPending='';
    alignmentLoading=false;alignmentFailure=null;requestedAlignment=null;q('songLoadAlignment').disabled=false;q('songAlignmentStatus').textContent='';q('songVocalStatus').textContent='';
-   trackPhrases=[];trackRulesStatus='loading';trackCensorSaving=false;
+   trackPhrases=[];trackRulesStatus='loading';trackCensorSaving=false;nextTrackRulesRead=0;
    recordingName.load(project.generation_id);
    q('songTitle').textContent=project.title;q('songSaveState').textContent='Loading song…';
    try{

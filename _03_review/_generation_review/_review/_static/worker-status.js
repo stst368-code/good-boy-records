@@ -19,7 +19,7 @@ export function initWorkerStatus({button,getWorkers,open,onSnapshot=()=>{}}){
   finally{pending=false;}
  }
  button.onclick=()=>Promise.resolve(open()).catch(error=>{button.title=error.message;});
- document.addEventListener('gbr:workers',event=>{if(enabled)update(event.detail);});
+ document.addEventListener('gbr:workers',refresh);
  document.addEventListener('visibilitychange',refresh);window.addEventListener('online',refresh);
  window.addEventListener('offline',()=>{button.querySelector('[data-worker-count]').textContent='—/—';button.title='Offline · reconnect to see worker status';});
  return {update,refresh,enable(value){enabled=Boolean(value);button.hidden=!enabled;clearInterval(timer);if(enabled){refresh();timer=setInterval(refresh,10000);}}};

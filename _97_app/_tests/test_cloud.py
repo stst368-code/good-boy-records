@@ -162,6 +162,31 @@ def test_low_power_machine_is_advised_not_silently_used(cloud):
     assert run(core.claim(identifier))['task']['id']==queued['id']
 
 
+def test_worker_queue_pins_jobs_and_prioritises_valid_requests(cloud):
+    core,_=cloud; revision=save(core)['revision_id']
+    first,_=device(core,'Dorne'); second,_=device(core,'Spare',low=True)
+    preview=run(core.enqueue('generation','mix_preview',{'song_project_id':revision}))
+    master=run(core.enqueue('generation','mix_master',{'song_project_id':revision,'pickup':'manual'}))
+    with pytest.raises(ValueError,match='Allow low-power'):
+        run(core.schedule(master['id'],{'worker_id':second,'priority':2}))
+    run(core.schedule(master['id'],{'worker_id':second,'priority':2,'allow_low_power':True}))
+    jobs=run(core.worker_queue())['jobs']
+    assert jobs[0]['id']==master['id'] and jobs[0]['target_worker_id']==second
+    assert jobs[0]['pickup']=='automatic' and jobs[0]['priority']==2
+    assert run(core.claim(first))['task']['id']==preview['id']
+    assert run(core.claim(second))['task']['id']==master['id']
+    with pytest.raises(Conflict,match='Only waiting jobs'):
+        run(core.schedule(master['id'],{'worker_id':first}))
+
+
+def test_cloud_priority_changes_the_next_claim_on_one_worker(cloud):
+    core,_=cloud; revision=save(core)['revision_id']; worker,_=device(core)
+    older=run(core.enqueue('generation','mix_master',{'song_project_id':revision}))
+    urgent=run(core.enqueue('generation','mix_preview',{'song_project_id':revision}))
+    run(core.schedule(urgent['id'],{'priority':2}))
+    assert run(core.claim(worker))['task']['id']==urgent['id']
+    assert run(core.task(older['id']))['status']=='waiting'
+
 def test_heavy_work_reserves_fast_worker_and_reports_completed_attempts(cloud):
     core,_=cloud;version=save(core)['revision_id']
     spare,_=device(core,'Always on');fast,_=device(core,'Dorne')

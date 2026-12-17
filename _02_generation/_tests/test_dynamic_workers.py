@@ -70,6 +70,22 @@ def test_new_worker_cannot_replace_fixed_model_pair_or_bypass_request_protection
         assert f.app.state.service.db.one('SELECT status FROM generation_runs')['status']=='prepared'
 
 
+def test_worker_queue_routes_checked_generations_and_obeys_priority():
+    with fixtures.app() as f,server() as (a,_),server() as (b,_):
+        wa=fixtures.configured(f,a);wb=fixtures.configured(f,b)
+        preview=f.preview(connection=None,worker_id='auto',caption_mode='yaml',experiments={'repetitions':3})
+        f.generation.start(preview['token']);path=Path(f.launched[0]['manifest']);frozen=path.read_bytes()
+        first,second,third=[run['id'] for run in verify_plan(path)['runs']]
+        base='/api/generation/worker-queue'
+        result=f.client.get(base).json()
+        assert {o['id'] for o in result['jobs'][0]['options']}=={wa['id'],wb['id']}
+        f.client.post(f'{base}/{third}',headers=f.headers,json={'worker_id':wb['id'],'priority':2}).raise_for_status()
+        f.client.post(f'{base}/{second}',headers=f.headers,json={'priority':1}).raise_for_status()
+        assert execute(path,worker_id=wa['id'])['attempts'][0]['run_id']==second
+        assert execute(path,worker_id=wb['id'])['attempts'][0]['run_id']==third
+        assert execute(path,worker_id=wa['id'])['attempts'][0]['run_id']==first
+        assert f.client.get(base).json()['jobs']==[] and path.read_bytes()==frozen
+
 def test_all_available_discovers_new_workers_once_and_respects_manual_disable():
     with fixtures.app() as f,server() as (a,_),server(nodes_override=different_models()) as (b,_),server() as (c,_):
         wa=fixtures.configured(f,a)

@@ -3,6 +3,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -77,6 +78,11 @@ class ProcessingQueue:
         return False
 
     def reason(self,task):
+        telemetry=json.loads(task.get('telemetry_json') or '{}')
+        target=telemetry.get('queue_worker')
+        if target and target!='@local':
+            worker=next((w for w in self.prep.remote.online() if w['id']==target),None)
+            return 'Waiting for '+(worker['name'] if worker else 'the assigned processing PC')+'.'
         stored=task.get('recipe_json')
         if stored is None:
             task={**task,**self.db.one('SELECT recipe_json,kind FROM processing_tasks WHERE id=?',(task['id'],))}
@@ -94,11 +100,55 @@ class ProcessingQueue:
             return 'Main PC is generating songs. Waiting for its GPU, or an available preparation PC. You can also run this alignment here on CPU.'
         active=self.db.one("SELECT id FROM processing_tasks WHERE id<>? AND kind IN ('lyric_alignment','capture_alignment','mix_master','mix_preview','visuals') AND status IN ('queued','running') AND json_extract(telemetry_json,'$.remote.id') IS NULL ORDER BY rowid LIMIT 1",(task['id'],))
         if active:return 'Queued behind another local processing task; songs run one at a time.'
-        earlier=self.db.one("SELECT 1 FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment') AND status='waiting' AND rowid<(SELECT rowid FROM processing_tasks WHERE id=?) LIMIT 1",(task['id'],))
+        earlier=self.db.one("""SELECT 1 FROM processing_tasks AS ahead JOIN processing_tasks AS current ON current.id=?
+            WHERE ahead.kind IN ('lyric_alignment','capture_alignment') AND ahead.status='waiting'
+            AND coalesce(json_extract(ahead.telemetry_json,'$.queue_worker'),'@local')='@local'
+            AND (coalesce(json_extract(ahead.telemetry_json,'$.queue_priority'),0)>?
+            OR (coalesce(json_extract(ahead.telemetry_json,'$.queue_priority'),0)=? AND ahead.rowid<current.rowid)) LIMIT 1""",
+            (task['id'],telemetry.get('queue_priority',0),telemetry.get('queue_priority',0)))
         if earlier and not cpu:return 'Queued behind an earlier alignment; songs run one at a time on each worker.'
-        telemetry=json.loads(task.get('telemetry_json') or '{}')
         if telemetry.get('retry_after',0)>time.time():return 'The worker reported a GPU lock in use; automatically retrying shortly.'
         return None
+
+    def worker_queue(self):
+        if not self.prep.enabled:return {'workers':[],'jobs':[]}
+        self.recover()
+        local={'id':'@local','name':socket.gethostname()+' · local processing','online':True,'busy':False,'capabilities':[]}
+        if shutil.which('ffmpeg'):local['capabilities'].extend(['audio_render','video_render'])
+        if self.prep.alignment_python().is_file():local['capabilities'].append('lyric_alignment')
+        workers=[local,*[{**w,'online':True,'busy':not w['available'],'capabilities':['lyric_alignment']} for w in self.prep.remote.online()]]
+        rows=self.db.all('''SELECT t.id,t.kind,t.status,t.created_at,t.started_at,t.telemetry_json,t.recipe_json,s.title
+            FROM processing_tasks t JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+            WHERE t.status IN ('waiting','queued','running') ORDER BY t.status<>'running',t.rowid''')
+        for row in rows:
+            progress=json.loads(row.pop('telemetry_json') or '{}');recipe=json.loads(row.pop('recipe_json') or '{}')
+            waiting=row['status']=='waiting' and row['kind'] in {'lyric_alignment','capture_alignment'}
+            row['worker_id']=(progress.get('remote') or {}).get('id','@local') if row['status']=='running' else None
+            row.update(detail=progress.get('message'),priority=progress.get('queue_priority',0),
+                       target_worker_id=progress.get('queue_worker') or ('@local' if row['status']=='queued' else None),
+                       editable=waiting,options=[])
+            if row['worker_id']=='@local':local['busy']=True
+            if waiting:
+                row['options']=[{'id':w['id']} for w in workers if 'lyric_alignment' in w['capabilities'] and
+                                (w['id']=='@local' or (row['kind']=='lyric_alignment' and recipe.get('execution_device')!='cpu'))]
+        return {'workers':workers,'jobs':rows}
+
+    def schedule(self,identifier,body):
+        from _gbr_render_policy import job_priority
+        if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority'}:
+            raise ValueError('Choose a worker or set a priority')
+        with self.prep.lock:
+            row=next((r for r in self.worker_queue()['jobs'] if r['id']==identifier),None)
+            if not row or not row['editable']:raise ValueError('Only waiting alignment jobs can be reassigned on this installation')
+            worker=body.get('worker_id',row['target_worker_id'])
+            if 'worker_id' in body and worker is not None and not any(w['id']==worker for w in row['options']):
+                raise ValueError('Choose a processing machine that can align this recording')
+            value=job_priority(body.get('priority',row['priority']))
+            with self.db.transaction() as db:
+                updated=db.execute("""UPDATE processing_tasks SET telemetry_json=json_set(telemetry_json,'$.queue_worker',?,'$.queue_priority',?)
+                                      WHERE id=? AND status='waiting'""",(worker,value,identifier)).rowcount
+            if not updated:raise ValueError('This job has started. Refresh the queue.')
+        return {'id':identifier,'target_worker_id':worker,'priority':value}
 
     def recover(self):
         import psutil
@@ -142,7 +192,9 @@ class ProcessingQueue:
 
     def resume(self):
         self.recover()
-        for row in self.db.all("SELECT * FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment') AND status='waiting' ORDER BY rowid"):
+        for row in self.db.all("""SELECT * FROM processing_tasks WHERE kind IN ('lyric_alignment','capture_alignment') AND status='waiting'
+            AND coalesce(json_extract(telemetry_json,'$.queue_worker'),'@local')='@local'
+            ORDER BY coalesce(json_extract(telemetry_json,'$.queue_priority'),0) DESC,rowid"""):
             if row['kind']=='capture_alignment':
                 if self.prep.launch_waiting(row).get('status')=='queued':break
                 continue

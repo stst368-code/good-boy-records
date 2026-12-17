@@ -14,7 +14,8 @@ from .core import Conflict
 
 COMMANDS = frozenset({'generate', 'review_next', 'review_open', 'review_save', 'review_skip', 'review_heartbeat',
                       'start_comfy', 'restart_comfy', 'capture_list', 'capture_details', 'capture_import', 'capture_mark',
-                      'capture_process', 'capture_review', 'capture_upload', 'capture_audio'})
+                      'capture_process', 'capture_review', 'capture_upload', 'capture_audio',
+                      'worker_queue', 'generation_schedule', 'local_processing_schedule'})
 CHUNK_SIZE = 1024 * 1024
 ONLINE_WINDOW = 20
 

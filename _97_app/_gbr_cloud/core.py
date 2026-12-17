@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .codec import canonical,sha,pack,unpack,put_json,get_json,MAX_JSON
-from _gbr_render_policy import assign_requests,requirements,pickup,KINDS
+from _gbr_render_policy import assess,assign_requests,job_priority,requirements,pickup,KINDS
 from _gbr_preparation.project_model import validate,duration
 from _gbr_preparation.mastering import preset_catalogue
 
@@ -97,12 +97,12 @@ class CloudStudio:
         return {**export_review(song,automatic,snapshot),'yaml_frozen_at_alignment':snapshot is not None}
 
     async def track_censor_rules(self, gid, edit=None):
-        from _gbr_preparation.track_censorship import SONG_ID, READ_RULES, rule_prefix, phrases, edit_rule, confirm_edit
+        from _gbr_preparation.track_censorship import SONG_ID, READ_RULES, rule_prefix, rule_bounds, phrases, edit_rule, confirm_edit
         prefix=rule_prefix(await self.one(SONG_ID,(gid,)))
         if edit is not None:
             term, statement=edit_rule(prefix,edit)
             await self.db.batch([statement])
-        rules=phrases(await self.db.all(READ_RULES,(prefix+'%',)))
+        rules=phrases(await self.db.all(READ_RULES,rule_bounds(prefix)))
         return confirm_edit(edit,term,rules) if edit is not None else rules
 
     async def project(self,gid,revision=None):
@@ -353,9 +353,12 @@ class CloudStudio:
              coalesce((julianday(t.created_at)-2440587.5)*86400,?) queued_at FROM processing_tasks t
              JOIN gbr_cloud_dispatch d ON d.task_id=t.id
              WHERE t.status='waiting' AND d.pickup='automatic' AND d.worker_id IS NULL
-             AND json_extract(d.request_json,'$.capability') IN ("""+','.join('?' for _ in supported)+") AND json_extract(d.request_json,'$.memory_bytes')<=? AND json_extract(d.request_json,'$.scratch_bytes')<=? ORDER BY t.rowid LIMIT 200",
+             AND json_extract(d.request_json,'$.capability') IN ("""+','.join('?' for _ in supported)+""")
+             AND json_extract(d.request_json,'$.memory_bytes')<=? AND json_extract(d.request_json,'$.scratch_bytes')<=?
+             AND (json_extract(d.request_json,'$.target_device_id') IS NULL OR json_extract(d.request_json,'$.target_device_id') IN (SELECT value FROM json_each(?)))
+             ORDER BY coalesce(json_extract(d.request_json,'$.priority'),0) DESC,t.rowid LIMIT 200""",
              (stamp,*supported,max(w.get('memory_available_bytes',2**50) for w in available),
-              max(w.get('scratch_available_bytes',2**50) for w in available)))
+              max(w.get('scratch_available_bytes',2**50) for w in available),canonical([w['id'] for w in available])))
         for row in candidates:row['requirements']=json.loads(row['request_json'])
         assignment=assign_requests(available,candidates,stamp).get(device_id)
         if not assignment:return {'task':None}
@@ -366,7 +369,7 @@ class CloudStudio:
         report=canonical({**hardware,'audio_realtime_factor':device.get('audio_realtime_factor')})
         try:
             await self.db.batch([
-                ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.worker_id IS NULL) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?) AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>? AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END",(row['id'],row['allow_low_power'],device_id,stamp,device_id,stamp-30)),
+                ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.request_json=? AND d.worker_id IS NULL) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?) AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>? AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END",(row['id'],row['allow_low_power'],row['request_json'],device_id,stamp,device_id,stamp-30)),
                 ("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'transferring','message':'Downloading inputs on '+device['name'],'estimated_seconds':advice.get('estimated_seconds')}),row['id'])),
                 ('UPDATE gbr_cloud_dispatch SET worker_id=?,lease_sha256=?,lease_until=? WHERE task_id=?',(device_id,attempt,stamp+120,row['id'])),
                 ("INSERT INTO gbr_cloud_worker_runs VALUES(?,?,?,?,?,?,?,?,?,NULL,'running',NULL)",
@@ -380,6 +383,64 @@ class CloudStudio:
                     requirements=row['requirements'])
         task['assets']=await self.db.all("SELECT a.*,o.size_bytes size,o.mime FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE generation_id=? OR kind='sound_clip'",(task['generation_id'],))
         return {'task':task}
+
+    async def worker_queue(self):
+        await self.recover()
+        devices=await self.devices()
+        rows=await self.db.all('''SELECT t.id,t.kind,t.status,t.created_at,t.started_at,t.telemetry_json,s.title,
+            d.pickup,d.worker_id,d.allow_low_power,d.request_json FROM gbr_cloud_dispatch d
+            JOIN processing_tasks t ON t.id=d.task_id JOIN generations g ON g.id=t.generation_id
+            JOIN songs s ON s.id=g.song_id WHERE t.status IN ('waiting','queued','running')
+            ORDER BY t.status<>'running',coalesce(json_extract(d.request_json,'$.priority'),0) DESC,t.rowid''')
+        for row in rows:
+            required=json.loads(row.pop('request_json'))
+            row.update(priority=required.get('priority',0),target_worker_id=required.pop('target_device_id',None),
+                       detail=json.loads(row.pop('telemetry_json') or '{}').get('message'), options=[])
+            if row['status']=='waiting':
+                for device in devices:
+                    verdict=assess(device,required)
+                    if verdict['eligible']:
+                        row['options'].append({'id':device['id'],'warnings':verdict['warnings']})
+        return {'workers':devices,'jobs':rows}
+
+    async def schedule(self,identifier,body):
+        if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority','allow_low_power'}:
+            raise ValueError('Choose a worker or set a priority')
+        row=await self.one('''SELECT d.*,t.status FROM gbr_cloud_dispatch d
+                              JOIN processing_tasks t ON t.id=d.task_id WHERE t.id=?''',(identifier,))
+        if not row:raise KeyError('Cloud processing request not found')
+        if row['status']!='waiting' or row['worker_id']:raise Conflict('Only waiting jobs can be assigned or reprioritised')
+        required=json.loads(row['request_json']); mode=row['pickup']; allow=row['allow_low_power']
+        if 'priority' in body:required['priority']=job_priority(body['priority'])
+        message='Deferred — manual start required' if mode=='manual' else 'Waiting for a suitable connected machine'
+        if 'worker_id' in body:
+            mode='automatic';required.pop('target_device_id',None)
+            allow=int(body.get('allow_low_power') is True);message='Waiting for a suitable connected machine'
+            if body['worker_id'] is not None:
+                device=next((d for d in await self.devices() if d['id']==body['worker_id']),None)
+                if device is None:raise ValueError('Choose an existing paired worker')
+                advice=assess(device,required)
+                if not advice['eligible']:raise ValueError('. '.join(advice['reasons']))
+                if advice['low_power'] and not allow:raise ValueError('. '.join(advice['warnings'])+'. Allow low-power pickup for this job to proceed.')
+                required['target_device_id']=device['id'];message='Waiting for '+device['name']
+        elif required.get('target_device_id'):
+            device=await self.one('SELECT name FROM gbr_cloud_devices WHERE id=? AND revoked=0',(required['target_device_id'],))
+            if device:message='Waiting for '+device['name']
+        try:
+            await self.db.batch([
+                ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_dispatch d
+                 JOIN processing_tasks t ON t.id=d.task_id WHERE d.task_id=? AND t.status='waiting'
+                 AND d.worker_id IS NULL AND d.request_json=? AND d.pickup=? AND d.allow_low_power=?) THEN 1 ELSE 0 END""",
+                 (identifier,row['request_json'],row['pickup'],row['allow_low_power'])),
+                ('UPDATE gbr_cloud_dispatch SET request_json=?,pickup=?,allow_low_power=? WHERE task_id=?',
+                 (canonical(required),mode,allow,identifier)),
+                ('UPDATE processing_tasks SET telemetry_json=? WHERE id=?',
+                 (canonical({'phase':'waiting_worker','message':message}),identifier)),
+                ('DELETE FROM gbr_cloud_guards',())])
+        except Exception as exc:
+            if 'CHECK constraint' in str(exc):raise Conflict('This job changed. Refresh its status and try again.') from exc
+            raise
+        return {'id':identifier,'priority':required.get('priority',0),'target_worker_id':required.get('target_device_id')}
 
     async def worker_timings(self):
         return await self.db.all("""SELECT r.worker_id,d.name,r.hardware_id,r.kind,count(*) runs,

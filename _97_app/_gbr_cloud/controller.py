@@ -69,7 +69,7 @@ class DesktopController:
                                    SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
                                AND NOT EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=g.id AND p.status='published')
                                ORDER BY g.rowid DESC LIMIT 30''')
-        snapshot={'workers':workers,'inputs':self._catalogue,'jobs':jobs,'recent':latest}
+        snapshot={'workers':workers,'inputs':self._catalogue,'jobs':jobs,'recent':latest,'worker_queue_supported':True}
         # Cap the catalogue per D1 row. The local app retains the full list.
         while len(canonical(snapshot).encode())>85*1024 and snapshot['inputs']:
             snapshot['inputs']=snapshot['inputs'][:max(0,len(snapshot['inputs'])-50)]
@@ -165,6 +165,18 @@ class DesktopController:
 
     def apply(self, user, action, value, identifier, *, recovered=False):
         from _gbr_generation.workers import is_local, restart_comfy
+        if action in {'worker_queue','generation_schedule','local_processing_schedule'}:
+            if user not in ('simon','alex'):raise ValueError('Unknown Studio account')
+            from _gbr_generation.jobs import Jobs
+            jobs=Jobs(self.generation)
+            if action=='worker_queue':
+                offset=value.get('offset',0)
+                if type(offset) is not int or offset<0:raise ValueError('Invalid job page')
+                data=jobs.worker_queue(offset)
+                if offset==0:data['local_processing']=self.prep.processing.worker_queue()
+                return data
+            if action=='generation_schedule':return jobs.schedule(value['job_id'],value['change'])
+            return self.prep.processing.schedule(value['job_id'],value['change'])
         if action=='generate':
             return self.generate(value,identifier)
         if action in {'start_comfy','restart_comfy'}:

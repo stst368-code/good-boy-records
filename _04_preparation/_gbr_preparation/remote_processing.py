@@ -71,7 +71,9 @@ class RemoteProcessing:
             if self.db.one("SELECT 1 FROM processing_tasks WHERE status='running' AND json_extract(telemetry_json,'$.remote.id')=?",(worker['id'],)):
                 self.workers[worker['id']]['available']=False
                 return {'task':None}
-            for task in self.db.all("SELECT * FROM processing_tasks WHERE kind='lyric_alignment' AND status='waiting' ORDER BY rowid"):
+            for task in self.db.all("""SELECT * FROM processing_tasks WHERE kind='lyric_alignment' AND status='waiting'
+                AND coalesce(json_extract(telemetry_json,'$.queue_worker'),?)=?
+                ORDER BY coalesce(json_extract(telemetry_json,'$.queue_priority'),0) DESC,rowid""",(worker['id'],worker['id'])):
                 recipe=json.loads(task['recipe_json'])
                 if recipe.get('execution_device')=='cpu':continue
                 selection=self.db.one("SELECT status,COALESCE(published_at,updated_at) published_at FROM publishing_selection WHERE generation_id=?",(task['generation_id'],))
@@ -89,7 +91,9 @@ class RemoteProcessing:
                     self.db.execute("UPDATE processing_tasks SET status='failed',completed_at=?,error=? WHERE id=?",(now(),str(error),task['id']));continue
                 lease=secrets.token_hex(24)
                 remote={'id':worker['id'],'name':self.workers[worker['id']]['name'],'lease':lease,'seen':time.time()}
-                telemetry=canonical({'remote':remote,'phase':'transferring','message':'Sending audio to '+remote['name']})
+                previous=json.loads(task['telemetry_json'] or '{}')
+                routing={key:previous[key] for key in ('queue_worker','queue_priority') if key in previous}
+                telemetry=canonical({**routing,'remote':remote,'phase':'transferring','message':'Sending audio to '+remote['name']})
                 with self.db.transaction() as connection:
                     claimed=connection.execute("UPDATE processing_tasks SET status='running',started_at=?,error=NULL,telemetry_json=? WHERE id=? AND status='waiting'",
                         (now(),telemetry,task['id'])).rowcount

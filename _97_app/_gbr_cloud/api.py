@@ -186,6 +186,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.get('/api/cloud/devices')
     async def devices(request:Request):return {'devices':await studio(request).devices()}
 
+    @app.get('/api/cloud/worker-queue')
+    async def worker_queue(request:Request):return await studio(request).worker_queue()
+
     @app.get('/api/cloud/worker-timings')
     async def worker_timings(request:Request):
         s=studio(request)
@@ -294,6 +297,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.post('/api/cloud/tasks/{identifier}/{action}')
     async def task_update(identifier:str,action:str,request:Request):
         s=studio(request);value=await body(request)
+        if action=='schedule':return await s.schedule(identifier,value)
         if action in {'progress','complete','fail'}:
             if not request.state.device:raise HTTPException(403,'Use a paired machine')
             if action=='progress':return await s.progress(identifier,request.state.device,value['lease'],value.get('progress',{}))

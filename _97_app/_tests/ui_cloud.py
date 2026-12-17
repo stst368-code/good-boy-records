@@ -73,6 +73,7 @@ def main():
         core.db.connection.execute("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'waiting-upload',audio_id,song_id,'waiting-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'")
         core.db.connection.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('waiting-upload','selected','2026-12-07T00:00:00Z')");core.db.connection.commit()
         identifier,token=device(core,low=True)
+        second,second_token=device(core,'Dorne',low=True)
         public=build(folder/'build')/'public'
         async def assets(path):
             file=(public/path).resolve()
@@ -87,6 +88,7 @@ def main():
             while not server.started and time.monotonic()<until:time.sleep(.05)
             assert server.started
             transport=Client(f'http://127.0.0.1:{port}',token)
+            second_transport=Client(f'http://127.0.0.1:{port}',second_token)
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
                 mobile=args.touch or args.width<=760
@@ -168,6 +170,30 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert part.input_value()=='he|llo' and part.evaluate('e=>document.activeElement===e&&e.selectionStart===3')
                 assert len(ui.project(page)['words'][0]['parts'])==2
                 ui.retime(page,0,start=.15)
+                if not mobile:
+                    page.locator('#songTimeline').evaluate("""canvas=>{
+                        const ctx=canvas.getContext('2d');let path=[];
+                        for(const name of ['beginPath','moveTo','lineTo','stroke']){
+                            const original=ctx[name].bind(ctx);
+                            ctx[name]=(...args)=>{
+                                if(name==='beginPath')path=[];
+                                if(name==='moveTo'||name==='lineTo')path.push(args);
+                                if(name==='stroke'&&ctx.strokeStyle==='#ffd079'&&path.length===4)window.wordGuide=path.slice();
+                                return original(...args);
+                            };
+                        }
+                    }""")
+                    word=ui.occurrence(page,0);middle=(word['start']+word['end'])/2
+                    left=ui.point(page,middle);right=ui.point(page,middle+.1)
+                    page.mouse.move(**left);page.mouse.down();page.mouse.move(**right,steps=5);page.mouse.up()
+                    guide=page.evaluate('window.wordGuide')
+                    assert guide and guide[0][0]==guide[1][0]<guide[2][0]==guide[3][0]
+                    assert guide[1][1]==guide[2][1]<guide[0][1]==guide[3][1]
+                    page.locator('#songUndo').click()
+                word=ui.pick_word(page,0)
+                page.locator('#workbenchTab-lyrics').click();page.locator('#songWordLight').click()
+                cue=ui.project(page)['lighting']['cues'][-1]
+                assert abs(cue['at']-word['start'])<1e-8 and abs(cue['at']+cue['duration']-word['end'])<1e-8
                 page.locator('#songSave').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 saved=transport.request('/api/preparation/projects/generation/song-project');assert abs(saved['project']['words'][0]['start']-.15)<.001
@@ -179,7 +205,19 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert transport.request('/api/preparation/processing')['waiting']==1 and transport.request('/api/cloud/claim',{})['task'] is None
                 page.locator('#activityButton').click();page.locator('#activityDialog').get_by_text('Deferred — manual start required',exact=True).wait_for()
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
+                second_transport.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*2**30,
+                    'scratch_available_bytes':32*2**30,'audio_realtime_factor':2})
                 page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
+                page.locator('tr').filter(has_text='Dorne').get_by_role('cell',name='Audio render supported').wait_for()
+                page.get_by_role('tab',name='Jobs',exact=True).click()
+                job=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Mix master')
+                job.get_by_label('Priority',exact=False).select_option('2')
+                page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
+                if mobile:job.get_by_label('Assign',exact=False).select_option(second)
+                else:job.get_by_role('rowheader').drag_to(page.locator('.worker-drop-targets').get_by_role('button',name='Dorne',exact=True))
+                page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
+                queued=transport.request('/api/cloud/worker-queue')['jobs'][0]
+                assert queued['priority']==2 and queued['target_worker_id']==second
                 page.locator('#cloudWorkersDialog [data-close]').click()
                 page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()

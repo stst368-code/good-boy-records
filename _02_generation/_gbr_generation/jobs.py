@@ -192,6 +192,98 @@ class Jobs:
         self.g.dispatcher.changed(changed)
         return {'ok':True}
 
+    def worker_queue(self, offset=None):
+        from .assignments import admission,target_id
+        from .planner import ensure_queue_order
+        entries=self.g.workers.list(include_stopped=True)
+        workers=[{'id':w['id'],'name':(w.get('runpod') or {}).get('name') or w.get('label') or w['connection'].get('address') or 'Desktop generation',
+                  'backend':w['connection']['backend'],'enabled':w['enabled'],
+                  'online':False if w.get('runpod') and w['runpod'].get('state') not in LIVE_POD_STATES else w['status'].get('online'),
+                  'busy':bool(w['status'].get('busy')),'compatible':w['status'].get('compatible'),
+                  'gpu':(w['status'].get('hardware') or {}).get('gpu_name') or (w.get('runpod') or {}).get('gpu_name')}
+                 for w in entries]
+        eligible={w['id'] for w in workers if w['enabled'] and w['compatible'] is not False}
+        if not self.g.shared_ready():return {'workers':workers,'jobs':[],'next_offset':None}
+        live={t['run_id']:t for t in self.g.tasks(include_logs=False,live_only=True) if t.get('run_id') and t.get('attempt_id')}
+        with closing(open_database(self.g.review.config.database)) as conn,conn:
+            ensure_queue_order(conn)
+            rows=[dict(row) for row in conn.execute('''SELECT r.id,r.batch_id,r.title,r.style,r.status,r.started_at,r.created_at,
+                p.worker_id target_worker_id,coalesce(p.priority,0) priority,
+                (SELECT a.id FROM generation_attempts a WHERE a.run_id=r.id ORDER BY a.rowid DESC LIMIT 1) attempt_id
+                FROM generation_runs r LEFT JOIN generation_run_routing p ON p.run_id=r.id
+                LEFT JOIN generation_queue_order q ON q.run_id=r.id
+                WHERE r.status IN ('prepared','running','publishing','cancel_requested')
+                ORDER BY r.status='prepared',coalesce(p.priority,0) DESC,r.batch_id,coalesce(q.position,r.rowid),r.rowid''')]
+            pending_checks=[]
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation_submissions'").fetchone():
+                pending_checks=[{'id':row['id'],'kind':'generation_check','title':'Generation input checks',
+                    'status':row['status'],'editable':False,'detail':f"{row['checked']} / {row['total']} inputs checked"}
+                    for row in conn.execute("SELECT id,status,checked,total FROM generation_submissions WHERE status IN ('queued','checking') ORDER BY created_at")]
+        totals=Counter(); active=Counter()
+        for row in rows:
+            controller=live.get(row['id']);attempt_id=row.pop('attempt_id')
+            row['has_attempt']=bool(attempt_id)
+            if controller and controller['attempt_id']==attempt_id and row['status'] in LIVE:
+                row['worker_id']=controller.get('worker_id') or identity(controller['connection'])
+                active[row['worker_id']]+=1
+            elif row['status']=='prepared' and row['target_worker_id']:
+                totals[row['target_worker_id']]+=1
+            elif row['status'] in LIVE:
+                row['status']='interrupted'
+        for worker in workers:
+            worker['active_jobs']=active[worker['id']];worker['queued_jobs']=totals[worker['id']]
+        rows=pending_checks+rows
+        page=rows if offset is None else rows[offset:offset+50]
+        batches={}
+        for row in page:
+            if row.get('kind')=='generation_check':continue
+            row['kind']='generation';row['options']=[]
+            if row['status']!='prepared' or row['has_attempt']:continue
+            batch_id=row['batch_id']
+            if batch_id not in batches:
+                try:
+                    path,manifest=self.batch(batch_id)
+                    options={run['id']:{o['worker_id'] for o in run.get('worker_options',[])} or
+                             {manifest.get('selection',{}).get('resolved_worker_id') or target_id(run)} for run in manifest['runs']}
+                    for worker_id in eligible:
+                        for run_id in admission(path,manifest,worker_id) or {}:options[run_id].add(worker_id)
+                except (OSError,ValueError,KeyError):
+                    options={}
+                batches[batch_id]=options
+            checked=batches[batch_id].get(row['id'],set())
+            if not row['target_worker_id'] and len(checked)==1:row['default_worker_id']=next(iter(checked))
+            row['options']=[{'id':wid} for wid in sorted(checked&eligible)]
+        return {'workers':workers,'jobs':page,'next_offset':offset+len(page) if offset is not None and offset+len(page)<len(rows) else None}
+
+    def schedule(self,run_id,body):
+        from .assignments import runs_for
+        from .planner import ensure_queue_order
+        from _gbr_render_policy import job_priority
+        if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority'}:
+            raise ValueError('Choose a worker or set a priority')
+        row=self.g.review.db.one('SELECT batch_id,status FROM generation_runs WHERE id=?',(run_id,))
+        if not row or row['status']!='prepared':raise ValueError('Only queued generations can be assigned or reprioritised')
+        target=body.get('worker_id')
+        if target is not None:
+            if not isinstance(target,str) or not self.g.workers.get(target)['enabled']:
+                raise ValueError('Choose an enabled generation worker')
+            path,manifest=self.batch(row['batch_id'])
+            compatible,_=runs_for(path,manifest,target)
+            if not any(run['id']==run_id for run in compatible):raise ValueError('This worker was not checked for the selected generation')
+        with closing(open_database(self.g.review.config.database)) as conn,conn:
+            ensure_queue_order(conn);conn.execute('BEGIN IMMEDIATE')
+            current=conn.execute('SELECT status FROM generation_runs WHERE id=?',(run_id,)).fetchone()
+            if current is None or current['status']!='prepared':raise ValueError('This generation has started. Refresh the queue.')
+            if 'worker_id' in body and conn.execute('SELECT 1 FROM generation_attempts WHERE run_id=?',(run_id,)).fetchone():
+                raise ValueError('A generation that already ran keeps its original worker for retries')
+            prior=conn.execute('SELECT worker_id,priority FROM generation_run_routing WHERE run_id=?',(run_id,)).fetchone()
+            target=target if 'worker_id' in body else prior['worker_id'] if prior else None
+            rank=job_priority(body.get('priority',prior['priority'] if prior else 0))
+            conn.execute('''INSERT INTO generation_run_routing VALUES(?,?,?) ON CONFLICT(run_id)
+                            DO UPDATE SET worker_id=excluded.worker_id,priority=excluded.priority''',(run_id,target,rank))
+        self.g.dispatcher.changed([row['batch_id']])
+        return {'id':run_id,'target_worker_id':target,'priority':rank}
+
     def listing(self,purpose='production'):
         if purpose not in {'production','experiment','all'}:raise ValueError('Unknown run purpose')
         tasks=self.controllers();by_batch={}

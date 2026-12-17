@@ -72,6 +72,10 @@ def check(folder,url):
     except CloudError as error:assert error.status==400
     else:raise AssertionError('An incorrect checksum was registered')
     client.request('/api/cloud/sync',payload)
+    rules='/api/preparation/projects/generation/track-censorship'
+    assert client.request(rules,{'action':'add','phrase':'runtime track phrase'})['phrases']==['runtime track phrase']
+    assert client.request(rules)['phrases']==['runtime track phrase']
+    assert client.request(rules,{'action':'remove','phrase':'runtime track phrase'})['phrases']==[]
     current=client.request('/api/preparation/projects/generation/song-project')
     saved=client.request('/api/preparation/projects/generation/song-project',{'parent_revision_id':current['revision_id'],
         'source_sha256':current['source_sha256'],'input_artifact_id':None,'project':current['project']})
@@ -94,7 +98,10 @@ def check(folder,url):
     client.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*1024**3,'scratch_available_bytes':16*1024**3})
     queued=client.request('/api/preparation/projects/generation/jobs',{'kind':'mix_master','song_project_id':newest['revision_id'],'pickup':'manual'})
     assert client.request('/api/cloud/claim',{})['task'] is None
-    client.request('/api/cloud/tasks/'+queued['id']+'/start',{})
+    worker=client.request('/api/cloud/devices')['devices'][0]
+    client.request('/api/cloud/tasks/'+queued['id']+'/schedule',{'worker_id':worker['id'],'priority':2})
+    scheduled=client.request('/api/cloud/worker-queue')['jobs'][0]
+    assert scheduled['target_worker_id']==worker['id'] and scheduled['priority']==2
     claimed=client.request('/api/cloud/claim',{})['task'];assert claimed['id']==queued['id']
     client.request('/api/cloud/tasks/'+queued['id']+'/progress',{'lease':claimed['lease'],'progress':{'phase':'checking','fraction':.25}})
     assert client.request('/api/preparation/processing')['running']==1
