@@ -128,6 +128,31 @@ class ProjectionTests(unittest.TestCase):
         self.assertIsNone(row['gpu_name'])
         self.assertEqual(row['attempts'],[])
 
+    def test_worker_timing_uses_the_same_recordings_alias(self):
+        with sqlite3.connect(self.database) as conn:
+            conn.execute("UPDATE generation_output_links SET review_generation_id='generation-alias'")
+        row = next(r for r in export(self.database,self.output)['generations'] if r['id']=='audio-1')
+        self.assertEqual(row['generation_id'],'generation-1')
+        self.assertEqual(row['run_id'],'run-1')
+        self.assertEqual(row['wall_seconds'],90)
+
+    def test_worker_timing_uses_an_exact_audio_file_hash_and_rejects_conflicts(self):
+        digest = 'a' * 64
+        with sqlite3.connect(self.database) as conn:
+            conn.execute('DELETE FROM generation_output_links')
+            conn.execute('UPDATE generation_artifacts SET sha256=?', (digest,))
+            conn.execute('''INSERT INTO media_files (audio_id,sha256,path,original_path,size,mtime_ns,storage_state,indexed_at)
+                            VALUES ('audio-1',?,'private.flac','private.flac',100,1,'input','2026-10-19')''', (digest,))
+        row = next(r for r in export(self.database,self.output)['generations'] if r['id']=='audio-1')
+        self.assertEqual(row['run_id'],'run-1')
+        self.assertEqual(row['usable_vram_bytes'],48*2**30)
+        with sqlite3.connect(self.database) as conn:
+            conn.execute("INSERT INTO generation_runs(id,source_sha256,title,status,requested_json,effective_json,created_at) VALUES('run-2','source','Other','succeeded','{}','{}','2026-10-19')")
+            conn.execute("INSERT INTO generation_output_links(run_id,review_generation_id) VALUES('run-2','generation-alias')")
+        row = next(r for r in export(self.database,self.output)['generations'] if r['id']=='audio-1')
+        self.assertTrue(row['ambiguous_run_link'])
+        self.assertIsNone(row['run_id'])
+
     def test_prices_do_not_double_count_and_missing_is_not_zero(self):
         parent={'id':'parent','parent_id':None,'stage':'total','estimated_cost':.4,'currency':'USD','cost_basis':'estimate','includes_children':1}
         child={**parent,'id':'child','parent_id':'parent','stage':'diffusion','estimated_cost':.3,'includes_children':0}

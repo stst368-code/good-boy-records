@@ -22,15 +22,17 @@ The reusable exporter opens it read-only, takes a consistent snapshot and
 atomically replaces `_data/_analytics/platform.json`. It performs no migration,
 creates no database backups and never uploads media or changes review flags.
 
-Analytics offers the four-score research snapshot and Porto's historical
-single-grade archive as separate sources. The snapshot counts each PCM recording
-once and uses the latest review per reviewer. The timeline groups dated takes
-by London calendar day and rounds the overall score to display the rating mix.
-Experiments shows observed settings and sample counts. Audio uses measured file
-properties, and Compute reports ComfyUI timings where they were recorded.
+Analytics counts each PCM recording once and uses the latest review per reviewer.
+It matches Porto's measurements and single grades to snapshot recordings using
+the original filename and both seeds, checking settings and duration when present.
+Porto grades can fill gaps in the overall rating. The four review scores come
+from Studio. The timeline groups dated takes by London calendar day and rounds
+the overall score to display the rating mix. Published counts follow the public
+player catalogue, including active releases from before R2.
 
-Worker measurements require an exact generation/run link. Missing or ambiguous
-links remain unknown. Inclusive parent timings/prices are not summed with their
+Compute reports ComfyUI timings and worker-reported VRAM capacity. The snapshot
+finds runs through the reviewed generation, its PCM aliases, or a verified file
+hash. Missing or ambiguous links remain unknown. Inclusive parent timings/prices are not summed with their
 children; complete prices include failed retries. Partial costs remain labelled
 as partial. New public projections omit raw YAML, workstation paths, endpoint
 addresses, credentials, reviewer names and private Reasons. YAML originals and
@@ -101,8 +103,8 @@ from website** removes the entry without deleting historical objects. Legacy
 The public player merges these releases with its saved catalogue and falls back
 to that catalogue if R2 is unavailable. **Publish research snapshot** exports the
 shared database through the existing public allow-list, uploads immutable research
-JSON and updates `gbr/v2/research.json`. The Observatory loads this separately from
-Porto's older single-grade data. Private Reasons, reviewer names, credentials,
+JSON and updates `gbr/v2/research.json`. Analytics combines it with matching Porto
+data. Private Reasons, reviewer names, credentials,
 workstation paths and raw YAML are excluded. This introduces no new DB or schema.
 
 `_data/catalogue.json` retains 168 main and nine hidden recordings. Public R2

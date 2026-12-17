@@ -50,7 +50,7 @@ function renderTimeline(root, source, matching) {
     last = Math.max(last, day);
   }
   if (!Number.isFinite(first)) {
-    root.innerHTML = '<p class="notice">This export has no generation dates. Choose the GBR shared platform snapshot in Research source when available.</p>';
+    root.innerHTML = '<p class="notice">The research snapshot has no generation dates.</p>';
     return;
   }
 

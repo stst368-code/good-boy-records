@@ -23,7 +23,7 @@ def check_timeline(page):
     assert page.locator('#responseLabel').is_hidden()
     assert page.locator('.timeline .cap small').inner_text()=='2 takes · 3 days'
     assert date.get_attribute('datetime')=='2026-10-22'
-    assert page.locator('.timeline-breakdown [data-rating="6"] dd').inner_text()=='1'
+    assert page.locator('.timeline-breakdown [data-rating="5"] dd').inner_text()=='1'
     day.press('Home')
     assert date.get_attribute('datetime')=='2026-10-20'
     assert page.locator('.timeline-breakdown [data-rating="3"] dd').inner_text()=='1'
@@ -47,13 +47,34 @@ def main():
         root=base/'website'
         shutil.copytree(ROOT,root,ignore=shutil.ignore_patterns('_site','_showcase','__pycache__','.gbr-site-*'))
         database=fixture(base/'gbr.sqlite3')
+        first_hash='a'*64
+        public_id='gbr-13-2-'+first_hash[:16]
         with closing(sqlite3.connect(database)) as conn, conn:
+            conn.execute("UPDATE audio SET pcm_sha256=? WHERE id='audio-1'", (first_hash,))
             conn.execute("UPDATE generations SET generation_timestamp='2026-10-19T23:30:00+00:00' WHERE id='generation-1'")
             conn.execute("UPDATE generations SET generation_timestamp='2026-11-01' WHERE id='generation-2'")
             conn.execute("UPDATE generation_metadata SET parsed_json=json_set(parsed_json,'$.generation_datetime','2610221100') WHERE generation_id='generation-2'")
+            conn.execute("UPDATE generation_metadata SET encoder_seed='7',sampler_seed='9' WHERE generation_id='generation-2'")
             conn.execute("UPDATE generation_attempts SET execution_mode='comfyui' WHERE id='attempt-success'")
         export(database,root/'_data/_analytics/platform.json')
+        archive=dict(format='gbr-generation-analytics-v1', count=3, generations=[
+            dict(audio_file='song.flac',encoder_seed='18446744073709551615',sampler_seed='42',quality_score=1,bpm=93),
+            dict(audio_file='song.flac',encoder_seed='7',sampler_seed='9',quality_score=5,rms_db=-16,catalogue_id='saved-1'),
+            dict(audio_file='song.flac',encoder_seed='7',sampler_seed='10',quality_score=3),
+        ])
+        (root/'_data/_analytics/generations.json').write_text(json.dumps(archive))
         website.build(root)
+        def catalogue(values):
+            return dict(format='gbr-public-releases-v1', tracks=[
+                dict(id=track_id,displayTitle=title,visibility=visibility,genre=dict(parent_genre=genre),
+                     audio=dict(sources=dict(mp3='https://example.com/audio.mp3')))
+                for track_id,title,visibility,genre in values
+            ], withdrawn=['withdrawn'])
+        live=catalogue([(public_id,'Updated release','public','opera'),
+                        ('gbr-new','Unlinked release','public','jazz'),
+                        ('gbr-hidden','Hidden release','hidden','opera')])
+        saved=dict(tracks=[dict(id='saved-1',title='Legacy release'),dict(id='withdrawn',title='Withdrawn release'),
+                           dict(id=public_id,title='Old title')])
         with ThreadingHTTPServer(('127.0.0.1',0),partial(Routes,directory=str(root/'_site'))) as server:
             threading.Thread(target=server.serve_forever,daemon=True).start()
             address='http://127.0.0.1:'+str(server.server_port)
@@ -62,11 +83,16 @@ def main():
                 for prefix,width in [('/',1440),('/good-boy-records/',390)]:
                     page=browser.new_page(viewport={'width':width,'height':1000},is_mobile=width<700,has_touch=width<700)
                     page.route('https://pub-*.r2.dev/**',lambda route:route.fulfill(status=503,body='Use the local research fixture'))
+                    page.route(address+'**/catalogue.json',lambda route:route.fulfill(json=saved))
+                    page.route('https://pub-*.r2.dev/gbr/v2/catalogue.json',lambda route:route.fulfill(json=live,headers={'Access-Control-Allow-Origin':'*'}))
                     page.on('pageerror',lambda error:errors.append(error.message))
                     page.on('response',lambda response:failures.append(response.url) if response.url.startswith(address) and response.status>=400 else None)
                     page.goto(address+prefix+'analytics/',wait_until='networkidle')
                     page.wait_for_function('rows.length===2')
-                    assert page.locator('#researchSource').input_value()=='platform'
+                    assert page.locator('#researchSource').count()==0
+                    assert '2 takes matched to Porto' in page.locator('#dataStamp').inner_text()
+                    assert page.locator('.overview-stats dd').all_text_contents()[:3]==['2','2','3']
+                    assert page.locator('.instrument').filter(has_text='Takes by genre').get_by_role('row',name='Rock 2 2 3.75 2').is_visible()
                     assert page.locator('#viewContent').get_by_text('Four review scores').is_visible()
                     assert page.locator('[data-view="alignment"]').is_hidden()
                     assert page.locator('[data-view="tags"]').count()==0
@@ -74,6 +100,8 @@ def main():
                     page.locator('[data-record="audio-1"]').click()
                     assert page.locator('#recordTitle').inner_text()=='A <song>'
                     assert '18446744073709551615' in page.locator('#drawerBody').inner_text()
+                    assert 'Porto estimated tempo' in page.locator('#drawerBody').inner_text()
+                    assert '2.50 / 5' in page.locator('#drawerBody').inner_text()
                     assert 'Vocal timbre' not in page.locator('#drawerBody').inner_text()
                     page.locator('#closeDrawer').click()
                     page.locator('#filters summary').click()
@@ -90,15 +118,13 @@ def main():
                     assert 'bf16' in page.locator('.matrix').inner_text()
                     page.locator('[data-view="precision"]').click()
                     assert 'A40' in page.locator('#viewContent').inner_text()
-                    assert '1:30' in page.locator('#viewContent').inner_text()
+                    assert '48.0 GiB' in page.locator('#viewContent').inner_text()
+                    assert '30.0' in page.locator('#viewContent').inner_text()
+                    assert 'Median time' not in page.locator('#viewContent').inner_text()
+                    assert 'Median device peak' not in page.locator('#viewContent').inner_text()
                     page.locator('[data-view="audio"]').click()
                     assert 'Integrated loudness' in page.locator('#viewContent').inner_text()
-                    page.locator('#researchSource').select_option('archive')
-                    assert page.evaluate('rows.length')==1181
-                    assert page.locator('[data-view="precision"]').is_hidden()
-                    page.locator('[data-view="timeline"]').click()
-                    assert 'no generation dates' in page.locator('#viewContent').inner_text()
-                    page.locator('#researchSource').select_option('platform')
+                    assert 'Porto estimated tempo' in page.locator('#viewContent').inner_text()
                     for view in ['overview','parameters','audio','precision','archive','timeline']:
                         page.locator('[data-view="'+view+'"]').click()
                         result=page.locator('#viewContent').inner_text().strip()

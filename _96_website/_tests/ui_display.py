@@ -13,7 +13,7 @@ import threading
 import wave
 
 from playwright.sync_api import sync_playwright
-from ui_website import Routes, IMAGE, ROOT
+from ui_website import Routes, IMAGE, ROOT, route_research
 
 
 def main():
@@ -30,6 +30,8 @@ def main():
         wav.writeframes(b'\0' * 44100 * 4)
 
     def media(route):
+        if route_research(route):
+            return
         if route.request.url.endswith('/gbr/v2/catalogue.json'):
             base = route.request.url.split('/gbr/v2/', 1)[0]
             route.fulfill(json={'format': 'gbr-public-releases-v1', 'tracks': [

@@ -9,7 +9,7 @@ const empty=message=>`<p class="notice">${safe(message)}</p>`;
 const nav=[...$('nav').querySelectorAll('[data-view]')];
 const filters=['search','song','cluster','captionSource','grade'];
 const countPerPage=40;
-let exports={},source,rows=[],filtered=[],page=0,view='overview',alignmentReports=[];
+let rows=[],filtered=[],releases=null,filteredReleases=null,page=0,view='overview',alignmentReports=[];
 
 document.body.classList.toggle('embedded',parent!==window);
 document.querySelector('.home-link').onclick=event=>{
@@ -38,7 +38,7 @@ function reviewScore(row) {
 }
 
 function usesReviewResponse() {
-  return source==='platform'&&['parameters','archive'].includes(view);
+  return ['parameters','archive'].includes(view);
 }
 
 function panel(title,body,tag='',note='') {
@@ -53,28 +53,37 @@ function table(headers,entries) {
 
 function overviewView() {
   const reviewed=scores(filtered);
-  const genres=[...groupBy(filtered,r=>r.cluster||'Unclassified')].sort((a,b)=>b[1].length-a[1].length);
+  const takesByGenre=groupBy(filtered,r=>r.cluster);
+  const releasesByGenre=groupBy(filteredReleases||[],r=>r.cluster);
+  const genres=[...new Set([...takesByGenre.keys(),...releasesByGenre.keys()])].sort((a,b)=>
+    (takesByGenre.get(b)?.length||0)-(takesByGenre.get(a)?.length||0)||a.localeCompare(b));
   const stats=[
     ['Recorded takes',filtered.length],['Rated takes',reviewed.length],
-    ['Published in snapshot',filtered.filter(r=>r.published).length],['Genres',genres.filter(([name])=>name!=='Unclassified').length],
+    ['Published on player',filteredReleases?.length],['Genres',takesByGenre.size-Number(takesByGenre.has('Unclassified'))],
   ];
-  const totals=`<dl class="overview-stats">${stats.map(([label,amount])=>`<div><dt>${label}</dt><dd>${number(amount)}</dd></div>`).join('')}</dl>`;
+  const totals=`<dl class="overview-stats">${stats.map(([label,amount])=>`<div><dt>${label}</dt><dd>${amount==null?'—':number(amount)}</dd></div>`).join('')}</dl>`;
   const ratings=Array(timelineRatings.length).fill(0);
   for(const row of filtered)ratings[timelineRating(row)??6]++;
   const peak=Math.max(1,...ratings);
   const histogram=`<dl class="rating-bars">${timelineRatings.map((label,i)=>`
     <div class="rating-bar" data-rating="${i}"><dt>${label}</dt><dd><span aria-hidden="true"><mark style="width:${100*ratings[i]/peak}%"></mark></span><b>${number(ratings[i])}</b></dd></div>
   `).join('')}</dl>`;
-  const ratingPanel=panel('Overall ratings',histogram,'Rounded to the nearest whole number');
-  const metrics=source==='platform' ? panel('Four review scores',table(['Score','Takes','Mean / 5'],REVIEW_METRICS.slice(1).map(([key,label])=>{
+  const archiveGrades=filtered.filter(row=>!Number.isFinite(row.quality_score)&&Number.isFinite(row.porto_grade)).length;
+  const ratingPanel=panel('Overall ratings',histogram,'Rounded to the nearest whole number',
+    archiveGrades?`Includes ${number(archiveGrades)} Porto single ${archiveGrades===1?'grade':'grades'} for takes without a Studio rating.`:'');
+  const metrics=panel('Four review scores',table(['Score','Takes','Mean / 5'],REVIEW_METRICS.slice(1).map(([key,label])=>{
     const values=scores(filtered,key);
     return [label,number(values.length),fixed(average(values))];
-  }))) : '';
-  const byGenre=panel('Takes by genre',table(['Genre','Takes','Rated','Mean / 5','Published'],genres.map(([genre,takes])=>{
-    const rated=scores(takes);
-    return [genre,number(takes.length),number(rated.length),fixed(average(rated)),number(takes.filter(r=>r.published).length)];
   })));
-  return totals+`<div class="analytics-columns">${ratingPanel}${metrics||byGenre}</div>`+(metrics?byGenre:'');
+  const publicationNote=filteredReleases===null?'The live player catalogue is unavailable.':
+    $('captionSource').value||$('grade').value?'Review filters count releases with a linked recording.':'';
+  const byGenre=panel('Takes by genre',table(['Genre','Takes','Rated','Mean / 5','Published'],genres.map(genre=>{
+    const takes=takesByGenre.get(genre)||[];
+    const rated=scores(takes);
+    return [genre,number(takes.length),number(rated.length),fixed(average(rated)),
+      filteredReleases===null?'—':number(releasesByGenre.get(genre)?.length||0)];
+  })),'',publicationNote);
+  return totals+`<div class="analytics-columns">${ratingPanel}${metrics}</div>`+byGenre;
 }
 
 const EXPERIMENT_FIELDS=[
@@ -139,8 +148,10 @@ function detail(id) {
     ...REVIEW_METRICS.slice(1).map(([key,label])=>[label,row.review_metrics?.[key]]),
     ['Genre',row.cluster],['Style',row.version],['Length',duration(row.duration)],
     ...settings.map(([key,label])=>[label,row[key]]),
-    ...(comfyTimed(row)?[['GPU',comfyHardware(row.gpu_name)],['ComfyUI time',duration(row.wall_seconds)]]:[]),
-    ...(source==='platform'?AUDIO_METRICS:ARCHIVE_AUDIO_METRICS)
+    ...(Number.isFinite(row.porto_grade)?[['Porto single grade',fixed(row.porto_grade)+' / 5']]:[]),
+    ...(comfyGPU(row)?[['GPU',comfyHardware(row.gpu_name)],['VRAM available',vramRange([row])]]:[]),
+    ...(comfyTimed(row)?[['ComfyUI time',duration(row.wall_seconds)]]:[]),
+    ...[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS]
       .filter(([key])=>Number.isFinite(audioMeasurements(row)[key]))
       .map(([key,label,unit])=>[label,[fixed(audioMeasurements(row)[key]),unit].filter(Boolean).join(' ')]),
   ];
@@ -174,16 +185,27 @@ function render() {
   if($('next'))$('next').onclick=()=>{page++;render();};
 }
 
+function searchKey(value) {
+  return String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+
 function apply() {
-  const query=$('search').value.trim().toLowerCase();
+  const query=searchKey($('search').value);
   const song=$('song').value,genre=$('cluster').value,caption=$('captionSource').value,grade=$('grade').value;
-  filtered=rows.filter(row=>{
-    if(song&&row.title!==song||genre&&row.cluster!==genre)return false;
+  const songKey=searchKey(song);
+  const matchesReview=row=>{
+    if(!row)return !caption&&!grade;
     if(caption&&(caption==='missing'?row.caption_source:row.caption_source!==caption))return false;
     const rating=reviewScore(row);
-    if(grade&&(grade==='unrated'?Number.isFinite(rating):!Number.isFinite(rating)||Math.round(rating)!==Number(grade)))return false;
-    return !query||[row.title,row.version,row.audio_file,row.cluster,row.sampler,row.scheduler].some(value=>String(value||'').toLowerCase().includes(query));
-  });
+    return !grade||(grade==='unrated'?!Number.isFinite(rating):Number.isFinite(rating)&&Math.round(rating)===Number(grade));
+  };
+  const matchesSong=(...titles)=>!songKey||titles.some(title=>searchKey(title)===songKey);
+  const matchesQuery=(...fields)=>!query||fields.some(field=>searchKey(field).includes(query));
+  filtered=rows.filter(row=>matchesSong(row.title)&&(!genre||row.cluster===genre)&&matchesReview(row)&&
+    matchesQuery(row.title,row.version,row.audio_file,row.cluster,row.sampler,row.scheduler));
+  filteredReleases=releases?.filter(({title,group,cluster,version,recording})=>
+    matchesSong(title,group,recording?.title)&&(!genre||cluster===genre)&&matchesReview(recording)&&
+    matchesQuery(title,group,cluster,version,recording?.audio_file,recording?.sampler,recording?.scheduler))??null;
   const active=filters.filter(id=>$(id).value).length;
   $('filterCount').textContent=active?`${active} active`:'';
   page=0;
@@ -197,38 +219,38 @@ function showView(requested,updateAddress=true) {
   apply();
 }
 
-function chooseSource(name,requested=view) {
-  source=name;
-  const data=exports[source];
-  rows=data.generations.map(row=>({...row,overall_score:row.quality_score,generation_day:generationDay(row)}));
-  for(const [id,key,label] of [['song','title','All songs'],['cluster','cluster','All genres']]){
-    const values=[...new Set(rows.map(row=>row[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+function installFilters() {
+  const songs=new Map();
+  for(const title of [...rows.map(row=>row.title),...(releases||[]).map(release=>release.group||release.title)]){
+    if(title&&!songs.has(searchKey(title)))songs.set(searchKey(title),title);
+  }
+  const genres=new Set([...rows.map(row=>row.cluster),...(releases||[]).map(release=>release.cluster)]);
+  for(const [id,entries,label] of [['song',songs.values(),'All songs'],['cluster',genres,'All genres']]){
+    const values=[...entries].sort((a,b)=>a.localeCompare(b));
     $(id).replaceChildren(new Option(label,''),...values.map(value=>new Option(value,value)));
   }
-  filters.forEach(id=>{$(id).value='';});
-  $('reviewResponse').value='average';
+  $('reviewResponse').replaceChildren(...REVIEW_METRICS.map(([key,label])=>new Option(label,key)));
   $('grade').replaceChildren(new Option('All ratings',''),...timelineRatings.map((label,i)=>new Option(i<6?label+' / 5':label,i<6?String(i):'unrated')));
-  const date=new Date(data.generated_at);
-  $('dataStamp').textContent=(Number.isFinite(+date)?date.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/London'})+' · ':'')+
-    (source==='platform'?'Four-score reviews':'Historical single grades');
-  nav.find(button=>button.dataset.view==='precision').hidden=!rows.some(comfyTimed);
-  showView(requested,false);
 }
 
 async function start() {
-  exports=await researchData();
-  const sources=Object.keys(exports);
-  if(!sources.length){
+  const [{platform,porto},catalogue]=await Promise.all([researchData(),publishedData().catch(()=>null)]);
+  if(!platform){
     $('dataStamp').textContent='Research snapshot unavailable';
     $('viewContent').innerHTML=empty('Refresh Analytics to try again.');
     return;
   }
-  $('researchSource').replaceChildren(...sources.map(key=>new Option(key==='platform'?'Research snapshot':'Porto archive',key)));
-  $('researchSource').disabled=false;
-  $('reviewResponse').replaceChildren(...REVIEW_METRICS.map(([key,label])=>new Option(label,key)));
-  const requested=location.hash.slice(1);
-  chooseSource(sources[0],requested);
-  $('researchSource').onchange=event=>chooseSource(event.target.value);
+  rows=mergePorto(platform.generations,porto);
+  releases=catalogue?publishedRecordings(catalogue,rows):null;
+  alignmentReports=(releases||[]).map(row=>row.alignment).filter(report=>report?.version===1&&report.lanes);
+  nav.find(button=>button.dataset.view==='precision').hidden=!rows.some(comfyGPU);
+  nav.find(button=>button.dataset.view==='alignment').hidden=!alignmentReports.length;
+  installFilters();
+  const date=new Date(platform.generated_at),joined=rows.filter(row=>row.porto_matched).length;
+  $('dataStamp').textContent=['Research snapshot',Number.isFinite(+date)?date.toLocaleDateString('en-GB',{
+    day:'numeric',month:'short',year:'numeric',timeZone:'Europe/London',
+  }):'',joined?`${number(joined)} takes matched to Porto`:''].filter(Boolean).join(' · ');
+  showView(location.hash.slice(1),false);
   $('reviewResponse').onchange=apply;
   filters.forEach(id=>$(id).addEventListener(id==='search'?'input':'change',apply));
   $('reset').onclick=()=>{filters.forEach(id=>{$(id).value='';});$('reviewResponse').value='average';apply();};
@@ -236,11 +258,5 @@ async function start() {
   addEventListener('hashchange',()=>showView(location.hash.slice(1),false));
   $('closeDrawer').onclick=()=>$('drawer').close();
 
-  publicAlignment().then(reports=>{
-    alignmentReports=reports;
-    const button=nav.find(button=>button.dataset.view==='alignment');
-    button.hidden=!reports.length;
-    if(reports.length&&location.hash==='#alignment')showView('alignment',false);
-  }).catch(()=>{});
 }
 start();

@@ -114,9 +114,9 @@ def stage(root, target):
     page = target / 'analytics/index.html'
     platform_available = 'available' if (destination / 'platform.json').is_file() else 'absent'
     html = (root / '_analytics/index.html').read_text(encoding='utf-8')
-    for asset in analytics_assets:
-        digest = hashlib.sha256((target / 'analytics' / asset).read_bytes()).hexdigest()[:16]
-        html = html.replace(f'"./{asset}"', f'"./{asset}?v={digest}"')
+    for asset in ('../releases.js', *(f'./{name}' for name in analytics_assets)):
+        digest = hashlib.sha256((page.parent / asset).read_bytes()).hexdigest()[:16]
+        html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     page.write_text(html.replace('<body>', f'<body data-platform-export="{platform_available}">', 1), encoding='utf-8')
     source = root / '_content/_folders'
     for document in sorted(source.rglob('*.md')):

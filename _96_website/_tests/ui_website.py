@@ -16,6 +16,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '_tools'))
 from build_catalogue import share_token
 IMAGE = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=')
+RESEARCH_FIXTURE = {'format':'gbr-platform-analytics-v1','review_model':'four-metric-0-5',
+                    'generated_at':'2026-12-17T01:00:00Z','generations':[
+                        {'id':'fixture','title':'Track fixture','cluster':'Rock','duration':90,
+                         'sampler':'heun','scheduler':'beta','quality_score':3,
+                         'audio_analysis':{'integrated_lufs':-15}},
+                    ]}
+
+
+def route_research(route):
+    url = route.request.url
+    if url.endswith('/gbr/v2/research.json'):
+        payload = {'format':'gbr-public-research-v1','url':url.replace('research.json','research-fixture.json')}
+    elif url.endswith('/gbr/v2/research-fixture.json'):
+        payload = RESEARCH_FIXTURE
+    else:
+        return False
+    route.fulfill(json=payload,headers={'Access-Control-Allow-Origin':'*'})
+    return True
 
 
 class Routes(SimpleHTTPRequestHandler):
@@ -36,7 +54,7 @@ def main():
     parser.add_argument('--site', type=Path, default=ROOT / '_site')
     args = parser.parse_args()
     catalogue = json.loads((args.site / 'catalogue.json').read_text())
-    recordings = json.loads((args.site / 'data/analytics/generations.json').read_text())['generations']
+    recordings = RESEARCH_FIXTURE['generations']
     buffer = io.BytesIO()
     with wave.open(buffer, 'wb') as audio:
         audio.setnchannels(1)
@@ -48,6 +66,8 @@ def main():
     def media(route):
         path = urlsplit(route.request.url).path
         media_paths.append(path)
+        if route_research(route):
+            return
         headers = {'Access-Control-Allow-Origin': '*'}
         if path.endswith(('.flac', '.mp3', '.wav', '.ogg', '.m4a', '.opus')):
             route.fulfill(status=200, content_type='audio/wav', body=buffer.getvalue(), headers=headers)
@@ -167,13 +187,13 @@ def main():
     assert not errors, errors
     assert not failures, failures
     assert media_paths and any('/showcase/' in path for path in media_paths)
-    allowed = {'/gbr/v2/catalogue.json', '/gbr/v2/research.json', '/gbr/v2/hidden/catalogue.json',
+    allowed = {'/gbr/v2/catalogue.json', '/gbr/v2/research.json', '/gbr/v2/research-fixture.json', '/gbr/v2/hidden/catalogue.json',
                '/gbr/v2/easter-egg.json', '/gbr/v2/library.json', '/gbr/v2/rooms/easter/catalogue.json',
                '/gbr/v2/censorship.json'}
     unexpected = {path for path in media_paths if '/showcase/' not in path and path not in allowed}
     assert not unexpected, unexpected
     print(json.dumps({'workflows':completed,'tracks':len(catalogue['tracks']),'hidden_tracks':len(catalogue['easter']['tracks']),
-                      'historical_analytics_records':len(recordings),'javascript_errors':errors,'asset_errors':failures,'media':'synthetic'}))
+                      'research_records':len(recordings),'javascript_errors':errors,'asset_errors':failures,'media':'synthetic'}))
 
 
 if __name__ == '__main__':

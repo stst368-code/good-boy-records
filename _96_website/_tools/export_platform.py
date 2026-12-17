@@ -115,6 +115,19 @@ def project(conn, style_sources=None):
     hidden={gid for gid,value in placements.items() if value!='public'}
     has_runs = {'generation_output_links', 'generation_runs', 'generation_attempts', 'worker_sessions',
                 'generation_timing_spans', 'generation_resource_measurements'} <= tables
+    output_links = defaultdict(set)
+    if has_runs:
+        for link in records(conn, '''SELECT l.review_generation_id,l.run_id FROM generation_output_links l
+                                      JOIN generation_runs r ON r.id=l.run_id'''):
+            output_links[link['review_generation_id']].add(link['run_id'])
+    file_links = defaultdict(set)
+    if has_runs and {'generation_artifacts', 'media_files'} <= tables:
+        for link in records(conn, '''SELECT DISTINCT f.audio_id,a.run_id FROM generation_artifacts a
+                JOIN generation_runs r ON r.id=a.run_id
+                JOIN media_files f ON f.sha256=a.sha256 AND f.size=a.size_bytes
+                WHERE a.kind='audio' AND r.status='succeeded' AND length(a.sha256)=64
+                  AND a.sha256 NOT GLOB '*[^0-9a-f]*' '''):
+            file_links[link['audio_id']].add(link['run_id'])
     definitions = records(conn, 'SELECT id,category,label,active FROM review_tag_definitions ORDER BY category_order,sort_order,id') if 'review_tag_definitions' in tables else []
     observations = defaultdict(list)
     if 'review_tags' in tables:
@@ -142,9 +155,13 @@ def project(conn, style_sources=None):
         generation = next((g for g in choices if g['id'] == preferred), choices[-1])
         metadata = object_json(generation['parsed_json'])
         embedded = object_json(generation['embedded_json'])
-        links = records(conn, '''SELECT DISTINCT r.* FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
-                    WHERE l.review_generation_id=?''', (generation['id'],)) if has_runs else []
-        run = links[0] if len(links) == 1 else None
+        links = output_links[generation['id']]
+        if not links:
+            # The reviewed generation may be an alias of the indexed worker output.
+            links = file_links[audio['id']].copy()
+            for choice in choices:
+                links.update(output_links[choice['id']])
+        run = records(conn, 'SELECT * FROM generation_runs WHERE id=?', (next(iter(links)),))[0] if len(links) == 1 else None
         effective = object_json(run['effective_json']) if run else {}
         requested = object_json(run['requested_json']) if run else {}
         execution = requested.get('execution') if isinstance(requested.get('execution'), dict) else {}

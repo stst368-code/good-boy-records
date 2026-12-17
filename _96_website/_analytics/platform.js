@@ -11,9 +11,55 @@ const AUDIO_METRICS = [
   ['spectral_centroid_hz','Spectral centroid','Hz'], ['stereo_correlation','Stereo correlation',''],
 ];
 const ARCHIVE_AUDIO_METRICS = [
-  ['bpm','Estimated tempo','BPM'], ['rms_db','RMS level','dBFS'], ['peak_db','Peak','dBFS'],
-  ['onset_density','Onset density','/ s'],
+  ['bpm','Porto estimated tempo','BPM'], ['rms_db','Porto RMS level','dBFS'], ['peak_db','Porto peak','dBFS'],
+  ['onset_density','Porto onset density','/ s'],
 ];
+const GENRE_ALIASES = new Map([
+  ['metal','Metal & Heavy Rock'], ['rap / hip hop','Hip-Hop & Rap'], ['jazz','Jazz, Swing & Big Band'],
+  ['country','Country & Americana'], ['opera','Traditional Vocal & Stage'], ['soul','Soul, Blues & Gospel'],
+  ['funk','Dance-Pop, Disco & Funk'], ['house','Club, EDM, House & Trance'],
+  ['hardcore techno','Club, EDM, House & Trance'], ["drum 'n' bass",'Club, EDM, House & Trance'],
+]);
+
+function analyticsGenre(value) {
+  const name=String(value||'').trim();
+  return GENRE_ALIASES.get(name.toLowerCase())||name||'Unclassified';
+}
+
+function uniqueIndex(items, key) {
+  const index=new Map();
+  for(const item of items){
+    const id=key(item);
+    if(id)index.set(id,index.has(id)?null:item);
+  }
+  return index;
+}
+
+function portoIdentity(row) {
+  const file=String(row.audio_file||'').normalize('NFKC').trim().toLowerCase();
+  const seeds=[row.encoder_seed,row.sampler_seed];
+  const valid=seeds.every(seed=>Number.isSafeInteger(seed)||typeof seed==='string'&&/^\d+$/.test(seed));
+  return file&&valid?JSON.stringify([file,...seeds.map(String)]):null;
+}
+
+function mergePorto(records, archive) {
+  const porto=uniqueIndex(archive,portoIdentity), studio=uniqueIndex(records,portoIdentity);
+  return records.map(row=>{
+    const identity=portoIdentity(row),candidate=porto.get(identity);
+    const consistent=candidate&&['sampler','scheduler','sampler_steps'].every(key=>
+      candidate[key]==null||row[key]==null||String(candidate[key])===String(row[key]));
+    const agreement=consistent&&(!Number.isFinite(candidate.duration)||!Number.isFinite(row.duration)||Math.abs(candidate.duration-row.duration)<=0.075);
+    const match=agreement&&studio.get(identity)===row?candidate:null;
+    const score=match?.quality_score;
+    const portoGrade=Number.isFinite(score)&&score>=0&&score<=5?score:null;
+    return {...row,cluster:analyticsGenre(row.cluster),porto_matched:!!match,porto_grade:portoGrade,
+      porto_catalogue_id:match?.catalogue_id,caption_source:row.caption_source??match?.caption_source,
+      overall_score:Number.isFinite(row.quality_score)?row.quality_score:portoGrade,
+      generation_day:generationDay(row),
+      porto_audio_analysis:Object.fromEntries(ARCHIVE_AUDIO_METRICS.map(([key])=>[key,match?.[key]]).filter(([,value])=>Number.isFinite(value))),
+    };
+  });
+}
 
 async function getResearchJSON(url, timeout=8000, cache='no-cache') {
   const response=await fetch(url,{cache,credentials:'omit',signal:AbortSignal.timeout(timeout)});
@@ -36,14 +82,32 @@ async function researchData() {
       return getResearchJSON(pointer.url,8000,'default');
     })(),
   ]);
-  const data={};
   const platform=[saved.value,live.value].filter(validPlatform).sort((a,b)=>Date.parse(b.generated_at)-Date.parse(a.generated_at))[0];
-  if(platform)data.platform=platform;
-  if(archive.value?.format==='gbr-generation-analytics-v1'&&Array.isArray(archive.value.generations))data.archive=archive.value;
-  return data;
+  const porto=archive.value?.format==='gbr-generation-analytics-v1'&&Array.isArray(archive.value.generations)?archive.value.generations:[];
+  return {platform,porto};
+}
+
+async function publishedData() {
+  const legacy=await getResearchJSON('../catalogue.json');
+  if(!Array.isArray(legacy?.tracks))throw Error('Saved release catalogue is unavailable');
+  return GBRloadReleases(legacy,{requireLive:true});
+}
+
+function publishedRecordings(catalogue, records) {
+  const pcm=uniqueIndex(records,row=>/^[0-9a-f]{64}$/i.test(row.audio_hash||'')?row.audio_hash.slice(0,16).toLowerCase():null);
+  const porto=uniqueIndex(records,row=>row.porto_catalogue_id);
+  return catalogue.tracks.map(track=>{
+    const suffix=/^gbr-.+-([0-9a-f]{16})$/i.exec(track.id)?.[1].toLowerCase();
+    const recording=pcm.get(suffix)||porto.get(track.legacy_id||track.id);
+    const cluster=recording?.cluster;
+    return {title:track.displayTitle||track.title||track.id,group:track.group_title||track.title,
+      cluster:cluster&&cluster!=='Unclassified'?cluster:analyticsGenre(track.genre?.parent_genre),version:track.version||track.variant,
+      recording,alignment:track.alignment_analysis};
+  });
 }
 
 function median(values) {
+  if(!values.length)return NaN;
   const ordered=values.toSorted((a,b)=>a-b);
   const midpoint=(ordered.length-1)/2;
   return (ordered[Math.floor(midpoint)]+ordered[Math.ceil(midpoint)])/2;
@@ -56,11 +120,11 @@ function duration(value) {
 }
 
 function audioMeasurements(row) {
-  return source==='platform'?row.audio_analysis||{}:row;
+  return {...row.porto_audio_analysis,...row.audio_analysis};
 }
 
 function audioView() {
-  const definitions=source==='platform'?AUDIO_METRICS:ARCHIVE_AUDIO_METRICS;
+  const definitions=[...AUDIO_METRICS,...ARCHIVE_AUDIO_METRICS];
   const metrics=definitions.map(([id,label,unit])=>{
     const values=filtered.map(row=>audioMeasurements(row)[id]).filter(Number.isFinite);
     return [label,unit,values];
@@ -77,32 +141,40 @@ function audioView() {
   return durationPanel+measurementPanel||empty('No audio measurements for this selection.');
 }
 
+function comfyGPU(row) {
+  return row.execution_mode==='comfyui'&&typeof row.gpu_name==='string'&&row.gpu_name.trim().length>0;
+}
+
 function comfyTimed(row) {
-  return row.execution_mode==='comfyui'&&row.gpu_name&&Number.isFinite(row.wall_seconds)&&row.wall_seconds>0;
+  return comfyGPU(row)&&Number.isFinite(row.wall_seconds)&&row.wall_seconds>0;
 }
 
 function comfyHardware(name) {
-  return String(name).replace(/^cuda:\d+\s+/,'').replace(/\s*:\s*cudaMallocAsync$/,'').trim();
+  return name.replace(/^cuda:\d+\s+/i,'').replace(/\s*:\s*cudaMalloc(?:Async)?$/i,'').trim();
+}
+
+function vramRange(takes) {
+  const values=takes.map(row=>row.usable_vram_bytes).filter(value=>Number.isFinite(value)&&value>0);
+  if(!values.length)return '—';
+  const low=fixed(Math.min(...values)/2**30,1),high=fixed(Math.max(...values)/2**30,1);
+  return (low===high?low:`${low}–${high}`)+' GiB';
 }
 
 function computeView() {
-  const timed=filtered.filter(comfyTimed);
-  if(!timed.length)return empty('No ComfyUI timings for this selection.');
-  const groups=groupBy(timed,row=>comfyHardware(row.gpu_name));
-  const stats=[...groups].sort((a,b)=>b[1].length-a[1].length).map(([gpu,takes])=>{
-    const realTime=takes.filter(r=>r.duration>0).map(r=>r.wall_seconds/r.duration*60);
-    const peaks=takes.map(r=>r.peak_observed_device_bytes).filter(Number.isFinite);
-    return [gpu,number(takes.length),duration(median(takes.map(r=>r.wall_seconds))),
-      realTime.length?fixed(median(realTime),1):'—',
-      peaks.length?`${fixed(median(peaks)/2**30,1)} GiB · ${peaks.length} measured`:'—'];
-  });
-  return panel('ComfyUI generation time',table(['GPU','Timed takes','Median time','Seconds per minute of audio','Median device peak'],stats),
-    `${number(timed.length)} timed takes across ${number(groups.size)} GPU models`);
-}
-
-async function publicAlignment() {
-  const release=await GBRloadReleases({tracks:[]});
-  return release.tracks.map(track=>track.alignment_analysis).filter(report=>report?.version===1&&report.lanes);
+  const linked=filtered.filter(comfyGPU),timed=linked.filter(comfyTimed);
+  const groups=groupBy(linked,row=>comfyHardware(row.gpu_name));
+  const stats=[...groups].map(([gpu,takes])=>{
+    const measured=takes.filter(comfyTimed);
+    const realTime=measured.filter(r=>r.duration>0).map(r=>r.wall_seconds/r.duration*60);
+    return {gpu,count:measured.length,total:takes.length,vram:vramRange(takes),seconds:fixed(median(realTime),1)};
+  }).sort((a,b)=>b.count-a.count||b.total-a.total).map(({gpu,count,total,vram,seconds})=>[
+    gpu,count===total?number(count):`${number(count)} / ${number(total)}`,vram,seconds,
+  ]);
+  const unlinked=filtered.filter(row=>!row.run_id).length;
+  const note=[groups.size?'VRAM is the capacity reported by the worker. Ranges reflect different device configurations.':'',
+    unlinked?`${number(unlinked)} takes have no verified run link in this snapshot.`:''].filter(Boolean).join(' ');
+  return panel('ComfyUI hardware',stats.length?table(['GPU','Timed takes','VRAM available','Median seconds per minute of audio'],stats):empty('No ComfyUI hardware in this selection.'),
+    `${number(timed.length)} timed takes across ${number(groups.size)} GPU models`,note);
 }
 
 function alignmentView() {
