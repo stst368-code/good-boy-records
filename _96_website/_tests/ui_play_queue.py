@@ -96,7 +96,7 @@ def main():
                 assert all(0 <= (b := item.bounding_box())['x'] and b['x'] + b['width'] <= width + 1
                            for item in nav.all())
                 assert page.locator('#rackLinks button').all_text_contents() == [
-                    'Story', 'How it’s made', 'Analytics', 'Tracks & queue', 'Share',
+                    'Story', 'How it’s made', 'Analytics', 'Tracks & queue', 'Share', 'Staff Entry',
                 ]
                 page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
                 expected_link = page.evaluate('currentShareUrl()')
