@@ -213,7 +213,7 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
       $('baseLanguage').value=Array.isArray(values.language)?values.language.join(', '):values.language||'en';
       $('baseLyrics').dispatchEvent(new Event('input',{bubbles:true}));
       for(const [id,name] of [['baseInspirationAuthor','inspiration_author'],['baseInspirationTrack','inspiration_track'],['baseAlbum','album_name'],['basePosition','album_position']])$(id).value=metadata[name]||'';
-      paintLabels(source?.credits?.label||'',source?.credits?.artists||[]);
+      paintLabels(source?.credits?.label||metadata.label||(file?'gbr':''),source?.credits?.artists||[]);
       $('baseSaveCredits').hidden=!file;
       $('baseSave').textContent=file?'Save as new variant':'Save new song';$('baseStatus').textContent=file?'The selected source is preserved. Saving creates the next variant.':'';
     }catch(error){$('baseStatus').textContent=error.message;toast(error.message);}finally{$('baseSave').disabled=!!file&&!source;}
