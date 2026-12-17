@@ -5032,9 +5032,12 @@ function oklch(hex){const c=rgb(hex),r=srgbLinear(c.r),g=srgbLinear(c.g),b=srgbL
 function colourCompare(a,b){const ca=oklch(a||'#808080'),cb=oklch(b||'#808080');return ca.h-cb.h||ca.l-cb.l||ca.c-cb.c}
 function accent(track){
   const c=track?.genre?.child_colour||'#d0802f',v=rgb(c);
-  document.documentElement.style.setProperty('--accent',c);
-  document.documentElement.style.setProperty('--accent-rgb',`${v.r},${v.g},${v.b}`);
-  ui.panelBody.querySelector('iframe')?.contentDocument?.documentElement?.style.setProperty('--accent',c);
+  const style=document.documentElement.style;
+  if(style.getPropertyValue('--accent')!==c){
+    style.setProperty('--accent',c);
+    style.setProperty('--accent-rgb',`${v.r},${v.g},${v.b}`);
+    ui.panelBody.querySelector('iframe')?.contentDocument?.documentElement?.style.setProperty('--accent',c);
+  }
   return v;
 }
 function titleOf(t){return GBRGallery.displayTitle(t?.displayTitle||t?.title||t?.composition||t?.id||'Untitled')}
