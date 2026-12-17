@@ -27,10 +27,13 @@ class Video:
         if not art:raise ValueError('Attach and select album artwork before creating video')
         meta=json.loads(art['metadata_json']);width,height=meta.get('width'),meta.get('height')
         if not width or not height:width,height=dimensions(await self.s.bucket.read(art['key'],14*1024**2))
-        words=projected_words(project)
+        words=projected_words(project);duration=current['duration']
+        if project.get('tempo'):
+            words=(await self.s.sidecar(task['id'],'project_lyrics'))['words']
+            duration=(await self.s.sidecar(task['id'],'project_lighting'))['duration']
         from .codec import sha
         return {'input_artifact_id':audio_id,'source_sha256':asset['sha256'],'artwork_id':artwork_id,'artwork_sha256':art['sha256'],
-            'artwork_width':width,'artwork_height':height,'duration':current['duration'],'words':words,
+            'artwork_width':width,'artwork_height':height,'duration':duration,'words':words,
             'lyrics_sha256':sha(canonical(words).encode()),'song_project_id':current['revision_id'],'lyric_task_id':current['lyric_task_id']}
 
     async def jobs(self,gid):

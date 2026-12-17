@@ -71,7 +71,7 @@ def validate(project, source_duration, baseline):
     from .editorial import validate_lyrics
     from .mastering import validate_effects
     from .mastering import mix_recipe
-    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts','alignment_task_id','artwork_layers'}:
+    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts','alignment_task_id','artwork_layers','tempo'}:
         raise ValueError('Invalid song project')
     if project.get('version') != 1:
         raise ValueError('Unsupported song project version')
@@ -110,6 +110,10 @@ def validate(project, source_duration, baseline):
         result['segments'].append(row)
     total = duration(result)
     if total > 7200: raise ValueError('Keep a song project under two hours')
+    from .project_tempo import validate_tempo
+    tempo = validate_tempo(project.get('tempo'), total)
+    if tempo:
+        result['tempo'] = tempo
     sounds = project.get('sounds', [])
     if not isinstance(sounds,list) or len(sounds)>MAX_SOUNDS:
         raise ValueError('Use up to 128 sound clips per song')

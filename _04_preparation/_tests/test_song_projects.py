@@ -250,3 +250,38 @@ def test_range_preview_assembles_only_the_required_prefix_and_matches_master(pre
     full,rate=sf.read(prep.artifact(master['id']+'-output'))
     actual,_=sf.read(prep.artifact(preview['id']+'-output'))
     np.testing.assert_allclose(actual,full[rate//4:rate//4+rate],atol=2/2**23)
+
+
+@pytest.mark.parametrize('tempo',[
+    {'percent':120,'sections':[]},
+    {'percent':100,'sections':[{'start':.5,'end':1,'from':120,'to':120},{'start':1,'end':2.5,'from':120,'to':80}]},
+])
+def test_release_tempo_preserves_pitch_and_retimes_words_cues_and_preview(prepared,tempo):
+    from _gbr_preparation.project_tempo import TempoMap
+    _,prep,_,_,gid,_=prepared;promote(prepared)
+    loaded=prep.song_projects.get(gid);document=loaded['project']
+    document['tempo']=tempo
+    document['mix']['limiter_db']=None
+    document['words'][0].update(start=.8,end=2.2,parts=[
+        {'text':'fir','start':0,'end':.5,'emphasis':130},{'text':'st','start':.5,'end':1}])
+    document['lighting']['cues']=[{'at':.8,'duration':1.4,'boost':2,'label':'Test cue'}]
+    revision=save(prep,gid,loaded)
+    clock=TempoMap(tempo)
+    assert clock.input(clock.output(1.5))==pytest.approx(1.5)
+    master=prep.submit(gid,'mix_master',{'song_project_id':revision['revision_id']})
+    wait(prep,master['id'])
+    audio,rate=sf.read(prep.artifact(master['id']+'-output'))
+    assert len(audio)==round(clock.output(4)*rate)
+    window=audio[rate//2:rate*2]
+    spectrum=np.abs(np.fft.rfft(window*np.hanning(len(window))))
+    assert np.argmax(spectrum)*rate/len(window)==pytest.approx(330,abs=2)
+    editorial=prep.editorial(gid,master['id']+'-output')
+    word=editorial['words'][0]
+    assert [word['start'],word['end']]==pytest.approx([clock.output(.8),clock.output(2.2)])
+    assert word['parts'][0]['emphasis']==130
+    assert word['parts'][0]['end']==pytest.approx((clock.output(1.5)-clock.output(.8))/(clock.output(2.2)-clock.output(.8)))
+    assert editorial['features']['duration']==pytest.approx(len(audio)/rate)
+    preview=prep.submit(gid,'mix_preview',{'song_project_id':revision['revision_id'],'start':.5,'seconds':1})
+    wait(prep,preview['id']);excerpt,_=sf.read(prep.artifact(preview['id']+'-output'))
+    expected=audio[round(clock.output(.5)*rate):round(clock.output(1.5)*rate)]
+    np.testing.assert_allclose(excerpt,expected,atol=2/2**23)

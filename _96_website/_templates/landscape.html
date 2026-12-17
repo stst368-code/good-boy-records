@@ -4919,7 +4919,6 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
                  value="50" aria-label="Volume" aria-orientation="vertical">
           <small>VOLUME</small>
         </label>
-        <label class="speed-control"><span>Playback speed</span><input data-speed type="range" min="80" max="120" step="20" value="100" aria-label="Playback speed"><output>100%</output><span class="speed-detents" aria-hidden="true"><span>80%</span><span>100%</span><span>120%</span></span></label>
       </div>
 
       <div class="master-controls mobile-master-controls">
@@ -4968,7 +4967,6 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
           <button class="fx-test-button" id="fxTest" type="button" aria-pressed="false"
                   title="Hold to test meters, spectrum and lighting">TEST</button>
         </div>
-        <label class="speed-control"><span>Playback speed</span><input data-speed type="range" min="80" max="120" step="20" value="100" aria-label="Playback speed"><output>100%</output><span class="speed-detents" aria-hidden="true"><span>80%</span><span>100%</span><span>120%</span></span></label>
       </div>
     </section>
     <section class="module now-playing-module"><span class="legend">Now playing</span><div class="meta"><strong id="metaTitle">—</strong><span id="metaSub">—</span></div></section>
@@ -5081,21 +5079,6 @@ function rebuildShareIndex(){
     }
   }
 }
-const speeds=[80,100,120],speedControls=document.querySelectorAll('[data-speed]');
-let playbackSpeed=100;
-function setPlaybackSpeed(value){
-  const requested=Number(value);if(!speeds.includes(requested))return;
-  playbackSpeed=requested;
-  audio.preservesPitch=true;
-  audio.defaultPlaybackRate=audio.playbackRate=requested/100;
-  for(const control of speedControls){
-    control.value=requested;control.setAttribute('aria-valuetext',requested+'%');
-    control.parentElement.querySelector('output').textContent=requested+'%';
-  }
-  try{localStorage.setItem('gbr:playback-speed',String(requested))}catch(_){}
-}
-setPlaybackSpeed(Number(localStorage.getItem('gbr:playback-speed'))||100);
-for(const control of speedControls)control.addEventListener('input',()=>setPlaybackSpeed(control.value));
 audio.addEventListener('ratechange',updateMediaPositionState);
 
 let incomingSession;
@@ -5137,7 +5120,6 @@ function openSharedTrack(token){
   if(settings){
     const upcoming=(settings.get('q')||'').split('.').map(item=>shareIndex.get(item)).filter(item=>item?.scope==='m');
     playbackQueue.restore(upcoming.map(item=>item.id));
-    if(speeds.includes(Number(settings.get('r'))))setPlaybackSpeed(settings.get('r'));
     if(censorModes.includes(settings.get('c')))void setCensorMode(settings.get('c'));
     if(['0','1'].includes(settings.get('d')))setKristoff(settings.get('d')==='1');
     if(['0','1'].includes(settings.get('g')))setAlbumLightEnabled(settings.get('g')==='1');
@@ -5165,7 +5147,7 @@ function currentShareUrl(){
   url.searchParams.set(SHARE_PARAM,shareTokensByKey.get(`${scope}:${t.id}`)||shareTokenFor(t,scope));
   if(scope==='m'&&shareTokensByKey.has(`m:${t.id}`)){
     const upcoming=playbackQueue.items.map(id=>shareTokensByKey.get(`m:${id}`)).filter(Boolean);
-    url.hash=new URLSearchParams({listen:'1',q:upcoming.join('.'),r:playbackSpeed,c:censorMode,
+    url.hash=new URLSearchParams({listen:'1',q:upcoming.join('.'),c:censorMode,
       d:djToggles[0].getAttribute('aria-pressed')==='true'?1:0,g:albumLightEnabled?1:0,z:genreZonesEnabled?1:0,
       l:lamp.toFixed(3),x:fxSensitivity.toFixed(3),v:volume.toFixed(3),f:preferredAudioFormat,p:(audio.currentTime||0).toFixed(1)}).toString();
   }

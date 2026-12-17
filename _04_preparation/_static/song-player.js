@@ -1,4 +1,5 @@
 import {spans,warp,sounds,size,duration} from './song-model.js';
+import {releaseTempoClock} from './song-tempo.js';
 import {createSongScrubber} from './song-scrub.js';
 import {detailFromAudio} from './waveform-tools.js';
 
@@ -11,8 +12,9 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
  const decoded=new Map(),pending=new Map();
  const processed=new Audio();processed.preload='metadata';
  let previewStart=0,previewEnd=0,previewKey='',mode='draft',loop=null,speed=1,stopAt=null;
+ let previewClock=releaseTempoClock(),previewTime=0;
  const scrubber=createSongScrubber({getContext:()=>context||=new AudioContext(),getAudio:()=>arrangementSource(),getProject});
- const time=()=>mode==='processed'&&!processed.paused?previewStart+processed.currentTime:
+ const time=()=>mode==='processed'&&!processed.paused?previewClock.input(previewTime+processed.currentTime):
   playing?Math.max(anchor,Math.min(duration(getProject()),anchor+(context.currentTime-position)*speed)):anchor;
  const active=()=>playing||!processed.paused;
  async function buffer(url){
@@ -170,7 +172,7 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
   if(mode==='processed'){
    if(!previewKey)throw Error('Render a processed preview first');
    if(anchor<previewStart||anchor>=previewEnd)anchor=previewStart;
-   processed.currentTime=anchor-previewStart;
+   processed.currentTime=previewClock.output(anchor)-previewTime;
    try{await processed.play();}catch(error){if(ticket!==loading)return;throw error;}
    return;
   }
@@ -183,10 +185,10 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
   playing=true;position=context.currentTime+.04;connectMusic(getProject());pump();timer=setInterval(pump,120);
  }
  function seek(at){const resume=active();pause();anchor=Math.max(0,Math.min(duration(getProject()),at));if(resume)play().catch(error=>toast(error.message));onTick?.();}
- processed.onended=()=>{anchor=previewEnd;if(loop&&loop.start>=previewStart&&loop.end<=previewEnd){anchor=loop.start;processed.currentTime=anchor-previewStart;processed.play().catch(error=>toast(error.message));}onTick?.();};
+ processed.onended=()=>{anchor=previewEnd;if(loop&&loop.start>=previewStart&&loop.end<=previewEnd){anchor=loop.start;processed.currentTime=previewClock.output(anchor)-previewTime;processed.play().catch(error=>toast(error.message));}onTick?.();};
  processed.ontimeupdate=()=>{
-  if(!processed.paused&&loop&&loop.start>=previewStart&&loop.end<=previewEnd&&previewStart+processed.currentTime>=loop.end)processed.currentTime=loop.start-previewStart;
-  if(!processed.paused&&stopAt!=null&&previewStart+processed.currentTime>=stopAt){pause();anchor=stopAt;stopAt=null;}
+  if(!processed.paused&&loop&&loop.start>=previewStart&&loop.end<=previewEnd&&previewClock.input(previewTime+processed.currentTime)>=loop.end)processed.currentTime=previewClock.output(loop.start)-previewTime;
+  if(!processed.paused&&stopAt!=null&&previewClock.input(previewTime+processed.currentTime)>=stopAt){pause();anchor=stopAt;stopAt=null;}
  };
  return {time,active,pause,play,seek,
   async waveformDetail(){context ||= new AudioContext();return detailFromAudio(await buffer(sourceUrl()));},
@@ -206,7 +208,7 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
    else speed=value;
    onTick?.();
   },
-  preview(url,start,seconds){if(mode==='processed')pause();previewKey=url;previewStart=start;previewEnd=start+seconds;processed.src=url;},
+  preview(url,start,seconds,tempo){if(mode==='processed')pause();previewKey=url;previewStart=start;previewEnd=start+seconds;previewClock=releaseTempoClock(tempo);previewTime=previewClock.output(start);processed.src=url;},
   invalidate(stopDraft=true){if(stopDraft||mode==='processed')pause();mode='draft';previewKey='';processed.removeAttribute('src');processed.load();},
   reset(){pause();anchor=0;stopAt=null;loop=null;speed=1;mode='draft';previewKey='';previewStart=previewEnd=0;processed.playbackRate=1;processed.removeAttribute('src');processed.load();sourceKey='';sourceBuffer=null;decoded.clear();pending.clear();},
   close(){this.reset();context?.close().catch(()=>{});context=null;}

@@ -3,6 +3,7 @@ import hashlib
 import json
 from .project_model import projected_words,raw_lyrics,spans
 from .editorial import lighting
+from .project_tempo import TempoMap
 
 
 def audio_key(project,source_sha,clip_hashes):
@@ -10,20 +11,41 @@ def audio_key(project,source_sha,clip_hashes):
     sounds=[{k:v for k,v in clip.items() if k not in {'id','label'}} for clip in project['sounds']]
     identity=[source_sha,music,sounds,project['mix'],project.get('stem_task_id'),clip_hashes]
     if project.get('vocal_cuts'):identity.append(project['vocal_cuts'])
+    if project.get('tempo'):identity.append({'tempo':project['tempo']})
     raw=json.dumps(identity,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def rendered_words(project, final_duration):
+    clock = TempoMap(project.get('tempo'))
+    words = []
+    for word in projected_words(project):
+        start, end = word['start'], word['end']
+        left = max(0, min(final_duration, clock.output(start)))
+        right = min(final_duration, clock.output(end))
+        if right <= left:
+            continue
+        if project.get('tempo') and word.get('parts'):
+            length = end - start
+            word['parts'] = [
+                {**part, **{key: max(0, min(1, (clock.output(start + part[key] * length) - left) / (right - left)))
+                           for key in ('start', 'end')}}
+                for part in word['parts']
+            ]
+        words.append({**word, 'start':left, 'end':right})
+    return words
+
+
 def annotations(project,source_sha,revision,features,final_duration):
-    words=projected_words(project)
-    words=[{**word,'start':max(0,min(final_duration,word['start'])),'end':min(final_duration,word['end'])} for word in words]
-    words=[word for word in words if word['end']>word['start']]
+    words=rendered_words(project,final_duration)
+    clock=TempoMap(project.get('tempo'))
     lyrics={'format':'gbr-lyrics-v1','source_sha256':source_sha,'language':project['language'],'words':words,
         'raw_lyrics':raw_lyrics(words),'approved':project['approved'],'song_project_id':revision}
     offsets={s['id']:s['at'] for s in spans(project)};sections=[]
     for cue in project['lighting']['cues']:
         at=offsets[cue['segment_id']]+cue['offset'] if cue.get('segment_id') else cue['at']
-        end=min(features['duration'],at+cue['duration'])
+        end=min(features['duration'],clock.output(at+cue['duration']))
+        at=clock.output(at)
         if end>at:sections.append({'start':at,'end':end,'boost':cue['boost'],'label':cue['label']})
     lights=lighting({'sensitivity':project['lighting']['sensitivity'],'sections':sections},features)
     return lyrics,lights

@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from _gbr_render_progress import report
 
 
-def render_process(command,request,duration):
+def render_process(command,request,duration,progress_start=.45,progress_end=.85):
     """Report encoded audio time. A healthy slow processor is allowed to finish."""
     folder=Path(request['output']).parent
     with (folder/'ffmpeg-render.log').open('w+b') as errors:
@@ -23,7 +23,7 @@ def render_process(command,request,duration):
             for raw in iter(process.stdout.readline,b''):
                 key,_,value=raw.decode('utf-8',errors='replace').strip().partition('=')
                 if key=='out_time_us':
-                    try:report(request,'effects','Applying effects and encoding audio',.45+.4*min(1,int(value)/1e6/max(.01,duration)))
+                    try:report(request,'effects','Applying effects and encoding audio',progress_start+(progress_end-progress_start)*min(1,int(value)/1e6/max(.01,duration)))
                     except ValueError:pass
             process.wait()
             if process.returncode:
@@ -78,6 +78,7 @@ def render(request):
     recipe=request['recipe'];mix=recipe['mix'];duration=float(request['duration'])
     report(request,'preparing','Preparing the saved arrangement',0)
     original_request=request
+    tempo=None
     if recipe.get('song_project'):
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_04_preparation'))
         from _gbr_preparation.project_audio import assemble
@@ -85,6 +86,7 @@ def render(request):
         arranged=assemble(request)
         request={**request,'source':str(arranged),'duration':project_duration(recipe['song_project']),'stems':None}
         duration=request['duration']
+        tempo=recipe['song_project'].get('tempo')
     stems = request.get('stems')
     audio = sf.info(stems['vocals'] if stems else request['source'])
     effects = [effect for effect in mix.get('effects', []) if effect['strength'] and not effect.get('bypassed')]
@@ -125,16 +127,48 @@ def render(request):
         graph += ';'.join(filters) + ';'
         for impulse in impulses:
             command += ['-i', str(impulse)]
+    before_tempo=lambda time:time
+    full_duration=duration
+    audition_start=recipe.get('start',0)
+    audition_end=min(full_duration,audition_start+recipe.get('seconds',full_duration))
+    if tempo:
+        from _gbr_preparation.project_tempo import TempoMap
+        from _gbr_preparation.tempo_audio import stretch_audio
+
+        clock=TempoMap(tempo)
+        before_tempo=clock.output
+        render_length=round(before_tempo(min(full_duration,audio.duration))*audio.samplerate)
+        wet=output.parent/'before-tempo.wav'
+        stretched=output.parent/'release-tempo.wav'
+        graph+=f'[{source}]atrim=end_sample={audio.frames}[wet]'
+        render_process(command+['-filter_complex',graph,'-map','[wet]','-c:a','pcm_f32le','-rf64','auto',str(wet)],
+                       request,audio.duration,.2,.44)
+        stretch_audio(wet,stretched,tempo,frames=render_length,
+                      progress=lambda done:report(request,'tempo','Changing release speed',.44+done*.22))
+        command=[ffmpeg,'-hide_banner','-v','error','-nostdin','-n','-i',str(stretched)]
+        graph='';source='0:a'
+        duration=before_tempo(full_duration)
     final=[];limiter_compensation=None
     if mix['limiter_db'] is not None:
         limiter,limiter_compensation=limiter_filters(ffmpeg,mix['limiter_db'],audio.samplerate)
         final.extend(limiter)
-    if mix['fade_in']:final.append(f"afade=t=in:st=0:d={min(duration,mix['fade_in'])}")
-    if mix['fade_out']:final.append(f"afade=t=out:st={max(0,duration-mix['fade_out'])}:d={min(duration,mix['fade_out'])}")
-    # Fades use whole-recording time before audition trimming; preview and master share a chain.
-    if request['kind']=='mix_preview':final+=['atrim=start='+str(recipe['start'])+':duration='+str(recipe['seconds']),'asetpts=PTS-STARTPTS']
-    else:final.append('atrim=end_sample='+str(round(duration*audio.samplerate) if stems else audio.frames))
-    graph+=f'[{source}]'+','.join(final or ['anull'])+'[out]'
+    if mix['fade_in']:
+        final.append(f"afade=t=in:st=0:d={before_tempo(min(full_duration,mix['fade_in']))}")
+    if mix['fade_out']:
+        start=before_tempo(max(0,full_duration-mix['fade_out']))
+        final.append(f"afade=t=out:st={start}:d={duration-start}")
+    if request['kind']=='mix_preview':
+        if tempo:
+            first=round(before_tempo(audition_start)*audio.samplerate)
+            last=round(before_tempo(audition_end)*audio.samplerate)
+            final.append(f'atrim=start_sample={first}:end_sample={last}')
+        else:
+            final.append(f"atrim=start={recipe['start']}:duration={recipe['seconds']}")
+        final.append('asetpts=PTS-STARTPTS')
+    else:
+        frames=round(duration*audio.samplerate) if tempo or stems else audio.frames
+        final.append(f'atrim=end_sample={frames}')
+    graph+=f'[{source}]'+','.join(final)+'[out]'
     command+=['-filter_complex',graph,'-map','[out]','-map_metadata','-1','-c:a',
               'pcm_s24le' if request['kind']=='mix_preview' else 'flac']
     if request['kind']=='mix_master':command+=['-sample_fmt','s32','-bits_per_raw_sample','24']
@@ -146,7 +180,8 @@ def render(request):
         try:os.link(request['source'],output)
         except OSError:shutil.copyfile(request['source'],output)
     else:
-        render_process(command,request,float(recipe['seconds']) if request['kind']=='mix_preview' else duration)
+        render_seconds=before_tempo(audition_end)-before_tempo(audition_start) if request['kind']=='mix_preview' else duration
+        render_process(command,request,render_seconds,.66 if tempo else .45)
     report(request,'verifying','Checking rendered audio and measuring loudness',.9)
     info=sf.info(output)
     peak=0.;squares=0.;samples=0
@@ -212,4 +247,3 @@ def main():
 
 if __name__=='__main__':
     main()
-

@@ -166,3 +166,62 @@ def test_locked_legacy_source_cleanup_finishes_on_resume(publication,tmp_path,mo
     publisher.library_import.start(str(old),False);second=wait_import(publisher)
     assert second['status']=='done' and not second['items'][0].get('cleanup_pending') and not source.exists()
     assert review.db.one("SELECT COUNT(*) n FROM processing_tasks WHERE kind='library_import'")['n']==1
+
+
+def test_review_links_ambiguous_audio_to_selected_generation(publication,tmp_path):
+    review,prep,publisher,_,gid,source,_=publication
+    old=tmp_path/'porto'/'showcase'
+    old.mkdir(parents=True)
+    source_copy=old/'moses-supposes.flac'
+    shutil.copyfile(source,source_copy)
+    source_copy.with_suffix('.yaml').write_text('title: moses-supposes\nstyle: Acoustic\n')
+    alternate=source.parents[2]/'variant.flac'
+    shutil.copyfile(source,alternate)
+    alternate.with_suffix('.yaml').write_text('title: moses-supposes\nsong_id: 13\nvariant_id: 1\nstyle: Other\n')
+    review.indexer.index(alternate)
+    saved_reviews=review.db.all('SELECT * FROM reviews')
+    publisher.library_import.start(str(old),False)
+    state=wait_import(publisher)
+    assert state['items'][0]['conflict'] and source_copy.is_file()
+    details=publisher.library_import.review(state['id'],0)
+    assert len(details['candidates'])==2
+    body={'token':details['token'],'generation_id':gid,'song_id':'13','variant_id':2,'aliases':{}}
+    with pytest.raises(ValueError,match='candidates changed'):
+        publisher.library_import.resolve(state['id'],0,{**body,'token':'expired'})
+    publisher.library_import.resolve(state['id'],0,body)
+    assert source_copy.is_file()
+    publisher.library_import.start('',False)
+    state=wait_import(publisher)
+    assert state['status']=='done',state['items'][0].get('error')
+    assert state['items'][0]['result']['generation_id']==gid
+    assert review.db.all('SELECT * FROM reviews')==saved_reviews
+    assert publisher.library_import.finish()['status']=='verified'
+
+
+def test_review_restores_catalogue_identity_to_previously_imported_release(publication,tmp_path):
+    review,prep,publisher,store,_,_,_=publication
+    old=tmp_path/'porto'/'showcase'
+    audio_file=old/'unknown-take.flac'
+    audio(audio_file,510)
+    audio_file.with_suffix('.yaml').write_text('title: historical song\nlyrics: Original words\n')
+    catalogue=publisher.root/'_96_website/_data/catalogue.json';catalogue.parent.mkdir(parents=True,exist_ok=True)
+    catalogue.write_text(json.dumps({'tracks':[{'id':'old-release','shareToken':'original-token',
+        'release_date':'2026-07-15','displayTitle':'Historical Song','audio':{'sources':{'flac':'showcase/unknown-take.flac'}}}]}))
+    publisher.library_import.start(str(old),False)
+    state=wait_import(publisher)
+    assert state['review_remaining']==1
+    item=state['items'][0];gid=item['result']['generation_id']
+    original=prep.metadata.read(gid)['original_yaml']
+    details=publisher.library_import.review(state['id'],0)
+    publisher.library_import.resolve(state['id'],0,{'token':details['token'],'generation_id':gid,'song_id':'13','variant_id':1})
+    publisher.library_import.start('',True)
+    result=wait_import(publisher)
+    assert result['status']=='done',result['items'][0].get('error')
+    assert result['publications'],result['items'][0].get('sync_error')
+    remote=wait(review.db,result['publications'][0])
+    assert remote['status']=='done',remote['error']
+    track=json.loads(store.objects[POINTER])['tracks'][0]
+    assert (track['id'],track['shareToken'],track['release_date'],track['song_id'])==('old-release','original-token','2026-07-15',13)
+    assert prep.metadata.read(gid)['original_yaml']==original
+    assert prep.metadata.read(gid)['metadata']['song_id']==13
+    assert not review.db.all('PRAGMA foreign_key_check')

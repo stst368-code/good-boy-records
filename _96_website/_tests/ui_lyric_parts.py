@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);args=parser.parse_args()
     template=(ROOT/'_templates/landscape.html').read_text()
-    functions=template[template.index('function fitLyricCurrent()'):template.index('function syncCensor()')]
+    functions=template[template.index('function updateLyrics('):template.index('function syncCensor()')]
     style=template.split('<style id="lyric-part-highlighting">',1)[1].split('</style>',1)[0]
     word={'text':'built','start':1,'end':2,'parts':[{'text':'b','start':0,'end':.1},{'text':'uil','start':.1,'end':.9,'emphasis':180},{'text':'t','start':.9,'end':1}]}
     data=[{'text':'built','start':1,'end':2,'words':[word]}]

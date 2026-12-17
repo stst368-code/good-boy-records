@@ -227,23 +227,23 @@ def main():
                 assert selected() == choices[0]['id']
                 page.locator('#panelClose').click()
                 if mobile:page.locator('#mobileMixToggle').click()
-                speed=page.locator('[data-speed]:visible')
-                speed.fill('120');assert page.evaluate('audio.playbackRate')==1.2
-                assert page.evaluate('audio.preservesPitch')
+                assert page.get_by_label('Playback speed').count()==0
+                assert page.evaluate('audio.playbackRate')==1
                 page.wait_for_function('audio.readyState>=1')
                 page.evaluate("playbackQueue.restore(['dust','coast','dust']);audio.pause();audio.currentTime=9;setLamp(.7);setFxSensitivity(.62);setCensorMode('corporate');setKristoff(true)")
                 page.wait_for_function('!audio.seeking && Math.abs(audio.currentTime-9)<.05')
                 expected_queue=page.evaluate('playbackQueue.items.slice()')
                 expected_link=page.evaluate('currentShareUrl()')
-                assert parse_qs(urlsplit(expected_link).fragment)['p']==['9.0'],expected_link
+                settings=parse_qs(urlsplit(expected_link).fragment)
+                assert settings['p']==['9.0'] and 'r' not in settings,expected_link
                 page.locator('#shareButton').click()
                 page.wait_for_function('async expected=>await navigator.clipboard.readText()===expected',arg=expected_link)
                 shared=page.evaluate('navigator.clipboard.readText()')
-                page.evaluate("localStorage.removeItem('gbr:playback-speed');localStorage.removeItem('gbr-censor-mode');localStorage.removeItem('gbr-dj-kristoff')")
-                page.goto(shared)
+                page.evaluate("localStorage.setItem('gbr:playback-speed','80');localStorage.removeItem('gbr-censor-mode');localStorage.removeItem('gbr-dj-kristoff')")
+                page.goto(shared+'&r=120')
                 page.wait_for_function('audio.readyState>=1 && Math.abs(audio.currentTime-9)<.05')
                 assert selected()==choices[0]['id'] and page.evaluate('playbackQueue.items')==expected_queue
-                assert page.evaluate('[audio.paused,audio.playbackRate,censorMode,lamp,fxSensitivity]')==[True,1.2,'corporate',.7,.62]
+                assert page.evaluate('[audio.paused,audio.playbackRate,censorMode,lamp,fxSensitivity]')==[True,1,'corporate',.7,.62]
                 assert page.locator('#djKristoff').get_attribute('aria-pressed')=='true'
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 assert not errors, errors

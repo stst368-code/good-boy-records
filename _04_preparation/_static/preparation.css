@@ -160,3 +160,22 @@
 @media(max-width:600px){.mastering-studio{padding:10px}.studio-transport button,.studio-selection button{flex:1}.studio-transport label{min-width:120px}.studio-parameters{grid-template-columns:1fr 1fr}}
 
 .song-censor-info{border:1px solid #42505b;border-radius:6px;padding:10px;margin-block:12px;font-size:12px}.song-censor-info ul{margin:6px 0;padding-left:18px}.song-censor-info p{margin:5px 0}.song-censor-info button{font-size:11px}.song-censor-info strong{color:#e9bd73}
+
+.prep-release-tempo {
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  padding: .65rem;
+  margin-bottom: .8rem;
+}
+.prep-release-tempo .prep-actions { align-items: end; margin: 0; }
+.prep-release-tempo input { width: 6rem; }
+.prep-release-tempo output { align-self: center; font-variant-numeric: tabular-nums; }
+.prep-tempo-section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  align-items: end;
+  border-top: 1px solid var(--line);
+  padding-top: .45rem;
+  margin-top: .45rem;
+}

@@ -124,6 +124,16 @@ def main():
             page.set_viewport_size({'width':390,'height':900})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             screenshot('preparation-vocal-lanes-mobile')
+            page.locator('#workbenchTab-effects').click()
+            speed=page.get_by_label('Whole song (%)')
+            speed.fill('120');speed.press('Tab')
+            assert '6.67' in page.locator('.prep-release-tempo output').inner_text()
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+            page.locator('#songSave').click()
+            page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
+            assert prep.song_projects.get(gid)['project']['tempo']['percent']==120
+            page.locator('#songUndo').click()
+            assert speed.input_value()=='100'
             stage('writing');page.locator('#writingMode0').click()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             screenshot('writing-overhaul-mobile')

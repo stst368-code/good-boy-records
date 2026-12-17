@@ -54,7 +54,7 @@ def build(destination=None):
     for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py']:
         shutil.copyfile(ROOT/name,code/name)
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
-    for name in ['__init__.py','project_model.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:
+    for name in ['__init__.py','project_model.py','project_tempo.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:
         shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)
     historical=ROOT/'_96_website/_data/release-dates.json'
     dates=json.loads(historical.read_text(encoding='utf-8')) if historical.is_file() else {}

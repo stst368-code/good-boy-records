@@ -26,6 +26,8 @@ def prepared(tmp_path):
                      '_04_preparation/_gbr_preparation/project_audio.py',
                      '_04_preparation/_gbr_preparation/project_annotations.py',
                      '_04_preparation/_gbr_preparation/project_model.py',
+                     '_04_preparation/_gbr_preparation/project_tempo.py',
+                     '_04_preparation/_gbr_preparation/tempo_audio.py',
                      '_04_preparation/_gbr_preparation/editorial.py']:
         path=root/relative;path.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/relative,path)
     shutil.copytree(ROOT/'_99_tools/_censorship/_data',root/'_99_tools/_censorship/_data')

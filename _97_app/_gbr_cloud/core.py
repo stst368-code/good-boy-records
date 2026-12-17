@@ -117,7 +117,7 @@ class CloudStudio:
         versions=await self.db.all("SELECT id,created_at,json_extract(recipe_json,'$.label') label FROM processing_tasks WHERE generation_id=? AND kind='song_project' AND status='done' ORDER BY rowid DESC LIMIT 100",(gid,))
         return {'revision_id':identifier,'source_sha256':head['source_sha256'],'source_duration':json.loads(head['source_json'])['duration'],
                 'source_artifact_id':recipe.get('input_artifact_id'),'lyrics_sha256':recipe.get('lyrics_sha256'),
-                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,
+                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,'release_tempo_supported':True,
                 'artwork_layers_supported':True,'alignment_study_supported':True,
                 'duration':duration(document),'versions':versions}
 
@@ -338,7 +338,7 @@ class CloudStudio:
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
                  'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only'}
         values={k:v for k,v in body.items() if k in allowed}
-        if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
+        if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
         for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
             if name in values and (type(values[name]) is not int or not 0<=values[name]<=2**55):raise ValueError('Invalid worker resources')
         if values.get('cpu_cores',0)>4096:raise ValueError('Invalid CPU core count')

@@ -33,7 +33,9 @@ def requirements(kind,project,source):
     pcm=math.ceil(max(seconds,rendered)*rate*channels*4)
     # Streaming buffers, the interpreter and convolution state; not a full-song RAM buffer.
     memory=(384+64*convolutions)*MIB
-    scratch=max(512*MIB,math.ceil((pcm*(4+2*effects+2*bool(project.get('stem_task_id')))+int(source.get('size') or 0))*1.5))
+    tempo=kind in {'mix_preview','mix_master'} and bool(project.get('tempo'))
+    copies=4+2*effects+2*bool(project.get('stem_task_id'))+4*tempo
+    scratch=max(512*MIB,math.ceil((pcm*copies+int(source.get('size') or 0))*1.5))
     capability='lyric_alignment' if kind=='lyric_alignment' else 'video_generate' if kind=='video_clip' else 'video_render' if kind.startswith('video_') else 'audio_render'
     if capability=='lyric_alignment':memory=max(memory,8*GIB)
     if capability=='video_render':memory=max(memory,2*GIB)
@@ -41,7 +43,8 @@ def requirements(kind,project,source):
     return {'capability':capability,'memory_bytes':memory,'scratch_bytes':scratch,
             'recommended_memory_bytes':max(2*GIB,math.ceil(memory*1.5)),
             'duration':rendered,'gpu_required':capability=='video_generate','estimate':True,
-            'work_units':rendered*(work_weight+convolutions+effects)}
+            'work_units':rendered*(work_weight+convolutions+effects+tempo),
+            **({'release_tempo':True} if tempo else {})}
 
 
 def assess(device,required):
@@ -49,6 +52,8 @@ def assess(device,required):
     if required.get('target_device_id') and required['target_device_id']!=device.get('id'):reasons.append('This request is assigned to a different machine')
     if required['capability'] not in device.get('capabilities',[]):
         reasons.append('This machine does not have the required processing tools')
+    if required.get('release_tempo') and 'release_tempo' not in device.get('capabilities',[]):
+        reasons.append('Update this worker to render release speed effects')
     if (required.get('gpu_required') or required['capability']=='video_generate') and not device.get('gpu'):
         reasons.append('This job requires a detected GPU')
     for field,needed,label in [('memory_available_bytes',required['memory_bytes'],'available memory'),

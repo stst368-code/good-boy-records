@@ -73,7 +73,7 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     import psutil
     ffmpeg=shutil.which('ffmpeg')
     audio=bool(ffmpeg and all(importlib.util.find_spec(n) for n in ['numpy','soundfile']))
-    supported=['audio_render'] if audio else []
+    supported=['audio_render','release_tempo'] if audio else []
     if alignment and alignment_python():supported.append('lyric_alignment')
     if audio and shutil.which('ffprobe') and importlib.util.find_spec('PIL'):supported.append('video_render')
     profile,comfy_gpu=hardware(comfy,int(time.monotonic()//30))

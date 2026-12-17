@@ -5,7 +5,9 @@ from .codec import canonical,sha,MAX_JSON
 from .core import Conflict,now
 from _gbr_preparation.release_catalogue import (FIRST_PUBLICATION_SQL,destination,display_title,
                                                 generation_inputs,release_genre,retain_release_date,share_token)
-from _gbr_preparation.project_model import projected_words,raw_lyrics,duration
+from _gbr_preparation.project_model import raw_lyrics,duration
+from _gbr_preparation.project_annotations import rendered_words
+from _gbr_preparation.project_tempo import TempoMap
 
 PUBLIC_BASE='https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev'
 LAYER_ROLES=('background','middle','foreground')
@@ -100,7 +102,10 @@ async def publish(studio,public,task,assets,device,token):
         await public.copy_from(studio.bucket,obj['key'],key,types[logical],asset['sha256'])
         await studio.progress(task['id'],device,token,{'phase':'publishing','message':'Verified public '+logical})
         urls[logical]=PUBLIC_BASE+'/'+key
-    words=projected_words(project)
+    master_duration=TempoMap(project.get('tempo')).output(duration(project))
+    words=rendered_words(project,master_duration)
+    if project.get('tempo'):
+        words=(await studio.sidecar(settings['master_task_id'],'project_lyrics'))['words']
     async def sidecar(logical,data):
         raw=(canonical(data)+'\n').encode();digest=sha(raw);key='gbr/v2/objects/'+digest[:2]+'/'+digest+'.json'
         await public.put(key,raw,'application/json');urls[logical]=PUBLIC_BASE+'/'+key
@@ -110,6 +115,7 @@ async def publish(studio,public,task,assets,device,token):
         await sidecar('lyrics.json',{'format':'gbr-lyrics-public-v1','language':project['language'],'vocal_version':1,'lines':public_lines(apply_rules(words,track_rules))})
     try:
         lights=await studio.sidecar(settings['master_task_id'],'project_lighting')
+        master_duration=lights['duration']
         await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})
     except KeyError:pass
     meta=settings['metadata'];recording=settings['recording'];title=display_title(meta.get('title') or recording.get('title'))
@@ -124,7 +130,7 @@ async def publish(studio,public,task,assets,device,token):
         'composition':str(meta['song_id']),'song_id':meta['song_id'],'variant_id':meta['variant_id'],
         'shareToken':old.get('shareToken') or share_token(identifier,'release'),'variant':str(meta.get('style') or meta.get('style_primary') or ''),
         'version':str(meta.get('style') or meta.get('style_primary') or ''),'language':project['language'],'explicit':meta.get('explicit'),
-        'duration':duration(project),'album':{'name':meta.get('album_name'),'position':meta.get('album_position')},'genre':release_genre(meta),
+        'duration':master_duration,'album':{'name':meta.get('album_name'),'position':meta.get('album_position')},'genre':release_genre(meta),
         'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
