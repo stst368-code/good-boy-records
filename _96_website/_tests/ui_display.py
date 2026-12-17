@@ -133,17 +133,15 @@ def main():
                     assert page.locator('#playingCoverScreen').bounding_box()['width'] == sleeve['width']
                 page.locator('#gbrAnalyticsButton').click()
                 frame = page.frame_locator('#gbrObservatory iframe')
-                frame.locator('#sideCount').wait_for(state='attached')
+                frame.locator('.overview-stats').wait_for()
                 if width > 900:
-                    layout = frame.locator('.lab-body').bounding_box()
+                    layout = frame.locator('.analytics-main').bounding_box()
                     assert layout['width'] >= page.locator('#sidePanel').bounding_box()['width'] - 40
-                    assert frame.locator('.lab-side').bounding_box()['x'] >= layout['x']-1
-                    frame.locator('[data-open-choose]').first.click()
-                    frame.locator('.ef-palette').wait_for()
-                    palette = frame.locator('.ef-palette').bounding_box()
-                    assert palette['x'] >= 0 and palette['x']+palette['width'] <= width+1
-                    assert palette['y'] >= 0 and palette['y']+palette['height'] <= height+1
-                frame.locator('.home-link').click()
+                    frame.locator('[data-view="parameters"]').click()
+                    controls = frame.locator('.experiment-controls').bounding_box()
+                    assert controls['x'] >= 0 and controls['x']+controls['width'] <= width+1
+                    assert controls['y'] >= 0 and controls['y']+controls['height'] <= height+1
+                page.locator('#panelClose').click()
                 page.wait_for_function('openTab===null')
                 if width == 3840:
                     # Moving a window to a smaller display must recompute both

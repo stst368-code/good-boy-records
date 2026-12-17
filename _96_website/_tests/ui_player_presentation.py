@@ -190,7 +190,11 @@ def main():
                 page.locator('#knowledgeButton').click()
                 page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
                 frame = page.frame_locator('#gbrMaking iframe')
-                frame.get_by_role('tab', name='2. Generation', exact=True).press('Enter')
+                frame.locator('#stageTitle').wait_for()
+                if frame.locator('#stageSelect').is_visible():
+                    frame.locator('#stageSelect').select_option('generation')
+                else:
+                    frame.get_by_role('tab', name='Generation', exact=True).press('Enter')
                 frame.locator('[data-node=quick-lab]').press('Enter')
                 frame.locator('#detailTitle',has_text='Quick Lab').wait_for()
                 guide = page.locator('#gbrMaking').bounding_box()

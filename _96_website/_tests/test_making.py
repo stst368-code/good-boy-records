@@ -25,6 +25,9 @@ class ProcessGuideTests(unittest.TestCase):
         self.assertEqual(len(experiments),1)
         self.assertEqual(experiments[0]['samples'],[])
         self.assertEqual((experiments[0]['min'],experiments[0]['max']),(1,50))
+        generation=self.payload['stages'][1]
+        worker=next(node for node in generation['nodes'] if node['id']=='engine')
+        self.assertEqual(worker['next'],[{'to':'comfy'}])
 
     def test_missing_targets_cycles_and_unreachable_nodes_fail(self):
         for edit in ['target','cycle','orphan']:

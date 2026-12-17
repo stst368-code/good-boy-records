@@ -119,7 +119,7 @@ def main():
                 page.locator('#panelClose').click()
                 page.locator('#knowledgeButton').click()
                 guide = page.frame_locator('#gbrMaking iframe')
-                guide.locator('[role=tab]').first.wait_for()
+                guide.locator('#stageTitle').wait_for()
                 assert guide.locator('[role=tab]').count() == 5
                 guide.locator('.back-player').click()
                 page.wait_for_function('openTab===null')
@@ -143,20 +143,21 @@ def main():
                 page.wait_for_function('typeof tracks!=="undefined"&&!easter&&tracks.length>0')
                 page.locator('#gbrAnalyticsButton').click()
                 frame = page.frame_locator('#gbrObservatory iframe')
-                frame.locator('#sideCount').wait_for(state='attached')
-                page.wait_for_function('document.querySelector("#gbrObservatory iframe").contentDocument.querySelector("#sideCount").textContent.includes('+json.dumps(str(len(recordings)))+')')
-                for view in ['parameters','audio','precision','archive','explorer']:
+                frame.locator('.overview-stats').wait_for()
+                assert int(frame.locator('.overview-stats dd').first.inner_text().replace(',',''))==len(recordings)
+                for view in ['parameters','audio','archive','overview','timeline']:
                     frame.locator('[data-view="'+view+'"]').click()
                     assert frame.locator('#viewContent').inner_text().strip()
                     if view=='audio':
-                        assert frame.locator('.signal-radar').is_visible()
-                        assert 'NaN' not in frame.locator('.signal-radar').inner_html()
-                if not frame.locator('#search').is_visible():
-                    frame.locator('#efFilter').click()
+                        assert frame.get_by_role('heading',name='Audio measurements').is_visible()
+                    if view=='timeline':
+                        assert 'no generation dates' in frame.locator('#viewContent').inner_text()
+                frame.locator('[data-view="archive"]').click()
+                frame.locator('#filters summary').click()
                 frame.locator('#search').fill('__not_a_real_track__')
-                assert '0' in frame.locator('#metrics').inner_text()
+                assert 'No recordings match' in frame.locator('#viewContent').inner_text()
                 frame.locator('#reset').click()
-                frame.locator('.home-link').click()
+                page.locator('#panelClose').click()
                 page.wait_for_function('openTab===null')
                 completed.append({'route':prefix,'width':width,'passed':True})
                 print(json.dumps(completed[-1]),flush=True)

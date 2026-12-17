@@ -4,7 +4,7 @@ title: The tools and tech used
 order: 3
 ---
 
-> These tools describe earlier published recordings. The current GBR runner uses the native MiniMax diffusion/Transformers pipeline; historical recording metadata is retained.
+> Good Boy Records uses ComfyUI to generate music. It can run on the studio GPU or on a cloud GPU with the same workflow and model files.
 
 Below is an overview of the tools, models and technologies used to build the
 workflow, design the music, set up this website and construct its contents.

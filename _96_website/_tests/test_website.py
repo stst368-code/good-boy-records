@@ -40,9 +40,8 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((out / 'catalogue.json').read_bytes(), (self.root / '_data/catalogue.json').read_bytes())
         self.assertEqual(before, fingerprints(self.root / '_data'))
         self.assertFalse(any(p.endswith(('.py', '.flac', '.yaml', '.bat', '.sqlite3')) or 'config' in p for p in fingerprints(out)))
-        for name in ['cost-analysis.json','summary.json']:
-            self.assertEqual((out / 'data/analytics' / name).read_bytes(), (self.root / '_data/_analytics' / name).read_bytes())
-        self.assertIn('data-cost-export="available"', (out / 'analytics/index.html').read_text())
+        self.assertEqual((out / 'data/analytics/summary.json').read_bytes(), (self.root / '_data/_analytics/summary.json').read_bytes())
+        self.assertFalse((out / 'data/analytics/cost-analysis.json').exists())
         self.assertIn('data-platform-export="absent"', (out / 'analytics/index.html').read_text())
         for document in json.loads((out / 'knowledge-manifest.json').read_text())['documents']:
             self.assertTrue((out / document['path']).is_file())

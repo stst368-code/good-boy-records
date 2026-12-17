@@ -1,10 +1,10 @@
 :root {
   color-scheme:dark;
   --paper:#ece3d0;
-  --muted:#a3a597;
-  --line:#3d443a;
+  --muted:#b5aa9d;
+  --line:#493e34;
   --stage:#c2b275;
-  --bg:#0b100e
+  --bg:#100f0e
 }
 
 * {
@@ -13,7 +13,7 @@
 
 body {
   margin:0;
-  background:radial-gradient(ellipse at 15% 25%,#68523620,transparent 48%),#0b100e;
+  background:radial-gradient(ellipse at 15% 25%,#52382a24,transparent 48%),#100f0e;
   color:var(--paper);
   font:15px/1.65 'Segoe UI',Arial,sans-serif
 }
@@ -57,7 +57,7 @@ a {
   align-items:center;
   padding:0 32px;
   border-bottom:1px solid #695736;
-  background:linear-gradient(#24271e,#111610);
+  background:linear-gradient(#24211e,#151413);
   position:sticky;
   top:0;
   z-index:5
@@ -247,7 +247,7 @@ a {
 }
 
 .under-hood button,.quiet-button {
-  background:#181e16;
+  background:#201b18;
   border:1px solid #665b40;
   color:#d7cba9;
   font:12px monospace;
@@ -285,7 +285,7 @@ a {
   color:#cecaad;
   padding:7px 10px;
   border:1px solid #424936;
-  background:#192017
+  background:#1a1714
 }
 
 .stage-columns {
@@ -339,7 +339,7 @@ a {
   height:100%;
   padding:15px;
   text-align:left;
-  background:linear-gradient(130deg,#252c20,#121b15);
+  background:linear-gradient(130deg,#282320,#151311);
   border:1px solid #4b5840;
   border-radius:4px;
   color:var(--paper);
@@ -353,7 +353,7 @@ a {
 .step-node[aria-pressed=true] {
   border-color:var(--stage);
   box-shadow:inset 3px 0 var(--stage),0 0 18px color-mix(in srgb,var(--stage) 12%,transparent);
-  background:linear-gradient(130deg,color-mix(in srgb,var(--stage) 13%,#202619),#141c15)
+  background:linear-gradient(130deg,color-mix(in srgb,var(--stage) 13%,#241f1a),#191613)
 }
 
 .step-node.kind-decision {
@@ -390,7 +390,7 @@ a {
   font:10px monospace;
   fill:#c3bea3;
   paint-order:stroke;
-  stroke:#0b100e;
+  stroke:#100f0e;
   stroke-width:5px;
   stroke-linejoin:round
 }
@@ -404,7 +404,7 @@ a {
   scrollbar-width:thin;
   scrollbar-color:#6f7450 transparent;
   border:1px solid #536046;
-  background:linear-gradient(135deg,#20291d,#101811);
+  background:linear-gradient(135deg,#25211e,#141210);
   padding:26px
 }
 
@@ -462,7 +462,7 @@ a {
   padding:9px 12px;
   color:#e4d8b4;
   border:1px solid #655f42;
-  background:#262e1d;
+  background:#29231c;
   font-size:12px
 }
 
@@ -474,7 +474,7 @@ pre {
   overflow:auto;
   padding:16px;
   border:1px solid #425139;
-  background:#0a120d;
+  background:#100e0c;
   color:#bed1b0;
   font:12px/1.7 monospace;
   white-space:pre-wrap;
@@ -499,7 +499,7 @@ pre {
   width:100%;
   max-height:470px;
   object-fit:contain;
-  background:#060c08;
+  background:#0c0b09;
   border:1px solid #4d5a3e
 }
 
@@ -542,7 +542,7 @@ pre {
   margin:22px 0;
   padding:18px;
   border:1px solid #69734b;
-  background:#0d160f
+  background:#14110e
 }
 
 .playground h4 {
@@ -618,7 +618,7 @@ pre {
 .experiment-compare select {
   min-width:0;
   max-width:100%;
-  background:#1a2519;
+  background:#201b17;
   color:#dce0c7;
   border:1px solid #5c6745;
   padding:6px
@@ -626,7 +626,7 @@ pre {
 
 .experiment-compare button {
   padding:7px 10px;
-  background:#242f1e;
+  background:#2b221c;
   border:1px solid #74774c;
   color:#e3d8b6
 }
@@ -641,7 +641,7 @@ pre {
 dialog {
   width:min(760px,calc(100vw - 32px));
   max-height:calc(100dvh - 48px);
-  background:#192218;
+  background:#1d1916;
   color:var(--paper);
   border:1px solid #8a7a4e;
   padding:36px;
@@ -650,7 +650,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background:#030905cf;
+  background:#090707cf;
   backdrop-filter:blur(7px)
 }
 
@@ -666,7 +666,7 @@ dialog h2 {
   float:right;
   width:32px;
   height:32px;
-  background:#272e1c;
+  background:#2c231c;
   color:#d7c69e;
   border:1px solid #81734e;
   font-size:20px
@@ -881,3 +881,45 @@ dialog h2 {
 }
 
 .published-set-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0}.published-set-controls[hidden]{display:none}.published-set-controls label{display:grid;gap:6px;min-width:0;flex:1;color:var(--muted);font-size:12px}.published-set-controls select{width:100%;max-width:100%;min-width:0;background:var(--bg);color:var(--paper);border:1px solid var(--line);border-radius:6px;padding:10px;font:inherit}.published-set-state{font-size:12px;color:var(--muted);line-height:1.6}.experiment-measurements{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin-top:16px;font-size:12px}.experiment-measurements[hidden]{display:none}.experiment-measurements dt{color:var(--muted)}.experiment-measurements dd{margin:0;overflow-wrap:anywhere}.published-experiment{min-width:0}
+
+
+:root { --accent: #d0802f; }
+.published-experiment[hidden] { display: none; }
+.making-brand strong { font: 700 18px Georgia,serif; }
+.making-top { border-color: color-mix(in srgb,var(--accent) 40%,var(--line)); }
+body.embedded .making-top { position: static; height: 42px; justify-content: end; padding: 0 12px; }
+body.embedded .making-brand { display: none; }
+body.embedded .back-player { padding: 4px 7px; }
+.step-tools { justify-content: flex-end; }
+.under-hood { display: flex; flex-wrap: wrap; gap: 6px; }
+.mobile-stage { display: none; }
+
+@media(max-width:900px) {
+  .making-layout { padding: 12px 10px 36px; }
+  .making-top { height: 54px; }
+  .stage-deck h1 { margin: 2px 0 10px; font-size: 26px; }
+  .making-wheel { display: none; }
+  .mobile-stage { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+  .mobile-stage select {
+    background: linear-gradient(#292623,#151412);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    min-height: 42px;
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .under-hood { margin: 9px 0 14px; padding: 0; border: 0; }
+  .under-hood button { min-height: 35px; font-size: 12px; }
+  .stage-header { margin: 0 0 9px; }
+  .stage-header h2 { font-size: 24px; margin-block: 0 3px; }
+  .stage-header p { font-size: 13px; }
+  .process-pane { padding: 8px; }
+  .process-graph { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; padding: 0; }
+  .process-row { display: contents; }
+  .process-graph > svg,.step-node p { display: none; }
+  .step-node,.step-node strong { min-height: 0; }
+  .step-node { padding: 7px 6px; }
+  .step-node strong { font-size: 12px; }
+  .step-detail { padding: 13px; }
+}

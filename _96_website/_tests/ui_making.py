@@ -32,32 +32,38 @@ def main():
             for width,height in [(1440,1000),(3840,2160),(390,844)]:
                 page=browser.new_page(viewport={'width':width,'height':height})
                 page.on('pageerror',lambda e:errors.append(str(e)))
+                page.route('**/gbr/v2/experiments/catalogue.json',lambda r:r.fulfill(status=404,headers={'Access-Control-Allow-Origin':'*'}))
                 page.goto(base+'how-its-made/')
-                page.locator('[role=tab][aria-selected=true]').wait_for()
+                page.locator('[role=tab][aria-selected=true]').wait_for(state='attached')
                 assert page.locator('[role=tab]').count()==5
                 assert page.locator('[role=tab][aria-selected=true]').count()==1
-                page.get_by_role('tab',name='2. Generation',exact=True).click()
+                if width<900:
+                    page.locator('#stageSelect').select_option('generation')
+                else:
+                    page.get_by_role('tab',name='Generation',exact=True).click()
                 assert page.locator('#stageTitle').inner_text()=='Generation'
                 assert page.locator('[role=tab][aria-selected=true]').count()==1
                 page.locator('[data-node=engine]').click()
-                assert page.locator('#detailTitle').inner_text()=='Choose an execution path'
+                assert page.locator('#detailTitle').inner_text()=='Choose a ComfyUI worker'
                 page.locator('.next-steps button').filter(has_text='ComfyUI').click()
                 assert page.locator('#detailTitle').inner_text()=='ComfyUI workflow'
                 page.goto(base+'how-its-made/#generation/sampling')
-                lab=page.locator('[data-experiment=sampling-steps]')
-                lab.wait_for();lab.locator('input[type=range]').fill('50')
-                assert lab.locator('output').inner_text()=='50'
-                assert lab.locator('audio').is_hidden()
-                assert 'not been published' in lab.locator('.experiment-state').inner_text()
+                page.get_by_role('link',name='Compare settings in Analytics').wait_for()
+                assert page.locator('.published-experiment').is_hidden()
+                assert page.locator('.step-node[data-node="native"]').count()==0
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 if width==3840:
                     assert page.locator('.making-wheel').bounding_box()['width']>=850
                     assert page.locator('#stepDetail').bounding_box()['width']>=1000
                 if args.screenshots:page.screenshot(path=str(args.screenshots/f'how-made-{width}.png'))
-                page.get_by_role('button',name='Platform & database',exact=True).click()
+                page.get_by_role('button',name='Studio and storage',exact=True).click()
                 assert page.locator('#topicDialog').is_visible()
                 page.keyboard.press('Escape');assert not page.locator('#topicDialog').is_visible()
-                page.get_by_role('tab',name='2. Generation',exact=True).focus();page.keyboard.press('ArrowRight')
+                if width<900:
+                    page.locator('#stageSelect').select_option('review')
+                else:
+                    page.get_by_role('tab',name='Generation',exact=True).focus()
+                    page.keyboard.press('ArrowRight')
                 assert page.locator('#stageTitle').inner_text()=='Review'
                 page.close();print(json.dumps({'width':width,'layout_and_navigation':'passed'}),flush=True)
             # Fixture clips exercise real playback mechanics, without claiming
@@ -107,12 +113,24 @@ def main():
             page.route('https://pub-*.r2.dev/**',public_media)
             page.goto(base);page.wait_for_function('typeof tracks!=="undefined"&&tracks.length>0')
             assert page.locator('#knowledgeButton').text_content()=='How it’s made'
-            page.locator('#knowledgeButton').click();frame=page.frame_locator('#gbrMaking iframe');frame.locator('[role=tab]').first.wait_for()
+            page.locator('#knowledgeButton').click();frame=page.frame_locator('#gbrMaking iframe');frame.locator('#stageTitle').wait_for()
             assert page.locator('body').get_attribute('data-view')=='tracks'
             frame.locator('.back-player').click();page.wait_for_function('openTab===null')
-            page.keyboard.press('k');frame.get_by_role('button',name='Evidence & analytics',exact=True).click();frame.get_by_role('link',name='Open the Signal Observatory →',exact=True).click()
+            page.keyboard.press('k');frame.get_by_role('button',name='Generation data',exact=True).click();frame.get_by_role('link',name='Open Analytics',exact=True).click()
             page.wait_for_function('openTab==="analytics"')
-            page.close();browser.close()
+            page.close()
+            phone=browser.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
+            phone.on('pageerror',lambda e:errors.append(str(e)))
+            phone.route('https://pub-*.r2.dev/**',public_media)
+            phone.goto(base)
+            phone.locator('#knowledgeButton').tap()
+            guide=phone.frame_locator('#gbrMaking iframe')
+            guide.locator('#stageSelect').select_option('publishing')
+            guide.locator('[data-node="hear"]').tap()
+            guide.get_by_role('link',name='See the generation timeline').tap()
+            phone.wait_for_function('openTab==="analytics"')
+            phone.frame_locator('#gbrObservatory iframe').locator('[data-view="timeline"][aria-current="page"]').wait_for()
+            phone.close();browser.close()
         server.shutdown()
     assert not errors,errors
     print(json.dumps({'embedded_player_and_analytics':'passed','javascript_errors':errors}))

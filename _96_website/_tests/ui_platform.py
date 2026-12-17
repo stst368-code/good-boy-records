@@ -27,10 +27,10 @@ def check_timeline(page):
     day.press('Home')
     assert date.get_attribute('datetime')=='2026-10-20'
     assert page.locator('.timeline-breakdown [data-rating="3"] dd').inner_text()=='1'
-    assert page.locator('.timeline-breakdown [data-rating="4"] dd').inner_text()=='0'
     day.press('ArrowRight')
     assert date.get_attribute('datetime')=='2026-10-21'
     assert count.inner_text()=='0 generations'
+    page.locator('#filters summary').click()
     page.locator('#grade').select_option('3')
     assert page.locator('.timeline .cap small').inner_text()=='1 take · 3 days'
     assert page.locator('.timeline-bar').count()==1
@@ -51,6 +51,7 @@ def main():
             conn.execute("UPDATE generations SET generation_timestamp='2026-10-19T23:30:00+00:00' WHERE id='generation-1'")
             conn.execute("UPDATE generations SET generation_timestamp='2026-11-01' WHERE id='generation-2'")
             conn.execute("UPDATE generation_metadata SET parsed_json=json_set(parsed_json,'$.generation_datetime','2610221100') WHERE generation_id='generation-2'")
+            conn.execute("UPDATE generation_attempts SET execution_mode='comfyui' WHERE id='attempt-success'")
         export(database,root/'_data/_analytics/platform.json')
         website.build(root)
         with ThreadingHTTPServer(('127.0.0.1',0),partial(Routes,directory=str(root/'_site'))) as server:
@@ -66,56 +67,42 @@ def main():
                     page.goto(address+prefix+'analytics/',wait_until='networkidle')
                     page.wait_for_function('rows.length===2')
                     assert page.locator('#researchSource').input_value()=='platform'
-                    assert page.evaluate('rows.find(r=>r.id==="audio-1").quality_score')==2.5
-                    assert page.evaluate('rows.find(r=>r.id==="audio-2").quality_score') is None
-                    assert page.evaluate('rows.find(r=>r.id==="audio-1").encoder_seed')=='18446744073709551615'
+                    assert page.locator('#viewContent').get_by_text('Four review scores').is_visible()
+                    assert page.locator('[data-view="alignment"]').is_hidden()
+                    assert page.locator('[data-view="tags"]').count()==0
                     page.locator('[data-view="archive"]').click()
                     page.locator('[data-record="audio-1"]').click()
-                    assert 'Vocal timbre' in page.locator('#drawerBody').inner_text()
-                    assert 'Awaiting review' not in page.locator('#drawerBody').inner_text()
-                    assert page.locator('#drawerBody song').count()==0
+                    assert page.locator('#recordTitle').inner_text()=='A <song>'
+                    assert '18446744073709551615' in page.locator('#drawerBody').inner_text()
+                    assert 'Vocal timbre' not in page.locator('#drawerBody').inner_text()
                     page.locator('#closeDrawer').click()
+                    page.locator('#filters summary').click()
                     page.locator('#reviewResponse').select_option('audio_quality')
-                    assert page.evaluate('rows.find(r=>r.id==="audio-1").quality_score')==4
+                    assert page.evaluate('reviewScore(rows.find(r=>r.id==="audio-1"))')==4
                     page.locator('#grade').select_option('4')
                     assert page.evaluate('filtered.length')==1
-                    page.locator('#reset').click()
-                    assert page.evaluate('filtered.length')==2
+                    page.locator('#grade').select_option('')
+                    page.locator('#filters summary').click()
                     check_timeline(page)
-                    page.locator('#researchSource').select_option('archive')
-                    assert 'no generation dates' in page.locator('#viewContent').inner_text()
-                    page.locator('#researchSource').select_option('platform')
-                    page.locator('[data-view="archive"]').click()
-                    page.locator('#reviewResponse').select_option('audio_quality')
-                    page.locator('#reviewTag').select_option('vocal_tone')
-                    page.locator('#tagPolarity').select_option('negative')
-                    assert page.evaluate('filtered.length')==0
-                    page.locator('#tagPolarity').select_option('positive')
-                    assert page.evaluate('filtered.length')==1
-                    page.locator('[data-view="tags"]').click()
-                    assert page.locator('#viewContent tbody tr').count()==1
-                    assert '1 / 1' in page.locator('#viewContent tbody').inner_text()
-                    page.locator('#reset').click()
+                    page.locator('[data-view="parameters"]').click()
+                    assert '1 / 1 rated' in page.locator('.matrix').inner_text()
+                    page.locator('#compareRows').select_option('text_encoder')
+                    assert 'bf16' in page.locator('.matrix').inner_text()
                     page.locator('[data-view="precision"]').click()
-                    text=page.locator('#viewContent').inner_text()
-                    for value in ['A40','48.00 GiB','22.00 / 20.00','$0.40']:
-                        assert value in text,(value,text)
+                    assert 'A40' in page.locator('#viewContent').inner_text()
+                    assert '1:30' in page.locator('#viewContent').inner_text()
                     page.locator('[data-view="audio"]').click()
-                    assert 'Clipped samples' in page.locator('#viewContent').inner_text()
-                    assert page.locator('.research-table tr').count()>5
+                    assert 'Integrated loudness' in page.locator('#viewContent').inner_text()
                     page.locator('#researchSource').select_option('archive')
                     assert page.evaluate('rows.length')==1181
-                    assert page.locator('#tagsNav').is_hidden()
-                    assert page.locator('#responseLabel').is_hidden()
-                    page.locator('[data-view="precision"]').click()
-                    assert 'Pod cost ledger' in page.locator('#viewContent').inner_text()
+                    assert page.locator('[data-view="precision"]').is_hidden()
+                    page.locator('[data-view="timeline"]').click()
+                    assert 'no generation dates' in page.locator('#viewContent').inner_text()
                     page.locator('#researchSource').select_option('platform')
-                    assert page.evaluate('rows.length')==2
-                    assert page.locator('#reviewResponse').input_value()=='average'
-                    for view in ['explorer','parameters','audio','precision','archive','tags','timeline']:
+                    for view in ['overview','parameters','audio','precision','archive','timeline']:
                         page.locator('[data-view="'+view+'"]').click()
-                        assert page.locator('#viewContent').inner_text().strip()
-                        assert 'NaN' not in page.locator('#viewContent').inner_text()
+                        result=page.locator('#viewContent').inner_text().strip()
+                        assert result and 'NaN' not in result
                         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
                     completed.append({'route':prefix,'width':width,'passed':True})
                     print(json.dumps(completed[-1]),flush=True)

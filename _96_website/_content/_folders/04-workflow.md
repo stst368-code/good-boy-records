@@ -1,20 +1,11 @@
 ---
 tab: Music Workflow
-title: Native MiniMax generation workflow
+title: ComfyUI generation workflow
 order: 4
 ---
 
-The GBR app selects YAMLs, validates song/variant IDs and style pairs, then freezes
-copies and effective controls before dispatch. Caption and lyrics become text
-conditioning; the native MiniMax diffusion pipeline samples the music from it.
-Workers may run locally, on dedicated RunPod or serverless. Cached conditioning
-is reused only when its identity and model settings match.
+Studio validates each song, variant, caption and style, then freezes the YAML and settings for each take. The ComfyUI workflow encodes the caption and lyrics, applies the sampler and scheduler settings, and returns the audio.
 
-Each completed generation contains a FLAC, its YAML recipe and a generation report.
-Writing originals retain field order, formatting and literal lyric blocks. The
-shared database records controls, hardware, timings and available memory/cost data.
+Each completed take carries its recipe, seeds and generation identity. When a worker reports GPU timings, they appear alongside the take in the research export.
 
-Review combines four scores, optional positive/negative tags, a Reason, technical
-checks and publish/bookmark/reject controls. It moves verified bundles out of the
-generated inbox into the review archive. Earlier public recordings made with
-ComfyUI retain their original generation metadata.
+Review rates Audio quality, Composition, Consistency and Realism. A bookmarked take can be revisited in the Library. A take selected for publishing goes to Preparation for an audio and lyric edit.

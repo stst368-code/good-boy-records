@@ -5030,7 +5030,13 @@ function rgb(hex){const m=/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex||
 function srgbLinear(v){v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)}
 function oklch(hex){const c=rgb(hex),r=srgbLinear(c.r),g=srgbLinear(c.g),b=srgbLinear(c.b),l=.4122214708*r+.5363325363*g+.0514459929*b,m=.2119034982*r+.6806995451*g+.1073969566*b,s=.0883024619*r+.2817188376*g+.6299787005*b,L_=Math.cbrt(l),M_=Math.cbrt(m),S_=Math.cbrt(s),L=.2104542553*L_+.793617785*M_-.0040720468*S_,A=1.9779984951*L_-2.428592205*M_+.4505937099*S_,B=.0259040371*L_+.7827717662*M_-.808675766*S_,C=Math.hypot(A,B),H=(Math.atan2(B,A)*180/Math.PI+360)%360;return{l:L,c:C,h:H}}
 function colourCompare(a,b){const ca=oklch(a||'#808080'),cb=oklch(b||'#808080');return ca.h-cb.h||ca.l-cb.l||ca.c-cb.c}
-function accent(track){const c=track?.genre?.child_colour||'#d0802f',v=rgb(c);document.documentElement.style.setProperty('--accent',c);document.documentElement.style.setProperty('--accent-rgb',`${v.r},${v.g},${v.b}`);return v}
+function accent(track){
+  const c=track?.genre?.child_colour||'#d0802f',v=rgb(c);
+  document.documentElement.style.setProperty('--accent',c);
+  document.documentElement.style.setProperty('--accent-rgb',`${v.r},${v.g},${v.b}`);
+  ui.panelBody.querySelector('iframe')?.contentDocument?.documentElement?.style.setProperty('--accent',c);
+  return v;
+}
 function titleOf(t){return GBRGallery.displayTitle(t?.displayTitle||t?.title||t?.composition||t?.id||'Untitled')}
 function variantOf(t){return t?.variant||t?.version||(typeof t?.style==='string'?t.style:'')||t?.style_primary||t?.genre?.child_genre||'—'}
 
@@ -6625,13 +6631,19 @@ function openArticlePanel(name,title,source){
     article.className='drawer-article';
     article.id=name==='knowledge'?'gbrMaking':'gbrObservatory';
     const frame=document.createElement('iframe');frame.title=title;frame.src=source;
-    frame.addEventListener('load',()=>frame.contentDocument?.addEventListener('keydown',event=>{
-      if(event.key==='Escape'&&!event.defaultPrevented&&!frame.contentDocument.querySelector('dialog[open]'))closePanel();
-    }));
+    frame.addEventListener('load',()=>{
+      const page=frame.contentDocument;
+      if(!page)return;
+      const colour=document.documentElement.style.getPropertyValue('--accent');
+      if(colour)page.documentElement?.style.setProperty('--accent',colour);
+      page.addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&!event.defaultPrevented&&!page.querySelector('dialog[open]'))closePanel();
+      });
+    });
     article.append(frame);ui.panelBody.replaceChildren(article);
     if(name==='knowledge'){
       const explore=document.createElement('button');explore.className='queue-button drawer-explore';
-      explore.type='button';explore.textContent='Explore the knowledge map';
+      explore.type='button';explore.textContent='Knowledge map';
       explore.onclick=()=>{closePanel();enterKnowledge();};
       ui.panelBody.prepend(explore);
     }
@@ -7495,9 +7507,13 @@ window.addEventListener('message',event=>{
   const frame=ui.panelBody.querySelector('iframe');
   if(event.origin!==location.origin||event.source!==frame?.contentWindow)return;
   if(event.data?.type==='gbr:close-making'||event.data?.type==='gbr:close-observatory')closePanel();
-  if(event.data?.type==='gbr:open-analytics')openArticlePanel('analytics','Analytics','analytics/');
+  if(event.data?.type==='gbr:open-analytics'){
+    const view=['timeline','parameters'].includes(event.data.view)?'#'+event.data.view:'';
+    openArticlePanel('analytics','Analytics','analytics/'+view);
+  }
 });
 if(location.hash==='#analytics')openArticlePanel('analytics','Analytics','analytics/');
+if(location.hash==='#how-its-made')openArticlePanel('knowledge','How it’s made','how-its-made/?embedded=1');
 if(ui.knowledgeReaderClose)ui.knowledgeReaderClose.onclick=()=>{clickSound();closeKnowledgeReader()};
 if(ui.knowledgePrev)ui.knowledgePrev.onclick=()=>{const id=ui.knowledgePrev.dataset.target;if(id){clickSound();openKnowledgeTarget(id)}};
 if(ui.knowledgeNext)ui.knowledgeNext.onclick=()=>{const id=ui.knowledgeNext.dataset.target;if(id){clickSound();openKnowledgeTarget(id)}};

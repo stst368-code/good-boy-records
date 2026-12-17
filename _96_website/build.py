@@ -105,20 +105,19 @@ def stage(root, target):
         shutil.copyfile(root / '_analytics_story' / name, story_target / name)
     destination = target / 'data/analytics'
     destination.mkdir(parents=True)
-    for name in ('generations.json', 'summary.json', 'cost-analysis.json', 'platform.json'):
+    for name in ('generations.json', 'summary.json', 'platform.json'):
         source = root / '_data/_analytics' / name
         if source.is_file():
             if name == 'platform.json':
                 validate_platform(json.loads(read_json(source)))
             shutil.copyfile(source, destination / name)
     page = target / 'analytics/index.html'
-    availability = 'available' if (destination / 'cost-analysis.json').is_file() else 'absent'
     platform_available = 'available' if (destination / 'platform.json').is_file() else 'absent'
     html = (root / '_analytics/index.html').read_text(encoding='utf-8')
     for asset in analytics_assets:
         digest = hashlib.sha256((target / 'analytics' / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"./{asset}"', f'"./{asset}?v={digest}"')
-    page.write_text(html.replace('<body>', '<body data-cost-export="' + availability + '" data-platform-export="' + platform_available + '">', 1), encoding='utf-8')
+    page.write_text(html.replace('<body>', f'<body data-platform-export="{platform_available}">', 1), encoding='utf-8')
     source = root / '_content/_folders'
     for document in sorted(source.rglob('*.md')):
         if document.is_symlink():

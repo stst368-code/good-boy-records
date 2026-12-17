@@ -22,12 +22,12 @@ The reusable exporter opens it read-only, takes a consistent snapshot and
 atomically replaces `_data/_analytics/platform.json`. It performs no migration,
 creates no database backups and never uploads media or changes review flags.
 
-The Observatory switches between the new four-score projection and Porto's
-historical single-grade archive. It never pools these two review models. Current
-reviews use the latest revision per reviewer, one row per PCM recording, and
-preserve positive/negative tag IDs, inactive vocabulary and missing tag capture.
-Choose any of the four scores or their average; filter tags and compare settings,
-cluster/style, encoder/DiT precision, GPU, execution mode, cache policy and VRAM.
+Analytics offers the four-score research snapshot and Porto's historical
+single-grade archive as separate sources. The snapshot counts each PCM recording
+once and uses the latest review per reviewer. The timeline groups dated takes
+by London calendar day and rounds the overall score to display the rating mix.
+Experiments shows observed settings and sample counts. Audio uses measured file
+properties, and Compute reports ComfyUI timings where they were recorded.
 
 Worker measurements require an exact generation/run link. Missing or ambiguous
 links remain unknown. Inclusive parent timings/prices are not summed with their
@@ -36,9 +36,9 @@ as partial. New public projections omit raw YAML, workstation paths, endpoint
 addresses, credentials, reviewer names and private Reasons. YAML originals and
 review history are never rewritten.
 
-The original public `generations.json`, `summary.json` and `cost-analysis.json`
-remain available together. Historical unmatched worker costs stay in their
-separate ledger and are not assigned to new recordings.
+The Porto archive uses `generations.json` and `summary.json`. The historical
+cost ledger stays in the source archive. Publish an updated public snapshot in
+desktop Studio under **Library → Library settings → Publish research snapshot**.
 
 ## Curated player catalogue
 

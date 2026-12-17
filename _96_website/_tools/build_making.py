@@ -124,6 +124,7 @@ def validate(payload, source):
                 require(block.get('topic') in topic_ids and text(block.get('label')), 'invalid topic-link')
             elif kind == 'analytics-link':
                 require(text(block.get('label')), 'analytics-link needs a label')
+                require(block.get('view','overview') in {'overview','timeline','parameters'}, 'invalid analytics view')
             elif kind == 'experiment':
                 require(identifier(block.get('id')) and block['id'] not in experiments, 'invalid or duplicate experiment ID')
                 experiments.add(block['id'])
