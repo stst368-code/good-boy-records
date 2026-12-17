@@ -5682,6 +5682,7 @@ function bindFxTest(){
 /* v10.9.4: retractable LEFT control bay.
    This lives at top-level so CTRL works immediately after page load. */
 const rackCollapse=$('rackCollapse');
+const hardwareRack=document.querySelector('.hardware');
 function rackCollapseStorageKey(){
   return GBRDisplay.mobile
     ? 'gbr:rack-collapsed-mobile'
@@ -7121,9 +7122,11 @@ function buildNodes(refit=true){
 function resize(){dpr=Math.min(2,devicePixelRatio||1);const r=ui.stage.getBoundingClientRect();canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));canvas.style.width=`${r.width}px`;canvas.style.height=`${r.height}px`;ctx.setTransform(dpr,0,0,dpr,0,0);if(ui.starCanvas){ui.starCanvas.width=canvas.width;ui.starCanvas.height=canvas.height;ui.starCanvas.style.width=`${r.width}px`;ui.starCanvas.style.height=`${r.height}px`;starCtx=ui.starCanvas.getContext('2d');starCtx.setTransform(dpr,0,0,dpr,0,0)}if(!nodes.length)buildNodes(true);updateZoomLabel()}
 
 function playingLayout(w,h,anchor){
-  const mobile=GBRDisplay.mobile,landscape=GBRDisplay.landscape;
-  const dock=document.body.dataset.rackPage==='controls'?136:88;
-  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom:mobile&&!document.body.classList.contains('rack-collapsed')?dock+(landscape?42:78):0});
+  const mobile=GBRDisplay.mobile,collapsed=document.body.classList.contains('rack-collapsed');
+  const bottom=GBRDisplay.landscape
+    ? collapsed?rackCollapse.offsetHeight:hardwareRack.offsetHeight+Math.max(ui.utilityNav.offsetHeight,rackCollapse.offsetHeight)
+    : mobile&&!collapsed?(document.body.dataset.rackPage==='controls'?136:88)+78:0;
+  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom});
 }
 function coverBoxes(w,h,anchor,coreSize,lyricHeight,reserved=null){
   const zoom=camera.zoom;
@@ -7276,12 +7279,19 @@ function draw(){
       coverDepth.style.setProperty('--depth-y',(depthY*5+Math.sin(phase)*level*3)+'px');
     }
     if(ui.easterStoryOverlay)Object.assign(ui.easterStoryOverlay.style,{left:coreScreen.x+'px',top:coreScreen.y+'px',width:coreSize+'px',height:coreSize+'px'});
+    const renderedSize=coreSize+'x'+coreSize;
+    if(ui.playingCoverScreen.dataset.renderSize!==renderedSize){
+      ui.playingCoverScreen.style.setProperty('--playing-cover-size',coreSize+'px');
+      ui.playingCoverScreen.dataset.renderSize=renderedSize;
+    }
     ui.playingCoverScreen.style.visibility=viewMode==='knowledge'?'hidden':'visible';
     if(ui.easterStoryOverlay)ui.easterStoryOverlay.style.visibility=viewMode==='knowledge'?'hidden':'visible';
   }
+  for(const [name,value] of Object.entries({'--lead-row-height':player.leadHeight+'px','--backing-row-height':player.backingHeight+'px'})){
+    if(ui.centerStack.style.getPropertyValue(name)!==value)ui.centerStack.style.setProperty(name,value);
+  }
   for(const [name,value] of Object.entries({left:(player.lyrics.x+player.lyrics.width/2)+'px',top:player.lyrics.y+'px',width:player.lyrics.width+'px','min-width':player.lyrics.width+'px','max-width':player.lyrics.width+'px'}))ui.centerStack.style.setProperty(name,value,'important');
   ui.centerStack.style.setProperty('transform','translate(-50%,0)','important');ui.centerStack.style.zoom='1';ui.centerCard.style.setProperty('display','none','important');
-  if(ui.playingCoverScreen)ui.playingCoverScreen.dataset.renderSize=coreSize+'x'+coreSize;
   fitLyricCurrent();
   const grad=ctx.createRadialGradient(coreScreen.x,coreScreen.y,36,coreScreen.x,coreScreen.y,Math.max(w,h)*.62);grad.addColorStop(0,`rgba(${gas.r},${gas.g},${gas.b},${((easter?.08:.028)+.08*visualLamp)*visualLamp})`);grad.addColorStop(.35,`rgba(${gas.r},${gas.g},${gas.b},${(.018+.035*visualLamp)*visualLamp})`);grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);drawStars(w,h,music);
   if(viewMode==='knowledge'){

@@ -80,13 +80,12 @@ body[data-library="hidden"] #gbrAnalyticsButton{display:none!important}
   font-size:var(--lyric-fit-font,inherit)!important;transition:none!important;
 }
 .gbr-player #lyric .word{display:inline-block!important;white-space:nowrap!important;max-width:100%;overflow-wrap:anywhere}
-.gbr-player[data-player-layout=portrait] #lyric .lyric-row,
-.gbr-player[data-player-layout=landscape] #lyric .lyric-row{font-size:21px}
-.gbr-player[data-player-layout=portrait] #lyric .lyric-row.secondary,
-.gbr-player[data-player-layout=landscape] #lyric .lyric-row.secondary{font-size:17px}
-
 /* Wider landscape phones use the same compact controls as narrow phones. */
-.gbr-player[data-player-layout=landscape]{--mobile-dock:82px!important}
+.gbr-player[data-player-layout=landscape]{
+  --mobile-dock:82px!important;
+  --mobile-lead-font-size:clamp(24px,8dvh,29px);
+  --mobile-backing-font-size:clamp(19px,6.5dvh,23px);
+}
 .gbr-player[data-player-layout=landscape] .app{display:block!important;width:100%!important;height:100dvh!important}
 .gbr-player[data-player-layout=landscape] .stage{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important}
 .gbr-player[data-player-layout=landscape] .hardware{

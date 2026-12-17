@@ -1,6 +1,7 @@
 """Use the hosted app shell and real shared APIs on desktop/mobile, including offline saves."""
 import argparse
 from array import array
+from copy import deepcopy
 import io
 import math
 from pathlib import Path
@@ -69,9 +70,18 @@ def main():
         with wave.open(audio,'wb') as wav:
             tone=array('h',(int(6000*math.sin(2*math.pi*220*(i//2)/48000)) for i in range(4800*2)))
             wav.setnchannels(2);wav.setsampwidth(2);wav.setframerate(48000);wav.writeframes(tone.tobytes()*100)
-        folder=Path(temporary);fixture=cloud.__wrapped__(folder,audio_bytes=audio.getvalue());core,_=next(fixture);save(core)
+        folder=Path(temporary);fixture=cloud.__wrapped__(folder,audio_bytes=audio.getvalue());core,source_payload=next(fixture);save(core)
         core.db.connection.execute("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'waiting-upload',audio_id,song_id,'waiting-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'")
         core.db.connection.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('waiting-upload','selected','2026-12-07T00:00:00Z')");core.db.connection.commit()
+        payload=deepcopy(source_payload)
+        payload['recording'].update(generation_id='ready-bookmark',title='Ready bookmark')
+        core.db.connection.execute("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
+            SELECT 'ready-bookmark',audio_id,song_id,'ready-bookmark-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'""")
+        core.db.connection.commit()
+        run(core.ingest(payload,bookmark=True))
+        recording=run(core.project('ready-bookmark'))
+        saved_bookmark=run(core.save_project('ready-bookmark',{'parent_revision_id':recording['revision_id'],'source_sha256':recording['source_sha256'],
+            'input_artifact_id':None,'project':recording['project']}))
         identifier,token=device(core,low=True)
         second,second_token=device(core,'Dorne',low=True)
         public=build(folder/'build')/'public'
@@ -257,6 +267,24 @@ AudioContext.prototype.createBufferSource=function(...args){
                     page.locator('#prepWorkspace').wait_for(state='visible')
                     page.wait_for_function("()=>!document.getElementById('prepWorkspace').inert")
                     assert page.locator('#songPlay').is_visible()
+                # The Activity shortcut can open a private master while the flag filter is on.
+                second_transport.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*2**30,'scratch_available_bytes':32*2**30})
+                master=second_transport.request('/api/preparation/projects/ready-bookmark/jobs',{'kind':'mix_master','song_project_id':saved_bookmark['revision_id'],'target_device_id':second})
+                task=second_transport.request('/api/cloud/claim',{})['task']
+                assert task and task['id']==master['id']
+                second_transport.request('/api/cloud/tasks/'+task['id']+'/complete',{'lease':task['lease'],
+                    'assets':[{'kind':'master_candidate','sha256':payload['source']['sha256'],'size':payload['source']['size']}]})
+                assert page.locator('#prepFlaggedOnly').is_checked()
+                page.locator('#activityButton').click()
+                page.get_by_role('button',name='Open master',exact=True).click()
+                page.locator('#prepFlagForPublishing').wait_for(state='visible')
+                assert page.locator('#prepProject').input_value()=='ready-bookmark'
+                assert page.locator('#songMasterChoice').input_value()==master['id']+'-0'
+                assert page.locator('#prepComplete').is_hidden()
+                page.locator('#prepFlagForPublishing').click()
+                page.locator('#prepComplete').wait_for(state='visible')
+                assert page.locator('#prepComplete').is_enabled()
+                assert not transport.request('/api/preparation/projects?published=true')['projects']
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()

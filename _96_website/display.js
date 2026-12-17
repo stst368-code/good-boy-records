@@ -10,16 +10,21 @@
     return GBRLyrics.geometry(innerWidth,innerHeight);
   }
   function layout(width,height,anchor,{top=0,bottom=0}={}) {
-    const m=sizes(),inset=16,between=landscape()?24:m.gap,lyricHeight=m.lead+m.backing;
+    const m=sizes(),inset=16,lyricHeight=m.lead+m.backing;
     const clamp=(value,low,high)=>Math.max(low,Math.min(Math.max(low,high),value));
-    let cover,lyrics;
+    let cover,lyrics,leadHeight=m.lead;
     if(landscape()){
-      const size=Math.min(m.cover,height-top-bottom-12),lyricWidth=Math.max(140,Math.min(640,width-size-between-inset*2));
+      const between=18,available=Math.max(1,height-top-bottom-8);
+      const size=Math.min(m.cover,available,Math.max(1,width-inset*2-between-140));
+      const lyricWidth=Math.min(700,width-size-between-inset*2),rows=Math.min(lyricHeight,available);
+      const rowHeight=Math.max(size,rows);
+      leadHeight=Math.round(rows*m.lead/lyricHeight);
       const total=size+between+lyricWidth,left=clamp(anchor.x-total/2,inset,width-total-inset);
-      const cy=clamp(anchor.y,top+size/2,height-bottom-size/2-8);
+      const cy=clamp(anchor.y,top+rowHeight/2,height-bottom-rowHeight/2-8);
       cover={x:left,y:cy-size/2,width:size,height:size};
-      lyrics={x:left+size+between,y:cy-lyricHeight/2,width:lyricWidth,height:lyricHeight};
+      lyrics={x:left+size+between,y:cy-rows/2,width:lyricWidth,height:rows};
     }else{
+      const between=m.gap;
       const size=Math.min(m.cover,width-inset*2),lyricWidth=mobile()?Math.min(width-inset*2,Math.max(size,width*.9)):size;
       const cx=mobile()?clamp(anchor.x,lyricWidth/2+inset,width-lyricWidth/2-inset):anchor.x;
       const cy=mobile()?clamp(anchor.y,top+size/2,height-bottom-size/2-between-lyricHeight-8):anchor.y;
@@ -27,7 +32,7 @@
       lyrics={x:cx-lyricWidth/2,y:cy+size/2+between,width:lyricWidth,height:lyricHeight};
     }
     const left=Math.min(cover.x,lyrics.x),upper=Math.min(cover.y,lyrics.y);
-    return {cover,lyrics,leadHeight:m.lead,backingHeight:m.backing,
+    return {cover,lyrics,leadHeight,backingHeight:lyrics.height-leadHeight,
       bounds:{x:left,y:upper,width:Math.max(cover.x+cover.width,lyrics.x+lyrics.width)-left,height:Math.max(cover.y+cover.height,lyrics.y+lyrics.height)-upper}};
   }
   function update() {

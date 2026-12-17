@@ -30,10 +30,10 @@ export function initWorkbench(root,timeline){
   queue:flatten(find('#prepQueue')),versions:flatten(find('.song-versions')),
   details:flatten(find('#prepYamlDetails')),
  };
- const releaseOptions=find('.prep-complete'),finish=find('#prepComplete');
+ const releaseOptions=find('.prep-complete'),finish=find('#prepComplete'),flag=find('#prepFlagForPublishing');
  const releaseFields=document.createElement('div');releaseFields.className='workbench-release-options';
  releaseOptions.querySelector('h2').remove();
- for(const node of [...releaseOptions.children])if(node!==finish)releaseFields.append(node);
+ for(const node of [...releaseOptions.children])if(node!==finish&&node!==flag)releaseFields.append(node);
  sources.release.append(releaseFields);
  releaseOptions.remove();
  const history=flatten(find('#prepHistoryHeading'));sources.queue.append(history);
@@ -58,7 +58,7 @@ export function initWorkbench(root,timeline){
  workspace.append(stage);
  // Word fine-tuning and the persistent tool sections are never disclosures.
  for(const disclosure of [...editor.querySelectorAll('details')])flatten(disclosure);
- footer.querySelector('div').remove();footer.prepend(finish);
+ footer.querySelector('div').remove();footer.prepend(flag,finish);
  find('.song-bottom').remove();find('.prep-studio').remove();
  find('#prepVisuals').parentElement.hidden=true;
  const heading=find('.song-heading');heading.querySelector('.song-eyebrow').remove();

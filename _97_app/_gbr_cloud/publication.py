@@ -46,7 +46,7 @@ async def options(studio,gid,value):
     if lineage is None:
         rows=await studio.db.all(LEDGER_ROWS)
         lineage=rank_history(rows,scope='synced',through=now()[:10]).get(manifest['recording']['audio_id'])
-    return {'master_id':master['id'],'artwork_id':art,'artwork_layers':layers,'alignment_analysis':study,'include_flac':value.get('include_flac',True) is True,
+    return {'master_id':master['id'],'song_project_id':current['revision_id'],'artwork_id':art,'artwork_layers':layers,'alignment_analysis':study,'include_flac':value.get('include_flac',True) is True,
         'timed_lyrics':value.get('timed_lyrics') is True,'visibility':visibility,'metadata':meta,
         'recording':manifest['recording'],'source_master_sha256':master['sha256'],'master_task_id':task['id'],
         'track_censor_phrases':await studio.track_censor_rules(gid) if value.get('timed_lyrics') is True else [],'generation_lineage':lineage}

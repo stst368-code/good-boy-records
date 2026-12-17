@@ -81,11 +81,15 @@ def main():
             page.wait_for_function('audio.readyState>=1&&audio.duration>100')
             page.wait_for_function('audio.seekable.length&&audio.seekable.end(0)>100')
             page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=1;audio.pause()}')
-            for width, height in [(1440, 1000), (1920, 1080), (3840, 2160), (390, 844), (844, 390), (932, 430), (1024, 600), (667, 375), (320, 568)]:
+            for width, height in [(1440, 1000), (1920, 1080), (3840, 2160), (390, 844), (844, 390), (844, 320), (932, 430), (1024, 600), (667, 375), (320, 568)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 page.wait_for_function('viewport=>innerWidth===viewport.width&&innerHeight===viewport.height&&GBRDisplay.scale===(GBRDisplay.mobile?1:Math.max(1,Math.min(2.5,innerWidth/1920,innerHeight/1080)))', arg={'width': width, 'height': height})
-                page.wait_for_function('()=>Number(document.querySelector("#playingCoverScreen").dataset.renderSize?.split("x")[0])===GBRDisplay.coverSize')
-                page.wait_for_function('()=>{const c=document.querySelector("#playingCoverScreen").getBoundingClientRect(),l=document.querySelector("#lyric").getBoundingClientRect();return c.width>0&&l.width>0&&l.left>=0&&l.right<=innerWidth+1&&(c.right<=l.left||c.bottom<=l.top)}')
+                page.wait_for_function('''()=>{
+                    const cover=document.querySelector('#playingCoverScreen'),c=cover.getBoundingClientRect(),l=ui.lyric.getBoundingClientRect();
+                    const expected=playingLayout(innerWidth,innerHeight,viewToScreen(playingAnchor.x,playingAnchor.y));
+                    return Math.abs(c.width-expected.cover.width)<1 && Math.abs(l.height-expected.lyrics.height)<1 &&
+                        l.width>0 && l.left>=0 && l.right<=innerWidth+1 && (c.right<=l.left||c.bottom<=l.top);
+                }''')
                 page.evaluate('()=>{lyricLines=' + json.dumps(lyrics['lines']) + ';lyricLanes=GBRLyrics.lanes(lyricLines);audio.currentTime=.4;updateLyrics(true)}')
                 metrics = page.evaluate('''()=>{
                     const box=id=>{const r=document.querySelector(id).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
@@ -98,6 +102,20 @@ def main():
                     assert metrics['lyrics']['bottom'] <= metrics['rack']['y'], metrics
                 else:
                     assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
+                if (width, height) == (844, 320):
+                    assert metrics['cover']['width']>=145 and metrics['lyrics']['height']>=119, metrics
+                    assert page.locator('[data-vocal-lane=primary]').evaluate('row=>parseFloat(getComputedStyle(row).fontSize)')>=25
+                    for mode, boundary in [('collapsed','#rackCollapse'), ('controls','#utilityNav')]:
+                        if mode=='collapsed':
+                            page.locator('#rackCollapse').click()
+                        else:
+                            page.locator('#rackCollapse').click()
+                            page.locator('#mobileMixToggle').click()
+                        page.wait_for_function('''selector=>{
+                            const cover=ui.playingCoverScreen.getBoundingClientRect(),lyric=ui.lyric.getBoundingClientRect();
+                            return cover.width>0 && Math.max(cover.bottom,lyric.bottom)<document.querySelector(selector).getBoundingClientRect().top;
+                        }''', arg=boundary)
+                    page.locator('#mobilePlayerToggle').click()
 
                 if metrics['mobile']:page.locator('#mobileMixToggle').click()
                 dial = page.locator('#mobileCensor' if metrics['mobile'] else '#deskCensor')
@@ -175,7 +193,7 @@ def main():
                 page.evaluate('()=>{lyricLines=' + json.dumps(lyrics['lines']) + ';lyricLanes=GBRLyrics.lanes(lyricLines);audio.currentTime=.4;updateLyrics(true)}')
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
-                    page.screenshot(path=str(args.screenshots / f'player-{width}.png'))
+                    page.screenshot(path=str(args.screenshots / f'player-{width}x{height}.png'))
 
                 # Opening, navigating, resizing and closing the guide retain the
                 # exact player element, source, track and advancing audio clock.

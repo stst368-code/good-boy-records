@@ -229,16 +229,26 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.get('/api/cloud/sync-state')
     async def sync_state(request:Request):
         return {'bookmark_sync':True,'projects':await studio(request).db.all(
-            'SELECT c.generation_id,c.head_id,c.updated_at,p.status FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id')}
+            '''SELECT c.generation_id,c.head_id,c.updated_at,p.status,p.updated_at selection_updated_at,p.selected_at,p.published_at
+               FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id''')}
     @app.post('/api/cloud/selection/{gid}')
     async def select_recording(gid:str,request:Request):
         s=studio(request);await s.manifest(gid);value=await body(request);status=value.get('status')
         if status not in {'selected','not_selected'}:raise ValueError('Choose selected or not selected')
-        await s.db.batch([("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
-            VALUES(?,?,CASE WHEN ?='selected' THEN ? END,?)
+        expected=value.get('expected_status')
+        if expected is not None and expected not in {'selected','not_selected'}:raise ValueError('Invalid expected publishing status')
+        compare_stamp='expected_updated_at' in value;stamp=now()
+        result=await s.one("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
+            SELECT ?,?,CASE WHEN ?='selected' THEN ? END,?
+            WHERE (? IS NULL OR coalesce((SELECT status FROM publishing_selection WHERE generation_id=?),'not_selected')=?)
+              AND (?=0 OR (SELECT updated_at FROM publishing_selection WHERE generation_id=?) IS ?)
             ON CONFLICT(generation_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,
               selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)
-            WHERE publishing_selection.status<>'published'""",(gid,status,status,now(),now()))])
+            WHERE publishing_selection.status NOT IN ('published',excluded.status)
+            RETURNING status""",(gid,status,status,stamp,stamp,expected,gid,expected,compare_stamp,gid,value.get('expected_updated_at')))
+        if not result and (expected is not None or compare_stamp):
+            result=await s.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+            if not result or result['status']!=status:raise Conflict('Publishing status changed elsewhere. Refresh the recording before retrying.')
         return {'updated':True}
 
     @app.post('/api/cloud/uploads')
@@ -400,7 +410,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def finish(gid:str,request:Request):
         from .publication import options
         s=studio(request);value=await body(request);checked=await options(s,gid,value)
-        return await s.enqueue(gid,'release_prepare',{'release_options':checked,'pickup':value.get('pickup','automatic'),'allow_low_power':value.get('allow_low_power') is True})
+        return await s.enqueue(gid,'release_prepare',{'release_options':checked,'song_project_id':checked['song_project_id'],
+            'pickup':value.get('pickup','automatic'),'allow_low_power':value.get('allow_low_power') is True})
     @app.get('/api/preparation/projects/{gid}/render-advice')
     async def render_advice(gid:str,request:Request,kind:str='mix_master'):
         from _gbr_render_policy import requirements,assess

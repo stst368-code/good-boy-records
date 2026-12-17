@@ -92,7 +92,7 @@ class Bridge:
         rows=self.prep.db.all("""WITH saved_bookmarks AS (
             SELECT generation_id,MAX(updated_at) updated_at FROM bookmarks GROUP BY generation_id
             )
-            SELECT g.id generation_id,p.status,b.updated_at bookmarked_at,
+            SELECT g.id generation_id,p.status,p.updated_at selection_updated_at,b.updated_at bookmarked_at,
             (SELECT id FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='song_project' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) head,
             (SELECT COALESCE(MAX(rowid),0) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') last_task,
             (SELECT COUNT(*) FROM processing_tasks t WHERE t.generation_id=g.id AND t.status='done') tasks
@@ -112,18 +112,29 @@ class Bridge:
             gid=row['generation_id'];self.active=gid
             try:
                 previous=self.state.get(gid,{});known=cloud.get(gid)
+                if known and known['status']!=row['status'] and row['status']!='published':
+                    stamp=known.get('selection_updated_at')
+                    # A phone can flag a synced bookmark without the source machine online.
+                    if known['status']=='published' or known['status']=='selected' and stamp and stamp>(row['selection_updated_at'] or ''):
+                        changed=self.prep.db.execute('''INSERT INTO publishing_selection(generation_id,status,selected_at,published_at,updated_at)
+                            VALUES(?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET status=excluded.status,
+                              selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at),
+                              published_at=coalesce(publishing_selection.published_at,excluded.published_at),updated_at=excluded.updated_at
+                            WHERE publishing_selection.updated_at IS ? AND publishing_selection.status<>'published' ''',
+                            (gid,known['status'],known.get('selected_at'),known.get('published_at'),stamp or now(),row['selection_updated_at']))
+                        if not changed:continue
+                        row['status']=known['status']
+                selection_guard={'expected_updated_at':known.get('selection_updated_at')} if known and 'selection_updated_at' in known else {}
                 bookmark=bool(row['bookmarked_at']) and row['status'] not in {'selected','published'}
                 if row['status'] not in {'selected','published'}:
                     if known and row['status'] and known['status']=='selected' and previous.get('status')!=row['status']:
-                        client.request('/api/cloud/selection/'+gid,{'status':'not_selected'})
+                        client.request('/api/cloud/selection/'+gid,{'status':'not_selected',**selection_guard})
                         known={**known,'status':'not_selected'}
                         self.state[gid]={**previous,'status':row['status']};self.save_state()
                     if not bookmark or not state.get('bookmark_sync') or (known and known['status'] in {'selected','published'}):
                         continue
-                if not bookmark and known and known['status']=='published' and row['status']!='published':
-                    self.prep.db.execute("UPDATE publishing_selection SET status='published',updated_at=? WHERE generation_id=?",(now(),gid));row['status']='published'
                 if known and row['status']=='selected' and known['status'] not in {'selected','published'}:
-                    client.request('/api/cloud/selection/'+gid,{'status':'selected'})
+                    client.request('/api/cloud/selection/'+gid,{'status':'selected',**selection_guard})
                 sync_status='bookmarked' if bookmark else row['status']
                 marker=[row['head'],row['last_task'],row['tasks']]
                 if known and known['head_id']==row['head'] and previous.get('marker')==marker and previous.get('status')==sync_status:continue

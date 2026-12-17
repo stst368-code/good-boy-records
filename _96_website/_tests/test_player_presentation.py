@@ -63,8 +63,16 @@ for(const [width,height] of [[390,844],[320,568],[667,375],[844,390],[932,430],[
   const {cover:c,lyrics:l,bounds:b}=GBRDisplay.layout(width,height,{x:width/2,y:height/2},{top,bottom});
   assert.ok(b.x>=0&&b.y>=top&&b.x+b.width<=width&&b.y+b.height<=height-bottom,JSON.stringify({width,height,c,l,b}));
   assert.ok(c.x+c.width<=l.x||c.y+c.height<=l.y);
-  assert.equal(l.height,94);
+  assert.equal(l.height,GBRDisplay.landscape?120:94);
 }
+global.innerWidth=844;global.innerHeight=320;resize();
+const anchor={x:422,y:160};
+const closed=GBRDisplay.layout(844,320,anchor,{top:35,bottom:31});
+const controls=GBRDisplay.layout(844,320,anchor,{top:35,bottom:176});
+assert.ok(closed.cover.width>=170&&closed.lyrics.height===120);
+assert.ok(controls.cover.width<closed.cover.width&&controls.lyrics.height<closed.lyrics.height);
+assert.equal(controls.lyrics.height,controls.leadHeight+controls.backingHeight);
+assert.ok(controls.bounds.y>=35&&controls.bounds.y+controls.bounds.height<=320-176);
 global.innerWidth=1920;global.innerHeight=1080;global.devicePixelRatio=2;resize();
 assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
 global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);

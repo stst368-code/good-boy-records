@@ -17,5 +17,7 @@
 .gbr-lyric-view[data-gbr-lyrics][data-lyric-font=classical]{font-family:Cinzel,Trajan,"Times New Roman",serif!important;letter-spacing:.028em!important;font-weight:600!important;font-style:normal!important}
 .gbr-lyric-view[data-gbr-lyrics][data-lyric-font=pop]{font-family:Outfit,"Century Gothic","Trebuchet MS",sans-serif!important;letter-spacing:.012em!important;font-weight:700!important;font-style:normal!important}
 .gbr-lyric-view[data-gbr-lyrics][data-lyric-font=default]{font-family:Outfit,"Segoe UI",Arial,sans-serif!important;letter-spacing:.004em!important;font-weight:600!important;font-style:normal!important}
-.gbr-lyric-view[data-gbr-lyrics][data-player-layout=portrait] .lyric-row,.gbr-lyric-view[data-gbr-lyrics][data-player-layout=landscape] .lyric-row,.gbr-player[data-player-layout=portrait] .gbr-lyric-view[data-gbr-lyrics] .lyric-row,.gbr-player[data-player-layout=landscape] .gbr-lyric-view[data-gbr-lyrics] .lyric-row{font-size:21px!important}
-.gbr-lyric-view[data-gbr-lyrics][data-player-layout=portrait] .lyric-row.secondary,.gbr-lyric-view[data-gbr-lyrics][data-player-layout=landscape] .lyric-row.secondary,.gbr-player[data-player-layout=portrait] .gbr-lyric-view[data-gbr-lyrics] .lyric-row.secondary,.gbr-player[data-player-layout=landscape] .gbr-lyric-view[data-gbr-lyrics] .lyric-row.secondary{font-size:17px!important}
+.gbr-lyric-view[data-gbr-lyrics]:is([data-player-layout=portrait],[data-player-layout=landscape]) .lyric-row,
+.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) .gbr-lyric-view[data-gbr-lyrics] .lyric-row{font-size:var(--mobile-lead-font-size,21px)!important}
+.gbr-lyric-view[data-gbr-lyrics]:is([data-player-layout=portrait],[data-player-layout=landscape]) .lyric-row.secondary,
+.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) .gbr-lyric-view[data-gbr-lyrics] .lyric-row.secondary{font-size:var(--mobile-backing-font-size,17px)!important}

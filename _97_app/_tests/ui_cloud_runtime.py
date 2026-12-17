@@ -58,7 +58,9 @@ def check(folder,url):
     else:raise AssertionError('Incorrect password was accepted')
     login=Request(url+'/api/cloud/login',data=json.dumps({'password':'local-runtime-password-only'}).encode(),
         headers={'Origin':url,'Content-Type':'application/json'})
-    with urlopen(login,timeout=30) as response:assert json.load(response)['signed_in']
+    with urlopen(login,timeout=30) as response:
+        assert json.load(response)['signed_in']
+        login_cookie=response.headers['Set-Cookie'].split(';',1)[0]
     payload=value['payload'];raw=value['source'].encode()
     client.request('/api/cloud/objects/'+payload['source']['sha256'],raw,method='PUT',headers={'Content-Length':str(len(raw)),'Content-Type':'audio/flac'})
     # The SDK must preserve multipart handles and convert part dictionaries.
@@ -72,6 +74,16 @@ def check(folder,url):
     except CloudError as error:assert error.status==400
     else:raise AssertionError('An incorrect checksum was registered')
     client.request('/api/cloud/sync',payload)
+    selection='/api/cloud/selection/generation'
+    client.request(selection,{'status':'not_selected'})
+    previous=client.request('/api/cloud/sync-state')['projects'][0]['selection_updated_at']
+    flag=Request(url+selection,data=json.dumps({'status':'selected','expected_status':'not_selected'}).encode(),
+        headers={'Origin':url,'Content-Type':'application/json','Cookie':login_cookie})
+    with urlopen(flag,timeout=20) as response:assert json.load(response)['updated']
+    try:client.request(selection,{'status':'not_selected','expected_updated_at':previous})
+    except CloudError as error:assert error.status==409
+    else:raise AssertionError('The desktop cleared a newer phone publishing flag')
+    assert client.request('/api/cloud/sync-state')['projects'][0]['status']=='selected'
     rules='/api/preparation/projects/generation/track-censorship'
     assert client.request(rules,{'action':'add','phrase':'runtime track phrase'})['phrases']==['runtime track phrase']
     assert client.request(rules)['phrases']==['runtime track phrase']

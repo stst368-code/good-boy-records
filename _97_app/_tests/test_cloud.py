@@ -310,11 +310,11 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
     core,payload=cloud
     raw=io.BytesIO();sf.write(raw,.1*np.sin(2*np.pi*330*np.arange(480000)/48000),48000,format='FLAC',subtype='PCM_24')
     data=raw.getvalue();digest=hashlib.sha256(data).hexdigest()
-    run(core.db.batch([('DELETE FROM gbr_cloud_projects',()),('DELETE FROM gbr_cloud_assets',())]))
+    run(core.db.batch([('DELETE FROM gbr_cloud_projects',()),('DELETE FROM gbr_cloud_assets',()),('DELETE FROM publishing_selection',())]))
     run(core.bucket.put('real-source',data,'audio/flac'));run(core.register_object(digest,'real-source',len(data),'audio/flac'))
     payload=deepcopy(payload);payload['source'].update(sha256=digest,size=len(data),channels=1)
     payload['yaml']['metadata'].update(song_id=98,variant_id=1,cluster='Rock')
-    run(core.ingest(payload));value=save(core)
+    run(core.ingest(payload,bookmark=True));value=save(core)
     identifier,token=device(core);public=Bucket();core.public=public
     app=create_app(core.db,core.bucket,public=public,secret='test',password=password_hash('test-password-only'))
     with TestClient(app,base_url='https://studio.test') as web:
@@ -341,12 +341,22 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         lyrics=run(core.sidecar(task['id'],'project_lyrics'))
         assert lyrics['approved'] and [w['text'] for w in lyrics['words']]==[w['text'] for w in value['project']['words']]
         assert all(w['backing'] for w in lyrics['words'][2:])
-        assert run(core.processing())['items'][0]['progress']['phase']=='complete'
+        finished=run(core.processing())['items'][0]
+        assert finished['progress']['phase']=='complete' and finished['master_id']==master['id']
         assert not public.files
+        assert run(core.projects())['projects']==[]
+        origin={'Origin':'https://studio.test'}
+        assert web.post('/api/cloud/login',headers=origin,json={'username':'Simon','password':'test-password-only'}).is_success
+        assert web.post('/api/cloud/selection/generation',headers=origin,json={'status':'selected','expected_status':'not_selected'}).is_success
+        assert run(core.projects())['projects'][0]['status']=='selected' and not public.files
+        stale=web.post('/api/cloud/selection/generation',headers={'Authorization':'Bearer '+token},
+            json={'status':'not_selected','expected_updated_at':None})
+        assert stale.status_code==409
         changed=deepcopy(value['project']);changed['words'][0]['start']+=.02
         for word in changed['words']:word['estimated']=False
         saved=run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':changed}))
         assert saved['reused_master_id']
+        assert not next(row for row in run(core.processing())['items'] if row['id']==job['id'])['master_id']
         reused=run(core.one('SELECT sha256 FROM gbr_cloud_assets WHERE id=?',(saved['reused_master_id'],)))
         assert reused['sha256']==master['sha256']
         # No DSP task was queued for the lyric-only save; output audio stays byte-identical.

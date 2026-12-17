@@ -593,8 +593,15 @@ class CloudStudio:
     async def processing(self):
         await self.recover()
         rows=await self.db.all('''SELECT t.id,t.generation_id,t.kind,t.status,t.created_at,t.started_at,t.completed_at,t.error,t.telemetry_json,
-            d.pickup,d.worker_id,s.title FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
-            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id ORDER BY t.rowid DESC LIMIT 100''')
+            d.pickup,d.worker_id,s.title,
+            CASE WHEN t.kind='mix_master' AND t.status='done' AND c.head_id=d.revision_id AND
+                (p.status='selected' OR (coalesce(p.status,'not_selected')='not_selected' AND json_extract(c.source_json,'$.recording.bookmarked')=1))
+            THEN (SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=t.generation_id AND a.kind='master_candidate'
+                  AND json_extract(a.metadata_json,'$.processing_task_id')=t.id LIMIT 1) END master_id
+            FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+            LEFT JOIN gbr_cloud_projects c ON c.generation_id=t.generation_id
+            LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id ORDER BY t.rowid DESC LIMIT 100''')
         for row in rows:
             row['telemetry']=json.loads(row.pop('telemetry_json') or '{}')
             row['telemetry']['message']=row['telemetry'].get('message') or ('Waiting for a suitable connected machine' if row['pickup']=='automatic' else 'Deferred — manual start required')

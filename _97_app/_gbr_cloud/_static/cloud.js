@@ -53,15 +53,20 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-async function show(){
+async function show(options={}){
  localStorage.setItem('gbr-cloud-offline-access','1');
  desktop.close();q('desktopTab').hidden=false;q('desktopTab').removeAttribute('aria-current');
  q('cloudLogin').hidden=true;q('preparationView').hidden=false;
  prep||=initPreparation({api,toast});
- await prep.open(published?{library:true}:{});
+ await prep.open(published?{library:true}:options);
  activity.enable(true);workerStatus.enable(true);await flush();
 }
-const activity=initActivity({api,toast,navigate:()=>q('preparationTab').click()});
+async function showPreparation(options){
+ if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
+ published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');
+ await show(options);
+}
+const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:showPreparation});
 const desktop=initDesktop({send,toast});
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
@@ -103,7 +108,7 @@ q('desktopTab').onclick=()=>{
  q('preparationView').hidden=true;q('preparationTab').removeAttribute('aria-current');q('publishedTab').removeAttribute('aria-current');
  q('desktopTab').setAttribute('aria-current','page');desktop.open();
 };
-q('preparationTab').onclick=async()=>{published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
+q('preparationTab').onclick=()=>showPreparation().catch(e=>toast(e.message));
 q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
 async function devices(){
  const value=await send('/cloud/devices');

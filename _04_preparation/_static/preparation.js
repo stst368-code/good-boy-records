@@ -91,6 +91,7 @@ export function initPreparation({api,toast}){
     <label class="prep-checkbox"><input id="prepReleaseLyrics" type="checkbox" checked> Include approved lyric timings</label>
    </div>
    <p id="prepReleaseAudio" class="prep-note"></p>
+   <button id="prepFlagForPublishing" class="secondary" type="button" hidden>Flag for publishing</button>
    <button id="prepComplete" class="primary">Finish & publish</button>
   </section>
   <details id="prepYamlDetails" class="prep-yaml">
@@ -110,7 +111,7 @@ export function initPreparation({api,toast}){
  const q=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  q('prepControls').innerHTML=controls.map(([key,label,min,max,step,value])=>`<label>${label}<input type="range" data-mix="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-value="${key}">${value}</output></label>`).join('');
  let projects=[],selected='',timer,lastPreview=null,lastBrief=null,previewStart=0,libraryMode=false,back=null,yamlFor='',yamlSequence=0,identity=null;
- let releaseDestinationFor='';
+ let releaseDestinationFor='',cloudProjects=false;
  let openSequence=0,refreshSequence=0,polling=false,configured=false,historySignature='',projectSignature='';
  const mixInputs = [...root.querySelectorAll('[data-mix]')];
  const effectPresets = new Map();
@@ -119,6 +120,7 @@ export function initPreparation({api,toast}){
  let requestedPreview = '', requestedMaster = '';
  const submitting = new Set();
  const completing = new Set();
+ const flagging = new Set();
  const artifactUrl = id => '/api/preparation/artifacts/' + encodeURIComponent(id);
  q('prepFlaggedOnly').checked=localStorage.getItem('gbr-preparation-flagged')!=='false';
  const flaggedOnly=()=>!libraryMode&&q('prepFlaggedOnly').checked;
@@ -338,8 +340,12 @@ export function initPreparation({api,toast}){
  }
  const privateBookmark = p => p?.bookmarked && p.status==='not_selected';
  function updatePublishButton(p) {
+  const canFlag=cloudProjects&&p?.ready&&privateBookmark(p);
   q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
-  q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing in Review first':'';
+  q('prepComplete').hidden=Boolean(canFlag);
+  q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing first':'';
+  q('prepFlagForPublishing').hidden=!canFlag;
+  q('prepFlagForPublishing').disabled=flagging.has(selected);
  }
  function updateRenders(p) {
   updatePublishButton(p);
@@ -465,6 +471,7 @@ export function initPreparation({api,toast}){
   const result=await api('/preparation/projects?'+query);
   if(sequence!==refreshSequence)return;
   projects=result.projects;
+  cloudProjects=Boolean(result.cloud);
   q('prepNotice').textContent=result.enabled?(projects.length?'':result.cloud&&!libraryMode&&flaggedOnly()?'Clear “Flagged for publish only” to see synced bookmarks.':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
   const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${privateBookmark(p)?' · bookmarked':!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
   const signature=JSON.stringify(options);
@@ -492,7 +499,7 @@ export function initPreparation({api,toast}){
    destination.value=p.published_visibility||p.tasks.find(t=>t.kind==='release_prepare'&&t.status==='done')?.recipe.release_options?.visibility||'';
    if(destination.value)releaseDestinationFor=p.generation_id;
   }
-  if(p?.ready&&!q('prepComplete').disabled&&!q('prepRaw').hasAttribute('src')){
+  if(p?.ready&&!q('prepRaw').hasAttribute('src')){
    const source=changedRecording?'':timeline.artifact();
    q('prepRaw').src='/api/preparation/audio/'+encodeURIComponent(selected)+(source?'?'+new URLSearchParams({artifact:source}):'');
   }
@@ -570,6 +577,16 @@ export function initPreparation({api,toast}){
   } finally {
    q('prepImportArtwork').disabled = false;
   }
+ });
+ q('prepFlagForPublishing').onclick=handle(async()=>{
+  const id=selected;
+  if(!cloudProjects||!privateBookmark(project())||flagging.has(id))return;
+  flagging.add(id);updatePublishButton(project());
+  try{
+   await api('/cloud/selection/'+encodeURIComponent(id),{status:'selected',expected_status:'not_selected'});
+   if(selected===id)await refresh();
+   toast('Flagged for publishing.');
+  }finally{flagging.delete(id);updatePublishButton(project());}
  });
  q('prepComplete').onclick=handle(async()=>{
   if(!timeline.canSwitch())throw Error('Wait for the current song save to finish');
@@ -664,7 +681,9 @@ export function initPreparation({api,toast}){
    startPolling();
    libraryMode=Boolean(options.published||options.library);
    back=options.onBack||null;
-   if(options.published)selected=options.published;
+   const recording=options.recording||options.published;
+   if(recording)selected=recording;
+   if(options.recording)q('prepFlaggedOnly').checked=false;
    if (options.artwork_id && !coverChoices.has(selected)) coverChoices.set(selected, options.artwork_id);
    q('prepBackLibrary').hidden=!libraryMode;
    q('prepFlagFilter').hidden=libraryMode;
@@ -684,6 +703,7 @@ export function initPreparation({api,toast}){
    configured=true;
    await Promise.all([refresh(),processingQueue()]);
    if(sequence!==openSequence)return;
+   if(options.recording&&selected!==recording)throw Error('This recording is no longer in Preparation.');
    if(options.master_id)await timeline.chooseSource(options.master_id);
    if(projects.length)await references();
    if(sequence!==openSequence)return;

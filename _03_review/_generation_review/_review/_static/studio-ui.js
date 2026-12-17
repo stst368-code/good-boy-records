@@ -1,5 +1,5 @@
 const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
-export function initActivity({api,toast,navigate}){
+export function initActivity({api,toast,navigate,openMaster}){
   const button=document.getElementById('activityButton'),badge=document.getElementById('activityCount'),dialog=el('dialog',null,'studio-activity'),header=el('div',null,'activity-heading'),close=el('button','×'),list=el('div'),status=el('p','Loading activity…');
   dialog.id='activityDialog';dialog.setAttribute('aria-label','Studio activity');close.type='button';close.setAttribute('aria-label','Close activity');header.append(el('h2','Activity'),close);dialog.append(header,status,list);document.body.append(dialog);
   let timer=null,pending=false,enabled=false;
@@ -33,6 +33,16 @@ export function initActivity({api,toast,navigate}){
           const cancel=el('button','Cancel request');cancel.onclick=async()=>{try{await api('/cloud/tasks/'+task.id+'/cancel',{});await refresh();}catch(error){toast(error.message);}};row.append(cancel);
         }
         if(task.retry){const retry=el('button','Retry');retry.type='button';retry.onclick=async()=>{retry.disabled=true;try{await api('/releases/activity/'+task.id+'/retry',{});await refresh();}catch(e){toast(e.message);}finally{retry.disabled=false;}};row.append(retry);}
+        if(task.master_id&&openMaster){
+          const open=el('button','Open master');open.type='button';
+          open.onclick=async()=>{
+            open.disabled=true;dialog.close();
+            try{await openMaster({recording:task.generation_id,master_id:task.master_id});}
+            catch(error){toast(error.message);}
+            finally{open.disabled=false;}
+          };
+          row.append(open);
+        }
         if(task.can_return){const edit=el('button','Edit preparation');edit.type='button';edit.onclick=async()=>{edit.disabled=true;try{await api('/releases/'+task.prepared_id+'/discard',{});dialog.close();navigate('preparation');}catch(e){toast(e.message);}finally{edit.disabled=false;}};row.append(edit);}
         list.append(row);
       }
