@@ -244,6 +244,8 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
         workspace.mkdir(parents=True, exist_ok=True)
         segment_id = uuid.uuid4().hex
         base_manifest = verify_plan(append_to,verify_inputs=False) if append_to else None
+        if base_manifest and base_manifest['specification'].get('cloud_review_origin')!=specification.get('cloud_review_origin'):
+            raise ValueError('The Cloud Studio destination changed. Submit a new batch for the new destination.')
         batch_id = base_manifest['batch_id'] if base_manifest else uuid.uuid4().hex
         prefix = f'segments/{segment_id}/' if base_manifest else ''
         target = Path(append_to).parent / 'segments' / segment_id if base_manifest else workspace / batch_id
@@ -326,7 +328,8 @@ def prepare_batch(checked, specification, workspace, database, *, input_root, er
                     json_text({"error_policy": error_policy, "manifest_sha256": sha(rendered),
                                "submission_cursor":(selection or {}).get('submission_cursor',0),
                                "shared_seeds":shared_seeds,
-                               "purpose": run_purpose, "experiment_label": experiment_label})))
+                               "purpose": run_purpose, "experiment_label": experiment_label,
+                               **({"cloud_review_origin":specification['cloud_review_origin']} if specification.get('cloud_review_origin') else {})})))
             for record, summary in zip(checked, manifest["inputs"]):
                 source_hash = None
                 if record.ready:

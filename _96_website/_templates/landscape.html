@@ -4820,6 +4820,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
         <button class="utility-button" id="gbrAnalyticsButton" type="button" aria-controls="sidePanel" aria-expanded="false">Analytics</button>
         <button class="utility-button" id="tracksButton" type="button" aria-controls="sidePanel" aria-expanded="false">Tracks &amp; queue</button>
         <button class="utility-button" id="shareButton" type="button" aria-label="Share recording" title="Copy recording link">Share</button>
+        <button class="utility-button" id="staffEntryButton" type="button">Staff Entry</button>
       </div>
       <div class="rack-pages" role="group" aria-label="Control rack">
         <button class="utility-button" id="mobilePlayerToggle" type="button" aria-pressed="true">Player</button>
@@ -7514,6 +7515,16 @@ ui.knowledgeButton.onclick=()=>{clickSound();if(viewMode==='knowledge')exitKnowl
 ui.analyticsButton.onclick=()=>{clickSound();openArticlePanel('analytics','Analytics','analytics/');};
 ui.tracksButton.onclick=()=>{clickSound();openTracksPanel();};
 ui.shareButton.onclick=shareRecording;
+let staffEntryClicks=[];
+$('staffEntryButton').onclick=()=>{
+  const now=performance.now();
+  staffEntryClicks=staffEntryClicks.filter(clicked=>now-clicked<=10000);
+  staffEntryClicks.push(now);
+  if(staffEntryClicks.length===5){
+    staffEntryClicks=[];
+    window.open('https://gbr-studio.st-st368.workers.dev/','_blank','noopener');
+  }
+};
 if(ui.storyButton)ui.storyButton.onclick=()=>{clickSound();openStoryPanel()};
 if(ui.panelClose)ui.panelClose.onclick=()=>closePanel();
 window.addEventListener('message',event=>{

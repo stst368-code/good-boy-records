@@ -36,7 +36,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
 
       <div class="generation-modules">
     <section id="genCaptionTemplates" class="generation-module"><h2>Captions</h2><div class="generation-fields"><label>Caption source<select id="genCaptionMode"><option value="random">Random templates</option><option value="mix">Mix selected captions</option><option value="yaml">YAML caption</option><option value="catalogue">Catalogue style</option></select></label><label>Caption groups per track<input id="genCaptionGroups" type="number" min="1" max="1000" value="1"></label><label>Caption sets per group<input id="genCaptionCount" type="number" min="1" max="1000" value="1"></label></div><div id="genCaptionPool"><h3 class="caption-pool-title">Caption root groups</h3><div id="genCaptionClusters"></div></div></section>
-    <section class="generation-module"><h2>Output</h2><div class="generation-fields"><label>Generations per combination<input id="genRepetitions" type="number" min="1" max="10000" value="1"></label><label>Output grouping<select id="genLayout"><option value="single">Single inbox</option><option value="track">By track</option><option value="album">By album</option></select></label></div><p id="genOutput" class="subtle small"></p></section>
+    <section class="generation-module"><h2>Output</h2><div class="generation-fields"><label>Generations per combination<input id="genRepetitions" type="number" min="1" max="10000" value="1"></label><label>Output grouping<select id="genLayout"><option value="single">Single inbox</option><option value="track">By track</option><option value="album">By album</option></select></label></div><label id="genCloudReviewLabel" class="generation-check"><input id="genCloudReview" type="checkbox"> Save takes to private Cloud Review</label><p id="genOutput" class="subtle small"></p></section>
         <details class="generation-advanced">
           <summary>Advanced model and sampling settings</summary>
           <div class="generation-advanced-grid">
@@ -260,7 +260,16 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     }
     invalidate();
   };
-  function purposeNotice(){const experimental=$('genPurpose').value==='experiment';$('genExperimentLabelBox').hidden=!experimental;$('genPurposeNote').textContent=experimental?'Saved separately with timings, hardware and cache data. Listen here, then send only the results you want to review.':'Completed songs enter the review inbox.';if(state.paths)$('genOutput').textContent=experimental?`Experiments: ${state.paths.experiment_root} · one folder per batch. Encoding caches stay with their worker.`:`Inbox: ${state.paths.output_root}. Each generation keeps its FLAC, completed YAML, source and report together until review.`;}
+  function purposeNotice(){
+    const experimental=$('genPurpose').value==='experiment',cloud=!experimental&&$('genCloudReview').checked;
+    $('genExperimentLabelBox').hidden=!experimental;
+    $('genCloudReviewLabel').hidden=experimental;
+    $('genPurposeNote').textContent=experimental?'Saved separately with timings, hardware and cache data. Listen here, then send only the results you want to review.':cloud?'Completed takes enter private Cloud Review.':'Completed songs enter the review inbox.';
+    if(state.paths)$('genOutput').textContent=experimental?`Experiments: ${state.paths.experiment_root} · one folder per batch. Encoding caches stay with their worker.`:cloud?
+      (state.paths.cloud_review_paired?'Audio is staged until the private R2 upload is verified.':'Connect this desktop to Cloud Studio to use this destination.'):
+      `Inbox: ${state.paths.output_root}. Each generation keeps its FLAC, completed YAML, source and report together until review.`;
+  }
+  $('genCloudReview').onchange=invalidate;
   $('genPurpose').onchange=()=>{if($('genPurpose').value==='experiment'&&$('genSeedPolicy').value==='preserve')$('genSeedPolicy').value='shared';invalidate();};
   async function save(){return api('/generation/preferences',preferences());}
   async function reloadWorkers(refresh=false){const current=$('genWorker').value;state.workers=(await api('/generation/workers'+(refresh?'?refresh=true':''))).workers;$('genWorker').replaceChildren(new Option('All available workers · shared queue','auto'),...state.workers.map(w=>new Option(workerLabel(w),w.id)));$('genWorker').value=state.workers.some(w=>w.id===current)?current:'auto';state.resolved=null;refreshChoices();invalidate();}
@@ -382,6 +391,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     const requestedWorker = $('genWorker').value;
     const body = {
       purpose: $('genPurpose').value,
+      cloud_review: $('genPurpose').value==='production'&&$('genCloudReview').checked,
       experiment_label: $('genExperimentLabel').value.trim(),
       input_root: loadedRoot || '',
       worker_id: requestedWorker,

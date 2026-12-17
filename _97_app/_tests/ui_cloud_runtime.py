@@ -118,7 +118,30 @@ def check(folder,url):
     client.request('/api/cloud/tasks/'+queued['id']+'/progress',{'lease':claimed['lease'],'progress':{'phase':'checking','fraction':.25}})
     assert client.request('/api/preparation/processing')['running']==1
     client.request('/api/cloud/tasks/'+queued['id']+'/cancel',{})
-    print('Real Workers ASGI, sign-in, D1 revisions/leases, private R2 uploads, gzip manifests and streaming ranges passed.')
+    review_payload=deepcopy(payload);gid='a'*64
+    review_payload['recording'].update(generation_id=gid,song_key='11')
+    review_payload['yaml']['metadata']['song_id']='11'
+    review_payload['records']=[{'table':'generations','values':{'id':gid,'audio_id':'audio','song_id':'song',
+        'metadata_key':'runtime-review-fixture','original_filename':'review.flac','original_directory':'Cloud Review',
+        'created_at':'2026-12-17T00:00:00Z'}}]
+    assert client.request('/api/collaboration/ingest',review_payload)['generation_id']==gid
+    owner=Client(url);owner_headers={'Origin':url,'Cookie':login_cookie}
+    admin='/api/cloud/admin/users'
+    assert owner.request(admin,{'username':'reviewer','display_name':'Reviewer','tracks':['11'],'permissions':['review']},headers=owner_headers)['saved']
+    invite=owner.request(admin+'/reviewer/invite',{},headers=owner_headers)
+    credentials={'username':'reviewer','password':'local-reviewer-password'}
+    assert owner.request('/api/cloud/setup-account',{**credentials,'code':invite['code']},headers={'Origin':url})['configured']
+    guest_login=Request(url+'/api/cloud/login',data=json.dumps(credentials).encode(),headers={'Origin':url,'Content-Type':'application/json'})
+    with urlopen(guest_login,timeout=20) as response:
+        assert json.load(response)['role']=='scoped'
+        guest_headers={'Origin':url,'Cookie':response.headers['Set-Cookie'].split(';',1)[0]}
+    assert owner.request('/api/collaboration/takes',headers=guest_headers)['takes']==[]
+    take='/api/collaboration/takes/'+gid
+    owner.request(take+'/share',{'shared':True},headers=owner_headers)
+    assert owner.request(take+'/audio',headers={**guest_headers,'Range':'bytes=0-6'},raw=True)==b'example'
+    review=owner.request(take+'/review',{'audio_quality':4,'composition':5,'consistency':4,'realism':3},headers=guest_headers)
+    assert review['revision']==1
+    print('Real Workers sign-in, D1 revisions and permissions, private R2 uploads and scoped audio access passed.')
 
 
 def main():

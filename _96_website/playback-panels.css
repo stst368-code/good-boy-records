@@ -319,6 +319,10 @@ html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape])
   padding: 3px !important;
   font-size: 11px !important;
 }
+html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) #utilityNav #staffEntryButton {
+  white-space: normal;
+  line-height: 1.15;
+}
 html.gbr-player:is([data-player-layout=portrait],[data-player-layout=landscape]) .rack-pages {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));

@@ -104,7 +104,8 @@ class Bridge:
             ORDER BY CASE WHEN b.updated_at IS NOT NULL AND lower(replace(s.title,' ','-'))='good-boy-records' THEN 0
                           WHEN p.status IN ('selected','published') THEN 1 ELSE 2 END,
                      coalesce(b.updated_at,p.selected_at) DESC,g.id""")
-        errors=[]
+        from .generation_upload import upload_pending
+        errors=upload_pending(self.prep.db,client,self.root/'_02_generation'/'_runtime'/'cloud-review',self.stop)
         if not state.get('bookmark_sync') and any(row['bookmarked_at'] and row['status'] not in {'selected','published'} for row in rows):
             errors.append('Update the hosted Cloud Studio to sync bookmarks')
         for row in rows:

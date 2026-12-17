@@ -38,6 +38,25 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_accounts (
 CREATE TABLE IF NOT EXISTS gbr_cloud_account_invites (
  username TEXT PRIMARY KEY,code_sha256 TEXT NOT NULL,expires REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_member_profiles (
+ username TEXT PRIMARY KEY,display_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('scoped','studio')),
+ enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),permissions_json TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO gbr_cloud_member_profiles VALUES('alex','Alex','studio',1,'[]',0);
+CREATE TABLE IF NOT EXISTS gbr_cloud_member_tracks (
+ username TEXT NOT NULL REFERENCES gbr_cloud_member_profiles(username),song_key TEXT NOT NULL,
+ PRIMARY KEY(username,song_key)
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_review_takes (
+ generation_id TEXT PRIMARY KEY REFERENCES gbr_cloud_projects(generation_id),song_key TEXT NOT NULL,
+ shared INTEGER NOT NULL DEFAULT 0 CHECK(shared IN (0,1)),created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gbr_cloud_review_by_track ON gbr_cloud_review_takes(song_key,shared);
+CREATE TABLE IF NOT EXISTS gbr_cloud_take_reviews (
+ generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
+ review_json TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,
+ PRIMARY KEY(generation_id,username)
+);
 CREATE TABLE IF NOT EXISTS gbr_desktop_host (
  slot INTEGER PRIMARY KEY CHECK(slot=1),device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
  last_seen REAL NOT NULL,snapshot_json TEXT NOT NULL DEFAULT '{}'

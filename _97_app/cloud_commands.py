@@ -45,7 +45,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','api.py','auth.py','codec.py','controller_api.py','core.py','dictionary.py','runtime.py','publication.py','images.py','video.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py']:
         shutil.copyfile(SOURCE/name,package/name)
     shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))
@@ -84,7 +84,7 @@ def build(destination=None):
         if path.is_file() and path.name!='sw.js':
             release.update(path.relative_to(public).as_posix().encode());release.update(path.read_bytes())
     worker=public/'sw.js'
-    worker.write_text(worker.read_text(encoding='utf-8').replace('gbr-cloud-shell-v2','gbr-cloud-shell-'+release.hexdigest()[:16]),encoding='utf-8')
+    worker.write_text(worker.read_text(encoding='utf-8').replace('gbr-cloud-shell-v3','gbr-cloud-shell-'+release.hexdigest()[:16]),encoding='utf-8')
     shutil.copyfile(SOURCE/'pyproject.toml',destination/'pyproject.toml')
     shutil.copyfile(SOURCE/'schema.sql',destination/'schema.sql')
     shutil.copyfile(ROOT/'_97_app/_windows_cloud_deploy.py',destination/'_windows_cloud_deploy.py')

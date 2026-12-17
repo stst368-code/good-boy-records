@@ -1,5 +1,5 @@
-const SHELL='gbr-cloud-shell-v2',DATA='gbr-cloud-offline-v1';
-const PUBLIC_ASSETS=new Set(['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css']);
+const SHELL='gbr-cloud-shell-v3',DATA='gbr-cloud-offline-v1';
+const PUBLIC_ASSETS=new Set(['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css','/api/preparation/lyric-assets/lighting.js']);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const response=await fetch('/shell-assets.json',{cache:'no-store'});if(!response.ok)throw Error('Offline app files are unavailable');
  const paths=await response.json(),cache=await caches.open(SHELL);await cache.addAll(paths);
@@ -9,14 +9,22 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
  await self.clients.claim();
 })()));
 self.addEventListener('fetch',event=>{
- const request=event.request,url=new URL(request.url);if(request.method!=='GET'||url.origin!==location.origin)return;
+ const request=event.request,url=new URL(request.url);if(url.origin!==location.origin)return;
+ if(request.method==='POST'&&['/api/cloud/login','/api/cloud/logout'].includes(url.pathname)){
+  event.respondWith((async()=>{
+   const response=await fetch(request);
+   if(response.ok&&(url.pathname.endsWith('/logout')||(await response.clone().json()).role==='scoped'))await caches.delete(DATA);
+   return response;
+  })());return;
+ }
+ if(request.method!=='GET')return;
  const api=url.pathname.startsWith('/api/')&&!PUBLIC_ASSETS.has(url.pathname);
- const never=url.pathname.startsWith('/api/controller/')||/^\/api\/cloud\/(session|login|setup-account|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing(?:\?|$)/.test(url.pathname)||url.pathname==='/api/releases/activity';
+ const never=/^\/api\/(?:controller|collaboration)\//.test(url.pathname)||/^\/api\/cloud\/(session|login|setup-account|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing$/.test(url.pathname)||url.pathname==='/api/releases/activity';
  if(never)return;
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
-   if(response.ok&&response.status===200&&(!api||response.headers.get('content-type')?.includes('application/json'))){const cache=await caches.open(api?DATA:SHELL);await cache.put(request,response.clone());}
+   if(response.ok&&response.status===200&&(!api||(response.headers.get('X-GBR-Offline')==='1'&&response.headers.get('content-type')?.includes('application/json')))){const cache=await caches.open(api?DATA:SHELL);await cache.put(request,response.clone());}
    return response;
   }catch(error){
    const cached=await caches.match(new Request(request.url));if(!cached)throw error;

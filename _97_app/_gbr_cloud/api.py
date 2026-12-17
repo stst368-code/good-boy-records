@@ -12,13 +12,13 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.responses import JSONResponse,Response,StreamingResponse
 
-from .auth import session,session_ok,password_ok,account_password_hash
+from .access import account,public_account,scoped_access,username
+from .auth import session,session_claims,session_matches,password_ok
 from .codec import canonical,sha,put_json,get_json,MAX_JSON
 from .core import CloudStudio,Conflict,now
 from _gbr_preparation.mastering import preset_catalogue
 
 COOKIE='gbr_cloud_session'
-ACCOUNTS={'simon':'Simon','alex':'Alex'}
 PUBLIC_ASSETS={'/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css','/api/preparation/lyric-assets/lighting.js'}
 
 
@@ -58,18 +58,25 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         database,objects,key,encoded=bindings(request)
         if not key or not encoded:return JSONResponse({'detail':'Studio sign-in has not been configured'},status_code=503)
         public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol','/api/cloud/setup-account'}
-        request.state.device=None;request.state.owner=False;request.state.user=None
+        request.state.device=None
+        request.state.profile=None
+        s=CloudStudio(database,objects)
         token=request.headers.get('authorization','')
         if token.startswith('Bearer '):
-            row=await CloudStudio(database,objects).one('SELECT id FROM gbr_cloud_devices WHERE token_sha256=? AND revoked=0',(sha(token[7:].encode()),))
+            row=await s.one('SELECT id FROM gbr_cloud_devices WHERE token_sha256=? AND revoked=0',(sha(token[7:].encode()),))
             if row:request.state.device=row['id']
         cookie=request.cookies.get(COOKIE,'')
-        if cookie and session_ok(cookie,key,encoded):request.state.user='simon'
-        elif cookie:
-            alex=await CloudStudio(database,objects).one("SELECT password_hash FROM gbr_cloud_accounts WHERE username='alex'")
-            if alex and session_ok(cookie,key,alex['password_hash'],'alex'):request.state.user='alex'
-        request.state.owner=request.state.user is not None
-        if not public and not request.state.owner and not request.state.device:
+        claims=session_claims(cookie,key) if cookie else None
+        if claims:
+            profile=await account(s,claims.get('username','simon'),encoded)
+            if profile and profile['enabled'] and session_matches(claims,profile['password_hash'],profile['revision']):
+                request.state.profile=profile
+        profile=request.state.profile
+        request.state.user=profile['username'] if profile else None
+        request.state.owner=bool(profile and profile['role']=='owner')
+        request.state.staff=bool(profile and profile['role'] in ('owner','studio'))
+        request.state.scoped=bool(profile and profile['role']=='scoped' and not request.state.device)
+        if not public and not profile and not request.state.device:
             return JSONResponse({'detail':'Sign in required'},status_code=401)
         if request.method not in {'GET','HEAD','OPTIONS'} and not request.state.device:
             origin=request.headers.get('origin')
@@ -78,9 +85,13 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         # A processor key cannot change authentication or approve new processors.
         if path.startswith('/api/cloud/admin/') and not request.state.owner:
             return JSONResponse({'detail':'Owner sign-in required'},status_code=403)
+        if request.state.scoped and not public:
+            try:await scoped_access(s,request)
+            except HTTPException as error:return JSONResponse({'detail':error.detail},status_code=error.status_code)
         response=await call_next(request)
         response.headers['Cache-Control']='private, no-store'
         response.headers['X-Content-Type-Options']='nosniff'
+        if request.state.staff:response.headers['X-GBR-Offline']='1'
         return response
 
     @app.exception_handler(Conflict)
@@ -95,10 +106,13 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         s=studio(request)
         await s.one('SELECT generation_id FROM gbr_cloud_projects LIMIT 1')
         await s.one('SELECT table_name FROM _gbr_payload_refs LIMIT 1')
-        return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1}
+        return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1,'paired':bool(request.state.device),
+                'cloud_review':bool(await s.one("SELECT 1 FROM sqlite_schema WHERE name='gbr_cloud_review_takes'"))}
 
     from .controller_api import router as controller_router
     app.include_router(controller_router(studio,body))
+    from .members import issue_invite,router as member_router,setup
+    app.include_router(member_router(studio,body))
 
     @app.post('/api/cloud/login')
     async def login(request:Request):
@@ -110,47 +124,32 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if limit['attempts']>10:raise HTTPException(429,'Too many attempts; wait five minutes')
         value=await body(request)
         supplied=value.get('password','')
-        username=str(value.get('username','simon')).strip().casefold()
-        if username=='alex':
-            row=await studio(request).one("SELECT password_hash FROM gbr_cloud_accounts WHERE username='alex'")
-            encoded=row['password_hash'] if row else None
-        if username not in ACCOUNTS or not encoded or not isinstance(supplied,str) or len(supplied)>512 or not await password_ok(supplied,encoded):
+        name=username(value.get('username','simon'))
+        profile=await account(studio(request),name,encoded)
+        # Use the same derivation path for unknown names so login also avoids a timing-based account list.
+        password_hash=profile['password_hash'] if profile and profile['password_hash'] else encoded
+        valid=isinstance(supplied,str) and len(supplied)<=512 and await password_ok(supplied,password_hash)
+        if not valid or not profile or not profile['enabled'] or not profile['password_hash']:
             raise HTTPException(401,'Incorrect Studio username or password')
-        response=JSONResponse({'signed_in':True,'username':ACCOUNTS[username]})
-        response.set_cookie(COOKIE,session(key,encoded,username),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
+        response=JSONResponse(public_account(profile))
+        response.set_cookie(COOKIE,session(key,password_hash,name,profile['revision']),max_age=14*86400,secure=True,httponly=True,samesite='strict',path='/')
         return response
 
     @app.get('/api/cloud/session')
-    async def current_session(request:Request):return {'signed_in':request.state.owner,'device':request.state.device,'username':ACCOUNTS.get(request.state.user)}
+    async def current_session(request:Request):
+        return {**(public_account(request.state.profile) if request.state.profile else {'signed_in':False,'username':None}),
+                'device':request.state.device}
 
     @app.post('/api/cloud/admin/invite-alex')
     async def invite_alex(request:Request):
         s=studio(request)
         if await s.one("SELECT 1 FROM gbr_cloud_accounts WHERE username='alex'"):
             raise Conflict('Alex already has a Studio sign-in')
-        code=secrets.token_urlsafe(24)
-        await s.db.batch([("INSERT INTO gbr_cloud_account_invites VALUES('alex',?,?) ON CONFLICT(username) DO UPDATE SET code_sha256=excluded.code_sha256,expires=excluded.expires",
-                           (sha(code.encode()),time.time()+900))])
-        return {'code':code,'expires_in':900}
+        return await issue_invite(s,'alex',900)
 
     @app.post('/api/cloud/setup-account')
     async def setup_account(request:Request):
-        s=studio(request);value=await body(request,4096)
-        code,password=value.get('code'),value.get('password')
-        if not isinstance(password,str) or not 12<=len(password)<=512:raise ValueError('Use a password of 12–512 characters')
-        if not isinstance(code,str) or len(code)!=32:raise HTTPException(403,'Invalid or expired setup code')
-        code_hash=sha(code.encode())
-        match="SELECT 1 FROM gbr_cloud_account_invites WHERE username='alex' AND code_sha256=? AND expires>?"
-        if not await s.one(match,(code_hash,time.time())):raise HTTPException(403,'Invalid or expired setup code')
-        hashed=await account_password_hash(password)
-        try:
-            await s.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS('+match+") AND NOT EXISTS(SELECT 1 FROM gbr_cloud_accounts WHERE username='alex') THEN 1 ELSE 0 END",(code_hash,time.time())),
-                              ("INSERT INTO gbr_cloud_accounts VALUES('alex',?)",(hashed,)),
-                              ("DELETE FROM gbr_cloud_account_invites WHERE username='alex'",()),('DELETE FROM gbr_cloud_guards',())])
-        except Exception as error:
-            if 'CHECK constraint' in str(error):raise HTTPException(403,'Invalid or expired setup code') from error
-            raise
-        return {'username':'Alex','configured':True}
+        return await setup(studio(request),await body(request,4096))
 
     @app.post('/api/cloud/logout')
     async def logout():
@@ -233,29 +232,13 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
                FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id''')}
     @app.post('/api/cloud/selection/{gid}')
     async def select_recording(gid:str,request:Request):
-        s=studio(request);await s.manifest(gid);value=await body(request);status=value.get('status')
-        if status not in {'selected','not_selected'}:raise ValueError('Choose selected or not selected')
-        expected=value.get('expected_status')
-        if expected is not None and expected not in {'selected','not_selected'}:raise ValueError('Invalid expected publishing status')
-        compare_stamp='expected_updated_at' in value;stamp=now()
-        result=await s.one("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
-            SELECT ?,?,CASE WHEN ?='selected' THEN ? END,?
-            WHERE (? IS NULL OR coalesce((SELECT status FROM publishing_selection WHERE generation_id=?),'not_selected')=?)
-              AND (?=0 OR (SELECT updated_at FROM publishing_selection WHERE generation_id=?) IS ?)
-            ON CONFLICT(generation_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,
-              selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)
-            WHERE publishing_selection.status NOT IN ('published',excluded.status)
-            RETURNING status""",(gid,status,status,stamp,stamp,expected,gid,expected,compare_stamp,gid,value.get('expected_updated_at')))
-        if not result and (expected is not None or compare_stamp):
-            result=await s.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
-            if not result or result['status']!=status:raise Conflict('Publishing status changed elsewhere. Refresh the recording before retrying.')
-        return {'updated':True}
+        return await studio(request).select_recording(gid,await body(request))
 
     @app.post('/api/cloud/uploads')
     async def begin_upload(request:Request):
         import re
         s=studio(request);value=await body(request)
-        digest=value.get('sha256') or '';size=value.get('size');owner='owner' if request.state.owner else request.state.device
+        digest=value.get('sha256') or '';size=value.get('size');owner='owner' if request.state.staff else request.state.device
         if (digest and not re.fullmatch('[a-f0-9]{64}',digest)) or type(size) is not int or not 0<size<=(2*1024**3 if request.state.device else 128*1024**2):raise ValueError('Invalid multipart upload')
         # Stage privately until verified; a bad retry must never overwrite an
         # already registered source with the same declared checksum.
@@ -268,7 +251,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
 
     @app.put('/api/cloud/uploads/{identifier}/{part}')
     async def upload_part(identifier:str,part:int,request:Request):
-        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.owner else request.state.device))
+        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.staff else request.state.device))
         if not row or row['created']<time.time()-86400:raise KeyError('Multipart upload expired')
         if not 1<=part<=256:raise ValueError('Invalid upload part')
         raw=bytearray()
@@ -282,7 +265,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
 
     @app.post('/api/cloud/uploads/{identifier}/complete')
     async def end_upload(identifier:str,request:Request):
-        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.owner else request.state.device))
+        s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_uploads WHERE id=? AND device_id=?',(identifier,'owner' if request.state.staff else request.state.device))
         if not row:raise KeyError('Multipart upload not found')
         parts=json.loads(row['parts_json'])
         if [p['partNumber'] for p in parts]!=list(range(1,len(parts)+1)):raise ValueError('Multipart upload has missing parts')
@@ -316,9 +299,11 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return await s.dispatch_action(identifier,action,value)
 
     @app.get('/api/preparation/projects')
-    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):return await studio(request).projects(focused,published,flagged_only)
+    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):
+        return await studio(request).projects(focused,published,flagged_only,
+            member=request.state.user if request.state.scoped else None)
     @app.post('/api/preparation/sync')
-    async def refresh(request:Request):return await studio(request).projects()
+    async def refresh(request:Request):return await projects(request)
     @app.get('/api/preparation/effects')
     async def effects():return preset_catalogue()
     @app.get('/api/releases/library/settings')
@@ -381,16 +366,16 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def references():return {'references':[]}
     @app.get('/api/preparation/processing')
     @app.get('/api/releases/activity')
-    async def processing(request:Request):return await studio(request).processing()
+    async def processing(request:Request):return await studio(request).processing(member=request.state.user if request.state.scoped else None)
     @app.post('/api/preparation/processing/resume')
-    async def resume(request:Request):return await studio(request).processing()
+    async def resume(request:Request):return await processing(request)
     @app.post('/api/preparation/tasks/{identifier}/retry')
     @app.post('/api/releases/activity/{identifier}/retry')
     async def retry(identifier:str,request:Request):return await studio(request).dispatch_action(identifier,'retry',{})
     @app.get('/api/preparation/projects/{gid}/song-project')
     async def project(gid:str,request:Request,revision:str|None=None,artifact:str|None=None):return await studio(request).project(gid,revision)
     @app.post('/api/preparation/projects/{gid}/song-project')
-    async def save(gid:str,request:Request):return await studio(request).save_project(gid,await body(request))
+    async def save(gid:str,request:Request):return await studio(request).save_project(gid,await body(request),scoped=request.state.scoped)
     @app.get('/api/preparation/projects/{gid}/track-censorship')
     async def track_censorship(gid: str, request: Request):
         return {'phrases':await studio(request).track_censor_rules(gid)}
@@ -506,9 +491,13 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             status=206
         headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1),'ETag':'"'+asset['sha256']+'"'}
         if status==206:headers['Content-Range']=f"bytes {start}-{end}/{asset['size_bytes']}"
+        if request.method=='HEAD':return Response(status_code=status,media_type=asset['mime'],headers=headers)
         return StreamingResponse(s.bucket.chunks(asset['key'],start,end-start+1),status_code=status,media_type=asset['mime'],headers=headers)
 
-    @app.get('/api/preparation/audio/{gid}')
+    from .collaboration import router as collaboration_router
+    app.include_router(collaboration_router(studio,body,media))
+
+    @app.api_route('/api/preparation/audio/{gid}',methods=['GET','HEAD'])
     async def audio(gid:str,request:Request,artifact:str|None=None):
         head,_=await studio(request).manifest(gid)
         if artifact:
@@ -521,6 +510,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def sound_audio(identifier:str,request:Request):return await media(request,identifier)
     @app.get('/api/preparation/sounds')
     async def sounds(request:Request):
+        if request.state.scoped:return {'sounds':[]}
         rows=await studio(request).db.all("SELECT id,metadata_json FROM gbr_cloud_assets WHERE kind='sound_clip' ORDER BY rowid")
         return {'sounds':[{'id':r['id'],**json.loads(r['metadata_json'])} for r in rows]}
 

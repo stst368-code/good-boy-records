@@ -4,15 +4,23 @@ import {initWorkerStatus} from '/static/worker-status.js';
 import {cloudWorkerQueue,initWorkerWorkspace,loadWorkerSources} from '/static/worker-workspace.js';
 import {renderChoice,processingKind} from '/static/cloud-controls.js';
 import {initDesktop} from '/desktop.js';
+import {initTeam} from '/team.js';
+import {initCloudReview} from '/cloud-review.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let toastTimer,prep,published=false;
+let toastTimer,prep,session;
+const staff=()=>session?.role==='owner'||session?.role==='studio';
+const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
 function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
 function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
 async function send(path,body){
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
- if(!response.ok){const error=Error(value.detail||'Studio request failed ('+response.status+')');error.status=response.status;throw error;}
+ if(!response.ok){
+  const error=Error(value.detail||'Studio request failed ('+response.status+')');error.status=response.status;
+  if(error.status===401&&session&&navigator.onLine&&path!=='/cloud/login')lockSession();
+  throw error;
+ }
  if(body===undefined&&!navigator.onLine&&path.startsWith('/preparation/projects?'))value.projects=value.projects.filter(p=>offlineRecordings().includes(p.generation_id));
  return value;
 }
@@ -22,8 +30,7 @@ async function api(path,body){
  }
  try{return await send(path,body);}
  catch(error){
-  if(error.status===401){q('cloudLogin').hidden=false;throw error;}
-  if(body!==undefined&&/\/song-project$/.test(path)&&!error.status){
+  if(staff()&&body!==undefined&&/\/song-project$/.test(path)&&!error.status){
    const pending=queued();pending[path]=body;localStorage.setItem('gbr-cloud-outbox',JSON.stringify(pending));
    clearTimeout(syncRetry);syncRetry=setTimeout(flush,15000);
    throw Error('Offline: this version is saved on this device and will sync after reconnection.');
@@ -35,10 +42,13 @@ let flushing=null,syncRetry=null;
 async function flush(){
  // navigator.onLine is advisory: some mobile browsers miss the reconnect
  // event. A queued save retries the actual request and keeps its CAS guard.
- if(!Object.keys(queued()).length)return;if(flushing)return flushing;
+ if(!staff()||!Object.keys(queued()).length)return;
+ if(session.offline)return reconnect();
+ if(flushing)return flushing;
  clearTimeout(syncRetry);
  flushing=(async()=>{
   for(const [path,body] of Object.entries(queued())){
+   if(!staff())return;
    try{
     const result=await send(path,body),latest=queued();
     if(JSON.stringify(latest[path])===JSON.stringify(body))delete latest[path];
@@ -53,21 +63,53 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-async function show(options={}){
- localStorage.setItem('gbr-cloud-offline-access','1');
- desktop.close();q('desktopTab').hidden=false;q('desktopTab').removeAttribute('aria-current');
- q('cloudLogin').hidden=true;q('preparationView').hidden=false;
- prep||=initPreparation({api,toast});
- await prep.open(published?{library:true}:options);
- activity.enable(true);workerStatus.enable(true);await flush();
-}
-async function showPreparation(options){
+const tabViews={cloudReviewTab:'cloudReview',preparationTab:'preparationView',publishedTab:'preparationView',desktopTab:'cloudDesktop'};
+function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
- published=false;q('preparationTab').setAttribute('aria-current','page');q('publishedTab').removeAttribute('aria-current');
- await show(options);
+ desktop.close();review.close();prep?.close();
+ for(const [id,element] of Object.entries(tabViews)){
+  q(element).hidden=true;q(id).removeAttribute('aria-current');
+ }
+ q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');
 }
-const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:showPreparation});
+async function showPreparation(options={}){
+ const published=Boolean(options.published||options.library);
+ if(!can(published?'edit_published':'prepare'))throw Error('This account cannot edit this recording.');
+ view(published?'publishedTab':'preparationTab');
+ prep||=initPreparation({api,toast,access:staff()?null:session.permissions});
+ await prep.open(options);
+}
+async function showReview(){
+ view('cloudReviewTab');await review.open(session);
+}
+async function clearOffline(){
+ localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');
+ await globalThis.caches?.delete('gbr-cloud-offline-v1');
+}
+function lockSession(){
+ session=null;void clearOffline();location.reload();
+}
+function paintAccess(){
+ q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
+ q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
+ q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
+ for(const id of ['desktopTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
+ q('cloudTeamButton').hidden=session.role!=='owner';
+ q('cloudWorkerTabs').querySelector('[aria-controls=cloudWorkerSetup]').hidden=session.role!=='owner';
+ workerStatus.enable(staff());activity.enable(can('prepare')||can('edit_published')||can('publish'));
+ network();
+}
+async function show(account){
+ session=account;
+ if(staff())localStorage.setItem('gbr-cloud-offline-access','1');
+ else await clearOffline();
+ paintAccess();
+ await (staff()?showPreparation():showReview());await flush();
+}
+const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
+const team=initTeam({send,toast});
+const review=initCloudReview({send,api,openPreparation:showPreparation});
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
  for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active;}
@@ -97,19 +139,32 @@ const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async(
   const desktopWorkers=host.value?.online?host.value.snapshot?.workers||[]:[];
   return [...(paired.value?.devices||[]),...desktopWorkers];
  },open:async()=>{q('cloudWorkersDialog').showModal();workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
-q('loginForm').onsubmit=async event=>{event.preventDefault();try{await send('/cloud/login',{username:q('loginUsername').value,password:q('loginPassword').value});q('loginPassword').value='';await show();}catch(error){q('loginMessage').textContent=error.message;}};
-q('alexSetup').onsubmit=async event=>{event.preventDefault();const form=event.target;try{
- const {code,password}=Object.fromEntries(new FormData(form));await send('/cloud/setup-account',{code:code.trim(),password});
- form.reset();q('loginUsername').value='Alex';q('alexSetupMessage').textContent='Alex can now sign in.';
-}catch(error){q('alexSetupMessage').textContent=error.message;}};
-q('cloudInviteAlex').onclick=async()=>{try{const value=await send('/cloud/admin/invite-alex',{});q('cloudInviteMessage').textContent=`Alex setup code ${value.code} expires in 15 minutes.`;}catch(error){q('cloudInviteMessage').textContent=error.message;}};
-q('desktopTab').onclick=()=>{
- for(const audio of q('preparationView').querySelectorAll('audio'))audio.pause();
- q('preparationView').hidden=true;q('preparationTab').removeAttribute('aria-current');q('publishedTab').removeAttribute('aria-current');
- q('desktopTab').setAttribute('aria-current','page');desktop.open();
+q('loginForm').onsubmit=async event=>{
+ event.preventDefault();
+ try{
+  const account=await send('/cloud/login',{username:q('loginUsername').value,password:q('loginPassword').value});
+  q('loginPassword').value='';await show(account);
+ }catch(error){if(session)toast(error.message);else q('loginMessage').textContent=error.message;}
 };
+const setupForm=q('accountSetupForm'),invite=new URLSearchParams(location.hash.slice(1));
+if(invite.has('setup')&&invite.has('code')){
+ setupForm.elements.username.value=invite.get('setup');setupForm.elements.code.value=invite.get('code');
+ q('accountSetup').open=true;history.replaceState(null,'',location.pathname+location.search);
+}
+setupForm.onsubmit=async event=>{
+ event.preventDefault();
+ try{
+  const {username,code,password}=Object.fromEntries(new FormData(setupForm));
+  await send('/cloud/setup-account',{username,code:code.trim(),password});
+  setupForm.reset();q('accountSetup').open=false;q('loginUsername').value=username;
+  q('loginMessage').textContent='Password set. Sign in to Studio.';q('loginPassword').focus();
+ }catch(error){q('accountSetupMessage').textContent=error.message;}
+};
+q('cloudTeamButton').onclick=()=>{q('cloudDeviceDialog').close();void team.open();};
+q('cloudReviewTab').onclick=()=>showReview().catch(e=>toast(e.message));
+q('desktopTab').onclick=()=>{try{view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
 q('preparationTab').onclick=()=>showPreparation().catch(e=>toast(e.message));
-q('publishedTab').onclick=async()=>{published=true;q('publishedTab').setAttribute('aria-current','page');q('preparationTab').removeAttribute('aria-current');await show().catch(e=>toast(e.message));};
+q('publishedTab').onclick=()=>showPreparation({library:true}).catch(e=>toast(e.message));
 async function devices(){
  const value=await send('/cloud/devices');
  paintDevices(value.devices);workerStatus.refresh();
@@ -135,7 +190,7 @@ q('cloudWorkerTimings').onclick=async()=>{
 
 q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
-q('cloudLogout').onclick=async()=>{await send('/cloud/logout',{});localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');await caches.delete('gbr-cloud-offline-v1');location.reload();};
+q('cloudLogout').onclick=async()=>{try{await send('/cloud/logout',{});session=null;await clearOffline();location.reload();}catch(error){toast(error.message);}};
 q('offlineDownload').onclick=async()=>{
  const gid=q('prepProject')?.value;if(!gid)return toast('Choose a recording first.');
  const button=q('offlineDownload');button.disabled=true;
@@ -154,9 +209,31 @@ q('offlineDownload').onclick=async()=>{
   toast('Recording downloaded for offline editing on this device.');
  }catch(error){toast(error.message);}finally{button.disabled=false;button.textContent='Download for offline';}
 };
-function network(){q('cloudNetwork').textContent=navigator.onLine?'':'Offline · edits stay on this device';}
-window.addEventListener('online',()=>{network();flush();});window.addEventListener('offline',network);network();
-window.addEventListener('focus',flush);document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush();});
+function network(){q('cloudNetwork').textContent=navigator.onLine?'':staff()?'Offline · edits stay on this device':'Offline · reconnect to access Studio';}
+let reconnecting=false;
+async function reconnect(){
+ network();
+ if(!session?.offline){await flush();return;}
+ if(reconnecting)return;
+ reconnecting=true;
+ try{
+  const account=await send('/cloud/session');
+  if(account.role!=='owner'&&account.role!=='studio'){lockSession();return;}
+  session=account;paintAccess();await flush();
+ }catch(error){
+  if(!error.status||error.status>=500){clearTimeout(syncRetry);syncRetry=setTimeout(reconnect,15000);}
+  else if(error.status!==401)toast(error.message);
+ }
+ finally{reconnecting=false;}
+}
+window.addEventListener('online',reconnect);window.addEventListener('offline',network);network();
+window.addEventListener('focus',reconnect);document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect();});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(e=>toast(e.message));
 q('cloudDictionary').onclick=async()=>{try{const {openCensorship}=await import('/static/censorship.js');await openCensorship({api,toast});}catch(error){toast(error.message);}};
-try{await send('/cloud/session');await show();}catch(error){if(!navigator.onLine&&localStorage.getItem('gbr-cloud-offline-access'))await show().catch(e=>toast(e.message));else if(error.status!==401)q('loginMessage').textContent=error.message;}
+try{
+ const account=await send('/cloud/session');
+ if(account.signed_in&&!invite.has('setup'))await show(account);
+}catch(error){
+ if(!navigator.onLine&&localStorage.getItem('gbr-cloud-offline-access'))await show({username:'Offline Studio',role:'studio',permissions:[],offline:true}).catch(e=>toast(e.message));
+ else if(error.status!==401)q('loginMessage').textContent=error.message;
+}

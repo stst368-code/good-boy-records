@@ -3,8 +3,9 @@
 <link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/listening.css"><link rel="stylesheet" href="/static/mobile.css"><link rel="stylesheet" href="/tools/preparation/preparation.css"><link rel="stylesheet" href="/cloud.css">
 <link rel="stylesheet" href="/static/worker-workspace.css">
 </head><body>
-<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="preparationTab" aria-current="page">Preparation</button><button id="publishedTab">Published</button><button id="desktopTab" hidden>Desktop</button><button id="offlineDownload">Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="workersButton" hidden>Workers <span data-worker-count>—/—</span></button><button id="activityButton">Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings">Settings</button></header>
+<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="cloudReviewTab" hidden>Review</button><button id="preparationTab" hidden>Preparation</button><button id="publishedTab" hidden>Published</button><button id="desktopTab" hidden>Desktop</button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="workersButton" hidden>Workers <span data-worker-count>—/—</span></button><button id="activityButton" hidden>Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings" hidden>Settings</button></header>
 <main id="preparationView" hidden></main>
+<main id="cloudReview" hidden></main>
 <main id="cloudDesktop" hidden>
   <header><h1>Desktop Studio</h1><span id="desktopOnline" role="status">Connecting…</span></header>
   <p id="desktopMessage" role="status"></p><p id="desktopPending"></p>
@@ -13,6 +14,7 @@
       <label>Track<select id="desktopSong" name="file" required></select></label>
       <label>Worker<select id="desktopWorker" name="worker_id" required></select></label>
       <label>Repetitions<input type="number" name="repetitions" value="1" min="1" max="100" required></label>
+      <label class="cloud-check"><input type="checkbox" name="cloud_review"> Save takes to private Cloud Review</label>
       <button type="submit">Queue generation</button>
     </form>
     <ul id="desktopRuns"></ul><ul id="desktopRequests"></ul>
@@ -61,13 +63,15 @@
   <audio id="captureAudio" controls preload="none" hidden></audio>
   <div id="captureClips"></div>
 </dialog><div id="toast" role="status" hidden></div>
-<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>Your studio, wherever you are</h1><label>Account<select id="loginUsername" autocomplete="username"><option>Simon</option><option>Alex</option></select></label><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p id="loginMessage" role="status"></p></form>
-<details class="cloud-account-setup"><summary>Set up Alex</summary><form id="alexSetup">
+<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>GBR Studio</h1><label>Account<input id="loginUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="Simon" maxlength="40" required></label><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p id="loginMessage" role="status"></p></form>
+<details class="cloud-account-setup" id="accountSetup"><summary>Set up your account</summary><form id="accountSetupForm">
+  <label>Account<input name="username" autocomplete="username" autocapitalize="none" maxlength="40" required></label>
   <label>Setup code<input name="code" maxlength="32" required></label>
   <label>Choose password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required></label>
-  <button type="submit">Set up sign-in</button><p id="alexSetupMessage" role="status"></p>
+  <button type="submit">Set up sign-in</button><p id="accountSetupMessage" role="status"></p>
 </form></details></section>
-<dialog id="cloudDeviceDialog"><header><h2>Settings</h2><button data-close>Close</button></header><button id="cloudOfflineDownload">Download recording for offline</button><p>Playback and manual timeline editing work offline. Save a version to queue its sync. Alignment, rendering and publishing need a connection.</p><button id="cloudDictionary">Censorship dictionary</button><button id="cloudInviteAlex">Create Alex setup code</button><p id="cloudInviteMessage" role="status"></p><button id="cloudLogout">Sign out</button></dialog>
+<dialog id="cloudDeviceDialog"><header><h2>Settings</h2><button data-close>Close</button></header><p id="cloudAccountName"></p><div class="cloud-actions"><button id="cloudOfflineDownload">Download recording for offline</button><button id="cloudDictionary">Censorship dictionary</button><button id="cloudTeamButton" hidden>Team</button><button id="cloudLogout">Sign out</button></div></dialog>
+<dialog id="cloudTeamDialog" aria-labelledby="cloudTeamTitle"></dialog>
 <dialog id="cloudWorkersDialog" aria-label="Workers"><header><h2>Workers</h2><button data-close>Close</button></header><div id="cloudWorkerTabs" class="worker-global-tabs" role="tablist" aria-label="Worker management">
 <button type="button" role="tab" aria-selected="true" aria-controls="cloudWorkerOverview">All workers</button>
 <button type="button" role="tab" aria-selected="false" aria-controls="cloudWorkerJobs">Jobs</button>

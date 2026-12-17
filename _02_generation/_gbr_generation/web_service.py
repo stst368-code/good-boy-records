@@ -57,6 +57,14 @@ class GenerationService:
     def experimental(self):
         return self.root / '_02_generation' / '_experiments'
 
+    @property
+    def cloud_device(self):
+        return self.root/'_97_app'/'_runtime'/'cloud-device.json'
+
+    def output_root(self,spec):
+        if spec.get('cloud_review_origin'):return self.runtime/'cloud-review'
+        return self.experimental if spec.get('purpose')=='experiment' else self.generated
+
     def register_inbox(self):
         with self.review.config_lock:
             if self.generated.resolve() not in self.review.config.inputs:
@@ -112,7 +120,7 @@ class GenerationService:
                 'storage_region': saved.get('storage_region', os.environ.get('AWS_DEFAULT_REGION', 'auto')),
                 'has_api_key': bool(self.runpod.credential.get()),
                 'has_storage_key': bool(self.secrets.get('s3_secret_key') or os.environ.get('AWS_SECRET_ACCESS_KEY')),
-                'shared_database_ready': self.shared_ready()}
+                'shared_database_ready': self.shared_ready(),'cloud_review_paired':self.cloud_device.is_file()}
 
     def remember(self, data):
         connection = normalize(data['connection']) if data.get('connection') is not None else None
@@ -166,6 +174,18 @@ class GenerationService:
         data=deepcopy(data)
         from .purpose import purpose, label
         run_purpose, experiment_label = purpose(data), label(data)
+        cloud_review_origin=None
+        if data.get('cloud_review'):
+            if run_purpose!='production':raise ValueError('Cloud Review is available for production batches')
+            if not self.cloud_device.is_file():raise ValueError('Connect this desktop to Cloud Studio before choosing R2 output')
+            from _gbr_cloud.client import Client
+            cloud=Client.load(self.cloud_device)
+            health=cloud.request('/api/cloud/health')
+            if not health.get('cloud_review'):
+                raise ValueError('Update hosted Cloud Studio before choosing Cloud Review output')
+            if not health.get('paired'):
+                raise ValueError('Pair this desktop with Cloud Studio before choosing R2 output')
+            cloud_review_origin=cloud.url
         pool=self.workers.pool() if data.get('worker_id') in {'auto','all'} else None
         worker = None
         if data.get('worker_id'):
@@ -225,6 +245,7 @@ class GenerationService:
         spec = {'defaults': parameters, 'execution': execution(connection, data.get('encoding_cache', 'prefer')),
                 'purpose': run_purpose, 'experiment_label': experiment_label,
                 'model_revision': None if connection['backend']=='comfyui' else data.get('model_revision') or SMOKE_MODEL_REVISION}
+        if cloud_review_origin:spec['cloud_review_origin']=cloud_review_origin
         for key in ('rerun', 'parent_review_generation_id', 'request_id'):
             if data.get(key):
                 spec[key] = data[key]
@@ -485,7 +506,7 @@ class GenerationService:
         return {'token': token, 'caption_skipped':data.get('_caption_skipped',[]), 'inputs': [record.summary() for record in checked], 'ready': sum(record.ready for record in checked),
                 'invalid': sum(not record.ready for record in checked),
                 'purpose': spec['purpose'], 'experiment_label': spec['experiment_label'],
-                'output_root': str(self.experimental if spec['purpose'] == 'experiment' else self.generated),
+                'output_root': str(self.output_root(spec)),
                 'generation_count': sum(len(r.planned_runs or [{}]) for r in checked if r.ready),
                 'execution': spec['execution'], 'parameters': spec['defaults'], 'worker_id': self.previews[token]['worker_id']}
 
@@ -545,7 +566,7 @@ class GenerationService:
                 raise ValueError('A selected recipe is being published in Writing; finish that publication and check the batch again')
             manifest = prepare_batch(preview['checked'], preview['spec'], self.runtime / 'batches', self.review.config.database,
                 input_root=preview['root'], error_policy='drop' if skip_errors else 'cancel', selection=preview['selection'],
-                output_root=self.experimental if preview['spec'].get('purpose') == 'experiment' else self.generated,
+                output_root=self.output_root(preview['spec']),
                 output_layout=preview['layout'])
             del self.previews[token]
             batch_id = manifest.parent.name
@@ -556,7 +577,7 @@ class GenerationService:
                 policy=json.loads(db.execute('SELECT policy_json FROM generation_batches WHERE id=?',(batch_id,)).fetchone()[0])
                 policy['automatic_workers']=bool(preview.get('workers'))
                 db.execute('UPDATE generation_batches SET policy_json=? WHERE id=?',(json_text(policy),batch_id))
-            if preview['spec'].get('purpose') != 'experiment':
+            if preview['spec'].get('purpose') != 'experiment' and not preview['spec'].get('cloud_review_origin'):
                 self.register_inbox()
             if preview.get('workers'):
                 eligible={o['worker_id'] for r in preview['checked'] if r.ready for c in r.planned_runs or [] for o in c.get('worker_options') or []}

@@ -52,6 +52,7 @@ class Submissions:
             raise ValueError('Open GBR with the shared database before generating')
         request = dict(request)
         identifier = request.pop('submission_key', None) or uuid.uuid4().hex
+        if request.get('cloud_review') is False:request.pop('cloud_review')
         raw = json_text(request)
         with closing(self.database()) as db, db:
             previous = db.execute('SELECT request_json FROM generation_submissions WHERE id=?', (identifier,)).fetchone()
@@ -202,7 +203,7 @@ class Checking:
             selection={**context['selection'],'submission_id':self.id,'submission_cursor':self.index}
             path=prepare_batch(ready,context['spec'],self.g.runtime/'batches',self.g.review.config.database,
                 input_root=context['root'],error_policy='drop',selection=selection,
-                output_root=self.g.experimental if context['spec']['purpose']=='experiment' else self.g.generated,
+                output_root=self.g.output_root(context['spec']),
                 output_layout=context['layout'],append_to=path)
             self.batch_id=path.parent.name
             # Record the committed segment before launching any controller.
@@ -212,7 +213,7 @@ class Checking:
                 policy=json.loads(db.execute('SELECT policy_json FROM generation_batches WHERE id=?',(self.batch_id,)).fetchone()[0])
                 policy['automatic_workers']=bool(context['workers'])
                 db.execute('UPDATE generation_batches SET policy_json=? WHERE id=?',(json_text(policy),self.batch_id))
-            if context['spec']['purpose']!='experiment':self.g.register_inbox()
+            if context['spec']['purpose']!='experiment' and not context['spec'].get('cloud_review_origin'):self.g.register_inbox()
             self.g.dispatcher.changed([self.batch_id])
             workers=context['workers'] or [{'id':context['worker_id'],'connection':context['connection'],'launcher':context['launcher']}]
             eligible={o['worker_id'] for record in ready for run in record.planned_runs for o in run.get('worker_options') or []}

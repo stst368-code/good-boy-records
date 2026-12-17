@@ -31,8 +31,6 @@ def snap_points(envelope, step):
 
 
 def waveform(preparation, gid, artifact=None, *, ready=True):
-    import numpy as np
-    import soundfile as sf
     from _review.util import atomic_text
 
     preparation.require()
@@ -47,6 +45,16 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
         raise ValueError('Waveform cache cannot be a symbolic link')
     if cache.is_file():
         return json.loads(cache.read_text(encoding='utf-8'))
+    result=source_waveform(source,checksum)
+    directory.mkdir(parents=True, exist_ok=True)
+    atomic_text(cache, canonical(result))
+    return result
+
+
+def source_waveform(source,checksum):
+    import numpy as np
+    import soundfile as sf
+
     info = sf.info(source)
     # Align display buckets with the finer energy windows so boundaries never
     # drift at block joins. Both representations come from the same decoding pass.
@@ -92,7 +100,7 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
         fine_rows.append(np.array([[fine_tail[:,0].min(),fine_tail[:,1].max()]]))
     fine = np.concatenate(fine_rows) if fine_rows else np.empty((0,2))
     packed = np.rint(np.clip(fine,-1,1)*32767).astype('<i2').tobytes()
-    result = {'format': 'gbr-waveform-v2', 'source_sha256': checksum, 'duration': info.duration,
+    return {'format': 'gbr-waveform-v2', 'source_sha256': checksum, 'duration': info.duration,
               'sample_rate': info.samplerate, 'channels': info.channels, 'peaks': peaks,
               'peak_step': count/info.samplerate, 'snap_resolution': hop/info.samplerate,
               'snap_points': snap_points(envelope, hop/info.samplerate),
@@ -101,6 +109,3 @@ def waveform(preparation, gid, artifact=None, *, ready=True):
               'light_energy':[round(r/max_light,7) if max_light else 0 for r in light_rms],
               'sample_peak_dbfs': 20*math.log10(maximum) if maximum else None,
               'rms_dbfs': 10*math.log10(squares/samples) if squares and samples else None}
-    directory.mkdir(parents=True, exist_ok=True)
-    atomic_text(cache, canonical(result))
-    return result

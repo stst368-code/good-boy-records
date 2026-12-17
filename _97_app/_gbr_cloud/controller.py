@@ -56,7 +56,8 @@ class DesktopController:
         if time.monotonic() >= self._catalogue_due:
             inputs=self.generation.catalogue()['inputs']
             self._catalogue=[{'file':row['relative'],'title':row['title'],
-                              'version':row.get('variant_name') or row.get('version') or Path(row['relative']).stem}
+                              'version':row.get('variant_name') or row.get('version') or Path(row['relative']).stem,
+                              'song_key':row.get('song_id')}
                              for row in inputs if row['exists']]
             self._catalogue_due=time.monotonic()+60
         submissions=self.generation.submissions.listing()['submissions']
@@ -166,7 +167,6 @@ class DesktopController:
     def apply(self, user, action, value, identifier, *, recovered=False):
         from _gbr_generation.workers import is_local, restart_comfy
         if action in {'worker_queue','generation_schedule','local_processing_schedule'}:
-            if user not in ('simon','alex'):raise ValueError('Unknown Studio account')
             from _gbr_generation.jobs import Jobs
             jobs=Jobs(self.generation)
             if action=='worker_queue':
@@ -177,8 +177,8 @@ class DesktopController:
                 return data
             if action=='generation_schedule':return jobs.schedule(value['job_id'],value['change'])
             return self.prep.processing.schedule(value['job_id'],value['change'])
-        if action=='generate':
-            return self.generate(value,identifier)
+        if action in ('generate','generate_review'):
+            return self.generate(value,identifier,scoped=action=='generate_review')
         if action in {'start_comfy','restart_comfy'}:
             worker=self.generation.workers.get(value.get('worker_id'))
             connection=worker['connection']
@@ -189,7 +189,6 @@ class DesktopController:
             report=self.generation.workers.query(worker,activate=True)
             if not report.get('online'):raise ValueError(report.get('error') or 'ComfyUI is unavailable')
             return {'online':True,'recovered':recovered}
-        if user not in ('simon','alex'):raise ValueError('Unknown Studio account')
         rid=self.review.queues.select(user.title())['id']
         if action.startswith('capture_'):
             return self.capture(action,value,rid)
@@ -225,7 +224,7 @@ class DesktopController:
         if source is None:raise FileNotFoundError('Recording unavailable on the desktop')
         return {'track':track,'media':self.media(source,kind='review',audio_id=track['audio_id'])}
 
-    def generate(self, value, identifier):
+    def generate(self, value, identifier, *, scoped=False):
         from _gbr_generation.web_api import Submit
         keys=('id','status','queued','checked','total','invalid','batch_id')
         if self.db.one('SELECT 1 FROM generation_submissions WHERE id=?',(identifier,)):
@@ -233,6 +232,7 @@ class DesktopController:
             return {key:saved[key] for key in keys}
         registry=self.generation.workers
         eligible=[worker for worker in registry.entries() if worker['enabled'] and worker['connection']['backend']!='runpod_serverless'
+                  and (not scoped or worker['connection']['backend']=='comfyui')
                   and (not worker.get('runpod') or worker['runpod']['state']=='RUNNING')]
         requested=value.get('worker_id')
         if requested=='auto':
@@ -244,12 +244,15 @@ class DesktopController:
         else:
             worker=next((entry for entry in eligible if entry['id']==requested),None)
             if worker is None:raise ValueError('Choose an enabled desktop or running dedicated worker')
-        available={row['relative'] for row in self.generation.catalogue()['inputs'] if row['exists']}
+        available={row['relative']:row['song_id'] for row in self.generation.catalogue()['inputs'] if row['exists']}
         file=value.get('file'); repetitions=value.get('repetitions',1)
         if not isinstance(file,str) or file not in available or type(repetitions) is not int or not 1<=repetitions<=100:
             raise ValueError('Choose a catalogue track and between 1 and 100 repetitions')
+        if scoped and available[file]!=value.get('song_key'):
+            raise ValueError('The writing input no longer belongs to the assigned track')
         spec=Submit.model_validate({'input_root':'','worker_id':worker['id'],'files':[file],
-                                   'experiments':{'repetitions':repetitions},'submission_key':identifier})
+                                   'experiments':{'repetitions':repetitions},'submission_key':identifier,
+                                   'cloud_review':scoped or value.get('cloud_review') is True})
         row=self.generation.submissions.submit(spec.model_dump())
         return {key:row[key] for key in keys}
 

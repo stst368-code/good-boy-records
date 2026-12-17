@@ -4,7 +4,8 @@ import {detailFromAudio} from './waveform-tools.js';
 
 // The draft player auditions arrangement edits and samples. FFmpeg renders the
 // complete mastering chain for the processed audition and release master.
-export function createSongPlayer({getProject,sourceUrl,getStemAssets=()=>null,toast,onTick}){
+const soundUrl=id=>'/api/preparation/sounds/'+encodeURIComponent(id)+'/audio';
+export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemAssets=()=>null,toast,onTick}){
  let context=null,sourceBuffer=null,sourceKey='',position=0,anchor=0,playing=false,loading=0;
  let nodes=[],timer=null,scheduled=new Set(),musicBus=null,masterBus=null;
  const decoded=new Map(),pending=new Map();
@@ -93,7 +94,7 @@ export function createSongPlayer({getProject,sourceUrl,getStemAssets=()=>null,to
    segment.mode==='normal'?segment.start+from-segment.at:from-segment.at,end-from);
  }
  async function scheduleSound(event,now,ticket){
-  const clip=await buffer('/api/preparation/sounds/'+encodeURIComponent(event.clip_id)+'/audio');
+  const clip=await buffer(clipUrl(event.clip_id));
   if(!playing||ticket!==loading)return;
   const from=Math.max(event.position,time()),end=Math.min(duration(getProject()),event.position+event.duration,stopAt??Infinity);
   if(end<=from)return;

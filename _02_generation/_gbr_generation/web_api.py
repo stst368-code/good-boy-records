@@ -114,6 +114,7 @@ class LabRecipe(Body):
 class Preview(Body):
     input_root: str
     purpose: Literal['production','experiment'] = 'production'
+    cloud_review: StrictBool = False
     experiment_label: str = Field(default='',max_length=160)
     connection: Connection | None = None
     worker_id: str | None = Field(default=None, max_length=2100)

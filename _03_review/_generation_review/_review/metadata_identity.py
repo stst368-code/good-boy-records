@@ -8,6 +8,7 @@ def worker_intermediate(path):
     for i,p in enumerate(parts):
         if p=='_02_generation' and i+1<len(parts) and parts[i+1] in {'_runtime','runtime'}:
             tail=parts[i+2:]
+            if 'cloud-review' in tail:return True
             # Early CLI versions published complete bundles under outputs.
             # Keep those readable; an outputs folder inside an attempt is raw.
             return not ('outputs' in tail and 'attempts' not in tail and 'app_jobs' not in tail)

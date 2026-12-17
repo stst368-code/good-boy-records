@@ -132,7 +132,7 @@ class CloudStudio:
         if not ref:return []
         return [('INSERT INTO _gbr_payload_refs(table_name,row_id,column_name,reference_json) SELECT \'processing_tasks\',rowid,\'recipe_json\',? FROM processing_tasks WHERE id=?',(canonical(ref),identifier))]
 
-    async def save_project(self,gid,body):
+    async def save_project(self,gid,body,*,scoped=False):
         head,manifest=await self.manifest(gid);current=await self.project(gid)
         if body.get('parent_revision_id')!=current['revision_id']:raise Conflict('This song was saved elsewhere. Reload its latest version before saving')
         if body.get('source_sha256')!=head['source_sha256'] or body.get('input_artifact_id')!=current['source_artifact_id']:
@@ -148,7 +148,10 @@ class CloudStudio:
             if not await self.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='artwork_layer' AND json_extract(metadata_json,'$.layer_role')=?",(identifier,gid,role)):
                 raise ValueError('Choose a matching background, middle or foreground layer belonging to this recording')
         clips={}
-        for identifier in {s['clip_id'] for s in clean['sounds']}:
+        sound_ids={sound['clip_id'] for sound in clean['sounds']}
+        if scoped and sound_ids-{sound['clip_id'] for sound in current['project']['sounds']}:
+            raise ValueError('Choose sounds already attached to this recording')
+        for identifier in sound_ids:
             clip=await self.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND kind='sound_clip'",(identifier,))
             if not clip:raise ValueError('Sound clip is unavailable')
             clips[identifier]=clip['sha256'];meta=json.loads(clip['metadata_json'])
@@ -213,7 +216,7 @@ class CloudStudio:
             return identifier+'-0'
         return None
 
-    async def projects(self,focused=None,published=False,flagged_only=True):
+    async def projects(self,focused=None,published=False,flagged_only=True,*,member=None):
         rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
             ,(SELECT t.id FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
@@ -221,9 +224,10 @@ class CloudStudio:
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
-            WHERE p.status IN ('selected','published')
-               OR (?=0 AND json_extract(c.source_json,'$.recording.bookmarked')=1)
-            ORDER BY c.updated_at DESC,g.id''',(flagged_only,))
+            WHERE (p.status IN ('selected','published') OR (?=0 AND json_extract(c.source_json,'$.recording.bookmarked')=1))
+              AND (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks m ON m.song_key=t.song_key
+                    WHERE t.generation_id=g.id AND t.shared=1 AND m.username=?))
+            ORDER BY c.updated_at DESC,g.id''',(flagged_only,member,member))
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
         for row in rows:
@@ -254,6 +258,27 @@ class CloudStudio:
                 value['artworks']=[{'id':a['id'],'created_at':row['updated_at']} for a in assets if a['kind'] in {'cover_artwork','album_artwork'}]
             result.append(value)
         return {'enabled':True,'projects':result,'ffmpeg':True,'cloud':True,'reference_root':'','worker_root':''}
+
+    async def select_recording(self,gid,value):
+        # Source selection remains a private publication flag until a release job succeeds.
+        await self.manifest(gid)
+        status=value.get('status')
+        if status not in ('selected','not_selected'):raise ValueError('Choose selected or not selected')
+        expected=value.get('expected_status')
+        if expected is not None and expected not in ('selected','not_selected'):raise ValueError('Invalid expected publishing status')
+        compare_stamp='expected_updated_at' in value;stamp=now()
+        result=await self.one("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
+            SELECT ?,?,CASE WHEN ?='selected' THEN ? END,?
+            WHERE (? IS NULL OR coalesce((SELECT status FROM publishing_selection WHERE generation_id=?),'not_selected')=?)
+              AND (?=0 OR (SELECT updated_at FROM publishing_selection WHERE generation_id=?) IS ?)
+            ON CONFLICT(generation_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,
+              selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)
+            WHERE publishing_selection.status NOT IN ('published',excluded.status)
+            RETURNING status""",(gid,status,status,stamp,stamp,expected,gid,expected,compare_stamp,gid,value.get('expected_updated_at')))
+        if not result and (expected is not None or compare_stamp):
+            result=await self.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+            if not result or result['status']!=status:raise Conflict('Publishing status changed elsewhere. Refresh the recording before retrying.')
+        return {'updated':True}
 
     async def enqueue(self,gid,kind,body,*,expected_revision=None):
         head,manifest=await self.manifest(gid);project=await self.project(gid)
@@ -591,7 +616,7 @@ class CloudStudio:
             raise
         return {'generation_id':gid,'ready':True,'revision_id':head}
 
-    async def processing(self):
+    async def processing(self,*,member=None):
         await self.recover()
         rows=await self.db.all('''SELECT t.id,t.generation_id,t.kind,t.status,t.created_at,t.started_at,t.completed_at,t.error,t.telemetry_json,
             d.pickup,d.worker_id,s.title,
@@ -602,13 +627,16 @@ class CloudStudio:
             FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=t.generation_id
-            LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id ORDER BY t.rowid DESC LIMIT 100''')
+            LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
+            WHERE (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes take JOIN gbr_cloud_member_tracks m ON m.song_key=take.song_key
+                   WHERE take.generation_id=t.generation_id AND take.shared=1 AND m.username=?))
+            ORDER BY t.rowid DESC LIMIT 100''',(member,member))
         for row in rows:
             row['telemetry']=json.loads(row.pop('telemetry_json') or '{}')
             row['telemetry']['message']=row['telemetry'].get('message') or ('Waiting for a suitable connected machine' if row['pickup']=='automatic' else 'Deferred — manual start required')
             row['progress']=row['telemetry'];row['retry']=row['status'] in {'failed','interrupted'}
         running=sum(r['status']=='running' for r in rows);waiting=sum(r['status']=='waiting' for r in rows)
-        devices=await self.devices()
+        devices=[] if member else await self.devices()
         return {'tasks':rows,'items':rows,'running':running,'waiting':waiting,'pending':waiting,'failed':sum(r['status']=='failed' for r in rows),
                 'workers':[{**d,'device':', '.join(d.get('capabilities',[])),'available':not d.get('busy')} for d in devices if d['online']],
                 'worker_configured':True,'paired':True,'cloud':True,'groups':[],'issues':sum(r['status']=='failed' for r in rows)}

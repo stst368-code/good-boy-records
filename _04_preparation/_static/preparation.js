@@ -2,8 +2,9 @@ import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
 import {initWorkbench} from './workbench.js';
 import {initVideoStudio} from './video-studio.js';
-export function initPreparation({api,toast}){
+export function initPreparation({api,toast,access=null}){
  const root=document.getElementById('preparationView');
+ const scoped=access!==null,can=permission=>!scoped||access.includes(permission);
  root.innerHTML=`
  <header class="prep-heading prep-page-heading">
   <h1>Preparation</h1>
@@ -122,12 +123,12 @@ export function initPreparation({api,toast}){
  const completing = new Set();
  const flagging = new Set();
  const artifactUrl = id => '/api/preparation/artifacts/' + encodeURIComponent(id);
- q('prepFlaggedOnly').checked=localStorage.getItem('gbr-preparation-flagged')!=='false';
+ q('prepFlaggedOnly').checked=!scoped&&localStorage.getItem('gbr-preparation-flagged')!=='false';
  const flaggedOnly=()=>!libraryMode&&q('prepFlaggedOnly').checked;
  q('prepReleaseVisibility').onchange=()=>{releaseDestinationFor=selected;};
  const handle=fn=>async()=>{try{await fn()}catch(error){toast(error.message)}};
  const getTime=()=>timeline.time(),isPlaying=()=>timeline.isPlaying(),pause=()=>timeline.pause(),play=()=>timeline.play(),seek=time=>timeline.seek(time);
- const timeline=initSongEditor({root,api,toast,getMix:()=>mix(),setMix:(settings,stem)=>loadMix(settings,Boolean(stem)),
+ const timeline=initSongEditor({root,api,toast,scoped,getMix:()=>mix(),setMix:(settings,stem)=>loadMix(settings,Boolean(stem)),
   getStems:()=>q('prepUseStems').checked?workingStems(project())?.id:null,
   getArtwork:()=>q('prepReleaseArtwork').value,
   setArtwork:id=>{coverChoices.set(selected,id);q('prepReleaseArtwork').value=id;showCover();},
@@ -153,13 +154,18 @@ export function initPreparation({api,toast}){
  function historyButtons(){studio.history(mixUndo.length,mixRedo.length,()=>mixHistory(true),()=>mixHistory(false));}
  function saveDraft(){
   if(editing)drafts.set(editing,{mix:readMix(),stems:q('prepUseStems').checked,start:Number(q('prepStart').value)});
-  try{localStorage.setItem('gbr-mix-drafts-v2',JSON.stringify([...drafts].slice(-50)));}catch{}
+  if(!scoped)try{localStorage.setItem('gbr-mix-drafts-v2',JSON.stringify([...drafts].slice(-50)));}catch{}
  }
- try{for(const [id,draft] of JSON.parse(localStorage.getItem('gbr-mix-drafts-v2')||'[]'))drafts.set(id,draft);}catch{}
+ if(!scoped)try{for(const [id,draft] of JSON.parse(localStorage.getItem('gbr-mix-drafts-v2')||'[]'))drafts.set(id,draft);}catch{}
  historyButtons();
  q('prepHistoryHeading').before(q('prepComplete').closest('section'));
  const video=initVideoStudio({root,api,toast,getArtwork:()=>q('prepReleaseArtwork').value,getAudio:()=>timeline.artifact(),pauseSong:()=>timeline.pause()});
- const workbench=initWorkbench(root,timeline);
+ const workbench=initWorkbench(root,timeline,{scoped});
+ if(scoped){
+  root.querySelector('#prepHistoryHeading a').hidden=true;
+  root.querySelector('.workbench-workers').hidden=true;
+  for(const selector of ['.song-library-heading','#songSoundSearch','#songImportStatus','#songSoundList'])root.querySelector(selector).hidden=true;
+ }
  const project=()=>projects.find(p=>p.generation_id===selected);
  timeline.onSourceChange(async artifact => {
   setPreview(null);
@@ -340,9 +346,9 @@ export function initPreparation({api,toast}){
  }
  const privateBookmark = p => p?.bookmarked && p.status==='not_selected';
  function updatePublishButton(p) {
-  const canFlag=cloudProjects&&p?.ready&&privateBookmark(p);
+  const canFlag=can('flag')&&cloudProjects&&p?.ready&&privateBookmark(p);
   q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
-  q('prepComplete').hidden=Boolean(canFlag);
+  q('prepComplete').hidden=Boolean(canFlag)||!can(libraryMode?'edit_published':'publish');
   q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing first':'';
   q('prepFlagForPublishing').hidden=!canFlag;
   q('prepFlagForPublishing').disabled=flagging.has(selected);
@@ -453,8 +459,8 @@ export function initPreparation({api,toast}){
   q('prepYamlCaption').textContent=value.metadata.caption||'No caption stored';
   q('prepYamlLyrics').textContent=value.metadata.lyrics||'No lyrics stored';
   q('prepYamlRaw').textContent=value.yaml||'No original YAML stored';
-  q('prepIdentity').hidden=libraryMode;
-  if(!libraryMode){
+  q('prepIdentity').hidden=libraryMode||scoped;
+  if(!libraryMode&&!scoped){
    const catalogue=await api(`/preparation/projects/${encodeURIComponent(id)}/identity`);
    if(request!==yamlSequence||id!==selected)return;
    identity=catalogue;
@@ -504,7 +510,7 @@ export function initPreparation({api,toast}){
    q('prepRaw').src='/api/preparation/audio/'+encodeURIComponent(selected)+(source?'?'+new URLSearchParams({artifact:source}):'');
   }
   history();
-  video.update(p);
+  if(!scoped)video.update(p);
   let songError=p?.yaml_error||'';
   if(p?.ready&&!songError){
    try{
@@ -580,10 +586,11 @@ export function initPreparation({api,toast}){
  });
  q('prepFlagForPublishing').onclick=handle(async()=>{
   const id=selected;
-  if(!cloudProjects||!privateBookmark(project())||flagging.has(id))return;
+  if(!can('flag')||!cloudProjects||!privateBookmark(project())||flagging.has(id))return;
   flagging.add(id);updatePublishButton(project());
   try{
-   await api('/cloud/selection/'+encodeURIComponent(id),{status:'selected',expected_status:'not_selected'});
+   if(scoped)await api('/collaboration/takes/'+encodeURIComponent(id)+'/flag',{});
+   else await api('/cloud/selection/'+encodeURIComponent(id),{status:'selected',expected_status:'not_selected'});
    if(selected===id)await refresh();
    toast('Flagged for publishing.');
   }finally{flagging.delete(id);updatePublishButton(project());}
@@ -592,7 +599,7 @@ export function initPreparation({api,toast}){
   if(!timeline.canSwitch())throw Error('Wait for the current song save to finish');
   timeline.releaseReady();
   const id=selected,sequence=openSequence,published=libraryMode,onBack=back;
-  if(completing.has(id)||privateBookmark(project()))return;
+  if(!can(published?'edit_published':'publish')||completing.has(id)||privateBookmark(project()))return;
   const options={master_id:timeline.artifact()||null,artwork_id:q('prepReleaseArtwork').value||null,
    include_flac:q('prepIncludeFlac').checked,visibility:q('prepReleaseVisibility').value};
   if(!options.visibility)throw Error('Choose the website destination in Artwork & release.');
@@ -660,7 +667,7 @@ export function initPreparation({api,toast}){
    input.checked=!input.checked;
    throw Error('Wait for the current song save to finish before changing the filter');
   }
-  localStorage.setItem('gbr-preparation-flagged',String(input.checked));
+  if(!scoped)localStorage.setItem('gbr-preparation-flagged',String(input.checked));
   await Promise.all([refresh(),processingQueue()]);
  });
  async function pollProcessing() {

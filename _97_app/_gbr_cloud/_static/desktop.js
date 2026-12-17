@@ -101,7 +101,8 @@ export function initDesktop({send, toast}) {
 
   q('desktopGenerate').onsubmit=action(async event=>{
     const form=event.target;
-    const payload={file:form.elements.file.value,worker_id:form.elements.worker_id.value,repetitions:form.elements.repetitions.valueAsNumber};
+    const payload={file:form.elements.file.value,worker_id:form.elements.worker_id.value,repetitions:form.elements.repetitions.valueAsNumber,
+      cloud_review:form.elements.cloud_review.checked};
     const row=await command('generate',payload,{waitForResult:false});
     q('desktopMessage').textContent=online?`Generation request ${row.id.slice(0,8)} queued.`:'Generation queued. The desktop is offline.';
     await refresh();

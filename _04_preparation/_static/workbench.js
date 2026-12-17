@@ -1,11 +1,12 @@
-const panels=[
+const toolPanels=[
  ['sounds','Sounds'],['effects','Effects'],['lyrics','Lyrics'],['release','Artwork & release'],['video','Video'],
  ['queue','Processing'],['versions','Versions'],['details','Track details'],
 ];
 
 // Keep one editor, transport and playhead. Existing tools are docked below it,
 // retaining their state and handlers instead of building competing editors.
-export function initWorkbench(root,timeline){
+export function initWorkbench(root,timeline,{scoped=false}={}){
+ const panels=scoped?toolPanels.filter(([name])=>name!=='video'):toolPanels;
  const find=selector=>root.querySelector(selector),editor=find('.song-editor');
  const dock=document.createElement('div');dock.className='workbench-dock';
  const tabs=document.createElement('div');tabs.className='workbench-tabs';tabs.role='tablist';tabs.setAttribute('aria-label','Timeline tools');
@@ -30,6 +31,7 @@ export function initWorkbench(root,timeline){
   queue:flatten(find('#prepQueue')),versions:flatten(find('.song-versions')),
   details:flatten(find('#prepYamlDetails')),
  };
+ if(scoped)sources.video.hidden=true;
  const releaseOptions=find('.prep-complete'),finish=find('#prepComplete'),flag=find('#prepFlagForPublishing');
  const releaseFields=document.createElement('div');releaseFields.className='workbench-release-options';
  releaseOptions.querySelector('h2').remove();

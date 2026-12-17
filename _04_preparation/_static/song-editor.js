@@ -14,7 +14,7 @@ let lyricClipboard=null;
 const clipboardType='application/x-gbr-lyrics+json';
 const clipboardText=clip=>clip.words.map(w=>w.text).join(' ');
 
-export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwork,setArtworkLayers,getStems}){
+export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArtwork,setArtwork,setArtworkLayers,getStems}){
  let timelineHeight=360,leadTop=120,backingTop=196,lyricBottom=270,wordHeight=25,wordPitch=27,laneGeometry=[];
  const transport=(suffix='')=>`<div class="song-transport song-playback" role="group" aria-label="${suffix?'Playback below timeline':'Playback above timeline'}"><output id="songClock${suffix}" class="song-clock">0:00 / 0:00</output><button id="songPlay${suffix}" class="song-play" aria-label="Play song${suffix?' (below timeline)':''}">▶ Play</button><button id="songFollow${suffix}" class="secondary song-follow" aria-label="Follow playhead${suffix?' (below timeline)':''}" aria-pressed="true">Follow</button><label class="song-speed"><span>Speed <output id="songSpeedValue${suffix}">100%</output></span><div class="song-speed-track"><input id="songSpeed${suffix}" type="range" min="0" max="160" step="1" value="80" aria-label="Playback speed${suffix?' (below timeline)':''}" aria-valuetext="100%"><div class="song-speed-ticks" aria-hidden="true"><span>20%</span><span>100%</span><span>150%</span></div></div></label><div class="song-history"><button id="songUndo${suffix}" class="secondary" title="Undo entire edit · Ctrl+Z" aria-label="Undo${suffix?' (below timeline)':''}">↶ Undo</button><button id="songRedo${suffix}" class="secondary" title="Redo entire edit · Ctrl+Shift+Z" aria-label="Redo${suffix?' (below timeline)':''}">↷ Redo</button></div></div>`;
  const host=globalThis.document.createElement('section');host.className='song-editor prep-card';host.setAttribute('aria-label','Song timeline editor');
@@ -68,7 +68,8 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
  const endpoint=(suffix='')=>'/preparation/projects/'+encodeURIComponent(gid)+suffix;
  const sourceUrl=()=>'/api/preparation/audio/'+encodeURIComponent(gid)+(data?.source_artifact_id?'?'+new URLSearchParams({artifact:data.source_artifact_id}):'');
  try{q('songWaveformDetail').value=localStorage.getItem('gbr-waveform-detail')||'auto';}catch{}
- const player=createSongPlayer({getProject:()=>document,sourceUrl,getStemAssets:id=>{const task=row?.tasks?.find(t=>t.id===id),assets=task?.artifacts||[];const vocal=assets.find(a=>a.kind==='stem_vocals'&&a.available),backing=assets.find(a=>a.kind==='stem_accompaniment'&&a.available);return vocal&&backing?{vocals:'/api/preparation/artifacts/'+encodeURIComponent(vocal.id),accompaniment:'/api/preparation/artifacts/'+encodeURIComponent(backing.id)}:null;},toast,onTick:()=>clock()});
+ const clipUrl=scoped?id=>'/api/preparation/sounds/'+encodeURIComponent(id)+'/audio?'+new URLSearchParams({recording:gid}):undefined;
+ const player=createSongPlayer({getProject:()=>document,sourceUrl,clipUrl,getStemAssets:id=>{const task=row?.tasks?.find(t=>t.id===id),assets=task?.artifacts||[];const vocal=assets.find(a=>a.kind==='stem_vocals'&&a.available),backing=assets.find(a=>a.kind==='stem_accompaniment'&&a.available);return vocal&&backing?{vocals:'/api/preparation/artifacts/'+encodeURIComponent(vocal.id),accompaniment:'/api/preparation/artifacts/'+encodeURIComponent(backing.id)}:null;},toast,onTick:()=>clock()});
  const preview=createSongPreview({host,getWords:previewCensoredWords,getTime:()=>player.time(),getDuration:()=>duration(document),getMetadata:()=>row});
  const lights=createLightPreview(host);
  host.querySelector('.song-preview-row').append(preview.section,lights.panel);
@@ -120,8 +121,10 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    undo:undo.slice(),redo:redo.slice(),viewStart,viewSpan,range:{...range},releaseMaster};
   sessionDrafts.set(gid,draft);
   try{
-   if(dirty)localStorage.setItem('gbr-song-draft:'+gid,JSON.stringify({revision_id:revision,source_sha256:data.source_sha256,project:document,dirty:true}));
-   else localStorage.removeItem('gbr-song-draft:'+gid);
+   if(!scoped){
+    if(dirty)localStorage.setItem('gbr-song-draft:'+gid,JSON.stringify({revision_id:revision,source_sha256:data.source_sha256,project:document,dirty:true}));
+    else localStorage.removeItem('gbr-song-draft:'+gid);
+   }
    localDraftStored=true;
   }catch{localDraftStored=false;}
  }
@@ -463,9 +466,10 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
      <label>This generation<select data-key="censor_override"><option value="auto" ${!word.censor_override||word.censor_override==='auto'?'selected':''}>Automatic · track and global rules</option><option value="always" ${word.censor_override==='always'?'selected':''}>Censor for this gen only</option><option value="never" ${word.censor_override==='never'?'selected':''}>Allow for this gen only</option></select></label>
      <section class="song-censor-info" aria-label="Censorship matches"><strong>${annotation?.modes.length?annotation.modes.map(m=>m==='profanity'?'Profanity':'Corporate').join(' + '):dictionary?'Allowed in both modes':'Loading dictionary…'}</strong><p>${censorSource}</p>${matches.length?'<ul>'+matches.map(h=>`<li>${esc(h.phrase)}${h.indices.length>1?' · phrase: '+esc(h.indices.map(i=>document.words[i].text).join(' ')):''}${h.entry?' · '+esc(h.entry.categories.join(', '))+' · sources: '+esc(h.entry.sources.map(s=>s.id).join(', ')):''}${h.entry?` <button type="button" data-censor-edit="${esc(h.entry_id)}">Edit entry</button>`:''}</li>`).join('')+'</ul>':''}</section>
      <section class="song-censor-classify" aria-label="Censor across takes of this track"><strong>This track · all takes</strong><div class="prep-actions"><button type="button" data-track-censor="${hasTrackRule?'remove':'add'}" ${!trackTerm||trackRulesStatus!=='ready'||trackCensorSaving?'disabled':''}>${hasTrackRule?'Remove track rule':'Censor for track'}</button></div><p class="song-hint">${trackRulesStatus==='unavailable'?'Track rules are unavailable on this Studio connection.':!phrase?esc(phraseError):'Applies to matching lyrics across takes. This generation’s override takes priority.'}</p></section>
-     <section class="song-censor-classify" aria-label="Add lyrics to global censor book"><strong>Global censor book</strong><p>${phrase?'<q>'+esc(phrase)+'</q>':esc(phraseError)}</p><div class="prep-actions"><button type="button" data-censor-classify="profanity" ${!phrase||censorSaving?'disabled':''}>Add as Profanity</button><button type="button" data-censor-classify="corporate" ${!phrase||censorSaving?'disabled':''}>Add as Corporate</button></div><p class="song-hint">Profanity includes Corporate.</p></section>
-     <div class="prep-actions"><button type="button" data-censor-add>Add selection to dictionary</button><button type="button" data-censor-open>Open dictionary</button></div>
+     ${scoped?'':`<section class="song-censor-classify" aria-label="Add lyrics to global censor book"><strong>Global censor book</strong><p>${phrase?'<q>'+esc(phrase)+'</q>':esc(phraseError)}</p><div class="prep-actions"><button type="button" data-censor-classify="profanity" ${!phrase||censorSaving?'disabled':''}>Add as Profanity</button><button type="button" data-censor-classify="corporate" ${!phrase||censorSaving?'disabled':''}>Add as Corporate</button></div><p class="song-hint">Profanity includes Corporate.</p></section>
+     <div class="prep-actions"><button type="button" data-censor-add>Add selection to dictionary</button><button type="button" data-censor-open>Open dictionary</button></div>`}
     </fieldset>`;
+   if(scoped)for(const button of panel.querySelectorAll('[data-censor-edit]'))button.remove();
   }else if(selected.kind==='vocal-cut'){
    const cut=document.vocal_cuts?.find(c=>c.id===selected.id);if(!cut){selected=null;return inspect();}
    q('songInspectorTitle').textContent='Vocal audio removed';
@@ -1192,7 +1196,7 @@ export function initSongEditor({root,api,toast,getMix,setMix,getArtwork,setArtwo
    const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=document.alignment_task_id||value.lyric_task_id;
    const remembered=sessionDrafts.get(gid);
    let draft=remembered;
-   if(!draft){try{draft=JSON.parse(localStorage.getItem('gbr-song-draft:'+gid)||'null');}catch{}}
+   if(!scoped&&!draft){try{draft=JSON.parse(localStorage.getItem('gbr-song-draft:'+gid)||'null');}catch{}}
    if(draft?.source_sha256===value.source_sha256){
     if(draft.dirty===true||(draft.dirty===undefined&&draft.revision_id===revision&&!equivalentDraft(draft.project,document))){document=clone(draft.project);dirty=true;revision=draft.revision_id;undo=draft.undo||[];redo=draft.redo||[];}
     if(draft.revision_id===revision){releaseMaster=draft.releaseMaster||'';if(remembered&&!dirty){undo=remembered.undo||[];redo=remembered.redo||[];}}

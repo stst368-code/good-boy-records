@@ -271,6 +271,14 @@ def record_output(conn, run, state, marker):
     conn.execute("UPDATE generation_runs SET status='succeeded',completed_at=? WHERE id=?", (marker["completed_at"], run["id"]))
 
 
+def verified_output(artifact):
+    path=artifact['uri']
+    if artifact['kind']=='audio' and path.startswith('r2://gbr-studio-data/'):
+        # Cloud Review records its verified ingest receipt before removing the FLAC.
+        return bool(json.loads(artifact['metadata_json']).get('cloud_generation_id'))
+    return Path(path).is_file() and file_sha(path)==artifact['sha256']
+
+
 def recover(manifest_path, run_id, *, remote_stopped=False):
     """Explicitly recover after the operator has stopped the old controller/worker."""
     manifest = verify_plan(manifest_path)
@@ -281,9 +289,10 @@ def recover(manifest_path, run_id, *, remote_stopped=False):
         upgrade_database(conn)
         conn.execute("BEGIN IMMEDIATE")
         if conn.execute('SELECT status FROM generation_runs WHERE id=?', (run_id,)).fetchone()[0] == 'succeeded':
-            artifacts = conn.execute('SELECT uri,sha256 FROM generation_artifacts WHERE run_id=?', (run_id,)).fetchall()
-            if artifacts and all(Path(a['uri']).is_file() and file_sha(a['uri']) == a['sha256'] for a in artifacts):
-                return {'run_id': run_id, 'status': 'succeeded', 'output': str(Path(artifacts[0]['uri']).parent)}
+            artifacts = conn.execute('SELECT kind,uri,sha256,metadata_json FROM generation_artifacts WHERE run_id=?', (run_id,)).fetchall()
+            if artifacts and all(verified_output(a) for a in artifacts):
+                audio=next((a['uri'] for a in artifacts if a['kind']=='audio'),artifacts[0]['uri'])
+                return {'run_id': run_id, 'status': 'succeeded', 'output': audio if audio.startswith('r2://') else str(Path(audio).parent)}
         state = conn.execute("SELECT * FROM generation_execution_state WHERE run_id=?", (run_id,)).fetchone()
         active = conn.execute("SELECT * FROM generation_attempts WHERE run_id=? AND status='running'", (run_id,)).fetchall()
         if any(a["execution_mode"] in {'runpod_dedicated', 'runpod_serverless', 'comfyui'} for a in active) and not remote_stopped:
@@ -320,7 +329,7 @@ def cleanup_outputs(manifest_path, *, runpod_identity=None, worker_id=None):
             if not run or job['attempt_id'] != directory.name:
                 raise ValueError('Cleanup reference differs from the frozen attempt')
             state = conn.execute('SELECT status FROM generation_runs WHERE id=?', (run['id'],)).fetchone()
-            artifacts = conn.execute('SELECT uri,sha256 FROM generation_artifacts WHERE run_id=?', (run['id'],)).fetchall()
+            artifacts = conn.execute('SELECT kind,uri,sha256,metadata_json FROM generation_artifacts WHERE run_id=?', (run['id'],)).fetchall()
             experiment = conn.execute("SELECT metadata_json FROM generation_artifacts WHERE run_id=? AND kind='audio'", (run['id'],)).fetchone()
             if experiment and json.loads(experiment[0]).get('experiment_output', {}).get('state') == 'deleted':
                 continue
@@ -337,8 +346,7 @@ def cleanup_outputs(manifest_path, *, runpod_identity=None, worker_id=None):
                 cleaned.append(job['attempt_id']);continue
             if not state or state['status'] != 'succeeded':
                 continue
-            if len(artifacts) < 4 or not all(
-                    Path(a['uri']).is_file() and file_sha(a['uri']) == a['sha256'] for a in artifacts):
+            if len(artifacts) < 4 or not all(verified_output(a) for a in artifacts):
                 raise ValueError('Published files do not verify; remote output retained')
             report = conn.execute("SELECT uri FROM generation_artifacts WHERE run_id=? AND kind='generation_report'", (run['id'],)).fetchone()
             marker = json.loads(Path(report['uri']).read_text(encoding="utf-8"))

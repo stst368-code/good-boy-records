@@ -1,0 +1,161 @@
+"""Private review inbox for uploaded generations and track-scoped collaborators."""
+import json
+import re
+
+from fastapi import APIRouter, HTTPException, Request
+
+from .access import allowed, may_listen, shared_take, song_key
+from .codec import canonical, sha
+from .controller_api import command_response, queue_command
+from .core import Conflict, now
+from .members import desktop_inputs
+
+
+SCORES = ('audio_quality','composition','consistency','realism')
+
+
+def member(request, permission=None):
+    profile=request.state.profile
+    if not profile or (permission and not allowed(profile,permission)):
+        raise HTTPException(403,'This account does not have permission for this action')
+    return profile
+
+
+def curator(request):
+    profile=member(request)
+    if profile['role'] not in ('owner','studio'):raise HTTPException(403,'A Studio curator is required')
+    return profile
+
+
+async def generation_options(studio,profile):
+    inputs,online=await desktop_inputs(studio)
+    granted={row['song_key'] for row in await studio.db.all(
+        'SELECT song_key FROM gbr_cloud_member_tracks WHERE username=?',(profile['username'],))}
+    return [(sha(canonical([entry['song_key'],entry['file']]).encode()),entry)
+            for entry in inputs if entry.get('song_key') and
+            (profile['role'] in ('owner','studio') or entry['song_key'] in granted)],online
+
+
+def router(studio,body,media):
+    routes=APIRouter(prefix='/api/collaboration')
+
+    @routes.post('/ingest')
+    async def receive(request:Request):
+        if not request.state.device:raise HTTPException(403,'Upload from a paired Studio machine')
+        s=studio(request);payload=await body(request)
+        recording=payload['recording'];gid=recording['generation_id'];key=song_key(recording['song_key'])
+        if not isinstance(gid,str) or not re.fullmatch('[0-9a-f]{64}',gid) or song_key(payload['yaml']['metadata']['song_id'])!=key:
+            raise ValueError('Cloud review requires a stable recording and master track identity')
+        digest=payload['source']['sha256']
+        saved=await s.one('SELECT source_sha256 FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
+        if not saved:
+            try:await s.ingest(payload,bookmark=True)
+            except Conflict:
+                # Another connection can finish the same upload while this one waits on R2.
+                if not await s.one('SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND source_sha256=?',(gid,digest)):raise
+        elif saved['source_sha256']!=digest:raise Conflict('Cloud review already has a different source for this recording')
+        await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
+            (gid,key,now()))])
+        receipt=await s.one('''SELECT c.generation_id,c.source_sha256,o.key FROM gbr_cloud_projects c
+            JOIN gbr_cloud_objects o ON o.sha256=c.source_sha256 JOIN gbr_cloud_review_takes t USING(generation_id)
+            WHERE c.generation_id=? AND t.song_key=?''',(gid,key))
+        if not receipt or receipt['source_sha256']!=digest:raise Conflict('Cloud review identity changed during upload')
+        return receipt
+
+    @routes.get('/takes')
+    async def takes(request:Request,before:int|None=None,track:str|None=None):
+        s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
+        if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None}
+        scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
+        rows=await s.db.all('''SELECT t.rowid AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
+            coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
+            json_extract(c.source_json,'$.recording.style') style,
+            coalesce(p.status,'not_selected') publication_status,r.review_json,r.revision review_revision,
+            CASE WHEN p.status='selected' THEN (SELECT asset.id FROM gbr_cloud_assets asset
+                JOIN processing_tasks job ON job.id=json_extract(asset.metadata_json,'$.processing_task_id')
+                JOIN gbr_cloud_dispatch dispatch ON dispatch.task_id=job.id
+                WHERE asset.generation_id=t.generation_id AND asset.kind='master_candidate'
+                  AND job.status='done' AND dispatch.revision_id=c.head_id ORDER BY job.rowid DESC LIMIT 1) END master_id
+            FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
+            LEFT JOIN publishing_selection p USING(generation_id)
+            LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
+            WHERE (? IS NULL OR t.rowid<?) AND (? IS NULL OR t.song_key=?) AND ('''+scope+''')
+            ORDER BY t.rowid DESC LIMIT 31''',(name,before,before,track,track,full,name))
+        filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
+            ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
+        for row in rows:
+            row['review']=json.loads(row.pop('review_json') or 'null')
+            if not allowed(profile,'publish'):row['master_id']=None
+        return {'takes':rows[:30],'tracks':filters,'next_before':rows[29]['cursor'] if len(rows)>30 else None}
+
+    @routes.api_route('/takes/{gid}/audio',methods=['GET','HEAD'])
+    async def audio(gid:str,request:Request):
+        s=studio(request);profile=member(request)
+        if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
+        await shared_take(s,profile,gid)
+        head=await s.one('SELECT source_asset FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
+        return await media(request,head['source_asset'])
+
+    @routes.post('/takes/{gid}/share')
+    async def share(gid:str,request:Request):
+        s=studio(request);await shared_take(s,curator(request),gid);value=await body(request,2048)
+        if type(value.get('shared')) is not bool:raise ValueError('Choose whether this take is shared')
+        await s.db.batch([('UPDATE gbr_cloud_review_takes SET shared=? WHERE generation_id=?',(int(value['shared']),gid))])
+        return {'shared':value['shared']}
+
+    @routes.get('/takes/{gid}/feedback')
+    async def feedback(gid:str,request:Request):
+        s=studio(request);await shared_take(s,curator(request),gid)
+        rows=await s.db.all('''SELECT coalesce(p.display_name,r.username) reviewer,r.review_json,r.updated_at
+            FROM gbr_cloud_take_reviews r LEFT JOIN gbr_cloud_member_profiles p USING(username)
+            WHERE r.generation_id=? ORDER BY r.updated_at DESC''',(gid,))
+        return {'reviews':[{**json.loads(row['review_json']),'reviewer':row['reviewer'],'updated_at':row['updated_at']} for row in rows]}
+
+    @routes.post('/takes/{gid}/review')
+    async def review(gid:str,request:Request):
+        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid);value=await body(request,16*1024)
+        rating={key:value.get(key) for key in SCORES}
+        note=value.get('note','');revision=value.get('revision')
+        if any(type(score) is not int or not 0<=score<=5 for score in rating.values()):
+            raise ValueError('Choose a rating from 0 to 5 for each category')
+        if not isinstance(note,str) or len(note)>5000 or (revision is not None and type(revision) is not int):
+            raise ValueError('Invalid review note or version')
+        rating['note']=note.strip()
+        name=profile['username']
+        changed=await s.one('''INSERT INTO gbr_cloud_take_reviews(generation_id,username,review_json,revision,updated_at)
+            SELECT ?,?,?,1,? WHERE (SELECT revision FROM gbr_cloud_take_reviews WHERE generation_id=? AND username=?) IS ?
+            ON CONFLICT(generation_id,username) DO UPDATE SET review_json=excluded.review_json,
+            revision=gbr_cloud_take_reviews.revision+1,updated_at=excluded.updated_at RETURNING revision''',
+            (gid,name,canonical(rating),now(),gid,name,revision))
+        if not changed:raise Conflict('Your review changed in another tab. Reopen the take before saving.')
+        return {'review':rating,'revision':changed['revision']}
+
+    @routes.post('/takes/{gid}/flag')
+    async def flag(gid:str,request:Request):
+        s=studio(request);await shared_take(s,member(request,'flag'),gid)
+        return await s.select_recording(gid,{'status':'selected','expected_status':'not_selected'})
+
+    @routes.get('/generation')
+    async def generation(request:Request):
+        s=studio(request);profile=member(request,'generate')
+        choices,online=await generation_options(s,profile)
+        rows=await s.db.all('''SELECT id,action,state,error FROM gbr_desktop_commands
+            WHERE username=? AND action='generate_review' ORDER BY created DESC LIMIT 20''',(profile['username'],))
+        return {'inputs':[{'id':identifier,'title':entry['title'],'version':entry['version']} for identifier,entry in choices],
+                'online':online,'requests':[command_response(row,include_result=False) for row in rows]}
+
+    @routes.post('/generation')
+    async def generate(request:Request):
+        s=studio(request);profile=member(request,'generate');value=await body(request,4096)
+        choices,_=await generation_options(s,profile)
+        chosen=next((entry for identifier,entry in choices if identifier==value.get('input')),None)
+        repetitions=value.get('repetitions',1)
+        if not chosen:raise HTTPException(404,'Choose an assigned track')
+        if type(repetitions) is not int or not 1<=repetitions<=100:raise ValueError('Choose 1 to 100 takes')
+        payload={'file':chosen['file'],'song_key':chosen['song_key'],'repetitions':repetitions,
+                 'worker_id':'auto','cloud_review':True,'member_revision':profile['revision']}
+        return await queue_command(s,profile['username'],value.get('id'),'generate_review',payload)
+
+    return routes

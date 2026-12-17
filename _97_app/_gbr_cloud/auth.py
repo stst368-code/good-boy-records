@@ -40,16 +40,26 @@ async def account_password_hash(password):
     return f'{PASSWORD_ITERATIONS}:{salt.hex()}:'+(await derive(password,salt,PASSWORD_ITERATIONS)).hex()
 
 
-def session(secret,password,username='simon'):
-    payload=base64.urlsafe_b64encode(json.dumps({'expires':int(time.time())+14*86400,'password':hashlib.sha256(password.encode()).hexdigest(),'username':username}).encode()).decode().rstrip('=')
+def session(secret,password,username='simon',revision=0):
+    payload=base64.urlsafe_b64encode(json.dumps({'expires':int(time.time())+14*86400,
+        'password':hashlib.sha256(password.encode()).hexdigest(),'username':username,'revision':revision}).encode()).decode().rstrip('=')
     return payload+'.'+hmac.new(secret.encode(),payload.encode(),'sha256').hexdigest()
 
 
-def session_ok(token,secret,password,username='simon'):
+def session_claims(token,secret):
     try:
         payload,signature=token.split('.')
-        if not hmac.compare_digest(signature,hmac.new(secret.encode(),payload.encode(),'sha256').hexdigest()):return False
+        if not hmac.compare_digest(signature,hmac.new(secret.encode(),payload.encode(),'sha256').hexdigest()):return None
         value=json.loads(base64.urlsafe_b64decode(payload+'='*(-len(payload)%4)))
-        return (value['expires']>time.time() and value.get('username','simon')==username and
-                hmac.compare_digest(value['password'],hashlib.sha256(password.encode()).hexdigest()))
-    except (ValueError,TypeError,KeyError):return False
+        return value if value['expires']>time.time() else None
+    except (ValueError,TypeError,KeyError):return None
+
+
+def session_matches(claims,password,revision=0):
+    return bool(claims and password and claims.get('revision',0)==revision and
+                hmac.compare_digest(claims['password'],hashlib.sha256(password.encode()).hexdigest()))
+
+
+def session_ok(token,secret,password,username='simon'):
+    claims=session_claims(token,secret)
+    return bool(claims and claims.get('username','simon')==username and session_matches(claims,password))

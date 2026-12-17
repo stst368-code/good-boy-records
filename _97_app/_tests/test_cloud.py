@@ -267,6 +267,156 @@ def test_pair_code_is_single_use_and_worker_cannot_pair_others(cloud):
         assert client.post('/api/cloud/admin/pair',json={},headers={'Authorization':'Bearer '+enrolled.json()['token']}).status_code==403
 
 
+def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
+    from fastapi.testclient import TestClient
+    from _gbr_cloud.auth import account_password_hash
+
+    core,payload=cloud
+    _,token=device(core)
+    origin='https://studio.test'
+    owner_headers={'Origin':origin}
+    device_headers={'Authorization':'Bearer '+token}
+    app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'))
+    score={'audio_quality':4,'composition':5,'consistency':3,'realism':4}
+    with TestClient(app,base_url=origin,headers=owner_headers) as owner, TestClient(app,base_url=origin,headers=owner_headers) as member:
+        assert owner.post('/api/cloud/login',json={'password':'test-password-only'}).json()['role']=='owner'
+        # Alex's existing credentials start in the roster without a reset.
+        run(core.db.batch([('INSERT INTO gbr_cloud_accounts VALUES(?,?)',('alex',run(account_password_hash('legacy-alex-password'))))]))
+        with TestClient(app,base_url=origin,headers=owner_headers) as alex:
+            assert alex.post('/api/cloud/login',json={'username':'Alex','password':'legacy-alex-password'}).json()['role']=='studio'
+            assert alex.get('/api/cloud/admin/users').status_code==403
+        settings={'username':'Esther','display_name':'Esther','tracks':['11'],'permissions':['review','flag','prepare','generate']}
+        assert owner.post('/api/cloud/admin/users',json=settings).status_code==200
+        invitation=owner.post('/api/cloud/admin/users/esther/invite',json={}).json()
+        setup={'username':invitation['login'],'code':invitation['code'],'password':'fixture-esther-password'}
+        assert member.post('/api/cloud/setup-account',json=setup).json()['configured']
+        assert member.post('/api/cloud/setup-account',json=setup).status_code==403
+        assert member.post('/api/cloud/login',json=setup).json()['role']=='scoped'
+        assert member.get('/api/cloud/admin/users').status_code==403
+        assert member.get('/api/controller/status').status_code==403
+        assert member.get('/api/cloud/worker-queue').status_code==403
+        assert member.get('/api/preparation/audio/generation').status_code==404
+
+        shared,hidden,other='1'*64,'2'*64,'3'*64
+        for gid,key in [(shared,'11'),(hidden,'11'),(other,'12')]:
+            take=deepcopy(payload)
+            take['recording'].update(generation_id=gid,song_key=key,title='Track '+key)
+            take['yaml']['metadata']['song_id']=key
+            take['records']=[{'table':'generations','values':{'id':gid,'audio_id':'audio','song_id':'song',
+                'metadata_key':gid,'original_filename':'source.flac','original_directory':'Cloud Review',
+                'created_at':'2026-12-17T00:00:00Z'}}]
+            assert member.post('/api/collaboration/ingest',json=take).status_code==403
+            receipt=owner.post('/api/collaboration/ingest',headers=device_headers,json=take)
+            assert receipt.json()['source_sha256']==payload['source']['sha256'],receipt.text
+        prefix='/api/collaboration/takes/'
+        assert member.get('/api/collaboration/takes').json()['takes']==[]
+        for gid in (shared,other):assert owner.post(prefix+gid+'/share',json={'shared':True}).status_code==200
+        takes=member.get('/api/collaboration/takes')
+        assert [r['generation_id'] for r in takes.json()['takes']]==[shared]
+        assert takes.headers['cache-control']=='private, no-store' and 'x-gbr-offline' not in takes.headers
+        stream=member.get(prefix+shared+'/audio',headers={'Range':'bytes=0-6'})
+        assert stream.status_code==206 and stream.content==b'example'
+        assert member.head(prefix+shared+'/audio').headers['content-length']==str(payload['source']['size'])
+        assert member.get(prefix+hidden+'/audio').status_code==member.get(prefix+other+'/audio').status_code==404
+        assert member.get('/api/preparation/audio/'+shared,params={'artifact':'cloud-source-'+other}).status_code==404
+        assert member.get('/api/preparation/artifacts/cloud-source-'+other).status_code==404
+        assert member.get('/api/preparation/projects?flagged_only=false').json()['projects'][0]['generation_id']==shared
+        assert member.get('/api/preparation/projects/'+shared+'/identity').status_code==403
+        assert member.post(prefix+shared+'/share',json={'shared':False}).status_code==403
+        assert owner.post(prefix+shared+'/review',json={**score,'note':'Curator notes'}).status_code==200
+        assert member.get('/api/collaboration/takes').json()['takes'][0]['review'] is None
+        review=member.post(prefix+shared+'/review',json={**score,'note':'Keep this one'})
+        assert review.json()['revision']==1
+        assert member.post(prefix+shared+'/review',json=score).status_code==409
+        assert member.get(prefix+shared+'/feedback').status_code==403
+        assert {r['note'] for r in owner.get(prefix+shared+'/feedback').json()['reviews']}=={'Curator notes','Keep this one'}
+        assert member.post(prefix+shared+'/flag',json={}).json()['updated']
+        assert member.post('/api/releases/projects/'+shared+'/finish',json={}).status_code==403
+        prepare='/api/preparation/projects/'+shared+'/song-project'
+        source=member.get(prepare).json()
+        saved=member.post(prepare,json={'project':source['project'],'parent_revision_id':None,'source_sha256':source['source_sha256'],'input_artifact_id':None})
+        assert saved.json()['revision_id'],saved.text
+        assert owner.post(prefix+shared+'/share',json={'shared':False}).status_code==200
+        assert member.get(prepare).status_code==404
+        assert owner.post(prefix+shared+'/share',json={'shared':True}).status_code==200
+
+        poll='/api/controller/poll'
+        snapshot={'inputs':[{'song_key':str(key),'file':f'{key}.yaml','title':'Track '+str(key),'version':'Main'} for key in (11,12)]}
+        assert owner.post(poll,headers=device_headers,json={'snapshot':snapshot}).status_code==200
+        choices=member.get('/api/collaboration/generation').json()['inputs']
+        assert [row['title'] for row in choices]==['Track 11']
+        for identifier in ('4'*32,'5'*32):
+            queued=member.post('/api/collaboration/generation',json={'id':identifier,'input':choices[0]['id']})
+            assert queued.json()['state']=='waiting',queued.text
+        picked=owner.post(poll,headers=device_headers,json={'command_ready':True})
+        command=picked.json()['commands'][0]
+        assert command['action']=='generate_review' and json.loads(command['payload_json'])['cloud_review']
+        assert owner.post('/api/cloud/admin/users',json={**settings,'tracks':[],'revision':1}).json()['saved']
+        assert member.get(prefix+shared+'/audio').status_code==401
+        assert owner.post(poll,headers=device_headers,json={'command_ready':True}).json()['commands']==[]
+        assert run(core.one("SELECT state FROM gbr_desktop_commands WHERE id=?",('5'*32,)))['state']=='failed'
+
+
+def test_cloud_review_upload_retains_audio_until_verified_receipt(cloud,tmp_path):
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from _gbr_cloud.generation_upload import upload_pending
+    import numpy as np
+    import soundfile as sf
+
+    core,_=cloud
+    _,token=device(core)
+    app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'))
+    root=tmp_path/'cloud-review';root.mkdir()
+    local=root/'take.flac'
+    sf.write(local,np.zeros((8000,2)),8000,subtype='PCM_24')
+    local.with_suffix('.yaml').write_text('gbr_run_id: review-run\nsong_id: 11\nvariant_id: 1\ntitle: Mentorship\nsampler_seed: 329506625028878748\nlyrics: Start here\n',encoding='utf-8')
+    raw=local.read_bytes();digest=hashlib.sha256(raw).hexdigest()
+    stamp='2026-12-17T00:00:00Z'
+    class LocalDatabase:
+        all=lambda self,sql,args=():run(core.db.all(sql,args))
+        def execute(self,sql,args=()):
+            with core.db.connection:return core.db.connection.execute(sql,args).rowcount
+    db=LocalDatabase()
+    origin='https://studio.test'
+    run(core.db.batch([
+        ('INSERT INTO source_documents VALUES(?,?,?,?)',('src',b'source','test.yaml',stamp)),
+        ('INSERT INTO generation_batches VALUES(?,?,?,?,?)',('batch',stamp,'checked','{}',canonical({'cloud_review_origin':origin}))),
+        ('''INSERT INTO generation_runs(id,batch_id,source_sha256,song_id,variant_id,title,status,requested_json,effective_json,created_at,completed_at)
+            VALUES('review-run','batch','src','11','1','Mentorship','succeeded','{}','{}',?,?)''',(stamp,stamp)),
+        ("INSERT INTO generation_attempts VALUES('attempt','review-run',NULL,'full_generation','succeeded','comfyui','{}',?,?,NULL)",(stamp,stamp)),
+        ("INSERT INTO generation_artifacts VALUES('audio-upload','review-run','audio',?,?,?,NULL,?)",
+         (digest,str(local),len(raw),canonical({'attempt_id':'attempt'}))),
+    ]))
+    with TestClient(app,base_url=origin,headers={'Authorization':'Bearer '+token}) as device_client:
+        class Upload:
+            url=origin
+            fails=True
+            def upload(self,path):
+                assert path==local
+                response=device_client.put('/api/cloud/objects/'+digest,content=raw,headers={'Content-Type':'audio/flac'})
+                assert response.status_code==200,response.text
+                return {key:response.json()[key] for key in ('sha256','size')}
+            def request(self,path,payload):
+                if self.fails:raise RuntimeError('Temporary connection loss')
+                return device_client.post(path,json=payload).json()
+        connection=Upload()
+        assert upload_pending(db,connection,root,Event())
+        assert local.read_bytes()==raw
+        assert db.all("SELECT uri FROM generation_artifacts WHERE id='audio-upload'")[0]['uri']==str(local)
+        db.execute("UPDATE generation_artifacts SET metadata_json=json_remove(metadata_json,'$.cloud_retry_at') WHERE id='audio-upload'")
+        connection.fails=False
+        assert not upload_pending(db,connection,root,Event())
+        assert not local.exists() and local.with_suffix('.yaml').is_file()
+        saved=db.all("SELECT uri,metadata_json FROM generation_artifacts WHERE id='audio-upload'")[0]
+        assert saved['uri'].startswith('r2://') and 'cloud_staging' not in saved['metadata_json']
+        gid=json.loads(saved['metadata_json'])['cloud_generation_id']
+        assert device_client.get('/api/preparation/audio/'+gid).content==raw
+        metadata=device_client.get('/api/preparation/projects/'+gid+'/yaml').json()['metadata']
+        assert metadata['sampler_seed']==329506625028878748
+        assert not upload_pending(db,connection,root,Event())
+
+
 def test_gpu_is_not_a_requirement_and_scratch_estimate_scales():
     project={'segments':[{'kind':'audio','start':0,'end':360}],'mix':{},'sounds':[]}
     needed=requirements('mix_master',project,{'duration':360,'sample_rate':48000,'channels':2})

@@ -77,6 +77,19 @@ def main():
                 json={'format': 'gbr-public-releases-v1', 'tracks': []}, headers={'Access-Control-Allow-Origin': '*'}))
             page.goto(f'http://127.0.0.1:{server.server_port}/')
             page.wait_for_function('()=>tracks.length===1&&lyricLanes.secondary.items.length===1')
+            opened=page.evaluate('''()=>{
+                const entry=document.getElementById('staffEntryButton'),originalOpen=window.open,originalTime=performance.now;
+                const destinations=[];let at=100;
+                window.open=url=>destinations.push(url);performance.now=()=>at;
+                try{
+                    for(let click=0;click<4;click++)entry.click();
+                    at+=10001;entry.click();
+                    if(destinations.length)throw Error('An expired click counted towards Staff Entry');
+                    for(let click=0;click<4;click++){at+=250;entry.click();}
+                    return destinations;
+                }finally{window.open=originalOpen;performance.now=originalTime;}
+            }''')
+            assert opened==['https://gbr-studio.st-st368.workers.dev/'],opened
             page.evaluate("()=>{window.GBRReleaseDates['layout-fixture']='2026-12-01'}")
             page.wait_for_function('audio.readyState>=1&&audio.duration>100')
             page.wait_for_function('audio.seekable.length&&audio.seekable.end(0)>100')

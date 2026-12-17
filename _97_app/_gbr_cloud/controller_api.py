@@ -25,6 +25,19 @@ def command_response(row, *, include_result=True):
             'result': json.loads(row['result_json']) if include_result and row['result_json'] else None}
 
 
+async def queue_command(studio,user,identifier,action,payload):
+    if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{32}',identifier) or not isinstance(payload,dict):
+        raise ValueError('Invalid desktop command')
+    raw=canonical(payload);stamp=time.time()
+    await studio.db.batch([('''INSERT OR IGNORE INTO gbr_desktop_commands(id,username,action,payload_json,created,updated)
+        SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM gbr_desktop_commands WHERE username=? AND state IN ('waiting','running'))<30''',
+        (identifier,user,action,raw,stamp,stamp,user))])
+    row=await studio.one('SELECT * FROM gbr_desktop_commands WHERE id=?',(identifier,))
+    if not row:raise HTTPException(429,'Your desktop queue already has 30 pending requests')
+    if (row['username'],row['action'],row['payload_json'])!=(user,action,raw):raise Conflict('Desktop command identifier is already in use')
+    return command_response(row)
+
+
 def range_bounds(header, size):
     if not header:
         return 0, size - 1
@@ -43,8 +56,8 @@ def router(studio, body):
     routes = APIRouter(prefix='/api/controller')
 
     def account(request):
-        if not request.state.user:
-            raise HTTPException(403, 'Sign in as Simon or Alex')
+        if not request.state.staff:
+            raise HTTPException(403, 'This account cannot control desktop Studio')
         return request.state.user
 
     async def controller(request):
@@ -69,16 +82,9 @@ def router(studio, body):
     async def enqueue(request: Request):
         user=account(request); s=studio(request); value=await body(request,64*1024)
         identifier,action,payload=value.get('id'),value.get('action'),value.get('payload',{})
-        if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{32}',identifier) or not isinstance(action,str) or action not in COMMANDS or not isinstance(payload,dict):
+        if not isinstance(action,str) or action not in COMMANDS:
             raise ValueError('Invalid desktop command')
-        raw=canonical(payload); stamp=time.time()
-        await s.db.batch([('''INSERT OR IGNORE INTO gbr_desktop_commands(id,username,action,payload_json,created,updated)
-                           SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM gbr_desktop_commands WHERE username=? AND state IN ('waiting','running'))<30''',
-                           (identifier,user,action,raw,stamp,stamp,user))])
-        row=await s.one('SELECT * FROM gbr_desktop_commands WHERE id=?',(identifier,))
-        if not row:raise HTTPException(429,'Your desktop queue already has 30 pending requests')
-        if (row['username'],row['action'],row['payload_json'])!=(user,action,raw):raise Conflict('Desktop command identifier is already in use')
-        return command_response(row)
+        return await queue_command(s,user,identifier,action,payload)
 
     @routes.get('/commands/{identifier}')
     async def command(identifier:str,request:Request):
@@ -104,6 +110,15 @@ def router(studio, body):
         lease=uuid.uuid4().hex
         statements=[]
         if value.get('command_ready') is True:
+            # A permission or scope change takes effect before any queued requests start.
+            statements.append(('''UPDATE gbr_desktop_commands AS c SET state='failed',error='Studio access changed',updated=?
+                WHERE (state='waiting' OR (state='running' AND lease_until<?)) AND username<>'simon'
+                  AND NOT EXISTS(SELECT 1 FROM gbr_cloud_member_profiles p WHERE p.username=c.username AND p.enabled=1
+                    AND ((c.action<>'generate_review' AND p.role='studio') OR
+                        (c.action='generate_review' AND p.revision=json_extract(c.payload_json,'$.member_revision')
+                         AND (p.role='studio' OR (EXISTS(SELECT 1 FROM json_each(p.permissions_json) WHERE value='generate')
+                            AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks t WHERE t.username=p.username
+                                AND t.song_key=json_extract(c.payload_json,'$.song_key')))))))''',(stamp,stamp)))
             statements.append(('''UPDATE gbr_desktop_commands SET state='running',device_id=?,lease=?,lease_until=?,updated=?
                 WHERE id=(SELECT id FROM gbr_desktop_commands WHERE state='waiting' OR
                     (state='running' AND lease_until<?) ORDER BY created LIMIT 1)''',(device_id,lease,stamp+300,stamp,stamp)))

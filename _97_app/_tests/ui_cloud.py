@@ -79,6 +79,7 @@ def main():
             SELECT 'ready-bookmark',audio_id,song_id,'ready-bookmark-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'""")
         core.db.connection.commit()
         run(core.ingest(payload,bookmark=True))
+        run(core.db.batch([("INSERT INTO gbr_cloud_review_takes VALUES('ready-bookmark','11',0,'2026-12-17T00:00:00Z')",())]))
         recording=run(core.project('ready-bookmark'))
         saved_bookmark=run(core.save_project('ready-bookmark',{'parent_revision_id':recording['revision_id'],'source_sha256':recording['source_sha256'],
             'input_artifact_id':None,'project':recording['project']}))
@@ -285,12 +286,48 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#prepComplete').wait_for(state='visible')
                 assert page.locator('#prepComplete').is_enabled()
                 assert not transport.request('/api/preparation/projects?published=true')['projects']
+                page.locator('#cloudSettings').click()
+                page.locator('#cloudTeamButton').click()
+                team=page.locator('#cloudTeamDialog')
+                page.wait_for_function("()=>Array.from(document.getElementById('teamTrack').options).some(o=>o.value==='11')")
+                team.get_by_label('Username').fill('reviewer')
+                team.get_by_label('Display name').fill('Reviewer')
+                team.get_by_label('Assign track').select_option('11')
+                team.get_by_role('button',name='Add track',exact=True).click()
+                team.get_by_role('button',name='Save account').click()
+                team.get_by_role('button',name='Create setup link').click()
+                page.wait_for_function("()=>document.getElementById('teamLink').value.includes('#setup=reviewer')")
+                link=team.get_by_label('Private setup link').input_value()
+                team.get_by_role('button',name='Close',exact=True).click()
+                page.locator('#cloudReviewTab').click()
+                page.locator('#reviewList button').click()
+                page.locator('#reviewShare').click()
+                page.get_by_role('button',name='Hide from team').wait_for()
+                guest=browser.new_page(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
+                guest.on('pageerror',lambda error:errors.append(str(error)))
+                guest.goto(link)
+                guest.locator('#accountSetupForm [name=password]').fill('fixture-reviewer-password')
+                guest.get_by_role('button',name='Set up sign-in').click()
+                guest.get_by_text('Password set. Sign in to Studio.').wait_for()
+                guest.locator('#loginPassword').fill('fixture-reviewer-password')
+                guest.get_by_role('button',name='Sign in',exact=True).click()
+                guest.locator('#reviewList button').click()
+                assert guest.locator('#preparationTab,#publishedTab,#desktopTab,#workersButton,#reviewShare,#reviewFlag').evaluate_all(
+                    'buttons=>buttons.every(button=>button.hidden)')
+                for label in ('Audio quality','Composition','Consistency','Realism'):
+                    guest.locator('#cloudTakeReview').get_by_label(label).select_option('4')
+                guest.get_by_label('Notes',exact=True).fill('Good candidate')
+                guest.get_by_role('button',name='Save review').click()
+                guest.get_by_text('Review saved.',exact=True).wait_for()
+                page.locator('#reviewFeedback').click()
+                page.get_by_text('Good candidate',exact=True).wait_for()
+                guest.close()
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()
         finally:
             server.should_exit=True;thread.join(timeout=5);fixture.close()
-    print('Hosted Studio desktop/mobile save, manual deferral, dictionary and offline reconnect passed.')
+    print('Hosted Studio save, manual deferral, offline reconnect and scoped review passed.')
 
 
 if __name__=='__main__':main()

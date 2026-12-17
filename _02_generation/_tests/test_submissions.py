@@ -95,6 +95,31 @@ def test_invalid_input_does_not_block_valid_inputs_and_only_errors_are_returned(
     assert f.source.read_bytes()==f.original
 
 
+def test_cloud_review_is_opt_in_and_uses_its_own_staging(app,monkeypatch):
+    from types import SimpleNamespace
+    from _gbr_cloud.client import Client
+    from _review.metadata_identity import worker_intermediate
+
+    local=complete(app,submit(app)['id'])
+    assert local['status']=='complete',local
+    ordinary=verify_plan(app.generation.runtime/'batches'/local['batch_id']/'manifest.json')
+    assert 'cloud_review_origin' not in ordinary['specification']
+    assert Path(ordinary['output_root'])==app.generation.generated
+
+    config=app.generation.cloud_device
+    config.parent.mkdir(parents=True,exist_ok=True)
+    config.write_text('{}',encoding='utf-8')
+    origin='https://cloud-review.test'
+    monkeypatch.setattr(Client,'load',lambda path:SimpleNamespace(url=origin,request=lambda endpoint:{'cloud_review':True,'paired':True}))
+    synced=complete(app,submit(app,cloud_review=True)['id'])
+    assert synced['status']=='complete' and synced['queued']==1,synced['issues'] or synced['error']
+    manifest=verify_plan(app.generation.runtime/'batches'/synced['batch_id']/'manifest.json')
+    assert manifest['specification']['cloud_review_origin']==origin
+    output=Path(manifest['output_root'])
+    assert output==app.generation.runtime/'cloud-review'
+    assert worker_intermediate(output/'test'/'take.flac')
+
+
 @pytest.mark.parametrize('order,expected',[
     ('alphabetical',['Alpha','gbr-local-smoke','Zebra']),
     ('newest',['Alpha','Zebra','gbr-local-smoke']),
