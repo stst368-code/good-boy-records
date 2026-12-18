@@ -2,11 +2,11 @@ const MODES={fast:10,quick:20,standard:50};
 export const reviewTime=seconds=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 
 export function initReviewPlayback(root,audio){
- const canvas=root.querySelector('#reviewWaveform'),context=canvas.getContext('2d');
+ const canvas=root.querySelector('#waveform'),context=canvas.getContext('2d');
  const play=root.querySelector('#reviewPlay'),timing=root.querySelector('#reviewTime');
- const setRange=root.querySelector('#reviewSelectRange'),rangePlay=root.querySelector('#reviewPlayRange');
- const status=root.querySelector('#reviewWaveStatus'),points=root.querySelector('#reviewNextPoint');
- const modes=[...root.querySelectorAll('[data-listen-mode]')];
+ const setRange=root.querySelector('#selectRange'),rangePlay=root.querySelector('#playRange');
+ const status=root.querySelector('#waveStatus'),points=root.querySelector('#nextPoint');
+ const modes=[...root.querySelectorAll('[data-mode]')];
  let duration=0,wave=null,mode='quick',windowIndex=0,range=null,selecting=false,dragStart=null,frame=0;
  let windows=[],playlist=[];
  function samples(){
@@ -42,7 +42,11 @@ export function initReviewPlayback(root,audio){
  }
  function refreshMode(){
   windows=samples();
-  for(const button of modes)button.setAttribute('aria-pressed',String(button.dataset.listenMode===mode));
+  for(const button of modes){
+   button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
+   button.classList.toggle('active',button.dataset.mode===mode);
+  }
+  root.querySelector('#modeDescription').textContent=mode==='full'?'Full take':MODES[mode]+'-second overview';
   paint();
  }
  function position(event){
@@ -100,7 +104,7 @@ export function initReviewPlayback(root,audio){
   if(Number.isFinite(next))seek(next);
  };
  play.onclick=()=>audio.paused?start(playlist.length?playlist:windows):audio.pause();
- for(const button of modes)button.onclick=()=>{audio.pause();playlist=[];mode=button.dataset.listenMode;refreshMode();};
+ for(const button of modes)button.onclick=()=>{audio.pause();playlist=[];mode=button.dataset.mode;refreshMode();};
  new ResizeObserver(paint).observe(canvas);
  return {
   seek,start,

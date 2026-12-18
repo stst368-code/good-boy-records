@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_review_queue (
  rejected INTEGER NOT NULL DEFAULT 0 CHECK(rejected IN (0,1)),
  PRIMARY KEY(generation_id,username)
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_label_flags (
+ generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
+ flagged_at TEXT NOT NULL,resolved_at TEXT,resolved_by TEXT,
+ PRIMARY KEY(generation_id,username)
+);
+CREATE INDEX IF NOT EXISTS gbr_cloud_open_label_flags ON gbr_cloud_label_flags(generation_id) WHERE resolved_at IS NULL;
 CREATE TABLE IF NOT EXISTS gbr_cloud_review_defects (
  generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
  revision INTEGER NOT NULL,completed INTEGER NOT NULL CHECK(completed IN (0,1)),

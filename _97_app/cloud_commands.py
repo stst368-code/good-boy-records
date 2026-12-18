@@ -66,7 +66,16 @@ def build(destination=None):
     (prep/'_release_dates.py').write_text('DATES='+repr(dates)+'\n',encoding='utf-8')
     public=destination/'public';public.mkdir(exist_ok=True)
     for path in (SOURCE/'_static').iterdir():shutil.copyfile(path,public/path.name)
-    shutil.copytree(ROOT/'_03_review/_generation_review/_review/_static',public/'static',dirs_exist_ok=True)
+    desktop_static=ROOT/'_03_review/_generation_review/_review/_static'
+    desktop_html=(desktop_static/'index.html').read_text(encoding='utf-8')
+    _,start,fragment=desktop_html.partition('<!-- review-workspace-start -->')
+    review,end,_=fragment.partition('<!-- review-workspace-end -->')
+    if not start or not end:
+        raise ValueError('Unable to find the shared Review workspace')
+    cloud_html=public/'index.html'
+    cloud_html.write_text(cloud_html.read_text(encoding='utf-8').replace(
+        '<!-- shared-review-workspace -->',review+'</div></section>'),encoding='utf-8')
+    shutil.copytree(desktop_static,public/'static',dirs_exist_ok=True)
     shutil.copytree(ROOT/'_04_preparation/_static',public/'tools/preparation',dirs_exist_ok=True)
     (public/'tools/preparation/mobile-lyrics.js').unlink(missing_ok=True)
     (public/'tools/generation').mkdir(exist_ok=True)

@@ -45,6 +45,7 @@ class BuildTests(unittest.TestCase):
         self.assertIn('data-platform-export="absent"', (out / 'analytics/index.html').read_text())
         self.assertIn('href="../history/"', (out / 'how-its-made/index.html').read_text())
         self.assertTrue((out / 'history/history-board.js').is_file())
+        self.assertRegex((out / 'index.html').read_text(), r'gallery\.js\?v=[a-f0-9]{16}')
         self.assertEqual(json.loads((out / 'history/board.json').read_text())['format'], 'gbr-history-v1')
         for document in json.loads((out / 'knowledge-manifest.json').read_text())['documents']:
             self.assertTrue((out / document['path']).is_file())

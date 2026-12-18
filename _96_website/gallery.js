@@ -84,6 +84,36 @@
     }
   }
 
+  function orbitCovers(genres, anchor, seed) {
+    const count = genres.reduce((sum, group) => sum + group.covers.length, 0);
+    if (!count) return [];
+    // Every cover gets arc space. Small genres keep a little breathing room
+    // without taking the same sized territory as the busiest genres.
+    const weights = genres.map(group => group.covers.length ? group.covers.length + 1.5 : 0);
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const extent = Math.max(1, Math.sqrt(count / 280));
+    const nodes = [];
+    let start = -Math.PI * .58;
+    genres.forEach((group, index) => {
+      const width = 2 * Math.PI * weights[index] / total;
+      const gap = Math.min(width * .12, .065);
+      const phase = seed(group.key + '|radial');
+      group.covers.forEach((node, slot) => {
+        const u = (slot + .5 + (node.seed1 - .5) * .64) / group.covers.length;
+        const band = (phase + slot * .61803398875 + node.seed2 * .13) % 1;
+        const depth = .82 * band + .18 * seed(group.key + '|' + node.parent + '|' + node.child);
+        const radius = 1760 + depth * 1740 * extent;
+        const turn = start + gap + (width - 2 * gap) * u + (depth - .5) * .78;
+        node.baseX = anchor.x + Math.cos(turn) * radius * 1.17;
+        node.baseY = anchor.y + Math.sin(turn) * radius * .94;
+        nodes.push(node);
+      });
+      start += width;
+    });
+    spaceCovers(nodes, anchor, 1480);
+    return nodes;
+  }
+
   const coverSize = (zoom, width, height) => Math.min(COVER_WIDTH * zoom, Math.min(width, height) * .84, 720);
   const overlaps = (a, b, gap = 0) => a.x < b.x + b.width + gap && a.x + a.width + gap > b.x &&
     a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
@@ -116,5 +146,5 @@
     return {image, tile, x:slot % columns, y:Math.floor(slot / columns), columns, rows};
   }
 
-  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, coverSize, overlaps, loadPreviews, previewFor};
+  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, loadPreviews, previewFor};
 })();

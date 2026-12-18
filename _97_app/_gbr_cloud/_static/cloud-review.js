@@ -6,80 +6,62 @@ const takePath=(take,action)=>'/collaboration/takes/'+encodeURIComponent(take.ge
 
 export function initCloudReview({send,api,openPreparation}){
  const root=document.getElementById('cloudReview');
- root.innerHTML=`<header class="cloud-review-header"><h1>Cloud Review</h1><button id="reviewReload" type="button">Refresh</button></header>
-  <p id="reviewStatus" role="status"></p>
-  <div class="cloud-review-layout">
-   <details class="cloud-review-queue">
-    <summary>Review queue <span id="reviewQueueCount"></span></summary>
-    <label>Track<select id="reviewTrack"><option value="">All tracks</option></select></label>
-    <label>Show<select id="reviewQueueFilter"><option value="unreviewed">Unreviewed</option><option value="all">All takes</option>
-     <option value="reviewed">Reviewed</option><option value="bookmarked">Bookmarked</option><option value="skipped">Skipped</option>
-     <option value="rejected">Rejected</option></select></label>
-    <ul id="reviewList" aria-label="Takes"></ul>
-    <button id="reviewMore" type="button" hidden>Load more</button>
-   </details>
-   <section id="reviewTake" hidden>
-    <header class="review-header"><div class="track-heading"><div><p id="reviewDetails" class="genre"></p><h2 id="reviewTitle"></h2></div></div>
-     <div class="review-navigation"><button id="reviewPrevious" type="button" class="quiet-button" disabled>Edit last review</button>
-      <button id="reviewSkip" type="button" class="secondary">Skip</button></div></header>
-    <section class="player" aria-label="Review waveform">
-     <div class="player-top"><div class="mode-tabs" role="group" aria-label="Listening mode">
-      <button type="button" data-listen-mode="fast">Fast</button><button type="button" data-listen-mode="quick">Quick</button>
-      <button type="button" data-listen-mode="standard">Standard</button><button type="button" data-listen-mode="full">Full</button>
-     </div><output id="reviewTime" class="subtle"></output></div>
-     <div class="wave-wrap"><canvas id="reviewWaveform" tabindex="0" aria-label="Recording waveform. Tap to seek, or drag with Select range."></canvas>
-      <span id="reviewWaveStatus" class="cloud-wave-status"></span><div id="defectTimeline" class="defect-timeline" hidden></div></div>
-     <div class="wave-tools"><button type="button" id="reviewSelectRange" class="quiet-button" aria-pressed="false">Select range</button>
-      <button type="button" id="reviewPlayRange" class="quiet-button" hidden>Play selection</button>
-      <button type="button" id="reviewNextPoint" class="quiet-button" hidden>Next point</button></div>
-     <audio id="reviewAudio" preload="metadata" hidden></audio>
-     <div class="review-listen-controls"><button id="reviewPlay" type="button">Play review audio</button>
-      <label class="autoplay-label"><input id="reviewAutoplay" type="checkbox"> Autoplay next</label></div>
-    </section>
-    <section class="review-tools">
-     <div class="flag-buttons" role="group" aria-label="Track flags">
-      <button id="reviewFlag" type="button" hidden>Flag for publish</button>
-      <button id="reviewBookmark" type="button" aria-pressed="false">Bookmark</button>
-      <button id="reviewReject" type="button" aria-pressed="false">Reject</button>
-     </div>
-     <div class="cloud-actions">
-      <button id="reviewShare" type="button" hidden></button><button id="reviewFeedback" type="button" hidden>Team feedback</button>
-      <button id="reviewPrep" type="button" hidden>Open in Preparation</button>
-      <button id="reviewFinish" type="button" hidden>Publish rendered master</button>
-     </div>
-    </section>
-    <form id="cloudTakeReview" hidden>
-     <label class="reason-field">Reason<textarea name="note" rows="2" maxlength="5000"></textarea></label>
-     <section id="cloudRatings" class="ratings" aria-label="Quality ratings"></section>
-     <div class="cloud-actions"><button id="saveCloudReview" type="submit">Save review</button>
-      <label class="autoplay-label"><input id="reviewAutoSave" type="checkbox"> Save after fourth rating</label>
-     </div>
-    </form>
-    <details id="reviewDefects" class="enhanced-review" hidden><summary>Enhanced review</summary><div id="defectControls" class="actions"></div>
-     <div id="defectList"></div><p id="defectStatus" role="status"></p><button type="button" id="completeDefects">Mark review complete</button></details>
-    <section id="reviewFeedbackList" aria-label="Team feedback" hidden></section>
-   </section>
-  </div>
-  <details id="reviewGeneration" class="cloud-review-generation" hidden>
-   <summary>Queue generation</summary>
-   <p id="reviewGenerationStatus" role="status"></p>
+ const workspace=document.createElement('div');
+ workspace.id='workspaceMain';
+ workspace.append(document.getElementById('cloudReviewTemplate').content.cloneNode(true));
+ root.append(workspace);
+ const q=id=>document.getElementById(id);
+ const audio=document.createElement('audio');
+ audio.hidden=true;audio.preload='metadata';q('reviewCard').append(audio);
+
+ const filters=document.createElement('div');
+ filters.id='cloudQueueFilters';filters.className='selection-filters';filters.hidden=true;
+ filters.innerHTML=`<label>Track<select id="reviewTrack"><option value="">All tracks</option></select></label>
+  <label>Show<select id="reviewQueueFilter"><option value="unreviewed">Unreviewed</option><option value="all">All takes</option>
+   <option value="reviewed">Reviewed</option><option value="bookmarked">Bookmarked</option>
+   <option value="skipped">Skipped</option><option value="rejected">Rejected</option></select></label>`;
+ q('queueView').querySelector('.listen-queue-heading').after(filters);
+ const labelQueue=document.createElement('button');labelQueue.type='button';labelQueue.id='reviewLabelQueue';
+ labelQueue.className='quiet-button';labelQueue.setAttribute('aria-pressed','false');labelQueue.hidden=true;
+ q('jumpQueue').after(labelQueue);
+ q('queueButton').onclick=()=>{filters.hidden=!filters.hidden;q('queueButton').setAttribute('aria-expanded',String(!filters.hidden));};
+ q('queueButton').setAttribute('aria-controls',filters.id);
+ q('queueButton').setAttribute('aria-expanded','false');
+
+ const cloudActions=document.createElement('div');cloudActions.className='actions';
+ cloudActions.innerHTML=`<button id="reviewShare" type="button" hidden></button>
+   <button id="reviewPrep" type="button" hidden>Open in Preparation</button>
+   <button id="reviewFinish" type="button" hidden>Publish rendered master</button>
+   <button id="reviewHandle" type="button" hidden>Mark handled</button>`;
+ q('reviewTools').append(cloudActions);
+ const feedback=document.createElement('section');feedback.id='reviewFeedbackList';
+ feedback.setAttribute('aria-label','Team feedback');feedback.hidden=true;q('reviewView').append(feedback);
+ workspace.insertAdjacentHTML('beforeend',`<details id="reviewGeneration" class="cloud-review-generation" hidden>
+   <summary>Queue generation</summary><p id="reviewGenerationStatus" role="status"></p>
    <form id="reviewGenerateForm" class="desktop-controls">
     <label>Track and variant<select name="input" required></select></label>
     <label>Repetitions<input type="number" name="repetitions" min="1" max="100" value="1" required></label>
     <button type="submit">Queue to Cloud Review</button>
-   </form>
-   <ul id="reviewRequests" aria-label="Generation requests"></ul>
-  </details>`;
- const q=id=>document.getElementById(id),track=q('reviewTrack'),audio=q('reviewAudio');
- const form=q('cloudTakeReview'),generation=q('reviewGenerateForm'),status=q('reviewStatus');
+   </form><ul id="reviewRequests" aria-label="Generation requests"></ul>
+ </details>`);
+ q('captureButton').hidden=true;q('rescanEmpty').hidden=true;q('spectralToggle').hidden=true;
+ q('changeUser').onclick=()=>q('cloudSettings').click();
+ const time=document.createElement('output');time.id='reviewTime';time.className='subtle';
+ q('modeDescription').after(time);
+ const track=q('reviewTrack'),reason=q('reason'),generation=q('reviewGenerateForm'),status=q('reviewMessage');
  const queue=q('reviewQueueFilter'),playback=initReviewPlayback(root,audio);
+ function expandQueue(expanded) {
+  q('listenView').classList.toggle('queue-expanded',expanded);
+  q('jumpQueue').setAttribute('aria-expanded',String(expanded));
+ }
+ q('jumpQueue').onclick=()=>expandQueue(q('jumpQueue').getAttribute('aria-expanded')!=='true');
  let profile,takes=[],selected=null,next=null,sequence=0,waveRequest=0,pending=false,scores={},lastSaved=null,ratingIndex=0;
- const ratings=mountReviewRatings(q('cloudRatings'),(key,score)=>{
+ const ratings=mountReviewRatings(q('ratings'),(key,score)=>{
   if(!selected||pending||!can('review'))return;
   scores[key]=score;const missing=SCORES.findIndex(([id])=>scores[id]===undefined);
   if(missing>=0)ratingIndex=missing;
   paintScores();
-  if(!selected.review&&q('reviewAutoSave').checked&&complete())void action(()=>save(true))();
+  if(!selected.review&&q('autoSubmit').checked&&complete())void action(()=>save(true))();
  });
  const defectReview=initDefectReview({
   api:(path,value)=>send(path.replace('/tracks/','/collaboration/takes/'),value),
@@ -89,53 +71,82 @@ export function initCloudReview({send,api,openPreparation}){
  function paintScores(){
   ratings.paint(scores,pending);
   root.querySelectorAll('.rating').forEach((row,index)=>row.classList.toggle('keyboard-active',index===ratingIndex));
-  q('saveCloudReview').disabled=!complete()||pending;
+  q('submitReview').disabled=!complete()||pending;
  }
 
  const staff=()=>['owner','studio'].includes(profile?.role);
  const can=permission=>Boolean(profile?.permissions.includes(permission));
+ const recommends=()=>!can('publish')&&(can('review')||can('flag'));
  const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':staff()?(take.shared?'Shared':'Private'):'';
  const canEdit=take=>can(take.publication_status==='published'?'edit_published':'prepare');
  function list(){
-  q('reviewList').replaceChildren(...takes.map(take=>{
-   const item=document.createElement('li'),button=document.createElement('button');
-   button.type='button';button.className='cloud-take';button.setAttribute('aria-pressed',String(take===selected));
-   button.innerHTML='<strong>'+esc(take.title)+'</strong><span>'+[take.style,audioTime(take.duration),take.generation_id.slice(0,8),take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).map(esc).join(' · ')+'</span>';
-   button.onclick=()=>{if(!pending)select(take);};item.append(button);return item;
+  q('queueList').replaceChildren(...takes.map(take=>{
+   const row=document.createElement('article');row.className='listen-row';row.dataset.current=String(take===selected);
+   const play=document.createElement('button');play.type='button';play.className='listen-play';
+   play.textContent='▶';play.setAttribute('aria-label','Play '+take.title);
+   play.onclick=()=>{
+    if(pending)return;
+    if(take!==selected)select(take);
+    q('reviewPlay').click();
+   };
+   const detail=document.createElement('div');
+   const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
+   const stamp=document.createElement('p');
+   stamp.textContent=[take.style,audioTime(take.duration),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
+     take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
+   stamp.title=stamp.textContent;detail.append(title,stamp);
+   const open=document.createElement('button');open.type='button';open.className='listen-open';
+   open.textContent=take===selected?'In review':'Review';
+   row.toggleAttribute('data-in-review',take===selected);
+   open.setAttribute('aria-label','Review '+take.title);
+   open.onclick=()=>{if(!pending){select(take);expandQueue(false);}};
+   row.append(play,detail,open);return row;
   }));
-  q('reviewMore').hidden=next===null;
-  q('reviewQueueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
+  q('moreQueue').hidden=next===null;
+  q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
  }
  function actions(){
   if(!selected)return;
   const take=selected;
-  q('reviewDetails').textContent=[take.cluster,take.style,audioTime(take.duration),visible(take)].filter(Boolean).join(' · ');
+  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),visible(take)].filter(Boolean).join(' · ');
   q('reviewShare').textContent=take.shared?'Hide from team':'Share with assigned team';
-  q('reviewShare').hidden=q('reviewFeedback').hidden=!staff();
-  q('reviewFlag').hidden=!can('flag')||take.publication_status!=='not_selected';
+  q('reviewShare').hidden=q('viewReviews').hidden=!staff();
+  const flag=q('distributionFlag'),recommend=recommends();
+  flag.hidden=recommend?['published','withdrawn'].includes(take.publication_status):
+    take.publication_status!=='not_selected'||!can('flag')||!can('publish');
+  flag.textContent=recommend?'Flag for label':'Flag for publish';
+  flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publication_status==='selected'));
+  q('flagSummary').textContent=staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'';
+  q('reviewHandle').hidden=!staff()||queue.value!=='label';
   q('reviewPrep').hidden=!canEdit(take);q('reviewPrep').textContent=take.publication_status==='published'?'Edit published release':'Open in Preparation';
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
-  q('reviewPrevious').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
-  q('reviewSkip').hidden=q('reviewBookmark').hidden=q('reviewReject').hidden=!can('review');
-  q('reviewSkip').textContent=take.skipped?'Return to queue':'Skip';
-  q('reviewBookmark').setAttribute('aria-pressed',String(Boolean(take.bookmarked)));
-  q('reviewReject').setAttribute('aria-pressed',String(Boolean(take.rejected)));
+  q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
+  q('skip').hidden=q('bookmarkFlag').hidden=q('rejectFlag').hidden=!can('review');
+  q('skip').textContent=take.skipped?'Return to queue':'Skip';
+  q('bookmarkFlag').setAttribute('aria-pressed',String(Boolean(take.bookmarked)));
+  q('rejectFlag').setAttribute('aria-pressed',String(Boolean(take.rejected)));
   root.querySelector('#compositionGenre').textContent=take.cluster||take.style||'';
  }
  function select(take){
   const ticket=++waveRequest;
   selected=take;audio.pause();q('reviewFeedbackList').hidden=true;q('reviewFeedbackList').replaceChildren();
-  q('reviewTake').hidden=!take;status.textContent='';form.reset();list();
-  q('reviewAutoSave').checked=readPreference('review-autosave',true);
-  q('reviewAutoplay').checked=readPreference('review-autoplay',false);
+  q('reviewCard').hidden=q('trackHeading').hidden=!take;
+  q('empty').hidden=!!take;
+  q('emptyText').textContent='No takes in this queue.';
+  q('submitReview').hidden=q('autoSubmitLabel').hidden=!take||!can('review');
+  q('skip').hidden=!take;
+  q('back').disabled=!lastSaved;
+  status.textContent='';reason.value='';list();
+  q('autoSubmit').checked=readPreference('review-autosave',true);
+  q('autoplayNext').checked=readPreference('review-autoplay',false);
   scores=take?.review?{...take.review}:{};ratingIndex=0;
   if(!take){audio.removeAttribute('src');audio.load();playback.select(null);defectReview.select(null);return;}
-  q('reviewTitle').textContent=take.title;audio.src='/api'+takePath(take,'audio');
+  q('trackTitle').textContent=take.title;audio.src='/api'+takePath(take,'audio');
   playback.select(take);
   void send(takePath(take,'waveform')).then(wave=>{if(ticket===waveRequest)playback.waveform(wave);})
     .catch(()=>{if(ticket===waveRequest)playback.waveform(null);});
-  form.hidden=!can('review');
-  form.elements.note.value=take.review?.note??'';
+  q('ratings').hidden=q('reasonWrap').hidden=!can('review');
+  reason.value=take.review?.note??'';
   defectReview.select(can('review')?{id:take.generation_id,duration:take.duration}:null);
   actions();paintScores();
  }
@@ -143,7 +154,7 @@ export function initCloudReview({send,api,openPreparation}){
   try{const value=localStorage.getItem('gbr:'+key);return value===null?fallback:value==='1';}
   catch{return fallback;}
  }
- for(const [id,key] of [['reviewAutoSave','review-autosave'],['reviewAutoplay','review-autoplay']]){
+ for(const [id,key] of [['autoSubmit','review-autosave'],['autoplayNext','review-autoplay']]){
   q(id).onchange=()=>{try{localStorage.setItem('gbr:'+key,q(id).checked?'1':'0');}catch{}};
  }
  async function load(before=null){
@@ -153,6 +164,8 @@ export function initCloudReview({send,api,openPreparation}){
   if(before!==null)query.set('before',before);
   const data=await send('/collaboration/takes?'+query);
   if(ticket!==sequence)return;
+  labelQueue.textContent='Label queue'+(data.label_queue_count?' ('+data.label_queue_count+')':'');
+  labelQueue.setAttribute('aria-pressed',String(queue.value==='label'));
   if(before===null){
    const filter=track.value,gid=selected?.generation_id;
    track.replaceChildren(new Option('All tracks',''),...data.tracks.map(t=>new Option(t.title,t.id)));
@@ -184,10 +197,16 @@ export function initCloudReview({send,api,openPreparation}){
   q('reviewGenerationStatus').textContent=!data.inputs.length?'No generation inputs for your assigned tracks.':data.online?'Desktop connected.':'Desktop offline. Requests wait for it to connect.';
   q('reviewRequests').innerHTML=data.requests.map(row=>'<li>'+esc('Generation · '+row.state+(row.error?' · '+row.error:''))+'</li>').join('');
  }
- q('reviewReload').onclick=action(async()=>{await load();if(can('generate')&&q('reviewGeneration').open)await loadGeneration();});
+ labelQueue.onclick=action(async()=>{
+  queue.value=queue.value==='label'?'unreviewed':'label';
+  track.value='';
+  expandQueue(true);
+  select(null);
+  await load();
+ });
  track.onchange=queue.onchange=action(async()=>{select(null);await load();});
- q('reviewMore').onclick=action(()=>load(next));
- q('reviewPrevious').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
+ q('moreQueue').onclick=action(()=>load(next));
+ q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
  async function advance(){
   const current=selected;
   let index=takes.indexOf(current)+1;
@@ -196,20 +215,20 @@ export function initCloudReview({send,api,openPreparation}){
     ||takes.find(take=>take!==current&&!take.review&&!take.skipped&&!take.rejected);
   if(!nextTake){audio.pause();return;}
   select(nextTake);
-  if(q('reviewAutoplay').checked)await playback.start();
+  if(q('autoplayNext').checked)await playback.start();
  }
  async function save(auto){
   if(!selected||!complete())return;
   const take=selected;
   const saved=await send(takePath(take,'review'),{...Object.fromEntries(SCORES.map(([key])=>[key,scores[key]])),
-   note:form.elements.note.value,revision:take.review_revision});
+   note:reason.value,revision:take.review_revision});
   take.review=saved.review;take.review_revision=saved.revision;lastSaved=take;
   list();actions();
   if(auto)await advance();
   status.textContent='Review saved.';
  }
- form.onsubmit=action(()=>save(false));
- for(const [id,field,movesQueue] of [['reviewBookmark','bookmarked',false],['reviewReject','rejected',true],['reviewSkip','skipped',true]]){
+ q('submitReview').onclick=action(()=>save(false));
+ for(const [id,field,movesQueue] of [['bookmarkFlag','bookmarked',false],['rejectFlag','rejected',true],['skip','skipped',true]]){
   q(id).onclick=action(async()=>{
    const take=selected;
    const changed=await send(takePath(take,'queue'),{field,enabled:!take[field]});
@@ -237,16 +256,29 @@ export function initCloudReview({send,api,openPreparation}){
   const take=selected;const value=await send(takePath(take,'share'),{shared:!take.shared});
   take.shared=value.shared;list();actions();status.textContent=value.shared?'Available to the assigned team.':'Take is private.';
  });
- q('reviewFeedback').onclick=action(async()=>{
+ q('viewReviews').onclick=action(async()=>{
   const data=await send(takePath(selected,'feedback')),feedback=q('reviewFeedbackList');
   feedback.innerHTML=data.reviews.length?data.reviews.map(review=>`<article><strong>${esc(review.reviewer)}</strong>
    <p>${SCORES.map(([key,label])=>esc(label+' '+review[key]+'/5')).join(' · ')}</p>
    ${review.note?'<p>'+esc(review.note)+'</p>':''}</article>`).join(''):'<p>No reviews yet.</p>';
   feedback.hidden=false;
  });
- q('reviewFlag').onclick=action(async()=>{
+ q('distributionFlag').onclick=action(async()=>{
   const take=selected;
-  await send(takePath(take,'flag'),{});take.publication_status='selected';list();actions();status.textContent='Flagged for publishing.';
+  if(recommends()){
+   const changed=await send(takePath(take,'label-flag'),{enabled:!take.label_flagged});
+   take.label_flagged=changed.label_flagged;
+   status.textContent=take.label_flagged?'Sent to the label queue.':'Removed from the label queue.';
+   list();actions();return;
+  }
+  await send(takePath(take,'flag'),{});take.publication_status='selected';
+  list();actions();
+  status.textContent='Flagged for publishing.';
+ });
+ q('reviewHandle').onclick=action(async()=>{
+  await send(takePath(selected,'label-handled'),{});
+  select(null);await load();
+  status.textContent='Marked handled.';
  });
  q('reviewPrep').onclick=action(async()=>{
   const take=selected;
@@ -276,6 +308,12 @@ export function initCloudReview({send,api,openPreparation}){
   async open(account){
    if(profile?.username!==account.username){lastSaved=null;track.value='';queue.value='unreviewed';select(null);}
    profile=account;q('reviewGeneration').hidden=staff()||!can('generate');
+   labelQueue.hidden=!staff();
+   const labelOption=queue.querySelector('[value="label"]');
+   if(staff()&&!labelOption)queue.append(new Option('Label queue','label'));
+   if(!staff())labelOption?.remove();
+   q('reviewerBar').hidden=false;
+   q('reviewerName').textContent=account.username;
    await load();
    if(!q('reviewGeneration').hidden&&q('reviewGeneration').open)await loadGeneration();
   },

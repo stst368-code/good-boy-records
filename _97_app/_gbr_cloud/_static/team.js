@@ -1,5 +1,5 @@
 const RIGHTS=[
- ['review','Review takes'],['flag','Flag for publishing'],['prepare','Edit and render drafts'],
+ ['review','Review takes'],['flag','Flag takes'],['prepare','Edit and render drafts'],
  ['generate','Queue generations'],['publish','Publish new releases'],['edit_published','Edit published releases'],
 ];
 

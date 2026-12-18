@@ -300,8 +300,9 @@ AudioContext.prototype.createBufferSource=function(...args){
                 link=team.get_by_label('Private setup link').input_value()
                 team.get_by_role('button',name='Close',exact=True).click()
                 page.locator('#cloudReviewTab').click()
-                page.locator('.cloud-review-queue summary').click()
-                page.locator('#reviewList button').click()
+                if page.locator('#jumpQueue').is_visible():
+                    page.locator('#jumpQueue').click()
+                page.locator('#queueList .listen-open').click()
                 page.locator('#reviewShare').click()
                 page.get_by_role('button',name='Hide from team').wait_for()
                 guest=browser.new_page(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
@@ -312,22 +313,33 @@ AudioContext.prototype.createBufferSource=function(...args){
                 guest.get_by_text('Password set. Sign in to Studio.').wait_for()
                 guest.locator('#loginPassword').fill('fixture-reviewer-password')
                 guest.get_by_role('button',name='Sign in',exact=True).click()
-                guest.locator('#reviewTitle').wait_for()
-                assert guest.locator('#preparationTab,#publishedTab,#desktopTab,#workersButton,#reviewShare,#reviewFlag').evaluate_all(
+                guest.locator('#trackTitle').wait_for()
+                assert guest.locator('#preparationTab,#publishedTab,#desktopTab,#workersButton,#reviewShare,#reviewLabelQueue').evaluate_all(
                     'buttons=>buttons.every(button=>button.hidden)')
-                guest.locator('#reviewAutoSave').uncheck()
+                guest.locator('#autoSubmit').uncheck()
                 for label in ('Audio Quality','Composition','Consistency','Realism'):
-                    guest.locator('#cloudTakeReview').get_by_role('button',name=label+': 4 out of 5').click()
-                guest.locator('#reviewBookmark').click()
-                expect(guest.locator('#reviewBookmark')).to_have_attribute('aria-pressed','true')
+                    guest.locator('#reviewCard').get_by_role('button',name=label+': 4 out of 5').click()
+                guest.locator('#bookmarkFlag').click()
+                expect(guest.locator('#bookmarkFlag')).to_have_attribute('aria-pressed','true')
                 guest.locator('#reviewDefects summary').click()
                 guest.get_by_role('button',name='Mark review complete').click()
                 guest.get_by_text('Complete · No defects',exact=True).wait_for()
-                guest.locator('#cloudTakeReview').get_by_label('Reason',exact=True).fill('Good candidate')
+                guest.locator('#reviewCard').get_by_label('Reason',exact=True).fill('Good candidate')
                 guest.get_by_role('button',name='Save review').click()
                 guest.get_by_text('Review saved.',exact=True).wait_for()
-                page.locator('#reviewFeedback').click()
+                expect(guest.locator('#reviewCard .player')).to_be_visible()
+                expect(guest.locator('#reviewCard .ratings')).to_be_visible()
+                if args.width<760:
+                    assert guest.locator('#reviewCard .player').bounding_box()['width'] >= args.width-42
+                guest.get_by_role('button',name='Flag for label').click()
+                expect(guest.locator('#distributionFlag')).to_have_attribute('aria-pressed','true')
+                page.get_by_role('button',name='Label queue').click()
+                expect(page.locator('#queueList .listen-row')).to_have_count(1)
+                expect(page.locator('#flagSummary')).to_contain_text('Flagged for label by')
+                page.locator('#viewReviews').click()
                 page.get_by_text('Good candidate',exact=True).wait_for()
+                page.get_by_role('button',name='Mark handled').click()
+                expect(page.locator('#queueList .listen-row')).to_have_count(0)
                 guest.close()
                 assert not errors,errors
                 assert not failed,failed

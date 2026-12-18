@@ -13,6 +13,9 @@ from .members import desktop_inputs
 
 
 SCORES = ('audio_quality','composition','consistency','realism')
+OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
+LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
+
 
 
 def member(request, permission=None):
@@ -75,7 +78,8 @@ def router(studio,body,media):
     @routes.get('/takes')
     async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all'):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
-        if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None}
+        if queue=='label':curator(request)
+        if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None,'label_queue_count':0}
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
             'all':'1=1',
@@ -84,13 +88,19 @@ def router(studio,body,media):
             'bookmarked':'q.bookmarked=1',
             'skipped':'q.skipped=1',
             'rejected':'q.rejected=1',
+            'label':LABEL_QUEUE,
         }
         if queue not in filters_sql:raise ValueError('Choose a review queue')
-        rows=await s.db.all('''SELECT t.rowid AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
+        cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
+        rows=await s.db.all(f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
             coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
             json_extract(c.source_json,'$.recording.style') style,s.cluster,
             coalesce(q.bookmarked,0) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
             coalesce(p.status,'not_selected') publication_status,r.review_json,r.revision review_revision,
+            EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE {OPEN_LABEL_FLAG} AND f.username=?) label_flagged,
+            CASE WHEN ? THEN (SELECT json_group_array(coalesce(member.display_name,f.username))
+                FROM gbr_cloud_label_flags f LEFT JOIN gbr_cloud_member_profiles member ON member.username=f.username
+                WHERE {OPEN_LABEL_FLAG}) ELSE '[]' END label_reviewers,
             CASE WHEN p.status='selected' THEN (SELECT asset.id FROM gbr_cloud_assets asset
                 JOIN processing_tasks job ON job.id=json_extract(asset.metadata_json,'$.processing_task_id')
                 JOIN gbr_cloud_dispatch dispatch ON dispatch.task_id=job.id
@@ -101,15 +111,19 @@ def router(studio,body,media):
             LEFT JOIN publishing_selection p USING(generation_id)
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
             LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
-            WHERE (? IS NULL OR t.rowid<?) AND (? IS NULL OR t.song_key=?) AND ('''+scope+') AND ('+filters_sql[queue]+''')
-            ORDER BY t.rowid DESC LIMIT 31''',(name,name,before,before,track,track,full,name))
+            WHERE (? IS NULL OR {cursor}<?) AND (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]})
+            ORDER BY cursor DESC LIMIT 31''',(name,full,name,name,before,before,track,track,full,name))
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
             ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
         for row in rows:
             row['review']=json.loads(row.pop('review_json') or 'null')
+            row['label_flagged']=bool(row['label_flagged'])
+            row['label_reviewers']=json.loads(row['label_reviewers'])
             if not allowed(profile,'publish'):row['master_id']=None
-        return {'takes':rows[:30],'tracks':filters,'next_before':rows[29]['cursor'] if len(rows)>30 else None}
+        count=await s.one('SELECT count(*) AS total FROM gbr_cloud_review_takes t LEFT JOIN publishing_selection p USING(generation_id) WHERE '+LABEL_QUEUE) if full else None
+        return {'takes':rows[:30],'tracks':filters,'next_before':rows[29]['cursor'] if len(rows)>30 else None,
+                'label_queue_count':count['total'] if count else 0}
 
     @routes.api_route('/takes/{gid}/audio',methods=['GET','HEAD'])
     async def audio(gid:str,request:Request):
@@ -179,12 +193,12 @@ def router(studio,body,media):
 
     @routes.post('/takes/{gid}/review')
     async def review(gid:str,request:Request):
-        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid);value=await body(request,16*1024)
+        s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid);value=await body(request,88*1024)
         rating={key:value.get(key) for key in SCORES}
         note=value.get('note','');revision=value.get('revision')
         if any(type(score) is not int or not 0<=score<=5 for score in rating.values()):
             raise ValueError('Choose a rating from 0 to 5 for each category')
-        if not isinstance(note,str) or len(note)>5000 or (revision is not None and type(revision) is not int):
+        if not isinstance(note,str) or len(note)>20000 or (revision is not None and type(revision) is not int):
             raise ValueError('Invalid review note or version')
         rating['note']=note.strip()
         name=profile['username']
@@ -196,9 +210,39 @@ def router(studio,body,media):
         if not changed:raise Conflict('Your review changed in another tab. Reopen the take before saving.')
         return {'review':rating,'revision':changed['revision']}
 
+    @routes.post('/takes/{gid}/label-flag')
+    async def label_flag(gid:str,request:Request):
+        profile=member(request)
+        if not any(allowed(profile,permission) for permission in ('review','flag')):
+            raise HTTPException(403,'This account cannot recommend a take')
+        s=studio(request);take=await shared_take(s,profile,gid)
+        enabled=(await body(request,2048)).get('enabled')
+        if type(enabled) is not bool:raise ValueError('Choose whether to flag this take for the label')
+        name=profile['username']
+        if enabled:
+            if take['status'] in ('published','withdrawn'):raise Conflict('This take is no longer awaiting review')
+            await s.db.batch([('''INSERT INTO gbr_cloud_label_flags(generation_id,username,flagged_at)
+                VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET
+                flagged_at=CASE WHEN resolved_at IS NULL THEN flagged_at ELSE excluded.flagged_at END,
+                resolved_at=NULL,resolved_by=NULL''',(gid,name,now()))])
+        else:
+            await s.db.batch([('''UPDATE gbr_cloud_label_flags SET resolved_at=?,resolved_by=?
+                WHERE generation_id=? AND username=? AND resolved_at IS NULL''',(now(),name,gid,name))])
+        return {'label_flagged':enabled}
+
+    @routes.post('/takes/{gid}/label-handled')
+    async def label_handled(gid:str,request:Request):
+        profile=curator(request);s=studio(request);await shared_take(s,profile,gid)
+        await s.db.batch([('UPDATE gbr_cloud_label_flags SET resolved_at=?,resolved_by=? WHERE generation_id=? AND resolved_at IS NULL',
+                          (now(),profile['username'],gid))])
+        return {'handled':True}
+
     @routes.post('/takes/{gid}/flag')
     async def flag(gid:str,request:Request):
-        s=studio(request);await shared_take(s,member(request,'flag'),gid)
+        profile=member(request,'flag')
+        if not allowed(profile,'publish'):
+            raise HTTPException(403,'Use Flag for label to recommend this take')
+        s=studio(request);await shared_take(s,profile,gid)
         return await s.select_recording(gid,{'status':'selected','expected_status':'not_selected'})
 
     @routes.get('/generation')

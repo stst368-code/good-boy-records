@@ -5261,7 +5261,7 @@ ui.stage.addEventListener('pointermove',event=>{
 });
 ui.stage.addEventListener('pointerleave',()=>{depthX=depthY=0;});
 function fullArtOf(t){const direct=t?.artwork_url||t?.artwork?.url||t?.artwork?.src||'';if(direct)return showcaseUrl(direct);if(t?.release_id)return artOf(t);const id=t?.id||t?.slug||'';const comp=t?.composition||t?.song||'';if(id&&comp)return showcaseUrl(`showcase/${comp}/${id}/${id}.png`);return artOf(t)}
-let artworkLoads=0;
+let artworkLoads=0,previewSheetSettled=false;
 function imageFor(src,wantsDetail){
   const cached=coverImages.get(src);
   if(cached||!wantsDetail||artworkLoads>=4)return cached;
@@ -5775,7 +5775,18 @@ const BRIGHT_SKY=[
 function viewToScreen(wx,wy){const w=ui.stage.clientWidth,h=ui.stage.clientHeight;return{x:(wx-camera.x)*camera.zoom+w/2,y:(wy-camera.y)*camera.zoom+h/2}}
 function screenToWorld(sx,sy){const w=ui.stage.clientWidth,h=ui.stage.clientHeight;return{x:(sx-w/2)/camera.zoom+camera.x,y:(sy-h/2)/camera.zoom+camera.y}}
 function updateZoomLabel(){if(ui.zoomLevel)ui.zoomLevel.textContent=`${Math.round(camera.targetZoom*100)}%`}
-function fitCamera(immediate=false){if(!nodes.length)return;const r=ui.stage.getBoundingClientRect();if(easter){const pad=120,minX=Math.min(...nodes.map(n=>n.baseX))-pad,maxX=Math.max(...nodes.map(n=>n.baseX))+pad,minY=Math.min(...nodes.map(n=>n.baseY))-pad,maxY=Math.max(...nodes.map(n=>n.baseY))+pad,z=Math.min(r.width/Math.max(1,maxX-minX),r.height/Math.max(1,maxY-minY))*.96;camera.targetX=(minX+maxX)/2;camera.targetY=(minY+maxY)/2;camera.targetZoom=Math.max(.30,Math.min(2.2,z))}else{const pad=190,minX=Math.min(...nodes.map(n=>n.baseX))-pad,maxX=Math.max(...nodes.map(n=>n.baseX))+pad,minY=Math.min(...nodes.map(n=>n.baseY))-pad,maxY=Math.max(...nodes.map(n=>n.baseY))+pad,z=Math.min(r.width/Math.max(1,maxX-minX),r.height/Math.max(1,maxY-minY))*.86;camera.targetX=(minX+maxX)/2;camera.targetY=(minY+maxY)/2;camera.targetZoom=Math.max(.10,Math.min(2.2,z))}if(immediate){camera.x=camera.targetX;camera.y=camera.targetY;camera.zoom=camera.targetZoom}updateZoomLabel()}
+function fitCamera(immediate=false){
+  if(!nodes.length)return;
+  const view=ui.stage.getBoundingClientRect(),pad=easter?120:195;
+  const minX=Math.min(...nodes.map(n=>n.baseX))-pad,maxX=Math.max(...nodes.map(n=>n.baseX))+pad;
+  const minY=Math.min(...nodes.map(n=>n.baseY))-pad,maxY=Math.max(...nodes.map(n=>n.baseY))+pad;
+  const x=easter?(minX+maxX)/2:playingAnchor.x,y=easter?(minY+maxY)/2:playingAnchor.y;
+  const width=2*Math.max(maxX-x,x-minX,1),height=2*Math.max(maxY-y,y-minY,1);
+  const zoom=Math.min(view.width/width,view.height/height)*(easter?.96:.93);
+  camera.targetX=x;camera.targetY=y;camera.targetZoom=Math.max(easter?.30:.10,Math.min(2.2,zoom));
+  if(immediate){camera.x=x;camera.y=y;camera.zoom=camera.targetZoom}
+  updateZoomLabel()
+}
 function cameraMinZoom(){return viewMode==='knowledge'?.06:(easter?.24:.10)}
 function zoomAt(sx,sy,factor){const before=screenToWorld(sx,sy),next=Math.max(cameraMinZoom(),Math.min(10,camera.targetZoom*factor)),w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=before.x-(sx-w/2)/next;camera.targetY=before.y-(sy-h/2)/next;updateZoomLabel()}
 function setExplorationStart(){if(!easter&&nodes.length){fitCamera(true);return}camera.x=playingAnchor.x;camera.y=playingAnchor.y;camera.targetX=camera.x;camera.targetY=camera.y;camera.zoom=.92;camera.targetZoom=.92;updateZoomLabel()}
@@ -5824,7 +5835,7 @@ async function load(){
     void GBRRoster.load(()=>{if(libraryPanelOpen())renderTrackRows();if(openTab==='personalities')renderPersonalities();});
     if(window.GBRloadReleases)catalogue=window.GBRloadReleases(catalogue);
     window.GBRcoverEgg?.load();
-    GBRGallery.loadPreviews().then(loaded=>{if(loaded&&libraryPanelOpen())renderTrackRows()});
+    GBRGallery.loadPreviews().then(loaded=>{previewSheetSettled=true;if(loaded&&libraryPanelOpen())renderTrackRows()});
   }
   let [data]=await Promise.all([catalogue,library]);
   const savedEaster=Array.isArray(data?.easter_tracks)?data.easter_tracks:(data?.easter?.tracks||[]);
@@ -7146,60 +7157,32 @@ function buildNodes(refit=true){
     for(const t of tracks){
       const parent=t.genre?.parent_genre||'Unclassified',child=t.genre?.child_genre||t.genre?.matched_genre||'Unknown';
       const clusterRaw=t.genre?.cluster||knownParents.get(norm(parent))||parent,clusterKey=norm(clusterRaw);
-      let c=clusterInfo.get(clusterKey);if(!c){c={key:clusterKey,name:clusterRaw,colour:t.genre?.parent_colour||t.genre?.child_colour||'#808080',parents:new Map(),tracks:[]};clusterInfo.set(clusterKey,c)}c.tracks.push(t);
-      let p=c.parents.get(parent);if(!p){p={name:parent,colour:t.genre?.parent_colour||'#808080',children:new Map(),tracks:[]};c.parents.set(parent,p)}p.tracks.push(t);
+      let c=clusterInfo.get(clusterKey);if(!c){c={key:clusterKey,name:clusterRaw,colour:t.genre?.parent_colour||t.genre?.child_colour||'#808080',parents:new Map()};clusterInfo.set(clusterKey,c)};
+      let p=c.parents.get(parent);if(!p){p={name:parent,colour:t.genre?.parent_colour||'#808080',children:new Map()};c.parents.set(parent,p)};
       let ch=p.children.get(child);if(!ch){ch={name:child,colour:t.genre?.child_colour||'#9a9a9a',tracks:[]};p.children.set(child,ch)}ch.tracks.push(t)
     }
     const clusters=[...clusterInfo.values()];
     parentLanes=[];for(const c of clusters)for(const p of [...c.parents.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.name.localeCompare(b.name)))parentLanes.push({name:p.name,colour:p.colour});buildGenreStrip();
 
-    /* v10.12.6 — organic, deterministic galaxy placement. The top-level
-       taxonomy still owns broad territory, but albums are distributed as
-       irregular star clouds instead of rows/columns. Parent/child genres form
-       loose local constellations with stable seeded randomness. */
-    const sector=(Math.PI*2)/Math.max(1,clusters.length),startAngle=-130*Math.PI/180,territoryRadius=2400,golden=Math.PI*(3-Math.sqrt(5));
-    const made=[];
-    const stableTrackSort=(a,b)=>{
-      const ap=String(a.genre?.parent_genre||''),bp=String(b.genre?.parent_genre||'');if(ap!==bp)return ap.localeCompare(bp);
-      const ac=String(a.genre?.child_genre||a.genre?.matched_genre||''),bc=String(b.genre?.child_genre||b.genre?.matched_genre||'');if(ac!==bc)return ac.localeCompare(bc);
-      return String(titleOf(a)).localeCompare(String(titleOf(b)))||String(variantOf(a)).localeCompare(String(variantOf(b)))
-    };
-    clusters.forEach((c,ci)=>{
-      const angle=startAngle+ci*sector+(seededUnit(`${c.key}|angle-jitter`)-.5)*sector*.30,radial={x:Math.cos(angle),y:Math.sin(angle)},tangent={x:-radial.y,y:radial.x};
-      const clusterCount=Math.max(1,c.tracks.length),clusterScale=Math.max(.82,Math.min(1.32,Math.sqrt(clusterCount/18)));
-      const clusterCentreR=territoryRadius+(seededUnit(`${c.key}|centre-r`)-.5)*360;
-      const clusterCentreT=(seededUnit(`${c.key}|centre-t`)-.5)*260;
-      const parents=[...c.parents.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.name.localeCompare(b.name));
-      parents.forEach((p,pi)=>{
-        /* Parent constellations use a jittered phyllotaxis pattern, which gives
-           natural-looking negative space without changing between reloads. */
-        const pCount=Math.max(1,p.tracks.length),pPhase=seededUnit(`${c.key}|${p.name}|phase`)*Math.PI*2;
-        const pNorm=parents.length<=1?0:Math.sqrt((pi+.42)/parents.length),pAng=pPhase+pi*golden;
-        const parentSpreadT=650*clusterScale,parentSpreadR=540*clusterScale;
-        const parentT=(parents.length<=1?0:Math.cos(pAng)*parentSpreadT*pNorm)+(seededUnit(`${c.key}|${p.name}|pt`)-.5)*155;
-        const parentR=(parents.length<=1?0:Math.sin(pAng)*parentSpreadR*pNorm)+(seededUnit(`${c.key}|${p.name}|pr`)-.5)*145;
-        const children=[...p.children.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.name.localeCompare(b.name));
-        children.forEach((ch,chi)=>{
-          const ordered=[...ch.tracks].sort(stableTrackSort),childCount=Math.max(1,ordered.length);
-          const chPhase=seededUnit(`${c.key}|${p.name}|${ch.name}|phase`)*Math.PI*2;
-          const chNorm=children.length<=1?0:Math.sqrt((chi+.38)/children.length),chAng=chPhase+chi*golden;
-          const childOrbit=Math.min(410,150+Math.sqrt(pCount)*52);
-          const childT=(children.length<=1?0:Math.cos(chAng)*childOrbit*chNorm)+(seededUnit(`${c.key}|${p.name}|${ch.name}|ct`)-.5)*95;
-          const childR=(children.length<=1?0:Math.sin(chAng)*childOrbit*.76*chNorm)+(seededUnit(`${c.key}|${p.name}|${ch.name}|cr`)-.5)*85;
-          const cloudRadius=Math.max(90,Math.min(410,100+Math.sqrt(childCount)*96));
-          ordered.forEach((tr,localIndex)=>{
-            const i=tracks.indexOf(tr),key=`${p.name}|${ch.name}`,s1=seededUnit(`${c.key}|${key}|${i}|a`),s2=seededUnit(`${c.key}|${key}|${i}|b`),s3=seededUnit(`${c.key}|${key}|${i}|c`),s4=seededUnit(`${c.key}|${key}|${i}|d`);
-            const q=Math.sqrt((localIndex+.32+s1*.28)/Math.max(1,childCount)),a=chPhase+localIndex*golden+(s2-.5)*1.05;
-            const rr=cloudRadius*q*(.72+s3*.48),localT=Math.cos(a)*rr+(s4-.5)*82,localR=Math.sin(a)*rr*.76+(s1-.5)*74;
-            const totalT=clusterCentreT+parentT+childT+localT,totalR=clusterCentreR+parentR+childR+localR;
-            const wx=playingAnchor.x+radial.x*totalR+tangent.x*totalT,wy=playingAnchor.y+radial.y*totalR+tangent.y*totalT;
-            made.push({x:wx,y:wy,baseX:wx,baseY:wy,vx:0,vy:0,r:54,i,t:tr,parent:p.name,child:ch.name,cluster:c.key,clusterLabel:c.name,seed1:s1,seed2:s2,seed3:s3,seed4:s4,drift:1.1+s3*2.0})
-          })
-        })
-      })
+    const trackIndexes=new Map(tracks.map((track,i)=>[track,i]));
+    const byGenre=(a,b)=>colourCompare(a.colour,b.colour)||a.name.localeCompare(b.name);
+    const byTitle=(a,b)=>titleOf(a).localeCompare(titleOf(b))||String(variantOf(a)).localeCompare(String(variantOf(b)))||
+      String(a.id||'').localeCompare(String(b.id||''));
+    const territories=clusters.map(cluster=>{
+      const covers=[];
+      for(const parent of [...cluster.parents.values()].sort(byGenre)){
+        for(const child of [...parent.children.values()].sort(byGenre)){
+          for(const track of [...child.tracks].sort(byTitle)){
+            const i=trackIndexes.get(track),key=cluster.key+'|'+(track.id||i);
+            const seed1=seededUnit(key+'|a'),seed2=seededUnit(key+'|b'),seed3=seededUnit(key+'|c'),seed4=seededUnit(key+'|d');
+            covers.push({vx:0,vy:0,r:54,i,t:track,parent:parent.name,child:child.name,cluster:cluster.key,
+              clusterLabel:cluster.name,seed1,seed2,seed3,seed4,drift:1.1+seed3*2})
+          }
+        }
+      }
+      return{key:cluster.key,covers}
     });
-    nodes=made.sort((a,b)=>a.i-b.i);
-    GBRGallery.spaceCovers(nodes,playingAnchor,1100);
+    nodes=GBRGallery.orbitCovers(territories,playingAnchor,seededUnit).sort((a,b)=>a.i-b.i);
     for(const cluster of clusters){
       const members=nodes.filter(node=>node.cluster===cluster.key);
       if(!members.length||['unknown','unclassified','unspecified'].includes(cluster.key))continue;
@@ -7435,9 +7418,9 @@ function draw(now=performance.now()){
     const laneActive=!activeParent||n.parent===activeParent,hovered=n.i===hoverIndex;
     const related=group&&songGroups.byIndex[n.i]===group,eligible=isTrackEligible(n.t);
     const {x,y,width:size}=rect,src=artOf(n.t);
-    const image=imageFor(src,hovered||size>=112);
+    const preview=GBRGallery.previewFor(src,SHOWCASE_ROOT);
+    const image=imageFor(src,hovered||size>=112||(previewSheetSettled&&!preview));
     const detail=image?.complete&&image.naturalWidth;
-    const preview=detail?null:GBRGallery.previewFor(src,SHOWCASE_ROOT);
     ctx.save();
     ctx.globalAlpha=(laneActive?(hovered||related?1:.95):.19)*(eligible?1:.56);
     if(detail||preview){

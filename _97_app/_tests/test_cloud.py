@@ -344,7 +344,33 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
         assert member.post(prefix+shared+'/review',json=score).status_code==409
         assert member.get(prefix+shared+'/feedback').status_code==403
         assert {r['note'] for r in owner.get(prefix+shared+'/feedback').json()['reviews']}=={'Curator notes','Keep this one'}
-        assert member.post(prefix+shared+'/flag',json={}).json()['updated']
+        label={'enabled':True}
+        assert member.post(prefix+shared+'/flag',json={}).status_code==403
+        assert member.post(prefix+other+'/label-flag',json=label).status_code==404
+        assert member.post(prefix+hidden+'/label-flag',json=label).status_code==404
+        assert member.get('/api/collaboration/takes?queue=label').status_code==403
+        assert member.post(prefix+shared+'/label-flag',json=label).json()=={'label_flagged':True}
+        assert member.post(prefix+shared+'/label-flag',json=label).json()=={'label_flagged':True}
+        assert member.get('/api/collaboration/takes').json()['takes'][0]['label_flagged']
+        assert member.get('/api/collaboration/takes').json()['takes'][0]['label_reviewers']==[]
+        recommendations=owner.get('/api/collaboration/takes?queue=label').json()
+        assert recommendations['label_queue_count']==1
+        row,=recommendations['takes']
+        assert row['generation_id']==shared and row['publication_status']=='not_selected'
+        assert row['label_reviewers']==['Esther']
+        assert member.post(prefix+shared+'/label-handled',json={}).status_code==403
+        assert member.post(prefix+shared+'/label-flag',json={'enabled':False}).json()=={'label_flagged':False}
+        assert owner.get('/api/collaboration/takes?queue=label').json()['takes']==[]
+        assert member.post(prefix+shared+'/label-flag',json=label).is_success
+        assert owner.post(prefix+shared+'/label-handled',json={}).is_success
+        assert owner.get('/api/collaboration/takes?queue=label').json()['takes']==[]
+        assert member.post(prefix+shared+'/label-flag',json=label).is_success
+        assert owner.post(prefix+shared+'/flag',json={}).json()['updated']
+        assert member.post(prefix+shared+'/label-flag',json=label).json()=={'label_flagged':True}
+        row,=owner.get('/api/collaboration/takes?queue=label').json()['takes']
+        assert row['publication_status']=='selected' and row['label_reviewers']==['Esther']
+        assert owner.post(prefix+shared+'/label-handled',json={}).is_success
+        assert owner.get('/api/collaboration/takes?queue=label').json()['takes']==[]
         assert member.post('/api/releases/projects/'+shared+'/finish',json={}).status_code==403
         prepare='/api/preparation/projects/'+shared+'/song-project'
         source=member.get(prepare).json()

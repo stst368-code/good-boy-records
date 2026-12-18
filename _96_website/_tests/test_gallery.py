@@ -26,7 +26,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 global.window = {};
 require(process.argv[1]);
-const {groupTracks, spaceCovers, coverSize, overlaps} = window.GBRGallery;
+const {groupTracks, spaceCovers, orbitCovers, coverSize, overlaps} = window.GBRGallery;
 const legacy = JSON.parse(fs.readFileSync(process.argv[2])).tracks;
 const releases = [
   {id: 'gbr-9-2-test', displayTitle: 'johnny three fridges', composition: '9', shareToken: 'testlink'},
@@ -37,6 +37,29 @@ assert.equal(groups.filter(group => group.title === 'Johnny Three Fridges').leng
 assert.equal(groups.find(group => group.title === 'Johnny Three Fridges').allItems.length, 8);
 assert.equal(groups.find(group => group.title === 'Lie By The Fire').allItems.length, 10);
 assert.equal(groups.flatMap(group => group.allItems).find(item => item.t.id === releases[0].id).t.shareToken, 'testlink');
+
+// Uneven genre counts used to put most covers on one side of the player.
+const sizes = [95, 45, 20, 11, 7, 2];
+function arrange() {
+  const groups = sizes.map((size, genre) => ({key: String(genre), covers: Array.from({length: size}, (_, index) => ({
+    genre, parent: 'Parent', child: String(Math.floor(index / 5)), seed1: (index * .43) % 1, seed2: (index * .31) % 1,
+  }))}));
+  return orbitCovers(groups, {x: 0, y: 0}, key => {
+    let hash = 17;
+    for (const char of key) hash = Math.imul(hash, 31) + char.charCodeAt(0) | 0;
+    return (hash >>> 0) / 4294967296;
+  });
+}
+const galaxy = arrange();
+assert.deepEqual(galaxy, arrange());
+assert.equal(galaxy.length, sizes.reduce((a, b) => a + b));
+const quadrants = [0, 0, 0, 0];
+for (const cover of galaxy) {
+  assert.ok(Math.hypot(cover.x, cover.y) >= 1480);
+  quadrants[(cover.x > 0 ? 1 : 0) + (cover.y > 0 ? 2 : 0)]++;
+}
+assert.ok(Math.min(...quadrants) > galaxy.length * .15, String(quadrants));
+assert.ok(Math.max(...quadrants) < galaxy.length * .35, String(quadrants));
 
 const clustered = Array.from({length: 220}, (_, i) => ({
   baseX: 870 + Math.cos(i * 2.4) * 110, baseY: Math.sin(i * 2.4) * 180, seed1: i / 220,
