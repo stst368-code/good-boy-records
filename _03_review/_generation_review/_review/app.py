@@ -259,7 +259,7 @@ def create_app(config_path, start_worker=True, database_path=None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev; media-src 'self' blob: https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path == "/" or request.url.path.startswith(("/static/", "/tools/")):
@@ -881,6 +881,7 @@ def create_app(config_path, start_worker=True, database_path=None):
     from _gbr_generation.experiment_publishing import ExperimentPublisher
     generation.experiment_publisher=ExperimentPublisher(generation,publisher)
     app.mount('/tools/preparation', StaticFiles(directory=preparation_root / '_static'), name='preparation')
+    app.mount('/shared/history', StaticFiles(directory=repo_root / '_96_website/_history'), name='history-assets')
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
 

@@ -10,7 +10,7 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
  let context=null,sourceBuffer=null,sourceKey='',position=0,anchor=0,playing=false,loading=0;
  let nodes=[],timer=null,scheduled=new Set(),musicBus=null,masterBus=null;
  const decoded=new Map(),pending=new Map();
- const processed=new Audio();processed.preload='metadata';
+ const processed=new Audio();processed.preload='metadata';processed.preservesPitch=false;
  let previewStart=0,previewEnd=0,previewKey='',mode='draft',loop=null,speed=1,stopAt=null;
  let previewClock=releaseTempoClock(),previewTime=0;
  const scrubber=createSongScrubber({getContext:()=>context||=new AudioContext(),getAudio:()=>arrangementSource(),getProject});

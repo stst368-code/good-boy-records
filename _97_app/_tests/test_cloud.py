@@ -707,3 +707,43 @@ def test_sync_distinguishes_one_sided_changes_from_a_real_conflict(cloud,tmp_pat
     if change=='local':assert uploaded==[old] and not inserted and not bridge.error
     elif change=='remote':assert not uploaded and len(inserted)==1 and not bridge.error
     else:assert not uploaded and not inserted and 'Both machines' in bridge.error
+
+
+def test_history_publication_requires_staff_and_a_current_saved_draft(cloud):
+    from fastapi.testclient import TestClient
+    import _gbr_history as history
+
+    core, _ = cloud
+    _, worker_key = device(core)
+    public = Bucket()
+    app = create_app(core.db, core.bucket, public=public, secret='test', password=password_hash('test-password-only'))
+    endpoint = '/api/releases/history'
+    with TestClient(app, base_url='https://studio.test', headers={'Origin': 'https://studio.test'}) as client:
+        assert client.get(endpoint).status_code == 401
+        assert client.get(endpoint, headers={'Authorization': 'Bearer ' + worker_key}).status_code == 403
+        assert client.post('/api/cloud/login', json={'password': 'test-password-only'}).is_success
+        seed = client.get(endpoint).json()
+        assert len(seed['board']['groups']) >= 3
+        clip = b'ID3test audio clip'
+        uploaded = client.post(endpoint + '/assets', content=clip).json()['url']
+        draft = seed['board']
+        draft['items'].append({'id': 'clip', 'kind': 'audio', 'group': '', 'title': 'Example',
+                               'x': 10, 'y': 10, 'width': 400, 'height': 250,
+                               'media': [{'label': 'Clip', 'url': uploaded}]})
+        body = {'board': draft, 'revision': seed['revision'], 'base_revision': seed['base_revision']}
+        saved = client.post(endpoint, json=body).json()
+        assert saved['revision'] and not public.files
+        assert client.get(endpoint + '/assets/' + uploaded[6:]).content == clip
+        assert client.post(endpoint, json=body).status_code == 409
+        assert client.post(endpoint + '/publish', json={'revision': 'stale'}).status_code == 409
+        result = client.post(endpoint + '/publish', json={'revision': saved['revision']})
+        assert result.is_success, result.text
+        assert public.files[history.PUBLIC_ASSETS + uploaded[6:]] == clip
+        assert json.loads(public.files[history.POINTER])['items'][-1]['id'] == 'clip'
+
+        changed = {**draft, 'title': 'Separate Studio update'}
+        public.files[history.POINTER] = history.encoded(history.validate(changed))
+        assert client.post(endpoint + '/publish', json={'revision': saved['revision']}).status_code == 409
+        latest = client.get(endpoint + '?published=true').json()
+        assert latest['board']['title'] == changed['title']
+        assert client.post(endpoint, json={**latest, 'restore_published': True}).is_success

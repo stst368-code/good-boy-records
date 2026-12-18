@@ -49,7 +49,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         path=request.url.path
         if not path.startswith('/api/') or path in PUBLIC_ASSETS:
             response=await call_next(request)
-            response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
+            response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev; media-src 'self' blob: https://pub-a5c11159f6144ae885f7795a5bf7086a.r2.dev; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
             response.headers['X-Content-Type-Options']='nosniff'
             response.headers['X-Frame-Options']='DENY'
             response.headers['Referrer-Policy']='same-origin'
@@ -118,6 +118,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     app.include_router(controller_router(studio,body))
     from .members import issue_invite,router as member_router,setup
     app.include_router(member_router(studio,body))
+    from .history import router as history_router
+    app.include_router(history_router(studio,body))
 
     @app.post('/api/cloud/login')
     async def login(request:Request):

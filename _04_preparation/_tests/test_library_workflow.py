@@ -300,3 +300,30 @@ def test_room_change_recovers_committed_legacy_move_and_retains_changed_source(p
     assert publisher.library.record(gid)['visibility']=='public'
     journal=review.db.one('SELECT status,telemetry_json FROM processing_tasks WHERE id=?',(move['id'],))
     assert journal['status']=='done' and str(old_source) in json.loads(journal['telemetry_json'])['cleanup_pending']
+
+
+def test_history_draft_publishes_only_referenced_attachments(publication, monkeypatch):
+    import _gbr_history as history
+
+    review, prep, publisher, store, *_ = publication
+    monkeypatch.setattr(publishing_api, 'Publisher', lambda *_: publisher)
+    routes, _ = publishing_api.router(publisher.root, review, prep, lambda _: True)
+    app = FastAPI()
+    app.include_router(routes)
+    endpoint = '/api/releases/history'
+    with TestClient(app) as client:
+        seed = client.get(endpoint).json()
+        kept = client.post(endpoint + '/assets', content=image_bytes()).json()['url']
+        client.post(endpoint + '/assets', content=b'ID3discarded clip')
+        draft = seed['board']
+        draft['items'] = [{'id': 'cover', 'kind': 'image', 'group': '', 'title': 'Cover', 'x': 0, 'y': 0,
+                           'width': 400, 'height': 400, 'layer': 1, 'media': [{'label': 'Album art', 'url': kept}]}]
+        body = {'board': draft, 'revision': seed['revision'], 'base_revision': seed['base_revision']}
+        saved = client.post(endpoint, json=body).json()
+        assert saved['revision'] and not store.objects
+        assert client.post(endpoint, json=body).status_code == 409
+        preview = client.get(endpoint + '/assets/' + kept[6:], headers={'Range': 'bytes=0-7'})
+        assert preview.status_code == 206 and preview.content == b'\x89PNG\r\n\x1a\n'
+        assert client.post(endpoint + '/publish', json={'revision': saved['revision']}).is_success
+        assert json.loads(store.objects[history.POINTER])['items'][0]['media'][0]['url'] == kept
+        assert store.uploads == [history.PUBLIC_ASSETS + kept[6:]]

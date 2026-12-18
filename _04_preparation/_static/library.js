@@ -4,9 +4,10 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
  const root=document.getElementById('libraryView'),q=id=>root.querySelector('#'+id);
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  root.innerHTML=`<div id="libraryManager"><p id="libraryStatus" role="status"></p>
- <nav class="library-tabs" aria-label="Library sections"><button data-library-tab="recordings" aria-pressed="true">Recordings</button><button data-library-tab="rooms">Rooms</button><button data-library-tab="settings">Library settings</button><button data-library-tab="import">Import old showcase</button><button id="libraryRefresh" class="quiet-button">Refresh</button></nav>
+ <nav class="library-tabs" aria-label="Library sections"><button data-library-tab="recordings" aria-pressed="true">Recordings</button><button data-library-tab="rooms">Rooms</button><button data-library-tab="history">History</button><button data-library-tab="settings">Library settings</button><button data-library-tab="import">Import old showcase</button><button id="libraryRefresh" class="quiet-button">Refresh</button></nav>
  <section data-library-panel="recordings"><div class="library-filters"><label>Room<select id="libraryRoomFilter"></select></label><label hidden>Song<select id="librarySongFilter"></select></label><label>Find songs or recordings<input id="librarySearch" type="search" placeholder="Name, song ID or style…"></label><label>Genre cluster<select id="libraryClusterFilter"></select></label><output id="libraryCount"></output></div><div id="libraryRecordings" class="listen-list"></div><section id="libraryEdit" hidden><h2 id="libraryEditHeading"></h2><div class="library-form"><label>Recording display name<input id="libraryTitle" maxlength="200"></label><label>Room<select id="libraryRoom"></select></label><label>Cluster<select id="libraryCluster"></select></label><label>Style<select id="libraryStyle"></select></label><label>Language<input id="libraryLanguage" maxlength="3"></label><label>Explicit<select id="libraryExplicit"><option value="no">No</option><option value="yes">Yes</option></select></label><label>Album<input id="libraryAlbum"></label><label>Album position<input id="libraryAlbumPosition" type="number" min="0"></label><label>Display position<input id="libraryPosition" type="number" min="0"></label><label>Artwork<select id="libraryArtwork"></select></label><label>Replace artwork<input id="libraryArtworkFile" type="file" accept="image/png,image/jpeg,image/webp"></label></div><label>Lyrics<textarea id="libraryLyrics" rows="9"></textarea></label><div class="prep-actions"><button id="librarySave">Save draft</button><button id="libraryPublish">Update website</button><button id="libraryTimeline">Edit timings, lights and audio</button><button id="libraryWithdraw" class="secondary">Withdraw from website</button></div><p id="libraryEditStatus" role="status"></p><div id="libraryWork"></div></section></section>
  <section data-library-panel="rooms" hidden><div class="prep-heading"><div><h2>Rooms and cover entrances</h2><p>Three clicks on each chosen playing cover open its room.</p></div><button id="libraryAddRoom">Create room</button></div><div id="libraryRooms"></div><div class="prep-actions"><button id="librarySaveRooms">Save rooms &amp; sync website</button></div></section>
+ <section id="libraryHistory" data-library-panel="history" hidden></section>
  <section data-library-panel="settings" hidden><h2>Library defaults</h2><div class="library-form"><label>Overall lighting sensitivity<input id="librarySensitivity" type="range" min="0.25" max="3" step="0.05"><output id="librarySensitivityValue"></output></label><label>Display order<select id="libraryOrder"><option value="genre">Genre</option><option value="title">Title</option><option value="album">Album</option><option value="newest">Newest</option><option value="manual">Display position</option></select></label><label>Default room<select id="libraryDefaultRoom"></select></label><label><input id="libraryFlac" type="checkbox"> Include lossless FLAC when available</label><label><input id="libraryTimedLyrics" type="checkbox"> Include approved lyric timings by default</label></div><button id="librarySaveSettings">Save defaults &amp; sync website</button><div class="prep-actions"><button id="libraryResearch">Publish research snapshot</button></div></section>
  <section data-library-panel="import" hidden><h2>One-time porto showcase import</h2><p>Imports existing releases into this Library, keeps old public identities, and moves verified local files into the recording folders. MP3-only recordings remain labelled as lossy sources.</p><label>Old showcase directory<input id="libraryImportPath"></label><label class="library-check"><input id="libraryImportSync" type="checkbox" checked> Align imported releases with R2</label><button id="libraryImportStart">Import / resume showcase</button><p id="libraryImportStatus" role="status"></p><progress id="libraryImportProgress" max="1" value="0"></progress><button id="libraryImportFinish" hidden>Finish migration</button><section id="libraryImportReview" hidden></section><div id="libraryImportIssues"></div></section>
  </div><div id="libraryEditorContainer" hidden></div>`;
@@ -15,7 +16,7 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
  const action=fn=>{queuedActions++;busy=true;actionQueue=actionQueue.then(fn).catch(error=>{q('libraryStatus').textContent=error.message;q('libraryEditStatus').textContent=error.message;}).finally(()=>{busy=--queuedActions>0;});return actionQueue;};
  const roomOptions=(value,onlyEnabled=true)=>config.settings.rooms.filter(r=>!onlyEnabled||r.enabled||r.id===value).map(r=>{const option=new Option(r.name+(r.enabled?'':' · disabled'),r.id,false,r.id===value);option.disabled=!r.enabled;return option;});
  function options(id,values,label){const previous=q(id).value;q(id).replaceChildren(new Option(label,''),...values.map(v=>new Option(v.label||v,v.value||v)));if([...q(id).options].some(o=>o.value===previous))q(id).value=previous;}
- let visible = false;
+ let visible = false, historyEditor;
  let entries = [];
  const recordingTable=catalogueTable({root:q('libraryRecordings'),label:'Published songs and recordings',columns:[['style','Version / style'],['room','Room'],['duration_label','Length']],
    onOpen:row=>action(()=>detail(row.id)),actions:row=>{
@@ -114,7 +115,17 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
   if(tab.getAttribute('aria-pressed')==='true')root.querySelector('[data-library-tab=recordings]').click();
   tab.hidden=true;
  }});
- for(const button of root.querySelectorAll('[data-library-tab]'))button.onclick=()=>{for(const panel of root.querySelectorAll('[data-library-panel]'))panel.hidden=panel.dataset.libraryPanel!==button.dataset.libraryTab;for(const b of root.querySelectorAll('[data-library-tab]'))b.setAttribute('aria-pressed',String(b===button));};
+ async function openHistory(){
+  const {initHistoryEditor}=await import('/static/history-editor.js');
+  historyEditor||=initHistoryEditor(q('libraryHistory'),api);
+  if(visible&&!q('libraryHistory').hidden)await historyEditor.open();
+ }
+ for(const button of root.querySelectorAll('[data-library-tab]'))button.onclick=()=>{
+  for(const panel of root.querySelectorAll('[data-library-panel]'))panel.hidden=panel.dataset.libraryPanel!==button.dataset.libraryTab;
+  for(const b of root.querySelectorAll('[data-library-tab]'))b.setAttribute('aria-pressed',String(b===button));
+  if(button.dataset.libraryTab==='history')openHistory().catch(error=>{q('libraryStatus').textContent=error.message;});
+  else historyEditor?.close();
+ };
  for(const id of ['libraryRoomFilter','librarySongFilter','libraryClusterFilter'])q(id).onchange=list;
  q('librarySearch').oninput=list;
  async function refresh(){
@@ -148,6 +159,7 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
    visible = true;
    q('libraryManager').hidden = false;
    q('libraryEditorContainer').hidden = true;
+   if (!q('libraryHistory').hidden) await openHistory();
    config = await api('/releases/library/settings');
    if (!visible) return;
    rooms();
@@ -157,9 +169,9 @@ export function initLibrary({api,toast,onEdit,onPlay,onListChange,cloudConnected
    if (!visible) return;
    clearInterval(timer);
    timer = setInterval(() => {
-    if (!busy && !root.querySelector('input:focus,select:focus,textarea:focus') && !q('libraryManager').hidden) action(refresh);
+    if (q('libraryHistory').hidden && !busy && !root.querySelector('input:focus,select:focus,textarea:focus') && !q('libraryManager').hidden) action(refresh);
    }, 4000);
   },
-  close() { visible = false; clearInterval(timer); },
+  close() { visible = false; historyEditor?.close(); clearInterval(timer); },
  };
 }

@@ -256,3 +256,17 @@ def test_caption_library_keeps_previous_text_and_rejects_stale_saves(app):
     assert older['caption'] == original['caption']
     row=next(row for row in f.client.get('/api/writing/caption-library').json()['captions'] if row['id']==created['id'])
     assert row['version_count']==2 and row['version_key']==saved.json()['current']
+
+
+def test_editing_profile_names_preserves_existing_credits(app):
+    f, writing = app
+    setup(f)
+    post(f, 'roster', {'label': 'gbr', 'artist': 'bam bam'})
+    result = post(f, 'base', base(artists=['bam bam']))
+    song = result['publication']['song_id']
+    post(f, 'roster', {'label': 'gbr', 'name': 'Good Boy Records'})
+    post(f, 'roster', {'label': 'gbr', 'artist': 'bam bam', 'name': 'Bam Bam Jr.'})
+    assert writing.credits.assignment(song) == {
+        'label': 'gbr', 'label_name': 'Good Boy Records',
+        'artists': ['bam bam'], 'artist_names': ['Bam Bam Jr.'],
+    }

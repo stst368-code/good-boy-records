@@ -76,6 +76,7 @@ class TrackCredits(Body):
 class Profile(Body):
     label: str = Field(min_length=1,max_length=120)
     artist: str = Field(default='',max_length=120)
+    name: str | None = Field(default=None,min_length=1,max_length=120)
     caption: str = Field(default='',max_length=5000)
     image: str = Field(default='',max_length=12*1024**2)
 

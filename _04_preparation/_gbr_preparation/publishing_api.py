@@ -67,6 +67,8 @@ def router(root,review,preparation,local):
     def host(request:Request):
         if not local(request):raise HTTPException(403,'Pair this device in Settings for Studio access')
     routes=APIRouter(prefix='/api/releases',dependencies=[Depends(host)])
+    from .history import router as history_router
+    routes.include_router(history_router(service))
     @routes.get('/activity')
     def activity():return service.studio.activity()
     @routes.post('/activity/{identifier}/retry')

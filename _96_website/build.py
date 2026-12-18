@@ -51,7 +51,7 @@ def output_path(root, output):
     if root.is_relative_to(output):
         raise ValueError('Build output cannot replace website source or its parent')
     if output.is_relative_to(root) and output.relative_to(root).parts[0] in {
-        '_templates', '_analytics', '_analytics_story', '_how_its_made', '_data', '_tools', '_content', '_tests', '_showcase'}:
+        '_templates', '_analytics', '_analytics_story', '_how_its_made', '_history', '_data', '_tools', '_content', '_tests', '_showcase'}:
         raise ValueError('Build output cannot replace website content or media')
     if output.exists():
         marker = output / 'build-manifest.json'
@@ -140,6 +140,20 @@ def stage(root, target):
     subprocess.run([sys.executable, str(root / '_tools/build_knowledge_manifest.py'),
                     str(target / 'knowledge-manifest.json')], cwd=root, check=True)
     making = stage_making(root, target)
+    history = target / 'history'
+    history.mkdir()
+    seed = root / '_data/history.json'
+    board = json.loads(read_json(seed))
+    if board.get('format') != 'gbr-history-v1' or not all(isinstance(board.get(key), list) for key in ('groups', 'items')):
+        raise ValueError('Invalid history tabletop')
+    shutil.copyfile(seed, history / 'board.json')
+    for name in ('history-board.js', 'history.css', 'index.js'):
+        shutil.copyfile(root / '_history' / name, history / name)
+    page = (root / '_history/index.html').read_text(encoding='utf-8')
+    for name in ('history.css', 'index.js'):
+        digest = hashlib.sha256((history / name).read_bytes()).hexdigest()[:16]
+        page = page.replace(f'./{name}"', f'./{name}?v={digest}"')
+    (history / 'index.html').write_text(page, encoding='utf-8')
     # A separate unlisted page reuses the player and its public asset allow-list.
     hidden_page=(target/'index.html').read_text(encoding='utf-8')
     hidden_page=hidden_page.replace('<body data-power="on">','<body data-power="on" data-library="hidden">',1)

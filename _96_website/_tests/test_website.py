@@ -43,6 +43,9 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((out / 'data/analytics/summary.json').read_bytes(), (self.root / '_data/_analytics/summary.json').read_bytes())
         self.assertFalse((out / 'data/analytics/cost-analysis.json').exists())
         self.assertIn('data-platform-export="absent"', (out / 'analytics/index.html').read_text())
+        self.assertIn('href="../history/"', (out / 'how-its-made/index.html').read_text())
+        self.assertTrue((out / 'history/history-board.js').is_file())
+        self.assertEqual(json.loads((out / 'history/board.json').read_text())['format'], 'gbr-history-v1')
         for document in json.loads((out / 'knowledge-manifest.json').read_text())['documents']:
             self.assertTrue((out / document['path']).is_file())
 

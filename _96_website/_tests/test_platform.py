@@ -179,3 +179,23 @@ class ProjectionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_completed_cloud_and_desktop_defect_counts_share_one_projection(tmp_path):
+    from _review.defects import install
+    path = fixture(tmp_path / 'research.sqlite3')
+    install(Database(path))
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript((ROOT.parent / '_97_app/_gbr_cloud/schema.sql').read_text())
+        conn.execute('''INSERT INTO review_defects(generation_id,reviewer_id,revision,completed,markers_json,updated_at)
+            SELECT 'generation-1',id,1,1,'[]','2026-12-18' FROM reviewers LIMIT 1''')
+        conn.executemany("INSERT INTO gbr_cloud_review_defects VALUES(?,'cloud-reviewer',1,?,?,'2026-12-18')", [
+            ('generation-1', 1, '[{"category":"glitch","seconds":38.16}]'),
+            ('generation-2', 0, '[{"category":"invented_lyrics","seconds":13.4}]'),
+        ])
+    data = export(path, tmp_path / 'platform.json')
+    rows = {row['id']: row for row in data['generations']}
+    assert rows['audio-1']['defect_review'] == {'passes': 2, 'clean_passes': 1, 'counts': {
+        'glitch': 1, 'inconsistency': 0, 'invented_lyrics': 0, 'breakdown': 0}}
+    assert 'defect_review' not in rows['audio-2']
+    assert '38.16' not in (tmp_path / 'platform.json').read_text()

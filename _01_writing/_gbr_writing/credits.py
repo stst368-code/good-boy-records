@@ -134,6 +134,11 @@ class Credits:
     def profile(self,value):
         label=key(value.get('label'));artist=key(value.get('artist'))
         caption=value.get('caption','')
+        name=value.get('name')
+        if name is not None and (not isinstance(name,str) or not name.strip() or len(name)>120):
+            raise ValueError('Use a display name of up to 120 characters')
+        if name is not None:
+            name=name.strip()
         if not label or len(label)>120 or len(artist)>120 or ',' in label or ',' in artist:
             raise ValueError('Use a label and artist name of up to 120 characters')
         if not isinstance(caption,str) or len(caption)>5000:raise ValueError('Use a profile caption up to 5,000 characters')
@@ -150,9 +155,9 @@ class Credits:
         with self.db.transaction() as connection:
             self.register(connection,label,[artist] if artist else [])
             if artist:
-                connection.execute('UPDATE record_artists SET caption=?,image=coalesce(?,image) WHERE label_id=? AND id=?',
-                                   (caption.strip(),image,label,artist))
+                connection.execute('UPDATE record_artists SET name=coalesce(?,name),caption=?,image=coalesce(?,image) WHERE label_id=? AND id=?',
+                                   (name,caption.strip(),image,label,artist))
             else:
-                connection.execute('UPDATE record_labels SET caption=?,image=coalesce(?,image) WHERE id=?',
-                                   (caption.strip(),image,label))
+                connection.execute('UPDATE record_labels SET name=coalesce(?,name),caption=?,image=coalesce(?,image) WHERE id=?',
+                                   (name,caption.strip(),image,label))
         return self.roster()

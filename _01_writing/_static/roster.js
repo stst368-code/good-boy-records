@@ -5,7 +5,7 @@ export function initRoster({api,onChange}){
  dialog.innerHTML=`<div class="writing-heading"><h2>Labels &amp; artists</h2><button type="button" data-close>Close</button></div>
   <form><label>Label<select name="label"></select></label>
   <label>Profile<select name="artist"></select></label>
-  <label data-name hidden>Name<input name="name" maxlength="120"></label>
+  <label>Display name<input name="name" maxlength="120" required></label>
   <label>Caption<textarea name="caption" rows="4" maxlength="5000"></textarea></label>
   <img alt="Current profile image" hidden width="100" height="100">
   <label>Profile image<input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -18,8 +18,7 @@ export function initRoster({api,onChange}){
  const artist=()=>label()?.artists.find(row=>row.id===fields.artist.value);
  function profile(){
   const current=artist()||label(),adding=!label()||fields.artist.value==='__new__';
-  fields.name.closest('label').hidden=!adding;fields.name.required=adding;
-  fields.name.value='';fields.image.value='';
+  fields.name.value=adding?'':current?.name||'';fields.image.value='';
   fields.caption.value=adding?'':current?.caption||'';
   preview.hidden=adding||!current?.image;
   if(!preview.hidden)preview.src='/api/writing/roster/image/'+encodeURIComponent(current.image);
@@ -45,7 +44,9 @@ export function initRoster({api,onChange}){
     const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);
     reader.onerror=()=>reject(Error('Could not read the profile image.'));reader.readAsDataURL(file);
    }):'';
-   const result=await api('/writing/roster',{label:labelId,artist:artistId,caption:fields.caption.value,image});
+   const adding=!label()||fields.artist.value==='__new__';
+   const name=adding?undefined:fields.name.value.trim();
+   const result=await api('/writing/roster',{label:labelId,artist:artistId,name,caption:fields.caption.value,image});
    labels=result.labels;onChange(labels);
    options(labelId.toLowerCase().replace(/\s+/g,' '),artistId.toLowerCase().replace(/\s+/g,' '));
    status.textContent='Profile saved.';

@@ -45,14 +45,16 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py']:
         shutil.copyfile(SOURCE/name,package/name)
     shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py']:
         shutil.copyfile(ROOT/name,code/name)
+    from _gbr_history import initial
+    (package/'_history_seed.py').write_text('BOARD='+repr(initial(ROOT/'_96_website/_data/history.json'))+'\n',encoding='utf-8')
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_tempo.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:
         shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)
@@ -68,6 +70,9 @@ def build(destination=None):
     shutil.copyfile(ROOT/'_02_generation/_static/selection.js',public/'tools/generation/selection.js')
     shared=public/'shared';shared.mkdir(exist_ok=True)
     for name in ['vocal-censor.js','lyric-presentation.js','lyric-view.css','lighting.js']:shutil.copyfile(ROOT/'_96_website'/name,shared/name)
+    history_assets=shared/'history';history_assets.mkdir(exist_ok=True)
+    for name in ('history-board.js','history.css'):
+        shutil.copyfile(ROOT/'_96_website/_history'/name,history_assets/name)
     manifest=json.loads((public/'static/manifest.webmanifest').read_text())
     manifest.update(name='Good Boy Records Studio',short_name='GBR Studio')
     (public/'manifest.webmanifest').write_text(json.dumps(manifest),encoding='utf-8')

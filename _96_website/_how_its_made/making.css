@@ -936,3 +936,5 @@ body.embedded .back-player { padding: 4px 7px; }
   .workflow-column { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .workflow-column h4 { grid-column: 1 / -1; }
 }
+
+.making-history { display: inline-block; margin-top: .8rem; color: var(--stage); text-underline-offset: .2em; }

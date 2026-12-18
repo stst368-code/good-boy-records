@@ -137,9 +137,10 @@ def project(conn, style_sources=None):
     for review in records(conn, 'SELECT * FROM latest_reviewer_reviews ORDER BY revision,id'):
         reviews[review['audio_id']].append(review)
     defects=defaultdict(list)
-    if 'review_defects' in tables:
-        for assessment in records(conn,'SELECT generation_id,markers_json FROM review_defects WHERE completed=1'):
-            defects[assessment['generation_id']].append(json.loads(assessment['markers_json']))
+    for table in ('review_defects', 'gbr_cloud_review_defects'):
+        if table in tables:
+            for assessment in records(conn, f'SELECT generation_id,markers_json FROM {table} WHERE completed=1'):
+                defects[assessment['generation_id']].append(json.loads(assessment['markers_json']))
     generations = defaultdict(list)
     for generation in records(conn, '''SELECT g.*,s.title,s.genre,s.cluster,m.parsed_json,m.embedded_json,m.metadata_status,m.yaml_sha256,
             m.model,m.dit,m.text_encoder,m.encoder_cfg,m.encoder_seed,m.top_k,m.sampler,m.scheduler,m.sampler_cfg,
