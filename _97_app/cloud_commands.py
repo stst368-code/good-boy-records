@@ -51,9 +51,9 @@ def build(destination=None):
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py','_gbr_roster.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py','_gbr_roster.py','_gbr_roster_document.py']:
         shutil.copyfile(ROOT/name,code/name)
-    from _gbr_roster import profile_document
+    from _gbr_roster_document import profile_document
     roster=profile_document((ROOT/'_96_website/_data/roster.json').read_bytes())
     (package/'_roster_seed.py').write_text('ROSTER='+repr(roster)+'\n',encoding='utf-8')
     from _gbr_history import initial

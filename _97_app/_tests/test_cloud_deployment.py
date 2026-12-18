@@ -1,5 +1,7 @@
 """Deployment checks must finish before any remote changes or password prompts."""
+import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -8,6 +10,20 @@ import pytest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/'_97_app')]
 import cloud_commands as commands
+
+
+def test_cloud_build_with_standard_library_only(tmp_path):
+    output = tmp_path / 'deployment'
+    subprocess.run(
+        [sys.executable, '-E', '-S', str(ROOT / '_97_app/run_gbr.py'),
+         'cloud-build', '--output', str(output)],
+        cwd=ROOT,
+        check=True,
+    )
+    source = output / '_src'
+    seed = runpy.run_path(str(source / '_gbr_cloud/_roster_seed.py'))['ROSTER']
+    assert seed == json.loads((ROOT / '_96_website/_data/roster.json').read_bytes())
+    assert (source / '_gbr_roster_document.py').is_file()
 
 
 @pytest.fixture

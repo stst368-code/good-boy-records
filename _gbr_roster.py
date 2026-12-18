@@ -1,13 +1,13 @@
 """Profile identities and catalogue merging shared by the two Studio apps."""
 import base64
 from hashlib import sha256
-import json
 import re
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-FORMAT = 'gbr-roster-v1'
+from _gbr_roster_document import FORMAT, profile_document
+
 POINTER = 'gbr/v2/roster.json'
 IMAGES = 'gbr/v2/profiles/'
 IMAGE_PATTERN = r'[a-f0-9]{64}\.(?:jpg|png|webp)'
@@ -125,10 +125,3 @@ def profile_sort(row):
 
 def overlay(label, artist, fields):
     return {'id': label, 'artists': [{'id': artist, **fields}]} if artist else {'id': label, **fields}
-
-
-def profile_document(raw=None):
-    result = json.loads(raw) if raw else {'format': FORMAT, 'labels': [], 'tracks': {}}
-    if result.get('format') != FORMAT or not isinstance(result.get('labels'), list) or not isinstance(result.get('tracks'), dict):
-        raise ValueError('The live roster has an unsupported format')
-    return result
