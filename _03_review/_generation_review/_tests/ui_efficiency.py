@@ -139,11 +139,14 @@ def main():
                 page.unroute('**/api/playback/**')
                 page.locator('[data-mode=fast]').click()
                 # Server commits once; a failed following request must not enable a second score submission.
-                failure = {'armed': True}
+                failure = {'armed': True, 'hold_retry': True}
+                held_retries = []
                 def fail_one_next(route):
                     if failure['armed']:
                         failure['armed'] = False
                         route.fulfill(status=503, content_type='application/json', body='{"detail":"Synthetic interruption"}')
+                    elif failure['hold_retry']:
+                        held_retries.append(route)
                     else:
                         route.continue_()
                 page.route('**/api/queue/next*', fail_one_next)
@@ -154,6 +157,9 @@ def main():
                 assert page.locator('.rating-values button:disabled').count() == 24
                 page.keyboard.type('5555')
                 assert service.db.one('SELECT COUNT(*) AS n FROM reviews')['n'] == 2
+                failure['hold_retry'] = False
+                for route in held_retries:
+                    route.continue_()
                 page.wait_for_function("()=>document.querySelectorAll('.rating-values [aria-pressed=true]').length===0", timeout=10000)
                 page.wait_for_function("()=>!document.getElementById('audio').paused")
                 assert service.db.one('SELECT COUNT(*) AS n FROM reviews')['n'] == 2
