@@ -95,11 +95,12 @@ export function initCloudReview({send,api,openPreparation}){
    const play=document.createElement('button');play.type='button';play.className='listen-play';
    const icon=document.createElement('span');icon.className='play-symbol';icon.setAttribute('aria-hidden','true');play.append(icon);
    play.dataset.title=take.title;
-   play.onclick=action(async()=>{
+   play.onclick=()=>{
+    if(pending)return;
     if(take===selected&&!audio.paused){audio.pause();return;}
     if(take!==selected)select(take);
-    await playback.startFull();
-   });
+    void playback.startFull();
+   };
    const detail=document.createElement('div');
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
    const stamp=document.createElement('p');
@@ -228,7 +229,7 @@ export function initCloudReview({send,api,openPreparation}){
   if(!afterPlayback)nextTake||=takes.find(take=>take!==current&&eligible(take));
   if(!nextTake){audio.pause();return;}
   select(nextTake);
-  if(afterPlayback)await playback.startFull();
+  if(afterPlayback)void playback.startFull();
   else if(q('autoplayNext').checked)await playback.start();
  }
  const autoAdvance=action(()=>advance(true));

@@ -333,6 +333,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#trackTitle')).to_have_text('Ready bookmark')
                 expect(ready.get_by_role('button',name='Pause Ready bookmark')).to_be_visible()
                 ready.get_by_role('button',name='Pause Ready bookmark').click()
+                expect(ready.get_by_role('button',name='Play Ready bookmark')).to_be_visible()
                 page.locator('#reviewShare').click()
                 page.get_by_role('button',name='Hide from team').wait_for()
                 guest=browser.new_page(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
