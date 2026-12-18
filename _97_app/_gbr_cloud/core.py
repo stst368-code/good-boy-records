@@ -51,7 +51,7 @@ class CloudStudio:
 
     async def manifest(self,gid):
         row=await self.one('SELECT * FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        if not row:raise KeyError('Recording has not finished uploading from its source machine')
+        if not row or not row['manifest_key']:raise KeyError('Recording has not finished uploading from its source machine')
         return row,await get_json(self.bucket,json.loads(row['manifest_key']))
 
     async def update_manifest(self,gid,head,document,extra=()):
@@ -217,29 +217,31 @@ class CloudStudio:
         return None
 
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None):
-        rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json
+        rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
             ,(SELECT t.id FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
             ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
-            WHERE (p.status IN ('selected','published') OR (?=0 AND json_extract(c.source_json,'$.recording.bookmarked')=1))
+            WHERE (p.status IN ('selected','published') OR (?=0 AND
+                (json_extract(c.source_json,'$.recording.bookmarked')=1 OR (g.id=? AND c.manifest_key<>''))))
               AND (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks m ON m.song_key=t.song_key
                     WHERE t.generation_id=g.id AND t.shared=1 AND m.username=?))
-            ORDER BY c.updated_at DESC,g.id''',(flagged_only,member,member))
+            ORDER BY c.updated_at DESC,g.id''',(flagged_only,focused,member,member))
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
         for row in rows:
             if published and row['status']!='published':continue
             if not published and row['status']=='published':continue
             raw=row.pop('source_json');info=json.loads(raw) if raw else {};summary=info.get('recording') or {}
-            value={**row,**summary,'status':row['status'],'ready':bool(raw),'completed':row['status']=='published','tasks':[], 'masters':[],'artworks':[]}
-            if not raw:
+            ready=bool(row.pop('manifest_key'))
+            value={**row,**summary,'status':row['status'],'ready':ready,'completed':row['status']=='published','tasks':[], 'masters':[],'artworks':[]}
+            if not ready:
                 value['yaml_error']='Waiting for the source computer to upload this recording and its preparation files'
                 value['promotion']={'status':'waiting for source upload'}
             if row.get('display_name'):value['title']=row['display_name']
-            if raw and detailed==row['generation_id']:
+            if ready and detailed==row['generation_id']:
                 if published and row['published_task_id'] and not row['published_visibility']:
                     release=await self.task(row['published_task_id'])
                     value['published_visibility']=release['recipe'].get('release_options',{}).get('visibility')
@@ -261,7 +263,8 @@ class CloudStudio:
 
     async def select_recording(self,gid,value):
         # Source selection remains a private publication flag until a release job succeeds.
-        await self.manifest(gid)
+        if not await self.one('SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?',(gid,)):
+            raise KeyError('Recording is unavailable')
         status=value.get('status')
         if status not in ('selected','not_selected'):raise ValueError('Choose selected or not selected')
         expected=value.get('expected_status')
@@ -335,8 +338,23 @@ class CloudStudio:
         return {'id':identifier,'status':'waiting','pickup':mode,'requirements':required}
 
     async def devices(self):
-        rows=await self.db.all('SELECT id,name,capabilities_json,last_seen FROM gbr_cloud_devices WHERE revoked=0')
-        return [{k:v for k,v in {**row,'online':time.time()-row['last_seen']<30,**json.loads(row['capabilities_json'])}.items() if k!='capabilities_json'} for row in rows]
+        stamp=time.time()
+        rows=await self.db.all("""SELECT d.id,d.name,d.capabilities_json,d.last_seen,
+            g.last_seen generation_seen,g.workflow_sha256 music_workflow,g.gpu generation_gpu,
+            s.last_seen source_seen,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+                WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') generation_busy
+            FROM gbr_cloud_devices d LEFT JOIN gbr_cloud_generation_workers g ON d.id=g.device_id
+            LEFT JOIN gbr_source_workers s ON d.id=s.device_id WHERE d.revoked=0""",(stamp,))
+        for row in rows:
+            row.update(json.loads(row.pop('capabilities_json')))
+            row['processing_online']=stamp-row['last_seen']<30
+            row['online']=row['processing_online'] or stamp-(row['generation_seen'] or 0)<60 or stamp-(row['source_seen'] or 0)<30
+            row['busy']=bool(row.get('busy') and row['processing_online'] or row['generation_busy'])
+            capabilities=row.setdefault('capabilities',[])
+            if row['music_workflow']:
+                capabilities.append('music_generation')
+            if row['source_seen']:capabilities.append('recording_source')
+        return rows
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
@@ -376,7 +394,7 @@ class CloudStudio:
         await self.recover()
         stamp=time.time()
         busy={row['worker_id'] for row in await self.db.all('SELECT worker_id FROM gbr_cloud_dispatch WHERE lease_until>?',(stamp,))}
-        available=[device for device in await self.devices() if device['online'] and not device.get('busy') and device['id'] not in busy and device.get('capabilities')]
+        available=[device for device in await self.devices() if device['processing_online'] and not device.get('busy') and device['id'] not in busy and device.get('capabilities')]
         device=next((device for device in available if device['id']==device_id),None)
         if device is None:return {'task':None}
         supported=sorted({capability for worker in available for capability in worker['capabilities']})
@@ -401,7 +419,13 @@ class CloudStudio:
         report=canonical({**hardware,'audio_realtime_factor':device.get('audio_realtime_factor')})
         try:
             await self.db.batch([
-                ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.request_json=? AND d.worker_id IS NULL) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?) AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>? AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END",(row['id'],row['allow_low_power'],row['request_json'],device_id,stamp,device_id,stamp-30)),
+                ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
+                  WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.request_json=? AND d.worker_id IS NULL)
+                  AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?)
+                  AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue WHERE worker_id=? AND lease_until>?)
+                  AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>?
+                      AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END""",
+                 (row['id'],row['allow_low_power'],row['request_json'],device_id,stamp,device_id,stamp,device_id,stamp-30)),
                 ("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'transferring','message':'Downloading inputs on '+device['name'],'estimated_seconds':advice.get('estimated_seconds')}),row['id'])),
                 ('UPDATE gbr_cloud_dispatch SET worker_id=?,lease_sha256=?,lease_until=? WHERE task_id=?',(device_id,attempt,stamp+120,row['id'])),
                 ("INSERT INTO gbr_cloud_worker_runs VALUES(?,?,?,?,?,?,?,?,?,NULL,'running',NULL)",
@@ -433,14 +457,17 @@ class CloudStudio:
                     verdict=assess(device,required)
                     if verdict['eligible']:
                         row['options'].append({'id':device['id'],'warnings':verdict['warnings']})
-        return {'workers':devices,'jobs':rows}
+        from .hosted_generation import queue_rows
+        return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)]}
 
     async def schedule(self,identifier,body):
         if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority','allow_low_power'}:
             raise ValueError('Choose a worker or set a priority')
         row=await self.one('''SELECT d.*,t.status FROM gbr_cloud_dispatch d
                               JOIN processing_tasks t ON t.id=d.task_id WHERE t.id=?''',(identifier,))
-        if not row:raise KeyError('Cloud processing request not found')
+        if not row:
+            from .hosted_generation import schedule_run
+            return await schedule_run(self,identifier,body)
         if row['status']!='waiting' or row['worker_id']:raise Conflict('Only waiting jobs can be assigned or reprioritised')
         required=json.loads(row['request_json']); mode=row['pickup']; allow=row['allow_low_power']
         if 'priority' in body:required['priority']=job_priority(body['priority'])
@@ -527,7 +554,7 @@ class CloudStudio:
         await self.db.batch([('INSERT OR IGNORE INTO gbr_cloud_objects VALUES(?,?,?,?,?)',(digest,key,size,mime,now()))])
         return {'sha256':digest,'key':key,'size':size}
 
-    async def ingest(self,body,*,bookmark=False):
+    async def ingest(self,body,*,bookmark=False,select=True,gate=None,finish=()):
         gid=body['recording']['generation_id']
         existing=await self.one('SELECT * FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
         # Source machines can refresh uploaded assets, but cannot overwrite remotely saved work.
@@ -538,7 +565,9 @@ class CloudStudio:
         if not isinstance(records,list) or len(records)>1000:raise ValueError('Recording transfer has too many related records')
         if bookmark and any(record['table']=='publishing_selection' for record in records):
             raise ValueError('Bookmark sync accepts private drafts only')
-        allowed={r['name'] for r in await self.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name<>'_gbr_payload_refs'")}
+        allowed={r['name'] for r in await self.db.all("""SELECT name FROM sqlite_schema WHERE type='table'
+            AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name NOT LIKE 'gbr_desktop_%'
+            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name<>'_gbr_payload_refs'""")}
         pending_refs=[]
         for record in records:
             table=record['table']
@@ -547,8 +576,14 @@ class CloudStudio:
             values=record['values']
             if not isinstance(values,dict) or set(values)-columns:raise ValueError('Unknown source column')
             primary=[r['name'] for r in await self.db.all('PRAGMA table_info("'+table+'")') if r['pk']]
-            if primary and await self.one('SELECT 1 FROM "'+table+'" WHERE '+' AND '.join('"'+k+'" IS ?' for k in primary),[values[k] for k in primary]):
-                continue
+            replace_stub=False
+            if primary:
+                columns_to_read='metadata_status' if table=='generation_metadata' else '1'
+                existing_row=await self.one('SELECT '+columns_to_read+' FROM "'+table+'" WHERE '+' AND '.join('"'+k+'" IS ?' for k in primary),
+                                            [values[k] for k in primary])
+                replace_stub=bool(table=='generation_metadata' and existing_row and
+                                  existing_row['metadata_status']=='catalogued' and values.get('metadata_status')!='catalogued')
+                if existing_row and not replace_stub:continue
             fields=list(values);parameters=[];references={}
             for field in fields:
                 value=values[field]
@@ -563,7 +598,9 @@ class CloudStudio:
                     value=canonical({'payload':ref}) if isinstance(value,str) else b''
                 parameters.append(value)
             quoted=lambda value:'"'+value.replace('"','""')+'"'
-            statements.append(('INSERT OR IGNORE INTO '+quoted(table)+'('+','.join(map(quoted,fields))+') VALUES('+','.join('?' for _ in fields)+')',parameters))
+            update=(" ON CONFLICT(generation_id) DO UPDATE SET "+','.join(quoted(f)+'=excluded.'+quoted(f) for f in fields if f!='generation_id')+
+                    " WHERE generation_metadata.metadata_status='catalogued'") if replace_stub else ''
+            statements.append(('INSERT OR IGNORE INTO '+quoted(table)+'('+','.join(map(quoted,fields))+') VALUES('+','.join('?' for _ in fields)+')'+update,parameters))
             if references:
                 primary=[r['name'] for r in await self.db.all('PRAGMA table_info('+quoted(table)+')') if r['pk']]
                 if not primary:raise ValueError('Source record needs a stable primary key')
@@ -573,7 +610,14 @@ class CloudStudio:
                     statements.append(('INSERT OR IGNORE INTO _gbr_payload_refs SELECT ?,rowid,?,? FROM '+quoted(table)+' WHERE '+where,
                                        (table,column,canonical(ref),*[values[k] for k in primary])))
         # Related source records are ordered parent-first by the sending app.
-        for offset in range(0,len(statements),60):await self.db.batch(statements[offset:offset+60])
+        async def checked_batch(batch):
+            if gate is None:
+                await self.db.batch(batch)
+                return
+            query,args=gate
+            await self.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS('+query+') THEN 1 ELSE 0 END',args),
+                                 *batch,('DELETE FROM gbr_cloud_guards',())])
+        for offset in range(0,len(statements),60):await checked_batch(statements[offset:offset+60])
         source=body['source']
         if existing and existing['source_sha256']!=source['sha256']:raise Conflict('A recording cannot replace its original working audio')
         obj=await self.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(source['sha256'],))
@@ -588,7 +632,7 @@ class CloudStudio:
         manifest['song']=song
         recording=dict(manifest['recording'])
         if bookmark:recording['bookmarked']=True
-        if existing:
+        if existing and existing['manifest_key']:
             previous=await get_json(self.bucket,json.loads(existing['manifest_key']))
             if previous['recording'].get('bookmarked'):recording['bookmarked']=True
             overrides=previous.get('cloud_overrides',{})
@@ -609,14 +653,15 @@ class CloudStudio:
             if previous and previous['sha256']!=asset['sha256']:raise Conflict('Immutable artifact identity changed')
             statements.append(('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json',
                                (asset['id'],None if asset['kind']=='sound_clip' else gid,asset['kind'],asset['sha256'],metadata)))
-        for offset in range(0,len(statements),60):await self.db.batch(statements[offset:offset+60])
+        for offset in range(0,len(statements),60):await checked_batch(statements[offset:offset+60])
         stamp=now()
         statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
-                    ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
+                    ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_asset=excluded.source_asset,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
                      (gid,source['sha256'],source_id,canonical({**source,'recording':recording}),head,canonical(ref),stamp)),
-                    ('DELETE FROM gbr_cloud_guards',())]
-        if not existing and not bookmark:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
-        try:await self.db.batch(statements)
+                    *finish]
+        if not existing and not bookmark and select:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
+        if gate is None:statements.append(('DELETE FROM gbr_cloud_guards',()))
+        try:await checked_batch(statements)
         except Exception as exc:
             if 'CHECK constraint' in str(exc):raise Conflict('Cloud metadata changed during sync; reload its latest version before retrying') from exc
             raise

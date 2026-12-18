@@ -1,6 +1,6 @@
 const capabilityColumns = [
  ['music_generation', 'Music'], ['audio_render', 'Audio render'], ['lyric_alignment', 'Align / stems'],
- ['video_render', 'Video render'], ['video_generate', 'Video generation'],
+ ['video_render', 'Video render'], ['video_generate', 'Video generation'], ['recording_source', 'Recordings'],
 ];
 const priorities = [[2,'Urgent'],[1,'High'],[0,'Normal'],[-1,'Low']];
 const jobLabels = {
@@ -67,7 +67,8 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   for(const worker of workers){
    const row=body.insertRow();row.dataset.workerKey=worker.key;
    const name=element('th',worker.name);name.scope='row';
-   const detail=[backendLabels[worker.backend]||sourceLabels[worker.source],worker.gpu,worker.fallback_only?'Fallback only':''].filter(Boolean);
+   const gpu=worker.generation_gpu||(typeof worker.gpu==='object'?worker.gpu?.name:worker.gpu);
+   const detail=[backendLabels[worker.backend]||sourceLabels[worker.source],gpu,worker.fallback_only?'Fallback only':''].filter(Boolean);
    name.append(element('small',detail.join(' · ')));row.append(name);
    row.insertCell().textContent=status(worker);
    for(const [id,label] of capabilityColumns){

@@ -45,8 +45,12 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py']:
         shutil.copyfile(SOURCE/name,package/name)
+    workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
+    workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))
+              for field,name in [('graph','music-full.json'),('bindings','music-bindings.json')]}
+    (package/'_music_workflow_seed.py').write_text('WORKFLOW='+repr(workflow)+'\n',encoding='utf-8')
     shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
@@ -190,6 +194,15 @@ def main(command,arguments):
         try:run(DEVICE,RUNTIME/'cloud-media',alignment=args.alignment,once=args.once,comfy=args.comfy_url,fallback_only=args.fallback_only)
         except KeyboardInterrupt:return 130
         return 0
+    if command=='cloud-generation-worker':
+        parser=argparse.ArgumentParser(description='Claim Studio music jobs on an existing ComfyUI GPU and deliver finished takes to private R2.')
+        parser.add_argument('--comfy-url',default='http://127.0.0.1:8188')
+        parser.add_argument('--once',action='store_true')
+        args=parser.parse_args(arguments)
+        from _gbr_cloud.generation_worker import run
+        try:run(DEVICE,RUNTIME/'cloud-generation',args.comfy_url,once=args.once)
+        except KeyboardInterrupt:return 130
+        return 0
     if command=='cloud-sync':
         parser=argparse.ArgumentParser(description='Upload verified Preparation bundles without moving/deleting local files.')
         parser.add_argument('--include-waiting',action='store_true',help='Also upload recordings whose automated alignment is still waiting.')
@@ -202,4 +215,34 @@ def main(command,arguments):
         try:bridge.sync_once(force=args.include_waiting)
         finally:app.state.service.close();app.state.publisher.close()
         status=bridge.status();print(json.dumps(status));return int(bool(status.get('error')))
+    if command=='cloud-archive':
+        parser=argparse.ArgumentParser(description='Inventory lossless archives or copy them to private R2. Local originals remain on the worker.')
+        parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
+        parser.add_argument('--older-than-days',type=int,default=30,help='Archive rejected takes and other unused takes this old')
+        parser.add_argument('--samples',type=int,default=12,help='How many uncompressed recordings to benchmark in a dry run')
+        parser.add_argument('--limit',type=int,help='Limit the number of eligible takes in this run')
+        parser.add_argument('--upload',action='store_true',help='Copy eligible originals to the paired Studio archive')
+        args=parser.parse_args(arguments)
+        if not 0<=args.older_than_days<=36500 or not 0<=args.samples<=100 or (args.limit is not None and args.limit<=0):
+            parser.error('Choose a valid archive age, sample count and limit')
+        sys.path.insert(0,str(ROOT/'_03_review/_generation_review'))
+        from _gbr_cloud.archive_worker import archive_recordings
+        from _gbr_cloud.client import Client
+        result=archive_recordings(args.database,older_days=args.older_than_days,samples=args.samples,
+                                  limit=args.limit,client=Client.load(DEVICE) if args.upload else None)
+        print(json.dumps(result,indent=2))
+        return int(bool(result['errors']))
+    if command=='cloud-reconcile':
+        parser=argparse.ArgumentParser(description='Compare an operational GBR SQLite snapshot with live D1. Add missing history only when requested.')
+        parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
+        parser.add_argument('--limit',type=int,help='Compare only the first N rows per table')
+        parser.add_argument('--apply',action='store_true',help='Import missing history while preserving existing D1 records')
+        args=parser.parse_args(arguments)
+        if args.limit is not None and args.limit<=0:parser.error('Choose a positive sample size')
+        sys.path[:0]=[str(ROOT/'_98_database'),str(ROOT/'_03_review/_generation_review')]
+        from _gbr_cloud.client import Client
+        from _gbr_cloud.ledger_reconcile import reconcile_snapshot
+        result=reconcile_snapshot(Client.load(DEVICE),args.database,apply=args.apply,limit=args.limit)
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return int(bool(result['conflicts']))
     raise ValueError('Unknown cloud command')

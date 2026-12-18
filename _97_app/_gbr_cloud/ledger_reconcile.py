@@ -1,0 +1,187 @@
+"""Compare and import missing legacy history without replacing live D1 edits."""
+import base64
+from contextlib import closing
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+
+from .codec import canonical, pack, sha
+from .recording_sources import HEX256, paired
+
+TABLES=frozenset({
+    'songs','audio','generations','generation_metadata','reviewers','assessments','reviews','bookmarks',
+    'publishing_selection','catalogue_songs','catalogue_variants','source_documents','generation_batches',
+    'generation_batch_inputs','generation_runs','worker_sessions','generation_attempts',
+    'generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links',
+    'analyses','audio_events','segments','legacy_import_sources','legacy_generation_jobs',
+    'legacy_generation_timings','legacy_generation_hardware','legacy_output_links',
+})
+LOCAL_FIELDS={
+    'audio':{'archive_path':None,'archive_stem':None,'archive_bucket':None},
+    'generations':{'original_directory':'Paired worker'},
+    'generation_metadata':{'yaml_archive_path':None},
+    'analyses':{'preview_path':'','spectrogram_path':''},
+    'source_documents':{'source_path':None},
+    'legacy_import_sources':{'original_path':'Paired worker'},
+}
+
+
+def quote(identifier):
+    return '"'+identifier.replace('"','""')+'"'
+
+
+def encoded(value):
+    return {'bytes_base64':base64.b64encode(value).decode()} if isinstance(value,bytes) else value
+
+
+def decoded(value):
+    if isinstance(value,dict):
+        if set(value)!={'bytes_base64'}:raise ValueError('Invalid binary ledger value')
+        return base64.b64decode(value['bytes_base64'],validate=True)
+    if isinstance(value,list):raise ValueError('Invalid ledger value')
+    return value
+
+
+def fingerprint(values,ignored,refs=None):
+    result={}
+    for key,value in values.items():
+        if key in ignored:continue
+        if refs and key in refs:
+            ref=refs[key]
+            result[key]={'payload_sha256':ref['sha256'],'payload_type':ref['type']}
+        elif isinstance(value,(bytes,bytearray,memoryview,list)):
+            result[key]={'payload_sha256':sha(bytes(value)),'payload_type':'bytes'}
+        elif isinstance(value,str):
+            result[key]={'payload_sha256':sha(value.encode()),'payload_type':'text'}
+        elif isinstance(value,float) and value.is_integer():
+            result[key]=int(value)
+        else:
+            result[key]=value
+    return sha(canonical(result).encode())
+
+
+async def compare(studio,table,rows,apply,probe=False):
+    info=await studio.db.all('PRAGMA table_info('+quote(table)+')')
+    columns={r['name'] for r in info}
+    keys=[r['name'] for r in sorted(info,key=lambda r:r['pk']) if r['pk']]
+    if not keys:raise ValueError('This ledger table has no stable primary key')
+    where=' AND '.join(quote(k)+' IS ?' for k in keys)
+    skip=LOCAL_FIELDS.get(table,{})
+    results=[]
+    for row in rows:
+        if not isinstance(row,dict):raise ValueError('Invalid ledger record')
+        if probe:
+            selected=row.get('columns');checksum=row.get('fingerprint');identity=row.get('key')
+            if (not isinstance(selected,list) or not selected or any(not isinstance(k,str) for k in selected)
+                or len(selected)!=len(set(selected)) or set(selected)-columns or not set(keys)<=set(selected)
+                or not isinstance(identity,list) or len(identity)!=len(keys)
+                or not isinstance(checksum,str) or not HEX256.fullmatch(checksum)):
+                raise ValueError('Invalid ledger fingerprint request')
+            identity=list(map(decoded,identity))
+            values=dict.fromkeys(selected)
+        elif not isinstance(row,dict) or set(row)-columns or not set(keys)<=set(row):
+            raise ValueError('The source ledger schema differs for '+table)
+        else:
+            values={k:decoded(v) for k,v in row.items()}
+            identity=[values[k] for k in keys]
+            checksum=fingerprint(values,skip)
+        field_sql=','.join(map(quote,values))
+        current=await studio.one('SELECT rowid AS __gbr_rowid,'+field_sql+' FROM '+quote(table)+' WHERE '+where,identity)
+        if current is not None:
+            rid=current.pop('__gbr_rowid')
+            refs={r['column_name']:json.loads(r['reference_json']) for r in await studio.db.all(
+                'SELECT column_name,reference_json FROM _gbr_payload_refs WHERE table_name=? AND row_id=?',(table,rid))}
+            state='same' if checksum==fingerprint(current,skip,refs) else 'conflict'
+            results.append({'key':identity,'status':state})
+            continue
+        if not apply:
+            results.append({'key':identity,'status':'missing'})
+            continue
+        values.update({k:v for k,v in skip.items() if k in values})
+        parameters=[];refs={}
+        for column,value in values.items():
+            raw=value if isinstance(value,bytes) else value.encode() if isinstance(value,str) else None
+            if raw is not None and len(raw)>16000 and column not in keys:
+                ref,compressed=pack(raw,'bytes' if isinstance(value,bytes) else 'text')
+                await studio.bucket.put(ref['key'],compressed,'application/gzip')
+                refs[column]=ref
+                value=canonical({'payload':ref}) if isinstance(value,str) else b''
+            parameters.append(value)
+        placeholders=','.join('?' for _ in values)
+        insert='INSERT INTO '+quote(table)+'('+field_sql+') VALUES('+placeholders+')'
+        statements=[(insert,parameters)]
+        for column,ref in refs.items():
+            statements.append(('INSERT INTO _gbr_payload_refs SELECT ?,rowid,?,? FROM '+quote(table)+' WHERE '+where,
+                               (table,column,canonical(ref),*identity)))
+        try:
+            await studio.db.batch(statements)
+        except Exception as error:
+            reason=str(error)
+            if 'constraint' not in reason.lower():raise
+            results.append({'key':identity,'status':'conflict','reason':'A parent key or uniqueness rule differs in D1'})
+        else:
+            results.append({'key':identity,'status':'imported'})
+    return {'rows':results}
+
+
+def router(studio,body):
+    routes=APIRouter(prefix='/api/cloud/ledger')
+
+    @routes.post('/reconcile')
+    async def reconcile(request:Request):
+        paired(request);value=await body(request)
+        table=value.get('table');rows=value.get('rows')
+        if not isinstance(table,str) or table not in TABLES or not isinstance(rows,list) or not 1<=len(rows)<=24:
+            raise ValueError('Send up to 24 records from a supported history table')
+        if type(value.get('apply',False)) is not bool or (value.get('apply') and value.get('probe')):
+            raise ValueError('Specify a history comparison or an additive import')
+        return await compare(studio(request),table,rows,value.get('apply',False),value.get('probe',False) is True)
+
+    return routes
+
+
+def reconcile_snapshot(client,database,*,apply=False,limit=None):
+    import sqlite3
+    from _gbr_database.d1_export import table_order
+    from _gbr_payloads import PayloadStore, restore_audit
+
+    database=Path(database).resolve(strict=True)
+    store=PayloadStore.for_database(database)
+    report={'applied':apply,'tables':{},'conflicts':[]}
+    with closing(sqlite3.connect(database.as_uri()+'?mode=ro',uri=True)) as conn:
+        conn.row_factory=sqlite3.Row;conn.execute('BEGIN')
+        for table in table_order(conn):
+            if table not in TABLES:continue
+            counts=dict.fromkeys(['same','missing','imported','conflict'],0)
+            report['tables'][table]=counts
+            query='SELECT * FROM '+quote(table)+' ORDER BY rowid'
+            if limit is not None:query+=' LIMIT '+str(limit)
+            rows=[];size=0
+            keys=[row['name'] for row in sorted(conn.execute('PRAGMA table_info('+quote(table)+')'),key=lambda item:item['pk']) if row['pk']]
+            if not keys:continue
+
+            def flush():
+                route='/api/cloud/ledger/reconcile'
+                probes=[{'key':[row[k] for k in keys],'columns':list(row),
+                         'fingerprint':fingerprint({k:decoded(v) for k,v in row.items()},LOCAL_FIELDS.get(table,{}))}
+                        for row in rows]
+                results=client.request(route,{'table':table,'rows':probes,'probe':True})['rows']
+                if apply:
+                    positions=[i for i,row in enumerate(results) if row['status']=='missing']
+                    if positions:
+                        inserted=client.request(route,{'table':table,'rows':[rows[i] for i in positions],'apply':True})['rows']
+                        for index,value in zip(positions,inserted):results[index]=value
+                for row in results:
+                    counts[row['status']]+=1
+                    if row['status']=='conflict' and len(report['conflicts'])<100:
+                        report['conflicts'].append({'table':table,**row})
+
+            for row in conn.execute(query):
+                values={key:encoded(restore_audit(value,store)) for key,value in dict(row).items()}
+                length=len(canonical(values).encode())
+                if rows and (len(rows)>=24 or size+length>8*1024**2):
+                    flush();rows=[];size=0
+                rows.append(values);size+=length
+            if rows:flush()
+    return report

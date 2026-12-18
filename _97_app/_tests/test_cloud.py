@@ -36,6 +36,7 @@ class Database:
 class Bucket:
     def __init__(self):self.files={}
     async def put(self,key,raw,mime):self.files[key]=bytes(raw)
+    async def delete(self,key):self.files.pop(key,None)
     async def read(self,key,limit):
         raw=self.files[key]
         if len(raw)>limit:raise ValueError('Object too large')

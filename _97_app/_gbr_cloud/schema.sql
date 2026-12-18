@@ -108,3 +108,55 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_uploads (
  id TEXT PRIMARY KEY,device_id TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,
  mime TEXT NOT NULL,key TEXT NOT NULL,upload_id TEXT NOT NULL,parts_json TEXT NOT NULL DEFAULT '[]',created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gbr_source_workers (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id), last_seen REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_recording_sources (
+ generation_id TEXT NOT NULL REFERENCES generations(id),
+ device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
+ sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,mime TEXT NOT NULL,mtime_ns TEXT NOT NULL,
+ PRIMARY KEY(generation_id,device_id)
+);
+CREATE INDEX IF NOT EXISTS gbr_recording_sources_by_device ON gbr_recording_sources(device_id,generation_id);
+CREATE TABLE IF NOT EXISTS gbr_source_requests (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id),
+ state TEXT NOT NULL CHECK(state IN ('queued','running','ready','failed')),
+ worker_id TEXT,lease TEXT,lease_until REAL,updated_at REAL NOT NULL,error TEXT
+);
+CREATE TABLE IF NOT EXISTS gbr_recording_archives (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id),
+ original_sha256 TEXT NOT NULL, original_size INTEGER NOT NULL, mime TEXT NOT NULL,
+ object_sha256 TEXT NOT NULL REFERENCES gbr_cloud_objects(sha256),
+ encoding TEXT NOT NULL CHECK(encoding IN ('original','gzip')),
+ manifest_key TEXT NOT NULL, archived_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_writing_inputs (
+ id TEXT PRIMARY KEY,song_key TEXT NOT NULL,variant_key TEXT NOT NULL,title TEXT NOT NULL,
+ revision INTEGER NOT NULL,payload_key TEXT NOT NULL,editor TEXT NOT NULL,updated_at TEXT NOT NULL,
+ UNIQUE(song_key,variant_key)
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_writing_revisions (
+ input_id TEXT NOT NULL REFERENCES gbr_cloud_writing_inputs(id),
+ revision INTEGER NOT NULL,payload_key TEXT NOT NULL,editor TEXT NOT NULL,created_at TEXT NOT NULL,
+ PRIMARY KEY(input_id,revision)
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_generation_batches (
+ id TEXT PRIMARY KEY REFERENCES generation_batches(id),
+ username TEXT NOT NULL,member_revision INTEGER NOT NULL,song_key TEXT NOT NULL,
+ input_id TEXT NOT NULL REFERENCES gbr_cloud_writing_inputs(id),input_revision INTEGER NOT NULL,
+ request_sha256 TEXT NOT NULL,payload_key TEXT NOT NULL,target_worker TEXT,created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_generation_queue (
+ run_id TEXT PRIMARY KEY REFERENCES generation_runs(id),
+ batch_id TEXT NOT NULL REFERENCES gbr_cloud_generation_batches(id),ordinal INTEGER NOT NULL,
+ worker_id TEXT,attempt_id TEXT,lease TEXT,lease_until REAL,
+ progress_json TEXT NOT NULL DEFAULT '{}',error TEXT,generation_id TEXT REFERENCES generations(id),
+ priority INTEGER NOT NULL DEFAULT 0,target_worker TEXT,target_override INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(batch_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS gbr_cloud_generation_queue_claim ON gbr_cloud_generation_queue(batch_id,ordinal,lease_until);
+CREATE INDEX IF NOT EXISTS gbr_cloud_generation_worker_claim ON gbr_cloud_generation_queue(worker_id,lease_until);
+CREATE TABLE IF NOT EXISTS gbr_cloud_generation_workers (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),workflow_sha256 TEXT NOT NULL,
+ last_seen REAL NOT NULL,gpu TEXT NOT NULL
+);

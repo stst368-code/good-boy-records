@@ -315,6 +315,15 @@ def router(root, review_service, local):
     def submit(body:Submit):
         return service.submissions.submit(body.model_dump())
 
+    @routes.post('/hosted-submit',status_code=202)
+    def hosted_submit(body:Submit):
+        from .hosted import submit
+        try:return submit(service,body.model_dump())
+        except BatchRejected as error:
+            raise HTTPException(400,{'message':str(error),'inputs':error.report}) from None
+        except RuntimeError as error:
+            raise ValueError(str(error)) from None
+
     @routes.get('/submissions')
     def submissions():return service.submissions.listing()
 

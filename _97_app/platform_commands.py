@@ -10,7 +10,7 @@ WORKER = ROOT / '_99_tools' / '_workers_infdit'
 COMMANDS = {'setup-generation', 'doctor-generation', 'test-generation', 'setup-runpod', 'doctor-runpod',
             'migrate', 'init-db', 'check-references', 'plan-r2', 'check-comfy', 'doctor-processing', 'setup-processing', 'processing-worker', 'cleanup-generations', 'backfill-vocals',
             'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1',
-            'cloud-build','cloud-deploy','cloud-connect','cloud-sync','cloud-worker'}
+            'cloud-build','cloud-deploy','cloud-connect','cloud-sync','cloud-worker','cloud-archive','cloud-generation-worker','cloud-reconcile'}
 
 
 def dispatch(arguments):

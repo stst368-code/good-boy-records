@@ -371,6 +371,17 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.get_by_text('Good candidate',exact=True).wait_for()
                 page.get_by_role('button',name='Mark handled').click()
                 expect(page.locator('#queueList .listen-row')).to_have_count(0)
+                page.locator('#cloudGenerationTab').click()
+                page.locator('#hostedWriting summary').click()
+                writing=page.locator('#hostedWritingForm')
+                writing.get_by_label('Title',exact=True).fill('Hosted browser fixture')
+                writing.get_by_label('Lyrics',exact=True).fill('A test verse')
+                writing.get_by_label('Caption',exact=True).fill('Clean guitar over a steady drum beat')
+                writing.get_by_role('button',name='Save Writing input').click()
+                expect(page.locator('#hostedWritingStatus')).to_have_text('Saved revision 1.')
+                page.locator('#hostedQueueForm').get_by_role('button',name='Queue in Studio').click()
+                expect(page.locator('#hostedQueueStatus')).to_have_text('1 take queued in Studio.')
+                expect(page.locator('#hostedBatchTitle')).to_have_text('Hosted browser fixture')
                 guest.close()
                 assert not errors,errors
                 assert not failed,failed

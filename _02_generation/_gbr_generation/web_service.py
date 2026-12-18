@@ -170,7 +170,7 @@ class GenerationService:
         return {'root': str(catalogue.root), 'inputs': rows,
                 'albums': sorted({row['album'] for row in rows if row['album'] and row['exists']})}
 
-    def preview(self, data, *, consumer=None):
+    def preview(self, data, *, consumer=None, hosted=False):
         if not self.shared_ready():
             raise ValueError('Open GBR through _97_app with the migrated shared database before generating')
         data=deepcopy(data)
@@ -188,9 +188,14 @@ class GenerationService:
             if not health.get('paired'):
                 raise ValueError('Pair this desktop with Cloud Studio before choosing R2 output')
             cloud_review_origin=cloud.url
-        pool=self.workers.pool() if data.get('worker_id') in {'auto','all'} else None
+        pool=self.workers.pool() if not hosted and data.get('worker_id') in {'auto','all'} else None
         worker = None
-        if data.get('worker_id'):
+        if hosted:
+            # This logical transport is used only to validate recipes. The hosted
+            # queue selects a paired worker and preflights the actual Comfy instance.
+            connection=normalize({'backend':'comfyui','address':'http://127.0.0.1:8188'})
+            data['connection']=connection
+        elif data.get('worker_id'):
             worker, report = pool[0] if pool else self.workers.select(data['worker_id'])
             data['_worker'] = worker
             connection = worker['connection']
@@ -239,11 +244,15 @@ class GenerationService:
                 reviewer_id=rating_filter.get('reviewer_id'), cluster=rating_filter.get('cluster'), style=rating_filter.get('style'))
             if not selected:
                 raise ValueError('No selected inputs meet the saved-rating filter')
-        if connection['backend']=='comfyui' and not data.get('_comfy_inventory'):
+        if not hosted and connection['backend']=='comfyui' and not data.get('_comfy_inventory'):
             sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_99_tools/_workers_comfyui'))
             from client import Client
             data['_comfy_inventory']=Client(connection['address']).inventory()
-        parameters = self.worker_parameters(data,worker,data.get('_comfy_inventory'))
+        if hosted:
+            from _gbr_cloud.hosted_inputs import DEFAULTS
+            parameters={**DEFAULTS,**{k:v for k,v in data.get('parameters',{}).items() if v not in ('',None)}}
+        else:
+            parameters=self.worker_parameters(data,worker,data.get('_comfy_inventory'))
         spec = {'defaults': parameters, 'execution': execution(connection, data.get('encoding_cache', 'prefer')),
                 'purpose': run_purpose, 'experiment_label': experiment_label,
                 'model_revision': None if connection['backend']=='comfyui' else data.get('model_revision') or SMOKE_MODEL_REVISION}
@@ -289,7 +298,7 @@ class GenerationService:
         if data.get('template_id') and caption_count != 1 or caption_mode in {'yaml', 'catalogue', None} and caption_count != 1:
             raise ValueError('Several captions require random caption selection')
         spec['experiments'] = experiment
-        if connection['backend']=='comfyui':
+        if not hosted and connection['backend']=='comfyui':
             sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_99_tools/_workers_comfyui'))
             from client import Client
             try:

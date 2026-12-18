@@ -1,6 +1,7 @@
 """Private review inbox for uploaded generations and track-scoped collaborators."""
 import json
 import re
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 from _gbr_review_defects import Assessment, validated_markers
@@ -10,9 +11,10 @@ from .codec import canonical, sha
 from .controller_api import command_response, queue_command
 from .core import Conflict, now
 from .members import desktop_inputs
+from .recording_sources import SOURCE_ONLINE, local_audio, stage_source, stage_status
+from .review_ledger import SCORES, bookmark_statements, reviewer_key, save_rating
 
 
-SCORES = ('audio_quality','composition','consistency','realism')
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
 LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
 
@@ -51,12 +53,12 @@ def router(studio,body,media):
         if not isinstance(gid,str) or not re.fullmatch('[0-9a-f]{64}',gid) or song_key(payload['yaml']['metadata']['song_id'])!=key:
             raise ValueError('Cloud review requires a stable recording and master track identity')
         digest=payload['source']['sha256']
-        saved=await s.one('SELECT source_sha256 FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        if not saved:
+        saved=await s.one('SELECT source_sha256,manifest_key FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
+        if not saved or not saved['manifest_key']:
             try:await s.ingest(payload,bookmark=True)
             except Conflict:
                 # Another connection can finish the same upload while this one waits on R2.
-                if not await s.one('SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND source_sha256=?',(gid,digest)):raise
+                if not await s.one("SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND source_sha256=? AND manifest_key<>''",(gid,digest)):raise
         elif saved['source_sha256']!=digest:raise Conflict('Cloud review already has a different source for this recording')
         await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
             (gid,key,now()))])
@@ -83,9 +85,9 @@ def router(studio,body,media):
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
             'all':'1=1',
-            'unreviewed':'r.revision IS NULL AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0',
-            'reviewed':'r.revision IS NOT NULL',
-            'bookmarked':'q.bookmarked=1',
+            'unreviewed':'r.revision IS NULL AND legacy.id IS NULL AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0',
+            'reviewed':'r.revision IS NOT NULL OR legacy.id IS NOT NULL',
+            'bookmarked':'coalesce(q.bookmarked,bm.generation_id IS NOT NULL)=1',
             'skipped':'q.skipped=1',
             'rejected':'q.rejected=1',
             'label':LABEL_QUEUE,
@@ -93,10 +95,20 @@ def router(studio,body,media):
         if queue not in filters_sql:raise ValueError('Choose a review queue')
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
         rows=await s.db.all(f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
+            c.manifest_key<>'' AS source_ready,
+            CASE WHEN c.source_asset<>'' THEN 'cloud'
+            WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) THEN 'archive'
+            WHEN EXISTS(SELECT 1 FROM gbr_recording_sources r JOIN gbr_source_workers w USING(device_id)
+                JOIN gbr_cloud_devices d ON d.id=r.device_id
+                WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
+            ELSE 'offline' END AS source_availability,
             coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
             json_extract(c.source_json,'$.recording.style') style,s.cluster,
-            coalesce(q.bookmarked,0) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
-            coalesce(p.status,'not_selected') publication_status,r.review_json,r.revision review_revision,
+            coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
+            coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
+            coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
+                json_object('audio_quality',legacy.audio_quality,'composition',legacy.composition,
+                    'consistency',legacy.consistency,'realism',legacy.realism,'note',legacy.reason) END) review_json,
             EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE {OPEN_LABEL_FLAG} AND f.username=?) label_flagged,
             CASE WHEN ? THEN (SELECT json_group_array(coalesce(member.display_name,f.username))
                 FROM gbr_cloud_label_flags f LEFT JOIN gbr_cloud_member_profiles member ON member.username=f.username
@@ -111,8 +123,11 @@ def router(studio,body,media):
             LEFT JOIN publishing_selection p USING(generation_id)
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
             LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
+            LEFT JOIN reviewers v ON v.name_key=?
+            LEFT JOIN latest_reviewer_reviews legacy ON legacy.audio_id=a.id AND legacy.reviewer_id=v.id
+            LEFT JOIN bookmarks bm ON bm.generation_id=t.generation_id AND bm.reviewer_id=v.id
             WHERE (? IS NULL OR {cursor}<?) AND (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]})
-            ORDER BY cursor DESC LIMIT 31''',(name,full,name,name,before,before,track,track,full,name))
+            ORDER BY cursor DESC LIMIT 31''',(time.time()-SOURCE_ONLINE,name,full,name,name,reviewer_key(profile),before,before,track,track,full,name))
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
             ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
@@ -131,15 +146,28 @@ def router(studio,body,media):
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
         await shared_take(s,profile,gid)
         head=await s.one('SELECT source_asset FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        return await media(request,head['source_asset'])
+        if head['source_asset']:
+            return await media(request,head['source_asset'])
+        from .recording_archive import archived_audio
+        response=await archived_audio(s,gid,request)
+        return response if response is not None else await local_audio(s,gid,request)
 
     @routes.get('/takes/{gid}/waveform')
     async def waveform(gid:str,request:Request):
         s=studio(request);profile=member(request)
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
         await shared_take(s,profile,gid)
-        _,manifest=await s.manifest(gid)
-        return manifest['waveform']
+        if (await stage_status(s,gid))['state']=='ready':
+            _,manifest=await s.manifest(gid)
+            return manifest['waveform']
+        from .recording_archive import archived_manifest
+        manifest=await archived_manifest(s,gid)
+        return manifest['waveform'] if manifest else {'peaks':[],'snap_points':[]}
+
+    @routes.api_route('/takes/{gid}/stage',methods=['GET','POST'])
+    async def stage(gid:str,request:Request):
+        s=studio(request);profile=member(request,'prepare');await shared_take(s,profile,gid)
+        return await (stage_source(s,gid) if request.method=='POST' else stage_status(s,gid))
 
     @routes.post('/takes/{gid}/queue')
     async def queue_state(gid:str,request:Request):
@@ -148,9 +176,10 @@ def router(studio,body,media):
         field=value.get('field');enabled=value.get('enabled')
         if field not in ('bookmarked','skipped','rejected') or type(enabled) is not bool:
             raise ValueError('Choose a review queue action')
+        extra=bookmark_statements(gid,profile,enabled) if field=='bookmarked' else []
         await s.db.batch([(f"""INSERT INTO gbr_cloud_review_queue(generation_id,username,{field})
             VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET {field}=excluded.{field}""",
-            (gid,profile['username'],int(enabled)))])
+            (gid,profile['username'],int(enabled))),*extra])
         return {field:enabled}
 
     @routes.get('/takes/{gid}/defects')
@@ -178,8 +207,9 @@ def router(studio,body,media):
 
     @routes.post('/takes/{gid}/share')
     async def share(gid:str,request:Request):
-        s=studio(request);await shared_take(s,curator(request),gid);value=await body(request,2048)
+        s=studio(request);take=await shared_take(s,curator(request),gid);value=await body(request,2048)
         if type(value.get('shared')) is not bool:raise ValueError('Choose whether this take is shared')
+        if value['shared']:song_key(take['song_key'])
         await s.db.batch([('UPDATE gbr_cloud_review_takes SET shared=? WHERE generation_id=?',(int(value['shared']),gid))])
         return {'shared':value['shared']}
 
@@ -201,14 +231,7 @@ def router(studio,body,media):
         if not isinstance(note,str) or len(note)>20000 or (revision is not None and type(revision) is not int):
             raise ValueError('Invalid review note or version')
         rating['note']=note.strip()
-        name=profile['username']
-        changed=await s.one('''INSERT INTO gbr_cloud_take_reviews(generation_id,username,review_json,revision,updated_at)
-            SELECT ?,?,?,1,? WHERE (SELECT revision FROM gbr_cloud_take_reviews WHERE generation_id=? AND username=?) IS ?
-            ON CONFLICT(generation_id,username) DO UPDATE SET review_json=excluded.review_json,
-            revision=gbr_cloud_take_reviews.revision+1,updated_at=excluded.updated_at RETURNING revision''',
-            (gid,name,canonical(rating),now(),gid,name,revision))
-        if not changed:raise Conflict('Your review changed in another tab. Reopen the take before saving.')
-        return {'review':rating,'revision':changed['revision']}
+        return await save_rating(s,gid,profile,rating,revision)
 
     @routes.post('/takes/{gid}/label-flag')
     async def label_flag(gid:str,request:Request):

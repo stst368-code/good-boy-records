@@ -18,9 +18,12 @@ class Bridge:
         self.state=json.loads(self.state_path.read_text(encoding='utf-8')) if self.state_path.is_file() else {}
         self.stop=threading.Event();self.processor_stop=threading.Event();self.wake=threading.Event();self.thread=None;self.worker=None;self.error='';self.last_sync=None;self.active=''
         self.controller=None
+        self.local_media=None
         if generation is not None and publisher is not None:
             from .controller import DesktopController
+            from .local_media import LocalMedia
             self.controller=DesktopController(self,generation,publisher)
+            self.local_media=LocalMedia(self.config,prep)
     @property
     def configured(self):return self.config.is_file()
     def settings(self):return json.loads(self.config.read_text(encoding='utf-8')) if self.configured else {}
@@ -28,10 +31,12 @@ class Bridge:
         config=self.settings()
         return {'configured':bool(config),'url':config.get('url'),'name':config.get('name'),
                 'render':config.get('render',False),'syncing':self.active,'last_sync':self.last_sync,'error':self.error,
+                'recording_worker':{**self.local_media.status,'error':self.local_media.error} if self.local_media else {},
                 'desktop_controller_error':(self.controller.failure or self.controller.catalogue_error) if self.controller else ''}
     def start(self):
         if not self.configured:return
         if self.controller:self.controller.start()
+        if self.local_media:self.local_media.start()
         def loop():
             while not self.stop.is_set():
                 try:self.sync_once()
@@ -58,6 +63,7 @@ class Bridge:
         return False
     def close(self):
         if self.controller:self.controller.close()
+        if self.local_media:self.local_media.close()
         self.stop.set();self.processor_stop.set();self.wake.set()
         if self.thread:self.thread.join(timeout=1)
         if self.worker:self.worker.join(timeout=1)

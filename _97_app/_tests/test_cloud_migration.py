@@ -1,0 +1,247 @@
+"""Multi-worker recording relay, lossless restore and hosted generation recovery."""
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+from pathlib import Path
+import sys
+import threading
+import time
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from test_cloud import cloud, device, run
+from _gbr_cloud.api import create_app
+from _gbr_cloud.auth import password_hash
+from _gbr_cloud.codec import sha
+from _gbr_cloud.hosted_generation import music_workflow
+from _gbr_cloud.source_manifest import initial_bundle
+
+ROOT=Path(__file__).resolve().parents[2]
+ORIGIN='https://studio.test'
+PASSWORD='fixture-studio-password'
+RAW=b'durable exact recording bytes\0'*3000
+
+
+def laptop_take(gid='paired-local-take'):
+    pcm=sha(gid.encode())
+    return {'generation_id':gid,'audio_id':pcm,'pcm_sha256':pcm,'song_id':'song','song_key':'11',
+            'title':'Paired only','style':'Rock','cluster':'Rock','metadata_key':gid,'original_filename':'take.wav',
+            'mime':'audio/wav','sha256':sha(RAW),'size':len(RAW),'mtime_ns':'1700000000000000000',
+            'duration':10,'sample_rate':48000,'channels':2,'created_at':'2025-06-01T12:00:00Z'}
+
+
+def make_clients(core,first='Dorne',second='Office'):
+    _,a=device(core,first);_,b=device(core,second)
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    return (TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}),
+            TestClient(app,base_url=ORIGIN,headers={'Authorization':'Bearer '+a}),
+            TestClient(app,base_url=ORIGIN,headers={'Authorization':'Bearer '+b}))
+
+
+def register(client,take):
+    res=client.post('/api/local-media/catalogue',json={'takes':[take]})
+    assert res.status_code==200 and res.json()['indexed']==[take['generation_id']],res.text
+
+
+def manifest(take):
+    source={key:take[key] for key in ('sha256','size','duration','sample_rate','channels')}
+    meta={'title':take['title'],'lyrics':'First line','language':'en','song_id':'11'}
+    return initial_bundle({'generation_id':take['generation_id']},source,meta,'title: Paired only\n')
+
+
+def test_local_review_without_a_cloud_original_and_with_either_worker(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second,ThreadPoolExecutor(max_workers=1) as pool:
+        take=laptop_take();gid=take['generation_id']
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        register(host,take)
+        register(second,take)
+        assert host.post('/api/local-media/poll',json={}).status_code==200
+        prefix='/api/collaboration/takes/'+gid
+        data=owner.get('/api/collaboration/takes?queue=unreviewed').json()
+        assert data['takes'][0]['source_availability']=='local'
+        assert not data['takes'][0]['source_ready']
+        assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(take['sha256'],)))
+        assert owner.head(prefix+'/audio').headers['content-length']==str(len(RAW))
+        future=pool.submit(owner.get,prefix+'/audio',headers={'Range':'bytes=100-1234'})
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            owned=host.post('/api/local-media/poll',json={'stream':True}).json()['streams']
+            if owned:break
+            time.sleep(.04)
+        else:pytest.fail('The paired recording worker was not given a range lease')
+        row,=owned;headers={'X-GBR-Lease':row['lease']}
+        assert '/workspace' not in row['media_json'] and 'archive_path' not in row['media_json']
+        index=row['byte_start'];block=RAW[index:index+row['byte_count']]
+        url='/api/local-media/ranges/'+row['id']
+        assert second.put(url,content=block,headers=headers).status_code==410
+        assert host.put(url,content=block,headers=headers).status_code==200
+        response=future.result(timeout=6)
+        assert response.status_code==206 and response.content==RAW[100:1235]
+        assert not any(key.startswith('desktop-stream/') for key in core.bucket.files)
+        score=dict.fromkeys(('audio_quality','composition','consistency','realism'),4)
+        assert owner.post(prefix+'/review',json=score).json()['revision']==1
+        assert run(core.one('SELECT composition FROM reviews WHERE generation_id=?',(gid,)))=={'composition':4}
+        assert owner.post(prefix+'/review',json=score).status_code==409
+        assert owner.post(prefix+'/queue',json={'field':'rejected','enabled':True}).status_code==200
+        run(core.db.batch([('UPDATE gbr_source_workers SET last_seen=0',())]))
+        assert owner.head(prefix+'/audio').status_code==503
+        assert second.post('/api/local-media/poll',json={}).status_code==200
+        assert owner.head(prefix+'/audio').status_code==200
+        assert owner.post(prefix+'/stage',json={}).json()['state']=='queued'
+        job=second.post('/api/local-media/poll',json={'stage':True}).json()['stage']
+        assert job['generation_id']==gid
+        upload=second.put('/api/cloud/objects/'+take['sha256'],content=RAW)
+        assert upload.status_code==200,upload.text
+        completed=second.post('/api/local-media/stage/'+gid+'/complete',json=manifest(take),headers={'X-GBR-Lease':job['lease']})
+        assert completed.status_code==200,completed.text
+        run(core.db.batch([('UPDATE gbr_source_workers SET last_seen=0',())]))
+        assert owner.get(prefix+'/audio').content==RAW
+        focused=owner.get('/api/preparation/projects',params={'focused':gid,'flagged_only':'false'}).json()['projects']
+        assert any(row['generation_id']==gid and row['ready'] for row in focused)
+
+
+def test_archived_take_supports_range_reads_and_restore_with_every_worker_offline(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        take=laptop_take('archived-local');gid=take['generation_id']
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        register(host,take)
+        raw=gzip.compress(RAW,mtime=0);digest=sha(raw)
+        assert host.put('/api/cloud/objects/'+digest,content=raw).status_code==200
+        url='/api/local-media/archive/'+gid
+        saved=host.post(url,json={'encoding':'gzip','object_sha256':digest,'manifest':manifest(take)})
+        assert saved.status_code==200,saved.text
+        assert saved.json()['stored_bytes']==len(raw)
+        assert host.get(url).json()['archived']
+        prefix='/api/collaboration/takes/'+gid
+        assert owner.get(prefix+'/audio',headers={'Range':'bytes=-31'}).content==RAW[-31:]
+        assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(take['sha256'],)))
+        assert owner.post(prefix+'/stage',json={}).json()=={'state':'ready'}
+        assert owner.get(prefix+'/audio').content==RAW
+        assert host.get(url).json()['stored_bytes']==len(raw)
+
+
+def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud):
+    core,_=cloud
+    owner,pod,standby=make_clients(core,'Pod','Spare')
+    with owner,pod,standby:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        inp='/api/cloud-generation/inputs'
+        saved=owner.post(inp,json={'title':'Hosted song','lyrics':'Old verse','caption':'Dry guitars',
+            'style':'Rock','language':'en','expected_revision':0})
+        assert saved.status_code==200,saved.text
+        value=saved.json()
+        request={'id':uuid.uuid4().hex,'input':value['id'],'revision':1,'repetitions':2}
+        batch=owner.post('/api/cloud-generation/batches',json=request)
+        assert batch.status_code==200,batch.text
+        assert owner.post('/api/cloud-generation/batches',json=request).json()==batch.json()
+        edit={'song_id':value['song_key'],'variant_id':'1','title':'Hosted song','lyrics':'New verse',
+              'caption':'More guitars','style':'Rock','language':'en','expected_revision':1}
+        assert owner.post(inp,json=edit).json()['revision']==2
+        assert owner.post(inp,json=edit).status_code==409
+        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}
+        first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert first['metadata']['lyrics']=='Old verse'
+        assert first['parameters']['sampler_seed'].isdigit()
+        assert not run(core.one('SELECT 1 FROM gbr_desktop_host'))
+        run(core.db.batch([('UPDATE gbr_cloud_generation_queue SET lease_until=0 WHERE run_id=?',(first['run_id'],))]))
+        same=standby.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert same['run_id']==first['run_id'] and same['attempt_id']!=first['attempt_id']
+        assert same['parameters']==first['parameters']
+        url='/api/cloud-generation/jobs/'+same['run_id']
+        assert pod.post(url+'/progress',json={},headers={'X-GBR-Lease':first['lease']}).status_code==409
+        signature=sha(RAW)
+        assert standby.put('/api/cloud/objects/'+signature,content=RAW).status_code==200
+        output={'source':{'sha256':signature,'size':len(RAW),'sample_rate':44100,'channels':2,'duration':6},
+                'pcm_sha256':sha(b'test PCM'),'models':{'revision':'music3'},'hardware':{'gpu_name':'Test A40'},
+                'completed_yaml':'title: Hosted song\nlyrics: Old verse\n',
+                'waveform':{'source_sha256':signature,'duration':6,'peaks':[]}}
+        headers={'X-GBR-Lease':same['lease']}
+        receipt=standby.post(url+'/complete',json=output,headers=headers)
+        assert receipt.status_code==200,receipt.text
+        assert standby.post(url+'/complete',json=output,headers=headers).json()==receipt.json()
+        assert pod.post(url+'/complete',json=output,headers={'X-GBR-Lease':first['lease']}).status_code==409
+        gid=receipt.json()['generation_id']
+        assert owner.get('/api/collaboration/takes/'+gid+'/audio').content==RAW
+        assert owner.get('/api/cloud-generation/batches/'+request['id']).json()['completed']==1
+        next_take=standby.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert next_take['run_id']!=same['run_id']
+        assert next_take['parameters']['sampler_seed']!=same['parameters']['sampler_seed']
+
+
+def test_pod_worker_publishes_real_flac_through_comfy_http_without_a_desktop(cloud,tmp_path):
+    from _gbr_cloud.generation_worker import execute, worker_modules
+    sys.path.insert(0,str(ROOT/'_02_generation/_tests'))
+    from test_comfy_execution import server
+
+    core,_=cloud
+    owner,pod,unused=make_clients(core,'Pod','Unused')
+    with owner,pod,unused,server(audio_subtype='PCM_16',channels=1) as (address,state):
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        value=owner.post('/api/cloud-generation/inputs',json={'title':'Real worker fixture','caption':'A dry guitar',
+            'lyrics':'First line','style':'Rock','expected_revision':0}).json()
+        batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':value['id'],
+                          'revision':1}).json()
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test GPU','workflow_sha256':music_workflow()['sha256']}).json()['job']
+
+        class WorkerTransport:
+            def request(self,path,value,*,headers=None):
+                response=pod.post(path,json=value,headers=headers)
+                assert response.status_code==200,response.text
+                return response.json()
+
+            def upload(self,path):
+                raw=path.read_bytes()
+                response=pod.put('/api/cloud/objects/'+sha(raw),content=raw,headers={'Content-Type':'audio/flac'})
+                assert response.status_code==200,response.text
+                return {'sha256':sha(raw),'size':len(raw)}
+
+        comfy,_=worker_modules()
+        result=execute(WorkerTransport(),comfy(address),job,tmp_path,threading.Event())
+        assert result['status']=='succeeded' and state['submissions']==1 and state['acked']
+        assert not run(core.one('SELECT 1 FROM gbr_desktop_host'))
+        recording=owner.get('/api/collaboration/takes/'+result['generation_id']+'/audio')
+        assert recording.status_code==200 and recording.content.startswith(b'fLaC')
+        assert owner.get('/api/cloud-generation/batches/'+batch['id']).json()['completed']==1
+        assert run(core.one('SELECT duration_seconds FROM generation_timing_spans'))=={'duration_seconds':1.5}
+
+
+def test_desktop_batch_can_retry_after_the_hosted_writing_head_changes(cloud):
+    core,_=cloud
+    owner,desktop,worker=make_clients(core)
+    with owner,desktop,worker:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        source={'song_id':'11','title':'Desktop title','caption':'Dry guitars','lyrics':'Original verse'}
+        payload={'id':uuid.uuid4().hex,'source':source}
+        path='/api/cloud-generation/device-batches'
+        batch=desktop.post(path,json=payload)
+        assert batch.status_code==200,batch.text
+        edit=owner.post('/api/cloud-generation/inputs',json={
+            **source,'lyrics':'New verse','expected_revision':1,
+        })
+        assert edit.status_code==200,edit.text
+        assert desktop.post(path,json=payload).json()==batch.json()
+        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}
+        job=worker.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert job['metadata']['lyrics']=='Original verse'
+
+
+def test_legacy_reconciliation_reports_conflicts_and_only_inserts_missing_rows(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        path='/api/cloud/ledger/reconcile'
+        rows=[{'id':'song','title':'Different offline title','genre':'Rock','cluster':None},
+              {'id':'missed-legacy-song','title':'Previously offline','genre':'Folk','cluster':None}]
+        assert owner.post(path,json={'table':'songs','rows':rows}).status_code==401
+        report=host.post(path,json={'table':'songs','rows':rows}).json()['rows']
+        assert [row['status'] for row in report]==['conflict','missing']
+        assert run(core.one("SELECT title FROM songs WHERE id='missed-legacy-song'")) is None
+        receipt=host.post(path,json={'table':'songs','rows':rows,'apply':True}).json()['rows']
+        assert [row['status'] for row in receipt]==['conflict','imported']
+        assert run(core.one("SELECT title FROM songs WHERE id='song'"))=={'title':'Example'}
+        assert host.post(path,json={'table':'songs','rows':rows,'apply':True}).json()['rows'][1]['status']=='same'

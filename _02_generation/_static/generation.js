@@ -36,7 +36,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
 
       <div class="generation-modules">
     <section id="genCaptionTemplates" class="generation-module"><h2>Captions</h2><div class="generation-fields"><label>Caption source<select id="genCaptionMode"><option value="random">Random templates</option><option value="mix">Mix selected captions</option><option value="yaml">YAML caption</option><option value="catalogue">Catalogue style</option></select></label><label>Caption groups per track<input id="genCaptionGroups" type="number" min="1" max="1000" value="1"></label><label>Caption sets per group<input id="genCaptionCount" type="number" min="1" max="1000" value="1"></label></div><div id="genCaptionPool"><h3 class="caption-pool-title">Caption root groups</h3><div id="genCaptionClusters"></div></div></section>
-    <section class="generation-module"><h2>Output</h2><div class="generation-fields"><label>Generations per combination<input id="genRepetitions" type="number" min="1" max="10000" value="1"></label><label>Output grouping<select id="genLayout"><option value="single">Single inbox</option><option value="track">By track</option><option value="album">By album</option></select></label></div><label id="genCloudReviewLabel" class="generation-check"><input id="genCloudReview" type="checkbox"> Save takes to private Cloud Review</label><p id="genOutput" class="subtle small"></p></section>
+    <section class="generation-module"><h2>Output</h2><div class="generation-fields"><label>Generations per combination<input id="genRepetitions" type="number" min="1" max="10000" value="1"></label><label>Output grouping<select id="genLayout"><option value="single">Single inbox</option><option value="track">By track</option><option value="album">By album</option></select></label></div><label id="genCloudReviewLabel" class="generation-check"><input id="genCloudReview" type="checkbox"> Host this generation in Cloud Studio</label><p id="genOutput" class="subtle small"></p><a id="genHostedQueue" target="_blank" rel="noopener" hidden>View hosted queue</a></section>
         <details class="generation-advanced">
           <summary>Advanced model and sampling settings</summary>
           <div class="generation-advanced-grid">
@@ -266,7 +266,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     $('genCloudReviewLabel').hidden=experimental;
     $('genPurposeNote').textContent=experimental?'Saved separately with timings, hardware and cache data. Listen here, then send only the results you want to review.':cloud?'Completed takes enter private Cloud Review.':'Completed songs enter the review inbox.';
     if(state.paths)$('genOutput').textContent=experimental?`Experiments: ${state.paths.experiment_root} · one folder per batch. Encoding caches stay with their worker.`:cloud?
-      (state.paths.cloud_review_paired?'Audio is staged until the private R2 upload is verified.':'Connect this desktop to Cloud Studio to use this destination.'):
+      (state.paths.cloud_review_paired?'Studio assigns these takes to paired ComfyUI workers, which send finished audio to private R2.':'Pair this desktop with Cloud Studio to host generation.'):
       `Inbox: ${state.paths.output_root}. Each generation keeps its FLAC, completed YAML, source and report together until review.`;
   }
   $('genCloudReview').onchange=invalidate;
@@ -426,6 +426,14 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     if(pendingSubmission?.signature!==signature)pendingSubmission={signature,key:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')};
     body.submission_key=pendingSubmission.key;
     if(!state.remix)await save();
+    if(body.cloud_review){
+      const hosted=await api('/generation/hosted-submit',body);
+      pendingSubmission=null;
+      const queue=$('genHostedQueue');queue.href=hosted.url;queue.hidden=false;
+      $('genConnectionStatus').textContent=`${hosted.queued} takes queued in Cloud Studio${hosted.invalid?' · '+hosted.invalid+' inputs need attention':''}.`;
+      toast($('genConnectionStatus').textContent);
+      return hosted;
+    }
     const result=await api('/generation/submit',body);
     currentSubmission=result.id;pendingSubmission=null;submitting=false;submissionSignature='';
     $('genConnectionStatus').textContent='Submitted · the first checked configurations go straight to workers while the rest are checked.';

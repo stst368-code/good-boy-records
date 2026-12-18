@@ -107,7 +107,14 @@ class Client:
         return {'system':self.request('/system_stats',timeout=timeout),'nodes':self.request('/object_info',timeout=timeout),
                 'capabilities':self.capabilities(timeout=min(timeout,5))}
     def prepare(self,job,inventory=None):
-        inventory=inventory or self.inventory();nodes=inventory['nodes'];graph=json.loads((ROOT/'_workflows/music-full.json').read_text(encoding="utf-8"));bindings=json.loads((ROOT/'_workflows/music-bindings.json').read_text(encoding="utf-8"))
+        inventory=inventory or self.inventory();nodes=inventory['nodes']
+        if frozen:=job.get('workflow'):
+            graph,bindings=frozen['graph'],frozen['bindings']
+            checksum=hashlib.sha256(canonical({'graph':graph,'bindings':bindings}).encode()).hexdigest()
+            if checksum!=frozen.get('sha256'):raise ValueError('The hosted workflow failed its checksum')
+        else:
+            graph=json.loads((ROOT/'_workflows/music-full.json').read_text(encoding='utf-8'))
+            bindings=json.loads((ROOT/'_workflows/music-bindings.json').read_text(encoding='utf-8'))
         if not gpu_available(inventory['system']):
             raise ValueError('Music diffusion requires a detected GPU on this ComfyUI instance.')
         def choices(node,key):

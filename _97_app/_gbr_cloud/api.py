@@ -107,7 +107,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         await s.one('SELECT generation_id FROM gbr_cloud_projects LIMIT 1')
         await s.one('SELECT table_name FROM _gbr_payload_refs LIMIT 1')
         return {'service':'gbr-cloud-studio','rendering':'paired-devices-only','version':1,'paired':bool(request.state.device),
-                'cloud_review':bool(await s.one("SELECT 1 FROM sqlite_schema WHERE name='gbr_cloud_review_takes'"))}
+                'cloud_review':bool(await s.one("SELECT 1 FROM sqlite_schema WHERE name='gbr_cloud_review_takes'")),
+                'hosted_generation':bool(await s.one("SELECT 1 FROM sqlite_schema WHERE name='gbr_cloud_generation_queue'"))}
 
     @app.post('/api/cloud/admin/stories/publish')
     async def publish_story_inputs(request:Request):
@@ -238,7 +239,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def sync_state(request:Request):
         return {'bookmark_sync':True,'projects':await studio(request).db.all(
             '''SELECT c.generation_id,c.head_id,c.updated_at,p.status,p.updated_at selection_updated_at,p.selected_at,p.published_at
-               FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id''')}
+               FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id
+               WHERE c.manifest_key<>'' OR p.status IN ('selected','published')''')}
     @app.post('/api/cloud/selection/{gid}')
     async def select_recording(gid:str,request:Request):
         return await studio(request).select_recording(gid,await body(request))
@@ -505,6 +507,14 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
 
     from .collaboration import router as collaboration_router
     app.include_router(collaboration_router(studio,body,media))
+    from .recording_sources import router as source_router
+    app.include_router(source_router(studio,body))
+    from .recording_archive import router as archive_router
+    app.include_router(archive_router(studio,body))
+    from .hosted_generation import router as generation_router
+    app.include_router(generation_router(studio,body))
+    from .ledger_reconcile import router as ledger_router
+    app.include_router(ledger_router(studio,body))
 
     @app.api_route('/api/preparation/audio/{gid}',methods=['GET','HEAD'])
     async def audio(gid:str,request:Request,artifact:str|None=None):

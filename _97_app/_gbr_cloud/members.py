@@ -66,7 +66,8 @@ def router(studio,body):
             row['permissions']=json.loads(row.pop('permissions_json'))
             row['tracks']=[track['song_key'] for track in tracks if track['username']==row['username']]
         titles={row['song_key']:row['title'] for row in await s.db.all('''SELECT DISTINCT t.song_key,s.title
-            FROM gbr_cloud_review_takes t JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id''')}
+            FROM gbr_cloud_review_takes t JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+            WHERE t.song_key NOT GLOB 'local-*' UNION SELECT song_key,title FROM gbr_cloud_writing_inputs''')}
         inputs,_=await desktop_inputs(s)
         for entry in inputs:
             if entry.get('song_key'):

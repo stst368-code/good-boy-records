@@ -34,6 +34,12 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #reviewFeedbackList article{border-top:1px solid #354653;margin-top:1rem;padding-top:.7rem;overflow-wrap:anywhere}
 .cloud-review-generation{margin-top:1rem}
 .cloud-review-generation summary{cursor:pointer}
+.cloud-generation{max-width:1040px;margin:0 auto;padding:20px}
+.cloud-generation-panel{margin:14px 0;padding:16px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.cloud-generation-panel .desktop-controls{align-items:end}
+.cloud-generation-panel details,.cloud-generation-panel form{margin-top:12px}
+.cloud-generation-panel textarea{display:block;width:100%}
+.generation-hosted-list{padding-left:1.2em;overflow-wrap:anywhere}
 @media(max-width:640px){#cloudTeamDialog button{min-height:40px}}
 @media(max-width:760px),(pointer:coarse) and (max-width:1079px){
  .cloud-nav{flex-wrap:nowrap;padding:6px 8px;gap:6px;min-height:48px;box-sizing:border-box}

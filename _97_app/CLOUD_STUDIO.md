@@ -1,13 +1,13 @@
-# Cloud Studio: portable Preparation
+# Cloud Studio
 
 D1 holds metadata, saved timeline versions and task leases. Private R2 holds the
 existing exported payloads plus verified audio, stems, artwork and clips. The
 hosted app reuses Studio's timeline and validators. Phones use the installed web
 app; they do not need a repository clone or an R2 key.
 
-**No cloud renderer is created.** Audio renders, CPU alignment and video exports
-run only on paired user-owned machines. Animation diffusion can use an existing
-loopback ComfyUI instance explicitly supplied to a paired processor.
+Paired workers run audio renders, CPU alignment and video exports. ComfyUI music
+workers claim hosted generation jobs and deliver their completed takes directly to
+private R2. A worker can run inside an existing RunPod with its own pairing.
 
 ## First deployment after the completed D1 import
 
@@ -61,9 +61,9 @@ Initial media sync must finish before travelling.
 
 Start GBR normally after connection. Preparation uses the hosted APIs. Its
 background bridge uploads new ready recordings and caches remote project edits.
-The desktop's Generation/Review/Writing implementation and original SQLite
-history remain local in this release. This is not a replacement SQLite driver
-that redirects arbitrary SQL to D1. Do not remove the local database.
+Desktop Studio keeps serving its SQLite-backed workflows during the migration.
+Hosted Review saves ratings to D1, and hosted Writing inputs have independent
+revisions. The paired recording worker advertises originals that are still on disk.
 
 ## Updating an existing deployment
 
@@ -149,10 +149,10 @@ changes the relevant room's catalogue.
 ## Processing choices
 
 The Workers button beside Activity shows processing / online eligible machines.
-Desktop Studio opens All workers, Worker setup and RunPod tabs. Hosted Studio
-currently manages its paired Preparation machines. Phone generation and RunPod
-launching require the next hosted generation/review stage described in
-[CLOUD_GENERATION.md](CLOUD_GENERATION.md).
+Desktop Studio opens All workers, Worker setup and RunPod tabs. Hosted Studio's
+worker list includes paired recording, generation and processing capabilities.
+[Hosted generation and shared recordings](CLOUD_GENERATION.md) covers pairing a
+running ComfyUI pod and using the hosted queue.
 
 The render dialog reports paired machines, measured free memory/disk, battery
 state and a rough CPU encode estimate. Streaming audio does not require a GPU.
@@ -192,9 +192,8 @@ assigned to each machine. In **Jobs**, drag a queued job onto a compatible worke
 or use the assignment menu. Choose **Automatic pickup** to release an assignment.
 Priority affects cloud pickup and the order of pending generations within each
 batch. Running jobs keep their worker. A queued generation can be targeted to a
-worker checked for its frozen recipe, and hard resource limits still apply to
-explicit assignments. Generation controls in hosted Studio require an updated,
-connected desktop.
+worker checked for its frozen workflow, and hard resource limits still apply to
+explicit processing assignments. Hosted batches keep their queue in D1.
 
 CPU alignment additionally needs the existing processing model environment:
 

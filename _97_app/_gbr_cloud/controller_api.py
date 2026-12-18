@@ -18,6 +18,9 @@ COMMANDS = frozenset({'generate', 'review_next', 'review_open', 'review_save', '
                       'worker_queue', 'generation_schedule', 'local_processing_schedule'})
 CHUNK_SIZE = 1024 * 1024
 ONLINE_WINDOW = 20
+SOURCE_KIND = 'recording_source'
+SOURCE_RANGE = "json_extract(media_json,'$.kind') = 'recording_source'"
+DESKTOP_RANGE = "json_extract(media_json,'$.kind') <> 'recording_source'"
 
 
 def command_response(row, *, include_result=True):
@@ -50,6 +53,87 @@ def range_bounds(header, size):
     if start > end or start >= size:
         raise ValueError('Byte range outside recording')
     return start, end
+
+
+def claim_range(device, lease, stamp, *, source=False):
+    condition=SOURCE_RANGE if source else DESKTOP_RANGE
+    return (f"""UPDATE gbr_desktop_ranges SET state='running',lease=? WHERE id=(
+        SELECT id FROM gbr_desktop_ranges WHERE device_id=? AND state='waiting' AND expires>?
+        AND {condition} ORDER BY expires LIMIT 1)""",(lease,device,stamp))
+
+
+async def cleanup_ranges(studio, stamp):
+    stale=await studio.db.all('SELECT id FROM gbr_desktop_ranges WHERE expires<? LIMIT 20',(stamp-30,))
+    for row in stale:
+        await studio.bucket.delete('desktop-stream/'+row['id'])
+    if stale:
+        await studio.db.batch([('DELETE FROM gbr_desktop_ranges WHERE id=?',(row['id'],)) for row in stale])
+
+
+async def complete_range(studio, device, identifier, request, *, source=False):
+    kind=SOURCE_RANGE if source else DESKTOP_RANGE
+    condition=f"id=? AND device_id=? AND lease=? AND state='running' AND expires>? AND {kind}"
+    identity=(identifier,device,request.headers.get('x-gbr-lease',''))
+    row=await studio.one('SELECT byte_count FROM gbr_desktop_ranges WHERE '+condition,(*identity,time.time()))
+    if not row:raise HTTPException(410,'Playback request ended')
+    raw=bytearray()
+    async for block in request.stream():
+        if len(raw)+len(block)>row['byte_count']:raise HTTPException(413,'Playback buffer is too large')
+        raw.extend(block)
+    if len(raw)!=row['byte_count']:raise ValueError('Playback buffer length changed')
+    key='desktop-stream/'+identifier
+    await studio.bucket.put(key,raw,'application/octet-stream')
+    result=await studio.one("UPDATE gbr_desktop_ranges SET state='ready' WHERE "+condition+" RETURNING id",(*identity,time.time()))
+    if not result:
+        await studio.bucket.delete(key)
+        raise HTTPException(410,'Playback request ended')
+    return {'accepted':True}
+
+
+async def fail_range(studio, device, identifier, request, *, source=False):
+    kind=SOURCE_RANGE if source else DESKTOP_RANGE
+    await studio.db.batch([(f"UPDATE gbr_desktop_ranges SET state='failed' WHERE id=? AND device_id=? AND lease=? AND state='running' AND {kind}",
+                           (identifier,device,request.headers.get('x-gbr-lease','')))])
+    return {'accepted':True}
+
+
+async def stream_recording(studio, device, media, request):
+    size=media['size'];header=request.headers.get('range')
+    try:start,end=range_bounds(header,size)
+    except ValueError:return Response(status_code=416,headers={'Content-Range':f'bytes */{size}'})
+    if header:end=min(end,start+3*CHUNK_SIZE-1)
+    headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1),'Content-Type':media['mime'],'Cache-Control':'private, no-store'}
+    if header:headers['Content-Range']=f'bytes {start}-{end}/{size}'
+    status=206 if header else 200
+    if request.method=='HEAD':return Response(status_code=status,headers=headers)
+
+    async def read_chunk(offset):
+        identifier=uuid.uuid4().hex;key='desktop-stream/'+identifier
+        amount=min(CHUNK_SIZE,end-offset+1);deadline=time.time()+14
+        await studio.db.batch([('''INSERT INTO gbr_desktop_ranges(id,device_id,media_json,byte_start,byte_count,expires)
+                                   VALUES(?,?,?,?,?,?)''',(identifier,device,canonical(media),offset,amount,deadline))])
+        try:
+            while time.time()<deadline:
+                row=await studio.one('SELECT state FROM gbr_desktop_ranges WHERE id=?',(identifier,))
+                if not row or row['state']=='failed':break
+                if row['state']=='ready':return await studio.bucket.read(key,amount)
+                await asyncio.sleep(.35)
+            raise HTTPException(503,'The source worker did not return this part of the recording')
+        finally:
+            await studio.db.batch([('DELETE FROM gbr_desktop_ranges WHERE id=?',(identifier,))])
+            await studio.bucket.delete(key)
+
+    first=await read_chunk(start)
+
+    async def chunks():
+        yield first
+        offset=start+len(first)
+        while offset<=end:
+            chunk=await read_chunk(offset)
+            yield chunk
+            offset+=len(chunk)
+
+    return StreamingResponse(chunks(),status_code=status,headers=headers)
 
 
 def router(studio, body):
@@ -160,16 +244,12 @@ def router(studio, body):
                 WHERE id=(SELECT id FROM gbr_desktop_commands WHERE state='waiting' OR
                     (state='running' AND lease_until<?) ORDER BY created LIMIT 1)''',(device_id,lease,stamp+300,stamp,stamp)))
         if value.get('stream_ready') is True:
-            statements.append(('''UPDATE gbr_desktop_ranges SET state='running',lease=? WHERE id=(SELECT id FROM gbr_desktop_ranges
-                WHERE device_id=? AND state='waiting' AND expires>? ORDER BY expires LIMIT 1)''',(lease,device_id,stamp)))
+            statements.append(claim_range(device_id,lease,stamp))
         if statements:await s.db.batch(statements)
         commands=await s.db.all('SELECT id,username,action,payload_json,lease FROM gbr_desktop_commands WHERE lease=?',(lease,))
         streams=await s.db.all('SELECT id,media_json,byte_start,byte_count,lease FROM gbr_desktop_ranges WHERE lease=?',(lease,))
         if value.get('cleanup') is True:
-            stale=await s.db.all('SELECT id FROM gbr_desktop_ranges WHERE expires<? LIMIT 20',(stamp-30,))
-            for row in stale:
-                await s.bucket.delete('desktop-stream/'+row['id'])
-            if stale:await s.db.batch([('DELETE FROM gbr_desktop_ranges WHERE id=?',(row['id'],)) for row in stale])
+            await cleanup_ranges(s,stamp)
         return {'commands':commands,'streams':streams}
 
     @routes.post('/commands/{identifier}/result')
@@ -188,31 +268,12 @@ def router(studio, body):
         return {'accepted':True}
 
     @routes.put('/ranges/{identifier}')
-    async def complete_range(identifier:str,request:Request):
-        device_id=await controller(request); s=studio(request)
-        condition="id=? AND device_id=? AND lease=? AND state='running' AND expires>?"
-        identity=(identifier,device_id,request.headers.get('x-gbr-lease',''))
-        row=await s.one('SELECT byte_count FROM gbr_desktop_ranges WHERE '+condition,(*identity,time.time()))
-        if not row:raise HTTPException(410,'Playback request ended')
-        raw=bytearray()
-        async for block in request.stream():
-            if len(raw)+len(block)>row['byte_count']:raise HTTPException(413,'Desktop buffer is too large')
-            raw.extend(block)
-        if len(raw)!=row['byte_count']:raise ValueError('Desktop buffer length changed')
-        key='desktop-stream/'+identifier
-        await s.bucket.put(key,raw,'application/octet-stream')
-        await s.db.batch([("UPDATE gbr_desktop_ranges SET state='ready' WHERE "+condition,(*identity,time.time()))])
-        if not await s.one("SELECT 1 FROM gbr_desktop_ranges WHERE id=? AND state='ready'",(identifier,)):
-            await s.bucket.delete(key)
-            raise HTTPException(410,'Playback request ended')
-        return {'accepted':True}
+    async def receive_range(identifier:str,request:Request):
+        return await complete_range(studio(request),await controller(request),identifier,request)
 
     @routes.post('/ranges/{identifier}/failed')
-    async def fail_range(identifier:str,request:Request):
-        device_id=await controller(request); s=studio(request)
-        await s.db.batch([("UPDATE gbr_desktop_ranges SET state='failed' WHERE id=? AND device_id=? AND lease=? AND state='running'",
-                           (identifier,device_id,request.headers.get('x-gbr-lease','')))])
-        return {'accepted':True}
+    async def reject_range(identifier:str,request:Request):
+        return await fail_range(studio(request),await controller(request),identifier,request)
 
     @routes.api_route('/audio/{identifier}',methods=['GET','HEAD'])
     async def audio(identifier:str,request:Request):
@@ -223,40 +284,6 @@ def router(studio, body):
         host=await s.one('SELECT * FROM gbr_desktop_host WHERE slot=1')
         if not host or host['device_id']!=command['device_id'] or host['last_seen']<time.time()-ONLINE_WINDOW:
             raise HTTPException(503,'Desktop unavailable')
-        size=media['size']; header=request.headers.get('range')
-        try:start,end=range_bounds(header,size)
-        except ValueError:return Response(status_code=416,headers={'Content-Range':f'bytes */{size}'})
-        if header:end=min(end,start+3*CHUNK_SIZE-1)
-        headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1),'Content-Type':media['mime'], 'Cache-Control':'private, no-store'}
-        if header:headers['Content-Range']=f'bytes {start}-{end}/{size}'
-        status_code=206 if header else 200
-        if request.method=='HEAD':return Response(status_code=status_code,headers=headers)
-
-        async def read_chunk(offset):
-            chunk_id=uuid.uuid4().hex; key='desktop-stream/'+chunk_id
-            amount=min(CHUNK_SIZE,end-offset+1); deadline=time.time()+14
-            await s.db.batch([('''INSERT INTO gbr_desktop_ranges(id,device_id,media_json,byte_start,byte_count,expires)
-                                 VALUES(?,?,?,?,?,?)''',(chunk_id,host['device_id'],canonical(media),offset,amount,deadline))])
-            try:
-                while time.time()<deadline:
-                    row=await s.one('SELECT state FROM gbr_desktop_ranges WHERE id=?',(chunk_id,))
-                    if not row or row['state']=='failed':break
-                    if row['state']=='ready':return await s.bucket.read(key,amount)
-                    await asyncio.sleep(.35)
-                raise HTTPException(503,'The desktop did not return this part of the recording')
-            finally:
-                await s.db.batch([('DELETE FROM gbr_desktop_ranges WHERE id=?',(chunk_id,))])
-                await s.bucket.delete(key)
-
-        first=await read_chunk(start)
-        async def chunks():
-            yield first
-            offset=start+len(first)
-            while offset<=end:
-                chunk=await read_chunk(offset)
-                if not chunk:break
-                yield chunk
-                offset+=len(chunk)
-        return StreamingResponse(chunks(),status_code=status_code,headers=headers)
+        return await stream_recording(s,host['device_id'],media,request)
 
     return routes

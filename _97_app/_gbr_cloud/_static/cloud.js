@@ -6,6 +6,7 @@ import {renderChoice,processingKind} from '/static/cloud-controls.js';
 import {initDesktop} from '/desktop.js';
 import {initTeam} from '/team.js';
 import {initCloudReview} from '/cloud-review.js';
+import {initHostedGeneration} from '/cloud-generation.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let toastTimer,prep,session,historyEditor,rosterEditor;
 const staff=()=>session?.role==='owner'||session?.role==='studio';
@@ -63,10 +64,10 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop'};
+const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
- desktop.close();review.close();prep?.close();historyEditor?.close();
+ desktop.close();review.close();generation.close();prep?.close();historyEditor?.close();
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
@@ -82,6 +83,10 @@ async function showPreparation(options={}){
 async function showReview(){
  view('cloudReviewTab');await review.open(session);
 }
+async function showGeneration(){
+ if(!can('generate'))throw Error('This account cannot queue generation.');
+ view('cloudGenerationTab');await generation.open(session);
+}
 async function clearOffline(){
  localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');
  await globalThis.caches?.delete('gbr-cloud-offline-v1');
@@ -91,6 +96,7 @@ function lockSession(){
 }
 function paintAccess(){
  q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
+ q('cloudGenerationTab').hidden=!can('generate');
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
@@ -105,12 +111,13 @@ async function show(account){
  if(staff())localStorage.setItem('gbr-cloud-offline-access','1');
  else await clearOffline();
  paintAccess();
- await (staff()?showPreparation():showReview());await flush();
+ await (location.hash==='#generation'&&can('generate')?showGeneration():staff()?showPreparation():showReview());await flush();
 }
 const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const review=initCloudReview({send,api,openPreparation:showPreparation});
+const generation=initHostedGeneration({send});
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
  for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active;}
@@ -122,7 +129,7 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
  async load(){
   const remote=send('/controller/status').then(async ({online,snapshot})=>{
    if(!online||!snapshot.worker_queue_supported)return {workers:(snapshot.workers||[]).map(w=>({...w,name:w.label,online:online&&w.online})),jobs:[],
-    note:online?'Update desktop Studio to assign or list its generation jobs.':'Desktop is offline. Cloud processing remains available.'};
+    note:online?'Update desktop Studio to assign or list its local jobs.':'Desktop is offline. Hosted jobs can still run on paired workers.'};
    const first=await desktop.command('worker_queue',{offset:0}),jobs=[...first.jobs];let offset=first.next_offset;
    while(offset!=null){const page=await desktop.command('worker_queue',{offset});jobs.push(...page.jobs);offset=page.next_offset;}
    return {...first,jobs};
@@ -169,6 +176,7 @@ q('cloudStoryInputs').onclick=async event=>{
  finally{button.disabled=false;}
 };
 q('cloudReviewTab').onclick=()=>showReview().catch(e=>toast(e.message));
+q('cloudGenerationTab').onclick=()=>showGeneration().catch(e=>toast(e.message));
 q('cloudRosterTab').onclick=async()=>{
  try {
   view('cloudRosterTab');

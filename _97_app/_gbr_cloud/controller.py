@@ -27,6 +27,7 @@ class DesktopController:
         self._catalogue = []
         self._catalogue_due = 0
         self._catalogue_sent = None
+        self._writing_seeded = {}
         self.catalogue_error = ''
 
     def start(self):
@@ -78,7 +79,8 @@ class DesktopController:
         try:
             writing=getattr(self.review,'writing',None)
             credits=writing.credits.assignments() if writing and writing.ready else {}
-            available=[row for row in self.generation.catalogue(lightweight=True)['inputs']
+            catalogue=self.generation.catalogue(lightweight=True)
+            available=[row for row in catalogue['inputs']
                        if row['exists'] and row.get('song_id') and row.get('variant_id') and not row['issues']]
             available.sort(key=lambda row:(row['variant_id']!='1',-int(row['song_id']),int(row['variant_id'])))
             inputs=[]
@@ -96,9 +98,40 @@ class DesktopController:
                     if error.status==404:return  # The rolling snapshot still carries the writing tracks.
                     raise
                 self._catalogue_sent=signature
+            if catalogue.get('root'):
+                self.seed_writing(client,Path(catalogue['root']),available)
             self.catalogue_error=''
         except (OSError,ValueError,RuntimeError,KeyError) as error:
             self.catalogue_error='Writing catalogue: '+str(error)
+
+    def seed_writing(self,client,root,rows):
+        from _gbr_generation.hosted import writing_source
+        from _gbr_generation.yaml_document import YamlDocument
+
+        pending=[]
+        for row in rows:
+            path=root/row['relative']
+            identity=(client.url,row['song_id'],row['variant_id'])
+            if identity in self._writing_seeded:continue
+            try:
+                document=YamlDocument(path.read_bytes())
+                source=writing_source(document,row['song_id'],row['variant_id'],row['title'])
+                if not str(source['caption']).strip():continue
+            except (OSError,ValueError):continue
+            pending.append((identity,source))
+            if len(pending)==4:
+                if not self.send_writing_seeds(client,pending):return
+                pending=[]
+        if pending:self.send_writing_seeds(client,pending)
+
+    def send_writing_seeds(self,client,entries):
+        try:
+            client.request('/api/cloud-generation/seed',{'inputs':[value for _,value in entries]})
+        except CloudError as error:
+            if error.status==404:return False
+            raise
+        for identity,_ in entries:self._writing_seeded[identity]=True
+        return True
 
     def run(self):
         snapshot_due=0; last_stream=0

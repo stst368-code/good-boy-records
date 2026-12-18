@@ -36,19 +36,11 @@ export function initCloudReview({send,api,openPreparation}){
  q('reviewTools').append(cloudActions);
  const feedback=document.createElement('section');feedback.id='reviewFeedbackList';
  feedback.setAttribute('aria-label','Team feedback');feedback.hidden=true;q('reviewView').append(feedback);
- workspace.insertAdjacentHTML('beforeend',`<details id="reviewGeneration" class="cloud-review-generation" hidden>
-   <summary>Queue generation</summary><p id="reviewGenerationStatus" role="status"></p>
-   <form id="reviewGenerateForm" class="desktop-controls">
-    <label>Track and variant<select name="input" required></select></label>
-    <label>Repetitions<input type="number" name="repetitions" min="1" max="100" value="1" required></label>
-    <button type="submit">Queue to Cloud Review</button>
-   </form><ul id="reviewRequests" aria-label="Generation requests"></ul>
- </details>`);
  q('captureButton').hidden=true;q('rescanEmpty').hidden=true;q('spectralToggle').hidden=true;
  q('changeUser').onclick=()=>q('cloudSettings').click();
  const time=document.createElement('output');time.id='reviewTime';time.className='subtle';
  q('modeDescription').after(time);
- const track=q('reviewTrack'),reason=q('reason'),generation=q('reviewGenerateForm'),status=q('reviewMessage');
+ const track=q('reviewTrack'),reason=q('reason'),status=q('reviewMessage');
  const queue=q('reviewQueueFilter'),playback=initReviewPlayback(root,audio);
  function expandQueue(expanded) {
   q('listenView').classList.toggle('queue-expanded',expanded);
@@ -78,6 +70,7 @@ export function initCloudReview({send,api,openPreparation}){
  const can=permission=>Boolean(profile?.permissions.includes(permission));
  const recommends=()=>!can('publish')&&(can('review')||can('flag'));
  const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':staff()?(take.shared?'Shared':'Private'):'';
+ const location=take=>({local:'On paired worker',archive:'Archived',offline:'Source offline'}[take.source_availability]||'');
  const canEdit=take=>can(take.publication_status==='published'?'edit_published':'prepare');
  function paintQueuePlayback(){
   for(const row of q('queueList').querySelectorAll('[data-review-id]')){
@@ -104,7 +97,7 @@ export function initCloudReview({send,api,openPreparation}){
    const detail=document.createElement('div');
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
    const stamp=document.createElement('p');
-   stamp.textContent=[take.style,audioTime(take.duration),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
+   stamp.textContent=[take.style,audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);return row;
@@ -116,7 +109,7 @@ export function initCloudReview({send,api,openPreparation}){
  function actions(){
   if(!selected)return;
   const take=selected;
-  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),visible(take)].filter(Boolean).join(' · ');
+  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),location(take),visible(take)].filter(Boolean).join(' · ');
   q('reviewShare').textContent=take.shared?'Hide from team':'Share with assigned team';
   q('reviewShare').hidden=q('viewReviews').hidden=!staff();
   const flag=q('distributionFlag'),recommend=recommends();
@@ -126,7 +119,8 @@ export function initCloudReview({send,api,openPreparation}){
   flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publication_status==='selected'));
   q('flagSummary').textContent=staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'';
   q('reviewHandle').hidden=!staff()||queue.value!=='label';
-  q('reviewPrep').hidden=!canEdit(take);q('reviewPrep').textContent=take.publication_status==='published'?'Edit published release':'Open in Preparation';
+  q('reviewPrep').hidden=!canEdit(take);q('reviewPrep').textContent=take.publication_status==='published'?'Edit published release':
+    take.source_ready===false||take.source_ready===0?'Stage for Preparation':'Open in Preparation';
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
   q('skip').hidden=q('bookmarkFlag').hidden=q('rejectFlag').hidden=!can('review');
@@ -136,6 +130,7 @@ export function initCloudReview({send,api,openPreparation}){
   root.querySelector('#compositionGenre').textContent=take.cluster||take.style||'';
  }
  function select(take){
+  clearTimeout(sourcePoll);
   const ticket=++waveRequest;
   selected=take;audio.pause();q('reviewFeedbackList').hidden=true;q('reviewFeedbackList').replaceChildren();
   q('reviewCard').hidden=q('trackHeading').hidden=!take;
@@ -195,16 +190,6 @@ export function initCloudReview({send,api,openPreparation}){
    finally{pending=false;if(button instanceof HTMLButtonElement)button.disabled=false;paintScores();}
   };
  }
- async function loadGeneration(){
-  const data=await send('/collaboration/generation');
-  if(root.hidden||!can('generate'))return;
-  const input=generation.elements.input,chosen=input.value;
-  input.replaceChildren(new Option('Choose a track and variant',''),...data.inputs.map(row=>new Option(row.title+' · '+row.version,row.id)));
-  if(data.inputs.some(row=>row.id===chosen))input.value=chosen;
-  generation.querySelector('button').disabled=!data.inputs.length;
-  q('reviewGenerationStatus').textContent=!data.inputs.length?'No generation inputs for your assigned tracks.':data.online?'Desktop connected.':'Desktop offline. Requests wait for it to connect.';
-  q('reviewRequests').innerHTML=data.requests.map(row=>'<li>'+esc('Generation · '+row.state+(row.error?' · '+row.error:''))+'</li>').join('');
- }
  labelQueue.onclick=action(async()=>{
   queue.value=queue.value==='label'?'unreviewed':'label';
   track.value='';
@@ -217,7 +202,7 @@ export function initCloudReview({send,api,openPreparation}){
  q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
  async function advance(afterPlayback=false){
   const current=selected;
-  const eligible=take=>!take.review&&!take.skipped&&!take.rejected;
+  const eligible=take=>!take.review&&!take.skipped&&!take.rejected&&(!afterPlayback||take.source_availability!=='offline');
   const index=takes.indexOf(current)+1;
   let nextTake=takes.slice(index).find(eligible);
   while(!nextTake&&next!==null){
@@ -299,8 +284,33 @@ export function initCloudReview({send,api,openPreparation}){
   select(null);await load();
   status.textContent='Marked handled.';
  });
+ let sourcePoll;
+ function watchSource(take){
+  clearTimeout(sourcePoll);
+  sourcePoll=setTimeout(async()=>{
+   if(selected!==take||root.hidden)return;
+   try{
+    const value=await send(takePath(take,'stage'));
+    if(selected!==take||root.hidden)return;
+    if(value.state==='ready'){
+     take.source_ready=true;take.source_availability='cloud';actions();list();
+     status.textContent='Source ready. Open it in Preparation.';
+    }else if(value.state==='failed'){
+     status.textContent=value.error||'Source staging failed. Select Stage for Preparation to retry.';
+    }else watchSource(take);
+   }catch(error){if(selected===take)status.textContent=error.message;}
+  },3000);
+ }
  q('reviewPrep').onclick=action(async()=>{
   const take=selected;
+  if(take.source_ready===false||take.source_ready===0){
+   const value=await send(takePath(take,'stage'),{});
+   if(value.state!=='ready'){
+    status.textContent='Source transfer queued. Any paired worker with a copy can stage it.';
+    watchSource(take);return;
+   }
+   take.source_ready=true;
+  }
   await openPreparation(take.publication_status==='published'?{published:take.generation_id,onBack:()=>q('cloudReviewTab').click()}:{recording:take.generation_id});
  });
  q('reviewFinish').onclick=action(async()=>{
@@ -317,16 +327,10 @@ export function initCloudReview({send,api,openPreparation}){
    timed_lyrics:settings.timed_lyrics&&details.approved,visibility:destination.id});
   status.textContent='Publication queued.';document.dispatchEvent(new CustomEvent('gbr-activity'));
  });
- q('reviewGeneration').ontoggle=()=>{if(q('reviewGeneration').open&&can('generate'))loadGeneration().catch(error=>{q('reviewGenerationStatus').textContent=error.message;});};
- generation.onsubmit=action(async()=>{
-  const values=Object.fromEntries(new FormData(generation));
-  await send('/collaboration/generation',{input:values.input,repetitions:Number(values.repetitions),id:crypto.randomUUID().replaceAll('-','')});
-  await loadGeneration();status.textContent='Generation requested.';
- });
  return {
   async open(account){
    if(profile?.username!==account.username){lastSaved=null;track.value='';queue.value='unreviewed';select(null);}
-   profile=account;q('reviewGeneration').hidden=staff()||!can('generate');
+   profile=account;
    labelQueue.hidden=!staff();
    const labelOption=queue.querySelector('[value="label"]');
    if(staff()&&!labelOption)queue.append(new Option('Label queue','label'));
@@ -334,7 +338,6 @@ export function initCloudReview({send,api,openPreparation}){
    q('reviewerBar').hidden=false;
    q('reviewerName').textContent=account.username;
    await load();
-   if(!q('reviewGeneration').hidden&&q('reviewGeneration').open)await loadGeneration();
   },
   close(){sequence++;select(null);},
  };

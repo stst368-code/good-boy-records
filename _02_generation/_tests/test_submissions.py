@@ -120,6 +120,34 @@ def test_cloud_review_is_opt_in_and_uses_its_own_staging(app,monkeypatch):
     assert worker_intermediate(output/'test'/'take.flac')
 
 
+def test_desktop_submission_freezes_writing_without_local_generation_workers(app,monkeypatch):
+    from types import SimpleNamespace
+    from _gbr_cloud.client import Client
+
+    groups=[]
+
+    def request(path,body=None):
+        if path=='/api/cloud/health':
+            return {'paired':True,'hosted_generation':True}
+        assert path=='/api/cloud-generation/device-batches'
+        groups.append(body)
+        return {'id':body['id'],'takes':body['repetitions']}
+
+    app.generation.cloud_device.parent.mkdir(parents=True,exist_ok=True)
+    app.generation.cloud_device.write_text('{}',encoding='utf-8')
+    monkeypatch.setattr(Client,'load',lambda path:SimpleNamespace(url='https://studio.test',request=request))
+    payload={'input_root':str(app.built),'all_inputs':True,'caption_mode':'yaml',
+             'submission_key':'c'*32,'experiments':{'repetitions':2}}
+    for _ in range(2):
+        response=app.client.post('/api/generation/hosted-submit',headers=app.headers,json=payload)
+        assert response.status_code==202,response.text
+        assert response.json()['queued']==2
+    assert groups[0]==groups[1]
+    assert groups[0]['parameters']['duration']==30
+    assert groups[0]['source']['yaml'].encode()==app.original
+    assert not app.launched
+
+
 @pytest.mark.parametrize('order,expected',[
     ('alphabetical',['Alpha','gbr-local-smoke','Zebra']),
     ('newest',['Alpha','Zebra','gbr-local-smoke']),

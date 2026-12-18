@@ -67,7 +67,7 @@ async def scoped_access(studio,request):
     path,method=request.url.path,request.method
     profile=request.state.profile
     read=method in ('GET','HEAD')
-    if path.startswith('/api/collaboration/') or path in {'/api/cloud/session','/api/cloud/logout'}:
+    if path.startswith(('/api/collaboration/','/api/cloud-generation/')) or path in {'/api/cloud/session','/api/cloud/logout'}:
         return
     can_use_preparation=any(allowed(profile,p) for p in ('prepare','publish','edit_published'))
     if can_use_preparation and (read and path in PREPARATION_READ or method=='POST' and path in {

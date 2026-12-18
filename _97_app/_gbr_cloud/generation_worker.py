@@ -1,0 +1,151 @@
+"""Run hosted music jobs on a paired ComfyUI machine or dedicated RunPod."""
+import json
+import logging
+from pathlib import Path
+import sys
+import threading
+import time
+
+from _gbr_lyrics import model_lyrics
+
+from .client import Client, CloudError
+from .codec import sha
+
+ROOT=Path(__file__).resolve().parents[2]
+LOG=logging.getLogger(__name__)
+
+
+def worker_modules():
+    for folder in ('_02_generation','_03_review/_generation_review','_04_preparation',
+                   '_99_tools/_workers_infdit','_99_tools/_workers_comfyui'):
+        path=str(ROOT/folder)
+        if path not in sys.path:sys.path.insert(0,path)
+    from _gbr_generation.executor import ComfyClient
+    from client import gpu_available
+    return ComfyClient,gpu_available
+
+
+def output_payload(job,attempt,result,directory,client):
+    from _gbr_generation.executor import publish_bundle
+    from _gbr_preparation.waveform import source_waveform
+    from _review.indexer import audio_identity
+
+    source=job['yaml'].encode()
+    if sha(source)!=job['source_sha256']:
+        raise ValueError('The frozen Writing snapshot failed its checksum')
+    output=directory/'verified'
+    run={'id':job['run_id'],'source_sha256':job['source_sha256'],'effective':attempt['parameters'],
+         'execution':attempt['execution'],'song_id':job['metadata']['song_id'],'variant_id':job['metadata']['variant_id'],
+         'title':job['metadata']['title']}
+    state={'output_directory':str(output),'output_stem':'take','model_revision':result['models']['revision']}
+    marker=publish_bundle(directory,run,state,result,source,job['attempt_id'],'Europe/London')
+    path=output/'take.flac'
+    pcm,info=audio_identity(path)
+    uploaded=client.upload(path)
+    if uploaded['sha256']!=marker['files']['take.flac']:
+        raise ValueError('Uploaded take differs from the verified Comfy output')
+    elapsed=None
+    events=directory/'events.ndjson'
+    if events.is_file():
+        for line in events.read_text(encoding='utf-8').splitlines():
+            item=json.loads(line)
+            if item.get('event')=='stage_end' and item.get('stage')=='comfy_execution':
+                elapsed=item.get('duration_seconds')
+    return {'source':{**uploaded,**info},'pcm_sha256':pcm,'models':result['models'],
+            'hardware':result['hardware'],'waveform':source_waveform(path,uploaded['sha256']),
+            'completed_yaml':(output/'take.yaml').read_bytes().decode('utf-8-sig'),'compute_seconds':elapsed}
+
+
+def execute(client,comfy,job,cache,stop):
+    from _gbr_worker.control import Cancelled
+    from _gbr_worker.runpod import RemotePending
+
+    identifier=job['run_id'];directory=Path(cache)/identifier/job['attempt_id']
+    directory.mkdir(parents=True,exist_ok=True)
+    url='/api/cloud-generation/jobs/'+identifier
+    headers={'X-GBR-Lease':job['lease']}
+    finished=threading.Event()
+    lost=threading.Event()
+    progress={'phase':'starting'}
+
+    def keep_lease():
+        while not finished.is_set() and not stop.is_set():
+            try:client.request(url+'/progress',{'progress':progress},headers=headers)
+            except CloudError as error:
+                if error.status in (401,403,404,409):
+                    lost.set();return
+            except OSError:pass
+            finished.wait(15)
+
+    def report(phase,**values):
+        nonlocal progress
+        progress={'phase':phase,**{k:v for k,v in values.items()
+                                   if k in ('prompt_id','node','step','steps','message','execution_started_at')}}
+
+    target={'backend':'comfyui','address':comfy.address}
+    attempt={'protocol':1,'run_id':identifier,'attempt_id':job['attempt_id'],
+             'parameters':{**job['parameters'],'caption':job['metadata']['caption']},
+             'lyrics':model_lyrics(job['metadata']['lyrics']),'workflow':job['workflow'],
+             'execution':{'conditioning':target,'diffusion':target}}
+    monitor=threading.Thread(target=keep_lease,daemon=True)
+    monitor.start()
+    try:
+        result_file=directory/'result.json'
+        comfy.progress=report
+        comfy.cancelled=lambda:lost.is_set()
+        if result_file.is_file():
+            result=json.loads(result_file.read_text(encoding='utf-8'))
+        else:
+            deadline=time.monotonic()+180
+            while True:
+                try:
+                    result=comfy.run(attempt,directory)
+                    break
+                except RemotePending:
+                    if time.monotonic()>=deadline or stop.wait(10) or lost.is_set():raise
+        if lost.is_set() or stop.is_set():return
+        report('uploading')
+        payload=output_payload(job,attempt,result,directory,client)
+        while not lost.is_set() and not stop.is_set():
+            try:
+                receipt=client.request(url+'/complete',payload,headers=headers)
+                if receipt['status']!='succeeded':raise ValueError('Cloud Studio did not confirm this take')
+                try:comfy.acknowledge(attempt,directory)
+                except (OSError,ValueError,RuntimeError) as error:
+                    LOG.info('Take saved in R2. Comfy output cleanup remains available: %s',error)
+                return receipt
+            except CloudError as error:
+                if 400<=error.status<500 and error.status not in {408,429}:raise
+            except OSError:pass
+            stop.wait(10)
+    except (Cancelled,CloudError,RemotePending,ValueError,RuntimeError,OSError) as error:
+        if not lost.is_set() and not stop.is_set():
+            try:client.request(url+'/fail',{'error':str(error)[:850],'retryable':isinstance(error,(RemotePending,OSError))},headers=headers)
+            except (CloudError,OSError):pass
+        LOG.warning('Hosted generation %s: %s',identifier,error)
+    finally:
+        finished.set()
+        monitor.join(timeout=1)
+
+
+def run(config,cache,comfy_url,*,once=False,stop=None):
+    from .hosted_generation import music_workflow
+
+    comfy_client,gpu_available=worker_modules()
+    client=Client.load(config);comfy=comfy_client(comfy_url)
+    stop=stop or threading.Event()
+    workflow=music_workflow()
+    while not stop.is_set():
+        try:
+            system=comfy.request('/system_stats',timeout=10)
+            if not gpu_available(system):
+                raise ValueError('Hosted music generation requires a GPU on this ComfyUI server')
+            gpu=next((d.get('name','') for d in system.get('devices',[]) if d.get('vram_total')),None) or 'ComfyUI GPU'
+            value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow['sha256'],'gpu':gpu[:240]})
+            if value.get('job'):
+                execute(client,comfy,value['job'],cache,stop)
+            if once:return
+        except (CloudError,OSError,ValueError,RuntimeError,KeyError) as error:
+            if once:raise
+            LOG.warning('Hosted generation worker waiting: %s',error)
+        stop.wait(5)

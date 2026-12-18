@@ -1,5 +1,6 @@
 """Exercise the real Workers Python/D1/R2 bindings with synthetic local data only."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import uuid
 from urllib.request import Request,urlopen
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -148,7 +150,39 @@ def check(folder,url):
     defects=owner.request(take+'/defects',{'revision':0,'completed':True,'markers':[marker]},headers=guest_headers)
     assert defects=={'revision':1,'completed':True,'markers':[marker]}
     assert owner.request(take+'/defects',headers=guest_headers)==defects
-    print('Real Workers sign-in, D1 revisions and permissions, private R2 uploads and scoped audio access passed.')
+    # A local-only source round-trips between concurrent Worker invocations
+    # without acquiring a permanent R2 audio object.
+    local=b'fixture bytes on a paired worker';pcm=hashlib.sha256(b'local pcm').hexdigest();local_id=uuid.uuid4().hex
+    registered={'generation_id':local_id,'audio_id':pcm,'pcm_sha256':pcm,'song_id':'song','song_key':'11',
+        'metadata_key':'runtime-local-recording','title':'Local only','style':'Rock','cluster':'Rock',
+        'original_filename':'local.flac','mime':'audio/flac','sha256':hashlib.sha256(local).hexdigest(),
+        'size':len(local),'mtime_ns':'1700000000000000000','duration':10,'sample_rate':48000,'channels':2}
+    assert client.request('/api/local-media/catalogue',{'takes':[registered]})['indexed']==[local_id]
+    client.request('/api/local-media/poll',{})
+    source='/api/collaboration/takes/'+local_id+'/audio'
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fetch=pool.submit(owner.request,source,headers={**owner_headers,'Range':'bytes=0-6'},raw=True)
+        for _ in range(30):
+            streams=client.request('/api/local-media/poll',{'stream':True})['streams']
+            if streams:break
+            time.sleep(.15)
+        else:raise AssertionError('Local media range was not assigned')
+        row,=streams
+        client.request('/api/local-media/ranges/'+row['id'],local[:7],method='PUT',headers={'X-GBR-Lease':row['lease']})
+        assert fetch.result(timeout=15)==local[:7]
+    assert not client.request('/api/cloud/objects/'+registered['sha256'])
+    # Studio freezes a Writing version and assigns a generation with no desktop controller.
+    from _gbr_cloud.hosted_generation import music_workflow
+    written=owner.request('/api/cloud-generation/inputs',{'title':'Hosted runtime input','caption':'A test rhythm',
+        'lyrics':'A fixture verse','expected_revision':0},headers=owner_headers)
+    batch=owner.request('/api/cloud-generation/batches',{'id':uuid.uuid4().hex,'input':written['id'],
+        'revision':1,'repetitions':2},headers=owner_headers)
+    assert batch['takes']==2
+    job=client.request('/api/cloud-generation/claim',{'gpu':'Runtime test GPU','workflow_sha256':music_workflow()['sha256']})['job']
+    assert job and job['parameters']['sampler_seed'].isdigit() and job['metadata']['lyrics']=='A fixture verse'
+    client.request('/api/cloud-generation/jobs/'+job['run_id']+'/fail',{'error':'Synthetic test finished'},
+                   headers={'X-GBR-Lease':job['lease']})
+    print('Real Workers sign-in, D1 reviews and generation leases, private R2 uploads and worker media relay passed.')
 
 
 def main():
