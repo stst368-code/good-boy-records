@@ -26,6 +26,30 @@ def test_cloud_build_with_standard_library_only(tmp_path):
     assert (source / '_gbr_roster_document.py').is_file()
 
 
+def test_archive_inventory_and_reconciliation_use_standard_library_only(tmp_path):
+    script = """
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+sys.path[:0] = ['_97_app', '_04_preparation', '_98_database', '_03_review/_generation_review']
+from _gbr_cloud.archive_worker import archive_recordings
+from _gbr_cloud.ledger_reconcile import reconcile_snapshot
+from _gbr_database.initialize import initialize
+
+database = Path(sys.argv[1])
+initialize(database)
+assert archive_recordings(database)['eligible_takes'] == 0
+
+def compare(endpoint, payload):
+    assert payload['probe'] and endpoint == '/api/cloud/ledger/reconcile'
+    return {'rows': [{'status': 'same'} for _ in payload['rows']]}
+
+assert not reconcile_snapshot(SimpleNamespace(request=compare), database, limit=1)['conflicts']
+"""
+    subprocess.run([sys.executable, '-E', '-S', '-c', script, str(tmp_path / 'studio.sqlite3')], cwd=ROOT, check=True)
+
+
 @pytest.fixture
 def deployment(tmp_path,monkeypatch):
     folder=tmp_path/'deployment';folder.mkdir()

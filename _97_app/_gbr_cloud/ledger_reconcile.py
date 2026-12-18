@@ -4,10 +4,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Request
-
 from .codec import canonical, pack, sha
-from .recording_sources import HEX256, paired
 
 TABLES=frozenset({
     'songs','audio','generations','generation_metadata','reviewers','assessments','reviews','bookmarks',
@@ -62,6 +59,8 @@ def fingerprint(values,ignored,refs=None):
 
 
 async def compare(studio,table,rows,apply,probe=False):
+    from .recording_sources import HEX256
+
     info=await studio.db.all('PRAGMA table_info('+quote(table)+')')
     columns={r['name'] for r in info}
     keys=[r['name'] for r in sorted(info,key=lambda r:r['pk']) if r['pk']]
@@ -126,6 +125,10 @@ async def compare(studio,table,rows,apply,probe=False):
 
 
 def router(studio,body):
+    from fastapi import APIRouter, Request
+
+    from .recording_sources import paired
+
     routes=APIRouter(prefix='/api/cloud/ledger')
 
     @routes.post('/reconcile')
