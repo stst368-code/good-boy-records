@@ -1,5 +1,6 @@
 """Explicit publication copies verified assets; private preparation never enters a catalogue."""
 import json
+from _gbr_render_policy import current_release_tempo
 from _gbr_generation_lineage import LEDGER_ROWS, projection, rank_history
 from .codec import canonical,sha,MAX_JSON
 from .core import Conflict,now
@@ -48,7 +49,7 @@ async def options(studio,gid,value):
     master=await studio.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='master_candidate'",(value.get('master_id'),gid))
     if not master:raise ValueError('Render and select a master for the latest saved timeline')
     task=await studio.task(json.loads(master['metadata_json']).get('processing_task_id'))
-    if not task or task['status']!='done' or task['recipe'].get('song_project_id')!=current['revision_id']:raise Conflict('Render and select the latest saved timeline before publishing')
+    if not task or task['status']!='done' or task['recipe'].get('song_project_id')!=current['revision_id'] or not current_release_tempo(current['project'],task['recipe']):raise Conflict('Render and select the latest saved timeline before publishing')
     art=value.get('artwork_id') or current['project'].get('artwork_id')
     if art and not await studio.one("SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind IN ('cover_artwork','album_artwork')",(art,gid)):raise ValueError('Choose this recording’s artwork')
     visibility=value.get('visibility','public');destination(visibility)

@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .codec import canonical,sha,pack,unpack,put_json,get_json,MAX_JSON
-from _gbr_render_policy import assess,assign_requests,job_priority,requirements,pickup,KINDS
+from _gbr_render_policy import RELEASE_TEMPO_VERSION,current_release_tempo,assess,assign_requests,job_priority,requirements,pickup,KINDS
 from _gbr_preparation.project_model import validate,duration
 from _gbr_preparation.mastering import preset_catalogue
 
@@ -117,7 +117,7 @@ class CloudStudio:
         versions=await self.db.all("SELECT id,created_at,json_extract(recipe_json,'$.label') label FROM processing_tasks WHERE generation_id=? AND kind='song_project' AND status='done' ORDER BY rowid DESC LIMIT 100",(gid,))
         return {'revision_id':identifier,'source_sha256':head['source_sha256'],'source_duration':json.loads(head['source_json'])['duration'],
                 'source_artifact_id':recipe.get('input_artifact_id'),'lyrics_sha256':recipe.get('lyrics_sha256'),
-                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,'release_tempo_supported':True,
+                'lyric_task_id':recipe.get('lyric_task_id'),'project':document,'timeline_audio_edits':True,'release_tempo_supported':True,'release_tempo_version':RELEASE_TEMPO_VERSION,
                 'artwork_layers_supported':True,'alignment_study_supported':True,
                 'duration':duration(document),'versions':versions}
 
@@ -125,7 +125,7 @@ class CloudStudio:
         raw=canonical(value)
         if len(raw.encode())<=16000:return raw,None
         ref=await put_json(self.bucket,value)
-        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','stems_only','zone_id','import_asset_id','target_device_id','published_visibility'] if k in value}
+        summary={k:value[k] for k in ['version','label','song_project_id','input_artifact_id','lyrics_sha256','language','start','seconds','source_duration','parent_revision_id','mix','stems_only','zone_id','import_asset_id','target_device_id','published_visibility','tempo_render_version'] if k in value}
         return canonical({**summary,'payload':ref}),ref
 
     def ref_statements(self,identifier,ref):
@@ -189,7 +189,7 @@ class CloudStudio:
         candidates=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='mix_master' AND status='done' AND input_sha256=? AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 ORDER BY rowid DESC LIMIT 25",(gid,saved['input_sha256']))
         for candidate in candidates:
             task=await self.task(candidate['id']);old=task['recipe']
-            if not old.get('song_project'):continue
+            if not old.get('song_project') or not current_release_tempo(project,old):continue
             hashes=old.get('clip_hashes') or {key:value['sha256'] for key,value in old.get('clips',{}).items()}
             if signature!=audio_key(old['song_project'],saved['input_sha256'],hashes):continue
             master=next((a for a in task['artifacts'] if a['kind']=='master_candidate'),None)
@@ -310,10 +310,14 @@ class CloudStudio:
         recipe={'version':1,**body,'song_project_id':revision,'song_project':project['project'],
                 'mix':project['project']['mix'],'source_duration':project['source_duration'],
                 'lyrics_sha256':project['lyrics_sha256'],'input_artifact_id':project['source_artifact_id']}
+        if required.get('tempo_render_version'):
+            recipe['tempo_render_version']=required['tempo_render_version']
         saved=await self.task(revision)
         recipe['clip_hashes']=saved['recipe'].get('clip_hashes',{})
         identifier=uuid.uuid4().hex;created=now();encoded,ref=await self.encoded_recipe(recipe)
-        fingerprint=sha(canonical([gid,kind,revision,{k:v for k,v in body.items() if k not in {'pickup','allow_low_power','force'}}]).encode())
+        identity=[gid,kind,revision,{k:v for k,v in body.items() if k not in {'pickup','allow_low_power','force'}}]
+        if recipe.get('tempo_render_version'):identity.append(recipe['tempo_render_version'])
+        fingerprint=sha(canonical(identity).encode())
         existing=await self.one("SELECT id,status FROM processing_tasks WHERE generation_id=? AND fingerprint=? AND status IN ('waiting','queued','running')",(gid,fingerprint))
         if existing:return existing
         sql=[("INSERT INTO gbr_cloud_guards SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM processing_tasks WHERE generation_id=? AND fingerprint=? AND status IN ('waiting','queued','running')) THEN 1 ELSE 0 END",(gid,fingerprint)),
@@ -336,11 +340,13 @@ class CloudStudio:
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
-                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only'}
+                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version'}
         values={k:v for k,v in body.items() if k in allowed}
         if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
         for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
             if name in values and (type(values[name]) is not int or not 0<=values[name]<=2**55):raise ValueError('Invalid worker resources')
+        if 'tempo_render_version' in values and (type(values['tempo_render_version']) is not int or not 1<=values['tempo_render_version']<=100):
+            raise ValueError('Invalid release speed renderer version')
         if values.get('cpu_cores',0)>4096:raise ValueError('Invalid CPU core count')
         if 'cpu_name' in values:
             if not isinstance(values['cpu_name'],str):raise ValueError('Invalid CPU name')

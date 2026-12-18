@@ -1,6 +1,7 @@
 """Video edits use the same saved project model and paired-machine processing queue."""
 from copy import deepcopy
 import json
+from _gbr_render_policy import current_release_tempo
 import uuid
 from .codec import canonical,MAX_JSON
 from .core import Conflict,now
@@ -22,7 +23,7 @@ class Video:
         asset=await self.s.one("SELECT a.* FROM gbr_cloud_assets a WHERE id=? AND generation_id=? AND kind='master_candidate'",(audio_id,gid))
         if not asset:raise ValueError('Render and select the latest song master before creating video')
         task=await self.s.task(json.loads(asset['metadata_json']).get('processing_task_id'))
-        if not task or task['status']!='done' or task['recipe'].get('song_project_id')!=current['revision_id']:raise ValueError('Select a master of the latest saved timeline')
+        if not task or task['status']!='done' or task['recipe'].get('song_project_id')!=current['revision_id'] or not current_release_tempo(current['project'],task['recipe']):raise ValueError('Select a master of the latest saved timeline')
         art=await self.s.one("SELECT a.*,o.key FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE id=? AND generation_id=? AND kind IN ('cover_artwork','album_artwork')",(artwork_id,gid))
         if not art:raise ValueError('Attach and select album artwork before creating video')
         meta=json.loads(art['metadata_json']);width,height=meta.get('width'),meta.get('height')

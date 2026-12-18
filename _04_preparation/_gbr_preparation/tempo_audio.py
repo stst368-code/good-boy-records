@@ -1,68 +1,50 @@
-"""Pitch-preserving tempo render with a sample-accurate output clock."""
+"""Render speed changes by resampling, so pitch follows the speed curve."""
 from .project_tempo import TempoMap
 
 
-def stretch_audio(source, output, tempo, frames=None, progress=None):
+def resample_audio(source, output, tempo, frames=None, progress=None):
     import numpy as np
     import soundfile as sf
 
     clock = TempoMap(tempo)
+    starts = np.asarray(clock.starts)
+    boundaries = np.asarray(clock.masters)
+    rates = np.asarray(clock.rates)
+    slopes = np.asarray(clock.slopes)
+    half_width = 24
+    offsets = np.arange(1 - half_width, half_width + 1)
+    block_size = 4096
+
     with sf.SoundFile(source) as incoming:
         rate = incoming.samplerate
-        end = round(clock.output(incoming.frames / rate) * rate) if frames is None else frames
-        hop = max(1, round(rate * .021))
-        search = max(1, round(rate * .010))
-        stride = max(1, rate // 12000)
-        fade = (.5 - .5 * np.cos(np.pi * np.arange(hop, dtype='float32') / hop))[:, None]
-
-        def read(start, size):
-            left = max(0, start)
-            right = min(incoming.frames, start + size)
-            if right <= left:
-                return np.zeros((size, incoming.channels), dtype='float32')
-            incoming.seek(left)
-            block = incoming.read(right - left, dtype='float32', always_2d=True)
-            if start != left or start + size != right:
-                block = np.pad(block, ((left - start, start + size - right), (0, 0)))
-            return block
-
-        def best_overlap(reference, block):
-            # Use all channels and the same displacement for each channel.
-            # The search stays local to the tempo clock, so offsets never drift.
-            ref = reference[::stride]
-            size = len(ref)
-            energy = float((ref * ref).sum())
-            if energy < 1e-10:
-                return search
-            coarse = block[:hop + search * 2:stride]
-            correlation = sum(np.correlate(channel, template, mode='valid')
-                              for channel, template in zip(coarse.T, ref.T))
-            cumulative = np.concatenate(([0.], np.cumsum(np.sum(coarse * coarse, axis=1), dtype='float64')))
-            power = cumulative[size:] - cumulative[:-size]
-            distances = (np.arange(len(correlation)) * stride - search) / search
-            score = correlation / np.sqrt(np.maximum(1e-15, power * energy)) - .035 * distances ** 2
-            center = int(np.argmax(score)) * stride
-            left, right = max(0, center - stride), min(2 * search, center + stride)
-            candidates = range(left, right + 1)
-            # Refine the coarse alignment at the actual sample rate.
-            weights = float(np.sum(reference * reference))
-            def similarity(index):
-                candidate = block[index:index + hop]
-                norm = max(1e-15, weights * float(np.sum(candidate * candidate)))
-                return float(np.sum(candidate * reference)) / norm ** .5 - .035 * ((index - search) / search) ** 2
-            return max(candidates, key=similarity)
-
+        length = round(clock.output(incoming.frames / rate) * rate) if frames is None else frames
         with sf.SoundFile(output, 'w', rate, incoming.channels, format='WAV', subtype='FLOAT') as outgoing:
-            first = read(0, 2 * hop)
-            outgoing.write(first[:min(end, hop)])
-            overlap = first[hop:]
-            for position in range(hop, end, hop):
-                nominal = round(clock.input(position / rate) * rate)
-                block = read(nominal - search, 2 * (hop + search))
-                offset = best_overlap(overlap, block)
-                aligned = block[offset:offset + 2 * hop]
-                outgoing.write((overlap + (aligned[:hop] - overlap) * fade)[:min(hop, end - position)])
-                overlap = aligned[hop:]
-                if progress and position % (64 * hop) == 0:
-                    progress(position / end)
-    return end
+            for start in range(0, length, block_size):
+                output_times = np.arange(start, min(length, start + block_size)) / rate
+                section = np.searchsorted(boundaries, output_times, side='right') - 1
+                elapsed = output_times - boundaries[section]
+                slope, speed = slopes[section], rates[section]
+                source_offset = elapsed * speed
+                ramp = np.abs(slope) >= 1e-12
+                source_offset[ramp] = speed[ramp] * np.expm1(elapsed[ramp] * slope[ramp]) / slope[ramp]
+                positions = (starts[section] + source_offset) * rate
+                indices = np.floor(positions).astype(np.int64)[:, None] + offsets
+                distance = positions[:, None] - indices
+
+                # The input bandwidth narrows as playback advances more than
+                # one source sample per output sample.
+                cutoff = 1 / np.maximum(1, speed + source_offset * slope)
+                angle = np.pi * distance / half_width
+                taper = .42 + .5 * np.cos(angle) + .08 * np.cos(2 * angle)
+                weights = taper * np.sinc(distance * cutoff[:, None])
+                weights /= weights.sum(axis=1, keepdims=True)
+
+                indices.clip(0, incoming.frames - 1, out=indices)
+                first, last = int(indices[0, 0]), int(indices[-1, -1])
+                incoming.seek(first)
+                audio = incoming.read(last - first + 1, dtype='float32', always_2d=True)
+                samples = np.einsum('ij,ijc->ic', weights, audio[indices - first])
+                outgoing.write(samples.astype('float32'))
+                if progress and start % (block_size * 32) == 0:
+                    progress(start / length)
+    return length

@@ -252,11 +252,12 @@ def test_range_preview_assembles_only_the_required_prefix_and_matches_master(pre
     np.testing.assert_allclose(actual,full[rate//4:rate//4+rate],atol=2/2**23)
 
 
-@pytest.mark.parametrize('tempo',[
-    {'percent':120,'sections':[]},
-    {'percent':100,'sections':[{'start':.5,'end':1,'from':120,'to':120},{'start':1,'end':2.5,'from':120,'to':80}]},
+@pytest.mark.parametrize(('tempo','frequency'),[
+    ({'percent':120,'sections':[]},396),
+    ({'percent':80,'sections':[]},264),
+    ({'percent':100,'sections':[{'start':.5,'end':1,'from':120,'to':120},{'start':1,'end':2.5,'from':120,'to':80}]},396),
 ])
-def test_release_tempo_preserves_pitch_and_retimes_words_cues_and_preview(prepared,tempo):
+def test_release_speed_shifts_pitch_and_retimes_words_cues_and_preview(prepared,tempo,frequency):
     from _gbr_preparation.project_tempo import TempoMap
     _,prep,_,_,gid,_=prepared;promote(prepared)
     loaded=prep.song_projects.get(gid);document=loaded['project']
@@ -272,9 +273,15 @@ def test_release_tempo_preserves_pitch_and_retimes_words_cues_and_preview(prepar
     wait(prep,master['id'])
     audio,rate=sf.read(prep.artifact(master['id']+'-output'))
     assert len(audio)==round(clock.output(4)*rate)
-    window=audio[rate//2:rate*2]
-    spectrum=np.abs(np.fft.rfft(window*np.hanning(len(window))))
-    assert np.argmax(spectrum)*rate/len(window)==pytest.approx(330,abs=2)
+    def dominant(start,end):
+        window=audio[round(clock.output(start)*rate):round(clock.output(end)*rate)]
+        spectrum=np.abs(np.fft.rfft(window*np.hanning(len(window)),n=2**17))
+        return np.argmax(spectrum)*rate/2**17
+
+    assert dominant(.56,.93)==pytest.approx(frequency,abs=2)
+    if tempo['sections']:
+        assert dominant(1.1,1.5)>dominant(2.0,2.4)+50
+    prep.song_projects.assert_release(gid,master['id']+'-output',None)
     editorial=prep.editorial(gid,master['id']+'-output')
     word=editorial['words'][0]
     assert [word['start'],word['end']]==pytest.approx([clock.output(.8),clock.output(2.2)])
@@ -285,3 +292,9 @@ def test_release_tempo_preserves_pitch_and_retimes_words_cues_and_preview(prepar
     wait(prep,preview['id']);excerpt,_=sf.read(prep.artifact(preview['id']+'-output'))
     expected=audio[round(clock.output(.5)*rate):round(clock.output(1.5)*rate)]
     np.testing.assert_allclose(excerpt,expected,atol=2/2**23)
+    # A saved project can still have a master from the old pitch-preserving renderer.
+    prep.db.execute("UPDATE processing_tasks SET recipe_json=json_remove(recipe_json,'$.tempo_render_version') WHERE id=?",
+                    (master['id'],))
+    with pytest.raises(ValueError,match='latest saved'):
+        prep.song_projects.assert_release(gid,master['id']+'-output',None)
+    assert prep.song_projects.reuse_audio(gid,revision['revision_id']) is None

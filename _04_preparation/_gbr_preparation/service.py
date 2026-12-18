@@ -378,6 +378,9 @@ class Preparation:
             from .project_model import duration
             recipe={'mix':saved['project']['mix'],'song_project':saved['project'],
                     'song_project_id':data['song_project_id'],'clips':saved['clips'],'lyrics_sha256':saved['lyrics_sha256']}
+            if saved['project'].get('tempo'):
+                from _gbr_render_policy import RELEASE_TEMPO_VERSION
+                recipe['tempo_render_version']=RELEASE_TEMPO_VERSION
             row['duration']=duration(saved['project'])
             data={**data,'stem_task_id':saved['project'].get('stem_task_id')}
         if kind.startswith('mix_'):

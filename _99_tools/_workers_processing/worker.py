@@ -133,7 +133,7 @@ def render(request):
     audition_end=min(full_duration,audition_start+recipe.get('seconds',full_duration))
     if tempo:
         from _gbr_preparation.project_tempo import TempoMap
-        from _gbr_preparation.tempo_audio import stretch_audio
+        from _gbr_preparation.tempo_audio import resample_audio
 
         clock=TempoMap(tempo)
         before_tempo=clock.output
@@ -143,7 +143,7 @@ def render(request):
         graph+=f'[{source}]atrim=end_sample={audio.frames}[wet]'
         render_process(command+['-filter_complex',graph,'-map','[wet]','-c:a','pcm_f32le','-rf64','auto',str(wet)],
                        request,audio.duration,.2,.44)
-        stretch_audio(wet,stretched,tempo,frames=render_length,
+        resample_audio(wet,stretched,tempo,frames=render_length,
                       progress=lambda done:report(request,'tempo','Changing release speed',.44+done*.22))
         command=[ffmpeg,'-hide_banner','-v','error','-nostdin','-n','-i',str(stretched)]
         graph='';source='0:a'

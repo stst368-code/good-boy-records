@@ -48,7 +48,7 @@ export function initReleaseTempo({mount,getRange,apply,seekRange,preview,toast})
    <button type="button" data-tempo-add>Add selected range</button>
    <button type="button" data-tempo-preview>Render speed preview</button>
   </div>
-  <p class="song-hint">The master keeps this speed and preserves pitch. Set different start and end percentages for a gradual change.</p>
+  <p class="song-hint">Speed and pitch rise and fall together in the rendered master. Set different start and end percentages for a gradual change.</p>
   <div data-tempo-sections></div>`;
  mount.before(panel);
  const base=panel.querySelector('input'),length=panel.querySelector('output'),list=panel.querySelector('[data-tempo-sections]');

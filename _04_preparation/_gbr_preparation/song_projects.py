@@ -1,4 +1,5 @@
 """Immutable song project revisions using the existing processing ledger."""
+from _gbr_render_policy import RELEASE_TEMPO_VERSION,current_release_tempo
 from copy import deepcopy
 from pathlib import Path
 import hashlib
@@ -35,7 +36,7 @@ class SongProjects:
             return {'revision_id':latest['id'],'source_sha256':latest['input_sha256'],
                     'source_artifact_id':recipe.get('input_artifact_id'),
                     'source_duration':recipe['source_duration'],'lyric_task_id':recipe.get('lyric_task_id'),
-                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],'timeline_audio_edits':True,'release_tempo_supported':True,'alignment_study_supported':True,
+                    'lyrics_sha256':recipe['lyrics_sha256'],'project':recipe['project'],'timeline_audio_edits':True,'release_tempo_supported':True,'release_tempo_version':RELEASE_TEMPO_VERSION,'alignment_study_supported':True,
                     'duration':duration(recipe['project']),'versions':self.versions(gid)}
         current=self.prep.editorial(gid,input_artifact_id,ready=ready)
         from .service import DEFAULT_MIX
@@ -48,7 +49,7 @@ class SongProjects:
         return {'revision_id':None,'source_sha256':current['source_sha256'],
                 'source_artifact_id':input_artifact_id,'source_duration':current['duration'],
                 'lyrics_sha256':current['lyrics_sha256'],'lyric_task_id':current['lyric_task_id'],
-                'project':document,'timeline_audio_edits':True,'release_tempo_supported':True,'alignment_study_supported':True,'duration':current['duration'],'versions':[]}
+                'project':document,'timeline_audio_edits':True,'release_tempo_supported':True,'release_tempo_version':RELEASE_TEMPO_VERSION,'alignment_study_supported':True,'duration':current['duration'],'versions':[]}
 
     def save(self,gid,data):
         from .service import digest,canonical
@@ -112,7 +113,7 @@ class SongProjects:
             ORDER BY t.rowid DESC LIMIT 25""",(gid,saved['input_sha256']))
         for candidate in candidates:
             recipe=json.loads(candidate['recipe_json'])
-            if not recipe.get('song_project'):continue
+            if not recipe.get('song_project') or not current_release_tempo(project,recipe):continue
             old_hashes={key:value['sha256'] for key,value in recipe.get('clips',{}).items()}
             if signature!=self.audio_key(recipe['song_project'],saved['input_sha256'],old_hashes):continue
             try:master=self.prep.artifact(candidate['id'])
@@ -188,7 +189,8 @@ class SongProjects:
         row=self.revision(gid)
         if not row:return
         chosen=self.prep.db.one("SELECT t.recipe_json FROM generation_artifacts a JOIN processing_tasks t ON t.id=json_extract(a.metadata_json,'$.processing_task_id') WHERE a.id=? AND t.generation_id=? AND t.status='done' AND a.kind='master_candidate'",(master_id or '',gid))
-        if not chosen or json.loads(chosen['recipe_json']).get('song_project_id')!=row['id']:
+        recipe=json.loads(chosen['recipe_json']) if chosen else {}
+        if recipe.get('song_project_id')!=row['id'] or not current_release_tempo(row['recipe']['project'],recipe):
             raise ValueError('Render and select a master of the latest saved song timeline before finishing preparation')
         if (artwork_id or None)!=(row['recipe']['project'].get('artwork_id') or None):
             raise ValueError('Save the selected artwork with your song timeline and render its latest version')

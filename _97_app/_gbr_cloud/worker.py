@@ -71,6 +71,7 @@ def hardware(comfy,period):
 
 def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     import psutil
+    from _gbr_render_policy import RELEASE_TEMPO_VERSION
     ffmpeg=shutil.which('ffmpeg')
     audio=bool(ffmpeg and all(importlib.util.find_spec(n) for n in ['numpy','soundfile']))
     supported=['audio_render','release_tempo'] if audio else []
@@ -83,7 +84,8 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     return {**profile,'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
             'scratch_available_bytes':shutil.disk_usage(directory).free,
             'on_battery':bool(battery and not battery.power_plugged),'busy':False,'fallback_only':fallback_only,
-            'audio_realtime_factor':benchmark(directory) if audio else None}
+            'audio_realtime_factor':benchmark(directory) if audio else None,
+            **({'tempo_render_version':RELEASE_TEMPO_VERSION} if audio else {})}
 
 
 def execute(client,task,cache,stop=None,comfy=None):

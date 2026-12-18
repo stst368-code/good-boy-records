@@ -3,7 +3,12 @@ import math
 
 MIB=1024**2
 GIB=1024**3
+RELEASE_TEMPO_VERSION=2
 KINDS={'mix_preview','mix_master','visuals','lyric_alignment','release_prepare','video_render','video_preview','video_export','video_clip','video_import'}
+
+
+def current_release_tempo(project,recipe):
+    return not project.get('tempo') or recipe.get('tempo_render_version') == RELEASE_TEMPO_VERSION
 
 
 def pickup(value):
@@ -44,7 +49,7 @@ def requirements(kind,project,source):
             'recommended_memory_bytes':max(2*GIB,math.ceil(memory*1.5)),
             'duration':rendered,'gpu_required':capability=='video_generate','estimate':True,
             'work_units':rendered*(work_weight+convolutions+effects+tempo),
-            **({'release_tempo':True} if tempo else {})}
+            **({'release_tempo':True,'tempo_render_version':RELEASE_TEMPO_VERSION} if tempo else {})}
 
 
 def assess(device,required):
@@ -52,7 +57,8 @@ def assess(device,required):
     if required.get('target_device_id') and required['target_device_id']!=device.get('id'):reasons.append('This request is assigned to a different machine')
     if required['capability'] not in device.get('capabilities',[]):
         reasons.append('This machine does not have the required processing tools')
-    if required.get('release_tempo') and 'release_tempo' not in device.get('capabilities',[]):
+    if required.get('release_tempo') and ('release_tempo' not in device.get('capabilities',[])
+        or device.get('tempo_render_version',0)<required.get('tempo_render_version',0)):
         reasons.append('Update this worker to render release speed effects')
     if (required.get('gpu_required') or required['capability']=='video_generate') and not device.get('gpu'):
         reasons.append('This job requires a detected GPU')

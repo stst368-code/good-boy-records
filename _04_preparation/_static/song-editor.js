@@ -1134,8 +1134,11 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   releaseMaster=id||'';q('songMasterChoice').value=releaseMaster;await sourceChanged(releaseMaster);renders();
  }
  q('songMasterChoice').onchange=guard(()=>chooseMaster(q('songMasterChoice').value));
+ function isCurrentRender(task){
+  return task.recipe.song_project_id===revision&&(!document.tempo||!data?.release_tempo_version||task.recipe.tempo_render_version===data.release_tempo_version);
+ }
  function renders(){
-  if(!row||!document)return;const tasks=(row.tasks||[]).filter(t=>t.recipe.song_project_id===revision);
+  if(!row||!document)return;const tasks=(row.tasks||[]).filter(isCurrentRender);
   const active=tasks.filter(t=>['queued','running'].includes(t.status)),pending=tasks.find(t=>t.id===renderPending)||active[0];
   q('songMaster').disabled=renderBusy||active.some(t=>t.kind==='mix_master');q('songPreview').disabled=renderBusy||active.some(t=>t.kind==='mix_preview');
   tempoPanel.previewButton.disabled=q('songPreview').disabled;
@@ -1144,7 +1147,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    lastPreview=preview.id;player.preview('/api/preparation/artifacts/'+encodeURIComponent(preview.artifacts.find(a=>a.kind==='preview_audio').id),preview.recipe.start,Math.min(preview.recipe.seconds,duration(document)-preview.recipe.start),document.tempo);q('songListen').options[1].disabled=false;
    if(preview.id===chooseSpeedPreview){chooseSpeedPreview=false;q('songListen').value='processed';player.setMode('processed');}
   }
-  const masters=(row.tasks||[]).filter(t=>t.kind==='mix_master'&&t.status==='done').flatMap(t=>t.artifacts.filter(a=>a.kind==='master_candidate'&&a.available).map(a=>({id:a.id,current:t.recipe.song_project_id===revision,time:t.completed_at,task:t.id})));
+  const masters=(row.tasks||[]).filter(t=>t.kind==='mix_master'&&t.status==='done').flatMap(t=>t.artifacts.filter(a=>a.kind==='master_candidate'&&a.available).map(a=>({id:a.id,current:isCurrentRender(t),time:t.completed_at,task:t.id})));
   if(data.reused_master_id&&!masters.some(m=>m.id===data.reused_master_id))masters.unshift({id:data.reused_master_id,current:true,time:data.versions[0]?.created_at});
   const signature=JSON.stringify([masters,releaseMaster,revision]);if(signature!==masterSignature){
    masterSignature=signature;q('songMasterChoice').replaceChildren(new Option('Choose release master…',''),...masters.map(m=>new Option((m.current?'✓ Current timeline':'Earlier render')+' · '+new Date(m.time).toLocaleTimeString(),m.id)));q('songMasterChoice').value=releaseMaster;
@@ -1183,7 +1186,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
 
   processingStatus(status){processingItems=new Map((status.items||[]).map(item=>[item.id,item]));updateAlignment();},
   artifact:()=>releaseMaster,chooseSource:chooseMaster,onSourceChange:fn=>sourceChanged=fn,canSwitch:()=>!renderBusy,
-  releaseReady(){if(!document||!data||dirty||pendingWordField()||renderBusy||loadingProject)throw Error('Save the song timeline before finishing preparation');if(revision&&releaseMaster!==data.reused_master_id&&!row?.tasks.some(t=>t.kind==='mix_master'&&t.status==='done'&&t.recipe.song_project_id===revision&&t.artifacts.some(a=>a.id===releaseMaster&&a.available)))throw Error('Render and select a master of the latest saved song timeline before finishing');},
+  releaseReady(){if(!document||!data||dirty||pendingWordField()||renderBusy||loadingProject)throw Error('Save the song timeline before finishing preparation');if(revision&&releaseMaster!==data.reused_master_id&&!row?.tasks.some(t=>t.kind==='mix_master'&&t.status==='done'&&isCurrentRender(t)&&t.artifacts.some(a=>a.id===releaseMaster&&a.available)))throw Error('Render and select a master of the latest saved song timeline before finishing');},
   time:player.time,play:player.play,pause:()=>{player.pause();audition.pause();},seek:player.seek,isPlaying:player.active,
   range:()=>{if(range.end<=range.start)throw Error('Select a range on the song timeline first');const fade=Math.min(.1,(range.end-range.start)/4);return {...range,fade_in:fade,fade_out:fade};},
   duration:()=>duration(document),source:()=>data?.source_artifact_id||null,
