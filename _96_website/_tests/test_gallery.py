@@ -40,7 +40,7 @@ assert.equal(groups.flatMap(group => group.allItems).find(item => item.t.id === 
 
 // Uneven genre counts used to put most covers on one side of the player.
 const sizes = [95, 45, 20, 11, 7, 2];
-function arrange() {
+function arrange(portrait = false) {
   const groups = sizes.map((size, genre) => ({key: String(genre), covers: Array.from({length: size}, (_, index) => ({
     genre, parent: 'Parent', child: String(Math.floor(index / 5)), seed1: (index * .43) % 1, seed2: (index * .31) % 1,
   }))}));
@@ -48,7 +48,7 @@ function arrange() {
     let hash = 17;
     for (const char of key) hash = Math.imul(hash, 31) + char.charCodeAt(0) | 0;
     return (hash >>> 0) / 4294967296;
-  });
+  }, {portrait});
 }
 const galaxy = arrange();
 assert.deepEqual(galaxy, arrange());
@@ -60,6 +60,14 @@ for (const cover of galaxy) {
 }
 assert.ok(Math.min(...quadrants) > galaxy.length * .15, String(quadrants));
 assert.ok(Math.max(...quadrants) < galaxy.length * .35, String(quadrants));
+const portrait = arrange(true);
+const horizontal = nodes => Math.max(...nodes.map(cover => Math.abs(cover.x)));
+const vertical = nodes => Math.max(...nodes.map(cover => Math.abs(cover.y)));
+assert.deepEqual(portrait, arrange(true));
+assert.deepEqual(portrait.map(cover => cover.genre), galaxy.map(cover => cover.genre));
+assert.ok(vertical(portrait) / horizontal(portrait) > 1.5);
+assert.ok(horizontal(galaxy) > vertical(galaxy));
+
 
 const clustered = Array.from({length: 220}, (_, i) => ({
   baseX: 870 + Math.cos(i * 2.4) * 110, baseY: Math.sin(i * 2.4) * 180, seed1: i / 220,

@@ -84,7 +84,7 @@
     }
   }
 
-  function orbitCovers(genres, anchor, seed) {
+  function orbitCovers(genres, anchor, seed, {portrait = false} = {}) {
     const count = genres.reduce((sum, group) => sum + group.covers.length, 0);
     if (!count) return [];
     // Every cover gets arc space. Small genres keep a little breathing room
@@ -93,6 +93,8 @@
     const total = weights.reduce((sum, weight) => sum + weight, 0);
     const extent = Math.max(1, Math.sqrt(count / 280));
     const nodes = [];
+    const horizontal = portrait ? .82 : 1.17;
+    const vertical = portrait ? 1.47 : .94;
     let start = -Math.PI * .58;
     genres.forEach((group, index) => {
       const width = 2 * Math.PI * weights[index] / total;
@@ -104,13 +106,15 @@
         const depth = .82 * band + .18 * seed(group.key + '|' + node.parent + '|' + node.child);
         const radius = 1760 + depth * 1740 * extent;
         const turn = start + gap + (width - 2 * gap) * u + (depth - .5) * .78;
-        node.baseX = anchor.x + Math.cos(turn) * radius * 1.17;
-        node.baseY = anchor.y + Math.sin(turn) * radius * .94;
+        node.baseX = anchor.x + Math.cos(turn) * radius * horizontal;
+        const dy = Math.sin(turn) * radius * vertical;
+        // The portrait lyric panel sits below the cover, so leave a deeper lower arc.
+        node.baseY = anchor.y + (portrait && dy > 0 ? dy * 1.38 : dy);
         nodes.push(node);
       });
       start += width;
     });
-    spaceCovers(nodes, anchor, 1480);
+    spaceCovers(nodes, anchor, portrait ? 1240 : 1480);
     return nodes;
   }
 
