@@ -79,29 +79,36 @@ export function initCloudReview({send,api,openPreparation}){
  const recommends=()=>!can('publish')&&(can('review')||can('flag'));
  const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':staff()?(take.shared?'Shared':'Private'):'';
  const canEdit=take=>can(take.publication_status==='published'?'edit_published':'prepare');
+ function paintQueuePlayback(){
+  for(const row of q('queueList').querySelectorAll('[data-review-id]')){
+   const current=row.dataset.reviewId===selected?.generation_id,playing=current&&!audio.paused;
+   const button=row.querySelector('.listen-play');
+   row.toggleAttribute('data-in-review',current);
+   button.dataset.playing=String(playing);
+   button.setAttribute('aria-label',(playing?'Pause ':'Play ')+button.dataset.title);
+  }
+ }
+ for(const event of ['play','pause','ended'])audio.addEventListener(event,paintQueuePlayback);
  function list(){
   q('queueList').replaceChildren(...takes.map(take=>{
-   const row=document.createElement('article');row.className='listen-row';row.dataset.current=String(take===selected);
+   const row=document.createElement('article');row.className='listen-row';row.dataset.reviewId=take.generation_id;
    const play=document.createElement('button');play.type='button';play.className='listen-play';
-   play.textContent='▶';play.setAttribute('aria-label','Play '+take.title);
-   play.onclick=()=>{
-    if(pending)return;
+   const icon=document.createElement('span');icon.className='play-symbol';icon.setAttribute('aria-hidden','true');play.append(icon);
+   play.dataset.title=take.title;
+   play.onclick=action(async()=>{
+    if(take===selected&&!audio.paused){audio.pause();return;}
     if(take!==selected)select(take);
-    q('reviewPlay').click();
-   };
+    await playback.startFull();
+   });
    const detail=document.createElement('div');
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
    const stamp=document.createElement('p');
    stamp.textContent=[take.style,audioTime(take.duration),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
-   const open=document.createElement('button');open.type='button';open.className='listen-open';
-   open.textContent=take===selected?'In review':'Review';
-   row.toggleAttribute('data-in-review',take===selected);
-   open.setAttribute('aria-label','Review '+take.title);
-   open.onclick=()=>{if(!pending){select(take);expandQueue(false);}};
-   row.append(play,detail,open);return row;
+   row.append(play,detail);return row;
   }));
+  paintQueuePlayback();
   q('moreQueue').hidden=next===null;
   q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
  }
@@ -136,7 +143,7 @@ export function initCloudReview({send,api,openPreparation}){
   q('submitReview').hidden=q('autoSubmitLabel').hidden=!take||!can('review');
   q('skip').hidden=!take;
   q('back').disabled=!lastSaved;
-  status.textContent='';reason.value='';list();
+  status.textContent='';reason.value='';paintQueuePlayback();
   q('autoSubmit').checked=readPreference('review-autosave',true);
   q('autoplayNext').checked=readPreference('review-autoplay',false);
   scores=take?.review?{...take.review}:{};ratingIndex=0;
@@ -207,16 +214,27 @@ export function initCloudReview({send,api,openPreparation}){
  track.onchange=queue.onchange=action(async()=>{select(null);await load();});
  q('moreQueue').onclick=action(()=>load(next));
  q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
- async function advance(){
+ async function advance(afterPlayback=false){
   const current=selected;
-  let index=takes.indexOf(current)+1;
-  if(index>=takes.length&&next!==null)await load(next);
-  const nextTake=takes.slice(index).find(take=>!take.review&&!take.skipped&&!take.rejected)
-    ||takes.find(take=>take!==current&&!take.review&&!take.skipped&&!take.rejected);
+  const eligible=take=>!take.review&&!take.skipped&&!take.rejected;
+  const index=takes.indexOf(current)+1;
+  let nextTake=takes.slice(index).find(eligible);
+  while(!nextTake&&next!==null){
+   const start=takes.length;
+   await load(next);
+   if(selected!==current||(afterPlayback&&!q('autoplayNext').checked))return;
+   nextTake=takes.slice(start).find(eligible);
+  }
+  if(!afterPlayback)nextTake||=takes.find(take=>take!==current&&eligible(take));
   if(!nextTake){audio.pause();return;}
   select(nextTake);
-  if(q('autoplayNext').checked)await playback.start();
+  if(afterPlayback)await playback.startFull();
+  else if(q('autoplayNext').checked)await playback.start();
  }
+ const autoAdvance=action(()=>advance(true));
+ audio.addEventListener('ended',()=>{
+  if(selected&&audio.ended&&playback.playingFull&&q('autoplayNext').checked)void autoAdvance();
+ });
  async function save(auto){
   if(!selected||!complete())return;
   const take=selected;

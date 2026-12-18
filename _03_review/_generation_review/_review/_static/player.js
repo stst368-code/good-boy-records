@@ -120,10 +120,11 @@ export function initPlayer({toast, onChange}) {
   }
 
   function playQueue(queue, index) {
+    if (queue.play) return queue.play(index);
     return load({...queue.items[index], queue, index}, {autoplay: true, position: 0});
   }
 
-  async function step(direction) {
+  async function step(direction, shouldPlay = () => true) {
     if (!current || stepping) return;
     if (direction < 0 && (audio.currentTime > 3 || !canStep(-1))) {
       seek(0);
@@ -140,7 +141,7 @@ export function initPlayer({toast, onChange}) {
         await queue.loadMore();
         nextIndex = stepIndex(entry, direction);
       }
-      if (stepping === entry && queue.items[nextIndex]) await playQueue(queue, nextIndex);
+      if (stepping === entry && queue.items[nextIndex] && shouldPlay()) await playQueue(queue, nextIndex);
     } finally {
       if (stepping === entry) {
         stepping = null;
@@ -228,6 +229,6 @@ export function initPlayer({toast, onChange}) {
     get current() { return current; },
     get format() { return format; },
     position: entry => entry === current ? (pendingSeek ?? audio.currentTime) : (entry?.position || 0),
-    load, pause, toggle, seek, playQueue, refresh, updateTrack,
+    load, pause, toggle, seek, playQueue, refresh, next: shouldPlay => step(1, shouldPlay),
   };
 }

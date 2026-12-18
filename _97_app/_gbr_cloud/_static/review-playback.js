@@ -8,7 +8,7 @@ export function initReviewPlayback(root,audio){
  const status=root.querySelector('#waveStatus'),points=root.querySelector('#nextPoint');
  const modes=[...root.querySelectorAll('[data-mode]')];
  let duration=0,wave=null,mode='quick',windowIndex=0,range=null,selecting=false,dragStart=null,frame=0;
- let windows=[],playlist=[];
+ let windows=[],playlist=[],playingFull=false;
  function samples(){
   const seconds=Math.min(duration,MODES[mode]||duration);
   if(seconds>=duration)return [[0,duration]];
@@ -54,18 +54,29 @@ export function initReviewPlayback(root,audio){
   return Math.max(0,Math.min(duration,(event.clientX-box.left)/box.width*duration));
  }
  function seek(seconds){
-  playlist=[];mode='full';audio.currentTime=Math.max(0,Math.min(duration,seconds));refreshMode();
+  playlist=[];playingFull=!audio.paused;mode='full';audio.currentTime=Math.max(0,Math.min(duration,seconds));refreshMode();
  }
  function setSelecting(value){
   selecting=value;setRange.setAttribute('aria-pressed',String(value));canvas.dataset.selecting=String(value);
  }
- async function start(segments=windows,followPosition=true){
+ async function playAudio(){
+  try{await audio.play();}catch(error){if(error.name!=='AbortError')status.textContent=error.message;}
+ }
+ async function startFull(){
+  if(!duration)return;
+  playlist=[];playingFull=true;mode='full';refreshMode();
+  if(audio.ended)audio.currentTime=0;
+  await playAudio();
+ }
+ async function start(segments,followPosition=true){
+  if(!segments&&mode==='full')return startFull();
+  segments??=windows;
   if(!duration||!segments.length)return;
-  playlist=segments;
+  playingFull=false;playlist=segments;
   const index=followPosition?playlist.findIndex(([a,b])=>a<=audio.currentTime&&audio.currentTime<b-.03):-1;
   windowIndex=Math.max(0,index);
   if(index<0)audio.currentTime=playlist[0][0];
-  try{await audio.play();}catch(error){status.textContent=error.message;}
+  await playAudio();
  }
  function tick(){
   if(!audio.paused&&!audio.seeking&&playlist.length&&audio.currentTime>=playlist[windowIndex][1]-.012){
@@ -103,13 +114,14 @@ export function initReviewPlayback(root,audio){
   const next=wave?.snap_points?.map(item=>Number(item.time??item.t??item)).find(time=>time>audio.currentTime+.08);
   if(Number.isFinite(next))seek(next);
  };
- play.onclick=()=>audio.paused?start(playlist.length?playlist:windows):audio.pause();
- for(const button of modes)button.onclick=()=>{audio.pause();playlist=[];mode=button.dataset.mode;refreshMode();};
+ play.onclick=()=>audio.paused?start(playlist.length?playlist:undefined):audio.pause();
+ for(const button of modes)button.onclick=()=>{audio.pause();playlist=[];playingFull=false;mode=button.dataset.mode;refreshMode();};
  new ResizeObserver(paint).observe(canvas);
  return {
-  seek,start,
+  seek,start,startFull,
+  get playingFull(){return playingFull;},
   select(take){
-   duration=take?.duration||0;playlist=[];wave=range=null;dragStart=null;setSelecting(false);
+   duration=take?.duration||0;playlist=[];playingFull=false;wave=range=null;dragStart=null;setSelecting(false);
    points.hidden=rangePlay.hidden=true;
    status.textContent=take?'Loading waveform…':'';
    refreshMode();

@@ -79,6 +79,7 @@ def main():
                 page.wait_for_selector('#reviewerDialog[open]')
                 page.locator('#knownReviewers button',has_text='Simon').click()
                 page.wait_for_selector('#reviewCard:not([hidden])')
+                assert not page.locator('#autoplayNext').is_checked()
                 page.wait_for_function("()=>document.querySelectorAll('.snippet').length>0")
                 page.evaluate('document.activeElement.blur()')
                 page.keyboard.press('Space')
@@ -101,14 +102,14 @@ def main():
                 assert service.prefetched_id is not None
                 assert service.db.one('SELECT COUNT(*) AS n FROM reviews')['n'] == 0
                 queued_next = service.prefetched_id
-                page.wait_for_function("(gid) => document.querySelector('[data-open-review=\"' + gid + '\"]')", arg=queued_next)
-                page.evaluate("(gid) => {window.nextQueueRow = document.querySelector('[data-open-review=\"' + gid + '\"]');}", queued_next)
+                page.wait_for_selector(f'[data-review-id="{queued_next}"]', state='attached')
+                page.evaluate("(gid) => {window.nextQueueRow = document.querySelector('[data-review-id=\"' + gid + '\"]');}", queued_next)
                 blocked_paths.update([f'/api/tracks/{queued_next}/preview', f'/api/playback/{queued_next}'])
                 page.keyboard.type('5432', delay=80)
                 page.wait_for_function("""(gid) => document.querySelector('#audio').src.includes(gid) &&
                     !document.querySelector('.rating-values button:disabled') &&
                     !document.querySelector('.rating-values [aria-pressed=true]')""", arg=queued_next)
-                assert page.evaluate("window.nextQueueRow.isConnected && window.nextQueueRow.textContent === 'In review'")
+                assert page.evaluate("window.nextQueueRow.isConnected && window.nextQueueRow.hasAttribute('data-in-review')")
                 assert page.locator('#waveStatus').inner_text() == 'Loading waveform…'
                 assert page.locator('#reviewMessage').inner_text() == 'Review saved'
                 assert preview_requested.wait(2)
@@ -162,6 +163,31 @@ def main():
                 assert page.locator('#autoplayNext').is_checked()
                 assert page.locator('[data-mode=fast]').get_attribute('class') == 'active'
                 assert page.evaluate("document.getElementById('audio').paused")
+
+                rows = page.locator('#queueList [data-review-id]')
+                rows.nth(2).wait_for()
+                playing_id = rows.nth(1).get_attribute('data-review-id')
+                next_id = rows.nth(2).get_attribute('data-review-id')
+                page.locator('#autoplayNext').uncheck()
+                row = page.locator(f'[data-review-id="{playing_id}"]')
+                assert row.locator('button').count() == 1
+                row.locator('.listen-play').click()
+                row.locator('.listen-play[data-playing=true]').wait_for()
+                assert page.locator('#trackTitle').inner_text() == row.locator('h3').inner_text()
+                page.wait_for_function("() => Number.isFinite(document.getElementById('audio').duration)")
+                end_full_take = "audio => {audio.currentTime = audio.duration - .15;}"
+                page.locator('#audio').evaluate(end_full_take)
+                page.wait_for_function("() => document.getElementById('audio').ended")
+                assert page.locator('#queueList [data-in-review]').get_attribute('data-review-id') == playing_id
+                page.locator('#autoplayNext').check()
+                row.locator('.listen-play').click()
+                row.locator('.listen-play[data-playing=true]').wait_for()
+                page.wait_for_function("() => Number.isFinite(document.getElementById('audio').duration)")
+                page.locator('#audio').evaluate(end_full_take)
+                page.locator(f'[data-review-id="{next_id}"][data-in-review] .listen-play[data-playing=true]').wait_for()
+                assert service.db.one('SELECT COUNT(*) AS n FROM reviews')['n'] == 2
+                assert service.db.one('SELECT COUNT(*) AS n FROM queue_skips')['n'] == 0
+
                 # Non-localhost HTTP is not a secure context. Forward requests
                 # to the temporary local server because this test environment
                 # restricts direct private-address connections. This verifies

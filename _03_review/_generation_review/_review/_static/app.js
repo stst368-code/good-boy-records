@@ -23,7 +23,7 @@ const audio=$('audio'), canvas=$('waveform');
 const DIMENSIONS=REVIEW_SCORES.map(([key])=>key);
 const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
 let toastTimer, loadSequence=0, prefetchTimer, heartbeatTimer, reviewerChanging=false;
-let reviewAudio = null;
+let reviewAudio = null, restorePreferredMode = true;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500);}
 async function api(path,body){
   if(state.cloud&&body&&processingKind(path,body)){
@@ -113,7 +113,7 @@ function paintRatings(){
   $('sendTakeCloud').title=uploaded?.error||'';
   $('autoSubmit').disabled = $('reason').disabled;
   paintFlags();
-  for (const button of document.querySelectorAll('[data-open-review]')) button.disabled = busy;
+  for (const button of $('queueList').querySelectorAll('.listen-play')) button.disabled = busy;
   player.refresh();
   const missing=DIMENSIONS.findIndex(d=>state.scores[d]===undefined);if(missing>=0&&state.scores[DIMENSIONS[state.ratingIndex]]!==undefined)state.ratingIndex=missing;
   document.querySelectorAll('.rating').forEach((row,i)=>row.classList.toggle('keyboard-active',i===state.ratingIndex));
@@ -182,7 +182,7 @@ async function advanceReview(autoplay) {
     throw error;
   }
 }
-function loadTrack(track, {autoplay = false, replace = false, playSelected = false} = {}) {
+function loadTrack(track, {autoplay = false, replace = false, playSelected = false, fullPlayback = false} = {}) {
   const sequence = ++loadSequence;
   clearTimeout(prefetchTimer);
   const previousAudio = reviewAudio;
@@ -191,7 +191,8 @@ function loadTrack(track, {autoplay = false, replace = false, playSelected = fal
   state.track = track;
   state.preview = null;
   state.sampling = track?.sampling || null;
-  state.mode = preferredMode();
+  restorePreferredMode = !fullPlayback;
+  state.mode = fullPlayback ? 'full' : preferredMode();
   state.scores = {...track?.scores};
   state.ratingIndex = 0;
   state.submissionId = newSubmissionId();
@@ -254,21 +255,10 @@ function loadTrack(track, {autoplay = false, replace = false, playSelected = fal
   $('waveStatus').hidden = false;
   $('waveStatus').textContent = 'Loading waveform…';
   $('nextPoint').disabled = $('spectralToggle').disabled = true;
-  const playing = player.current;
-  if (playing?.source === 'queue' && playing.id === track.id) {
-    setMode('full', {}, {remember: false, activate: false, reuse: playing});
-    state.lastTime = audio.currentTime;
-    if (!audio.paused) {
-      state.listened.add('full');
-      if (reviewAudio.analysis_id) state.analysisIds.add(reviewAudio.analysis_id);
-    }
-    if (playSelected && audio.paused) player.toggle().catch(error => toast(error.message));
-  } else {
-    const mode = modeAvailable(state.mode) ? state.mode : modeAvailable('quick') ? 'quick' : 'full';
-    const activate = playSelected || !playing || canReplace();
-    const playback = setMode(mode, {}, {remember: false, activate, autoplay: activate && autoplay && !track.correction});
-    playback?.catch(error => {if (sequence === loadSequence) toast(error.message);});
-  }
+  const mode = modeAvailable(state.mode) ? state.mode : modeAvailable('quick') ? 'quick' : 'full';
+  const activate = playSelected || !player.current || canReplace();
+  const playback = setMode(mode, {}, {remember: false, activate, autoplay: activate && autoplay && !track.correction});
+  playback?.catch(error => {if (sequence === loadSequence) toast(error.message);});
   prepareNext();
   refreshPreview(sequence).catch(() => {
     if (sequence === loadSequence) $('waveStatus').textContent = 'Waveform unavailable';
@@ -293,7 +283,7 @@ async function refreshPreview(sequence=loadSequence){
     $('nextPoint').disabled = !preview.ready || !preview.markers.length;
     if (preview.ready) {
       document.querySelector('.freq-top').textContent = `${Math.round(preview.frequency_axis.max_hz/1000)} kHz`;
-      if (!hadSampling && state.mode === 'full' && state.listened.size === 0 &&
+      if (restorePreferredMode && !hadSampling && state.mode === 'full' && state.listened.size === 0 &&
           reviewAudio && (player.current !== reviewAudio || audio.paused)) {
         const wanted = preferredMode();
         if (modeAvailable(wanted) && wanted !== 'full') setMode(wanted, {}, {remember: false, activate: player.current === reviewAudio});
@@ -324,7 +314,7 @@ function renderTechnicalChecks(checks){
     flags.append(item);
   }
 }
-function setMode(mode, extra = {}, {remember = true, activate = true, autoplay = false, position = 0, ranges, reuse} = {}) {
+function setMode(mode, extra = {}, {remember = true, activate = true, autoplay = false, position = 0, ranges} = {}) {
   const track = state.track;
   if (!track) return;
   if (mode !== 'range' && !modeAvailable(mode)) {
@@ -342,19 +332,14 @@ function setMode(mode, extra = {}, {remember = true, activate = true, autoplay =
   const params = analysisId && mode !== 'full' ? {analysis_id: analysisId, ...extra} : extra;
   const portions = ranges || (mode === 'range' ? [{start: Number(extra.start), end: Number(extra.end)}] :
     mode === 'full' ? [{start: 0, end: track.duration}] : state.sampling.segments.filter(segment => segment.mode === mode));
-  const entry = {
+  reviewAudio = {
     id: track.id, key: `queue:${track.id}`, source: 'review', title: track.title,
     subtitle: `Review queue · ${description}`, kind: mode, ranges: portions,
     duration: portions.reduce((total, range) => total + range.end - range.start, 0),
     analysis_id: analysisId || null,
     url: format => recordingURL(track.id, mode, format, params),
   };
-  if (reuse) {
-    reviewAudio = Object.assign(reuse, entry, {url: reuse.url});
-  } else {
-    reviewAudio = entry;
-    attachReviewQueue(reviewAudio, reviewList);
-  }
+  attachReviewQueue(reviewAudio, reviewList);
   state.lastTime = 0;
   for (const button of document.querySelectorAll('[data-mode]')) {
     button.classList.toggle('active', button.dataset.mode === mode);
@@ -362,7 +347,7 @@ function setMode(mode, extra = {}, {remember = true, activate = true, autoplay =
   }
   $('modeDescription').textContent = description;
   drawSnippets();
-  const playback = activate ? player.load(reviewAudio, {autoplay, position}) : reuse ? player.updateTrack() : player.refresh();
+  const playback = activate ? player.load(reviewAudio, {autoplay, position}) : player.refresh();
   updateWavePosition();
   return playback;
 }
@@ -451,8 +436,8 @@ audio.addEventListener('play', () => {
   state.listened.add(reviewAudio.kind);
   if (reviewAudio.analysis_id) state.analysisIds.add(reviewAudio.analysis_id);
 });
-audio.addEventListener('ended', () => {
-  if (!reviewAudio || player.current !== reviewAudio || reviewAudio.kind !== 'full') return;
+audio.addEventListener('ended', guarded(async () => {
+  if (!audio.ended || !reviewAudio || player.current !== reviewAudio || reviewAudio.kind !== 'full') return;
   const intervals = [...state.fullIntervals].sort((a,b) => a[0]-b[0]);
   let covered = 0, end = 0;
   for (const interval of intervals) {
@@ -461,7 +446,10 @@ audio.addEventListener('ended', () => {
   }
   if (covered >= state.track.duration * .95) state.fullCompleted = true;
   updateWavePosition();
-});
+  if ($('autoplayNext').checked && !state.track.correction && !state.reservationLost && canChangeReview()) {
+    await player.next(() => $('autoplayNext').checked && audio.ended);
+  }
+}));
 $('reviewPlay').onclick = guarded(playReview);
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.onclick = () => setMode(button.dataset.mode, {}, {activate: !player.current || player.current === reviewAudio});
@@ -975,10 +963,8 @@ function finishQueueTrack(id, reviewed) {
 
 function updateQueueReview() {
   const activeId = state.track?.correction ? null : state.track?.id;
-  for (const button of $('queueList').querySelectorAll('[data-open-review]')) {
-    const active = button.dataset.openReview === activeId;
-    button.textContent = active ? 'In review' : 'Review';
-    button.closest('.listen-row').toggleAttribute('data-in-review', active);
+  for (const row of $('queueList').querySelectorAll('[data-review-id]')) {
+    row.toggleAttribute('data-in-review', row.dataset.reviewId === activeId);
   }
 }
 
@@ -1064,7 +1050,7 @@ function playCollection(list, index) {
   return player.playQueue(list, index);
 }
 
-function playButton(list, index) {
+function playButton(list, index, play = () => playCollection(list, index)) {
   const entry = list.items[index];
   const button = document.createElement('button');
   button.type = 'button';
@@ -1076,27 +1062,55 @@ function playButton(list, index) {
   icon.className = 'play-symbol';
   icon.setAttribute('aria-hidden', 'true');
   button.append(icon);
-  button.onclick = guarded(() => playCollection(list, index));
+  button.onclick = guarded(play);
   return button;
 }
 
 async function openReview(gid, reassess = false) {
   await changeReview(async () => {
-    const alreadyOpen = state.track?.id === gid && !state.reservationLost &&
-      (reassess ? state.track.reassessment : !state.track.correction);
+    const alreadyOpen = isOpenReview(gid, reassess);
     if (!alreadyOpen) {
       if (reassess) {
         loadTrack(await api(`/tracks/${gid}?reassess=true`));
       } else {
-        const result = await api('/queue/open?include_counts=false', {generation_id: gid});
-        state.canBack = result.can_back;
-        loadTrack(result.track, {playSelected: true, autoplay: true});
+        loadTrack(await reserveReview(gid), {playSelected: true, autoplay: true});
         reviewList?.recalculateOffset();
       }
       updateQueueReview();
     }
     await showListen('review');
     $('trackTitle').scrollIntoView({block: 'nearest'});
+  });
+}
+
+function isOpenReview(gid, reassess = false) {
+  return state.track?.id === gid && !state.reservationLost &&
+    (reassess ? state.track.reassessment : !state.track.correction);
+}
+
+async function reserveReview(gid) {
+  const result = await api('/queue/open?include_counts=false', {generation_id: gid});
+  state.canBack = result.can_back;
+  return result.track;
+}
+
+async function playQueueReview(list, index) {
+  await changeReview(async () => {
+    const gid = list.items[index].id;
+    if (!isOpenReview(gid)) {
+      loadTrack(await reserveReview(gid), {playSelected: true, fullPlayback: true});
+      list.recalculateOffset();
+      updateQueueReview();
+    }
+    restorePreferredMode = false;
+    if (player.current === reviewAudio && !audio.paused) {
+      player.pause();
+    } else if (reviewAudio.kind !== 'full') {
+      await setMode('full', {}, {remember: false, autoplay: true});
+    } else {
+      attachReviewQueue(reviewAudio, list);
+      await playReview();
+    }
   });
 }
 
@@ -1120,6 +1134,7 @@ async function refreshReviewList() {
       const row = document.createElement('article');
       row.className = 'listen-row';
       row.dataset.playKey = queue.items[index].key;
+      row.dataset.reviewId = item.id;
       const info = document.createElement('div');
       const title = document.createElement('h3');
       title.className = 'listen-track-title';
@@ -1141,21 +1156,15 @@ async function refreshReviewList() {
       const upload=document.createElement('small');upload.dataset.reviewUpload=item.id;
       const saved=cloudUploads.get(item.id);if(saved){upload.textContent=cloudUploadLabel(saved);upload.title=saved.error||'';}
       info.append(upload);
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'listen-open';
-      open.dataset.openReview = item.id;
-      open.disabled = !canChangeReview();
-      const active = state.track?.id === item.id && !state.track.correction;
-      open.textContent = active ? 'In review' : 'Review';
-      row.toggleAttribute('data-in-review', active);
-      open.setAttribute('aria-label', `Review ${item.title}`);
-      open.onclick = guarded(() => openReview(item.id));
-      row.append(playButton(queue, index), info, open);
+      const play = playButton(queue, index, () => player.playQueue(queue, index));
+      play.disabled = !canChangeReview();
+      row.toggleAttribute('data-in-review', isOpenReview(item.id));
+      row.append(play, info);
       return row;
     },
     emptyText: 'No recordings match this queue.',
   });
+  list.play = index => playQueueReview(list, index);
   reviewList = list;
   container.replaceChildren();
   moreButton.hidden = true;
