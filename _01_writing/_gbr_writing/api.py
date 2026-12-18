@@ -1,3 +1,4 @@
+from _gbr_roster import ProfileEdit
 import re
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -73,14 +74,6 @@ class TrackCredits(Body):
     label: str = Field(min_length=1,max_length=120)
     artists: list[str] = Field(default_factory=list,max_length=30)
 
-class Profile(Body):
-    label: str = Field(min_length=1,max_length=120)
-    artist: str = Field(default='',max_length=120)
-    name: str | None = Field(default=None,min_length=1,max_length=120)
-    caption: str = Field(default='',max_length=5000)
-    image: str = Field(default='',max_length=12*1024**2)
-
-
 class CaptionRevision(Body):
     caption: str = Field(min_length=1,max_length=200000)
     expected: str = Field(pattern=r'^[a-f0-9]{64}$')
@@ -110,7 +103,7 @@ def router(root, review, local, reviewer_id):
     @routes.get('/roster')
     def roster():return {'labels':service.credits.roster()}
     @routes.post('/roster')
-    def profile(body:Profile):return {'labels':service.credits.profile(body.model_dump())}
+    def profile(body:ProfileEdit):return {'labels':service.credits.profile(body.model_dump())}
     @routes.get('/roster/image/{name}')
     def profile_image(name:str):
         if not re.fullmatch(r'[a-f0-9]{64}\.(?:png|jpg|webp)',name):raise HTTPException(404,'Profile image unavailable')

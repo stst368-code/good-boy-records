@@ -2,10 +2,11 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse,Response
+from fastapi.responses import FileResponse,RedirectResponse,Response
 from pydantic import BaseModel,ConfigDict,Field,StrictBool
 from typing import Literal
 from .publishing import Publisher
+from _gbr_roster import IMAGES, ProfileArchive, ProfileEdit, identity, image_type
 
 
 class Prepare(BaseModel):
@@ -75,6 +76,23 @@ def router(root,review,preparation,local):
     def retry_activity(identifier:str):return service.studio.retry(identifier)
     @routes.post('/vocal-backfill')
     def vocal_backfill():return service.studio.backfill(repeat=True)
+    @routes.get('/roster')
+    def read_roster(sync:bool=False):return service.roster_profiles(sync)
+    @routes.post('/roster')
+    def save_roster(body:ProfileEdit):
+        label,artist=identity(body.label,body.artist)
+        return {'labels':service.review.writing.credits.profile(body.model_dump(),include_archived=True),
+                'profile':{'label':label,'artist':artist}}
+    @routes.post('/roster/archive')
+    def archive_profile(body:ProfileArchive):
+        return {'labels':service.review.writing.credits.archive(body.model_dump())}
+    @routes.get('/roster/images/{name}')
+    def roster_image(name:str):
+        try:kind=image_type(name)
+        except ValueError as exc:raise HTTPException(404,str(exc)) from exc
+        path=service.review.writing.credits.images/name
+        if path.is_file():return FileResponse(path,media_type=kind)
+        return RedirectResponse(service.settings()['public_base']+'/'+IMAGES+name)
     @routes.post('/roster/publish')
     def publish_roster():
         try:return service.publish_roster()

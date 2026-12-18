@@ -1,6 +1,6 @@
 import {toggleChoices,selectChoices,languageChoices} from "/static/choices.js";
 import {initAuthoring} from './authoring.js';
-export function initWriting({api,toast,onPublished}) {
+export function initWriting({api,toast,onPublished,openRoster}) {
   const root = document.getElementById('writingView'), settings = document.getElementById('writingSettingsDialog');
   root.innerHTML = `<div class="section-heading writing-heading"><h1>Writing</h1><button id="writeSettings" type="button">Writing model settings</button></div>
   <div class="writing-grid"><section class="generation-panel"><h2>Brief</h2>
@@ -101,7 +101,7 @@ export function initWriting({api,toast,onPublished}) {
   $('writeRetry').onclick=guard(async()=>{const result=await api('/writing/tasks/'+state.current.id+'/action',{action:'retry'});await refresh();await openTask(result.tasks[0]);});
   $('writeCancel').onclick=guard(async()=>{paint(await api('/writing/tasks/'+state.current.id+'/action',{action:'cancel'}));await refresh();});
   window.addEventListener('beforeunload',event=>{if(state.dirty){event.preventDefault();event.returnValue='';}});
-  const authoring=initAuthoring({root,api,toast,onPublished,refreshDrafts:refresh});
+  const authoring=initAuthoring({root,api,toast,onPublished,openRoster,refreshDrafts:refresh});
   let starting=null,assistantLoading=null;
   function loadAssistant(){
     if(assistantLoading)return;

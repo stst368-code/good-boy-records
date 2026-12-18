@@ -79,11 +79,11 @@ class Authoring:
                 'file':file,'sha256':sha(raw)}
 
     def save_credits(self,file,label,artists):
-        label,artists=self.w.credits.checked(label,artists)
         with self.w.lock,gpu_lock('gbr-writing-catalogue:'+str(self.w.built.resolve())):
             path,raw=self.w.source(file)
             values=YamlDocument(raw).values
             song,variant=identifier(values.get('song_id')),identifier(values.get('variant_id'))
+            label,artists=self.w.credits.checked(label,artists,self.w.credits.assignment(song,variant))
             catalogue=self.w.built/('track_list.csv' if variant=='1' else 'variant_list.csv')
             updated=csv_bytes(catalogue.read_bytes(),{'label':label,'artist':', '.join(artists)},Path(path).name)
             atomic_text(catalogue,updated.decode('utf-8'))
@@ -128,7 +128,7 @@ class Authoring:
                 if position is not None and not album:raise ValueError('Choose an album before setting its position')
                 label,artists=self.w.credits.checked(
                     request.get('label') if request.get('label') is not None else (fallback or {}).get('label') or 'gbr',
-                    request.get('artists') if request.get('artists') is not None else (fallback or {}).get('artists',[]))
+                    request.get('artists') if request.get('artists') is not None else (fallback or {}).get('artists',[]),fallback)
                 metadata={k:normal(request.get(k,'')) for k in ('inspiration_author','inspiration_track')}
                 metadata.update(label=label,artist=', '.join(artists))
                 metadata.update(album_bool='t' if album else 'f',album_name=album,album_position=str(position) if position else '')

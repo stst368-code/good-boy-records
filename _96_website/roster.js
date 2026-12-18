@@ -32,7 +32,8 @@
   function render(root,{labelId,artistId,navigate,tracks,title,variant,play}) {
     root.replaceChildren();
     root.classList.add('roster-directory');
-    const label=roster.labels.find(row=>row.id===labelId),artist=label?.artists.find(row=>row.id===artistId);
+    const active=roster.labels.filter(row=>!row.archived);
+    const label=active.find(row=>row.id===labelId),artist=label?.artists.find(row=>row.id===artistId&&!row.archived);
     const profile=artist||label;
     const button=(text,action)=>{
       const element=document.createElement('button');element.type='button';element.className='queue-button';
@@ -54,7 +55,7 @@
         const img=document.createElement('img');img.alt='';img.src=url.href;img.loading='lazy';return img;
       } catch { return null; }
     }
-    if(!profile){root.append(choices(roster.labels,id=>navigate(id)));return;}
+    if(!profile){root.append(choices(active,id=>navigate(id)));return;}
     const header=document.createElement('nav');header.setAttribute('aria-label','Profile navigation');
     header.append(button('All labels',()=>navigate()));
     if(artist)header.append(button(label.name,()=>navigate(label.id)));
@@ -64,7 +65,8 @@
     const name=document.createElement('h2');name.textContent=profile.name;bio.append(name);
     if(profile.caption){const caption=document.createElement('p');caption.textContent=profile.caption;bio.append(caption);}
     root.append(bio);
-    if(!artist&&label.artists.length)root.append(choices(label.artists,id=>navigate(label.id,id)));
+    const members=label.artists.filter(row=>!row.archived);
+    if(!artist&&members.length)root.append(choices(members,id=>navigate(label.id,id)));
     const releases=tracks.filter(track=>{
       const assignment=credit(track);
       return assignment?.id===label.id&&(!artist||assignment.artists.includes(artist.id));

@@ -23,3 +23,8 @@ CREATE TABLE IF NOT EXISTS record_credits (
  artists_json TEXT NOT NULL, caption_template TEXT,
  PRIMARY KEY(song_id,variant_id)
 );
+CREATE TABLE IF NOT EXISTS record_profile_state (
+ label_id TEXT NOT NULL REFERENCES record_labels(id), artist_id TEXT NOT NULL,
+ archived INTEGER NOT NULL CHECK(archived IN (0,1)), edit_id TEXT,
+ PRIMARY KEY(label_id,artist_id)
+);

@@ -747,3 +747,41 @@ def test_history_publication_requires_staff_and_a_current_saved_draft(cloud):
         latest = client.get(endpoint + '?published=true').json()
         assert latest['board']['title'] == changed['title']
         assert client.post(endpoint, json={**latest, 'restore_published': True}).is_success
+
+
+def test_cloud_roster_edits_are_private_and_preserve_existing_public_credits(cloud):
+    import base64
+
+    from fastapi.testclient import TestClient
+    from _gbr_roster import FORMAT, IMAGES, POINTER
+
+    core, _ = cloud
+    public = Bucket()
+    public.files[POINTER] = canonical({'format': FORMAT,
+        'labels': [{'id': 'example label', 'name': 'Example Label', 'artists': []}],
+        'tracks': {'existing-release': {'label': 'example label', 'artists': []}}}).encode()
+    old = public.files[POINTER]
+    app = create_app(core.db, core.bucket, secret='test', password=password_hash('test-password-only'), public=public)
+    headers = {'Origin': 'https://studio.test'}
+    endpoint = '/api/releases/roster'
+    image = base64.b64encode(b'\x89PNG\r\n\x1a\n'+b'\0'*8+b'\0\0\0\x10'*2).decode()
+    with TestClient(app, base_url='https://studio.test', headers=headers) as client:
+        assert client.get(endpoint).status_code == 401
+        assert client.post('/api/cloud/login', json={'password': 'test-password-only'}).is_success
+        result = client.post(endpoint, json={'label': 'example label', 'artist': 'new artist', 'create': True,
+                                            'caption': 'New profile', 'image': image})
+        assert result.is_success, result.text
+        parent = next(row for row in result.json()['labels'] if row['id'] == 'example label')
+        uploaded = parent['artists'][0]['image']
+        assert client.get(endpoint + '/images/' + uploaded).is_success
+        assert public.files[POINTER] == old and IMAGES + uploaded not in public.files
+        response = client.post(endpoint + '/publish', json={})
+        assert response.is_success, response.text
+        assert json.loads(public.files[POINTER])['tracks']['existing-release']['label'] == 'example label'
+        assert IMAGES + uploaded in public.files
+        target = {'label': 'example label', 'artist': 'new artist'}
+        assert client.post(endpoint, json={**target, 'caption': 'Updated', 'remove_image': True}).is_success
+        assert client.post(endpoint + '/archive', json={**target, 'archived': True}).is_success
+        result = client.post(endpoint + '/publish', json={}).json()['profiles']
+        saved = next(row for row in result if row['id'] == 'example label')['artists'][0]
+        assert saved['caption'] == 'Updated' and saved['image'] is None and saved['archived']

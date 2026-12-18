@@ -225,6 +225,7 @@ _Reviewed/
 /_98_database/gbr-migration-*/
 !/_98_database/_tests/
 !/_98_database/_tests/test_*.py
+/_01_writing/_runtime/profiles/
 /_02_generation/_runtime/
 /_02_generation/_generated/
 /_02_generation/_experiments/

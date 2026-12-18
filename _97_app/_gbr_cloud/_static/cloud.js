@@ -7,7 +7,7 @@ import {initDesktop} from '/desktop.js';
 import {initTeam} from '/team.js';
 import {initCloudReview} from '/cloud-review.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let toastTimer,prep,session,historyEditor;
+let toastTimer,prep,session,historyEditor,rosterEditor;
 const staff=()=>session?.role==='owner'||session?.role==='studio';
 const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
@@ -63,7 +63,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',desktopTab:'cloudDesktop'};
+const tabViews={cloudReviewTab:'cloudReview',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review.close();prep?.close();historyEditor?.close();
@@ -93,7 +93,7 @@ function paintAccess(){
  q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
- for(const id of ['desktopTab','cloudHistoryTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
+ for(const id of ['desktopTab','cloudHistoryTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
  q('cloudStoryInputs').hidden=session.role!=='owner';
  q('cloudWorkerTabs').querySelector('[aria-controls=cloudWorkerSetup]').hidden=session.role!=='owner';
@@ -169,6 +169,14 @@ q('cloudStoryInputs').onclick=async event=>{
  finally{button.disabled=false;}
 };
 q('cloudReviewTab').onclick=()=>showReview().catch(e=>toast(e.message));
+q('cloudRosterTab').onclick=async()=>{
+ try {
+  view('cloudRosterTab');
+  const {initRosterWorkspace}=await import('/static/roster-workspace.js');
+  rosterEditor||=initRosterWorkspace({root:q('cloudRoster'),api});
+  if(!q('cloudRoster').hidden)await rosterEditor.open();
+ } catch(error) { toast(error.message); }
+};
 q('cloudHistoryTab').onclick=async()=>{
  try {
   view('cloudHistoryTab');

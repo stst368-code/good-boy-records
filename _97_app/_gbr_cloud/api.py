@@ -120,6 +120,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     app.include_router(member_router(studio,body))
     from .history import router as history_router
     app.include_router(history_router(studio,body))
+    from .roster import router as roster_router
+    app.include_router(roster_router(studio,body))
 
     @app.post('/api/cloud/login')
     async def login(request:Request):

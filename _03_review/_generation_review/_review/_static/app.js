@@ -468,7 +468,7 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 }
 
 const sources = new Set(['review', 'selection', 'library']);
-const stages = {listen:'Library', writing:'Writing', yaml:'YAML editor', generation:'Generation', preparation:'Preparation', publishing:'Publish'};
+const stages = {listen:'Library', writing:'Writing', yaml:'YAML editor', generation:'Generation', preparation:'Preparation', roster:'Labels & artists', publishing:'Publish'};
 const tools = {};
 const imports = new Map();
 const styles = new Map();
@@ -491,8 +491,9 @@ const definition = {
     onPlay: (items, index) => playCollection({items}, index),
     onListChange: () => player.refresh(),
   })],
+  roster: ['/static/roster-workspace.js', '/static/roster-workspace.css', m=>m.initRosterWorkspace({root:$('rosterView'),api})],
   writing: ['/tools/writing/writing.js', '/tools/writing/writing.css', m=>m.initWriting({
-    api, toast,
+    api, toast, openRoster: () => navigate('roster'),
     onPublished: kind=>{tools.generation?.writingChanged(kind);if(kind==='track')tools.yaml?.invalidateCatalogue();},
   })],
   workers: ['/tools/generation/workers.js', generationCss, m=>m.initWorkers({

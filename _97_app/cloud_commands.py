@@ -45,14 +45,17 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py']:
         shutil.copyfile(SOURCE/name,package/name)
     shutil.copyfile(SOURCE/'entry.py',code/'entry.py')
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py','_gbr_roster.py']:
         shutil.copyfile(ROOT/name,code/name)
+    from _gbr_roster import profile_document
+    roster=profile_document((ROOT/'_96_website/_data/roster.json').read_bytes())
+    (package/'_roster_seed.py').write_text('ROSTER='+repr(roster)+'\n',encoding='utf-8')
     from _gbr_history import initial
     (package/'_history_seed.py').write_text('BOARD='+repr(initial(ROOT/'_96_website/_data/history.json'))+'\n',encoding='utf-8')
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)

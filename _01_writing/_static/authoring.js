@@ -2,9 +2,8 @@ import {catalogueTable} from '/static/catalogue-table.js';
 import {lyricEditor} from './lyric-editor.js';
 import {selectChoices} from '/static/choices.js';
 import {captionDocument,replaceCaptionField} from './caption-text.js';
-import {initRoster} from './roster.js';
 
-export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
+export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDrafts}) {
   const assistant=root.querySelector('.writing-grid');
   assistant.id='writingAssistant';assistant.hidden=true;
   const nav=document.createElement('div');nav.className='writing-tabs';nav.setAttribute('role','tablist');nav.setAttribute('aria-label','Writing tools');
@@ -87,15 +86,26 @@ export function initAuthoring({root,api,toast,onPublished,refreshDrafts}) {
   const selectedArtists=()=>[...$('baseArtists').selectedOptions].map(option=>option.value);
   function paintArtists(values=[]){
     const label=options?.labels.find(row=>row.id===$('baseLabel').value);
-    $('baseArtists').replaceChildren(...(label?.artists||[]).map(artist=>new Option(artist.name,artist.id,false,values.includes(artist.id))));
-    $('baseArtists').disabled=!label?.artists.length;
+    const choices=(label?.artists||[]).map(artist=>new Option(artist.name,artist.id,false,values.includes(artist.id)));
+    const old=source?.credits;
+    if(old?.label===$('baseLabel').value){
+      old.artists.forEach((artist,index)=>{
+        if(values.includes(artist)&&!choices.some(choice=>choice.value===artist))
+          choices.push(new Option((old.artist_names[index]||artist)+' · archived',artist,false,true));
+      });
+    }
+    $('baseArtists').replaceChildren(...choices);
+    $('baseArtists').disabled=!choices.length;
   }
   function paintLabels(value=$('baseLabel').value,artists=selectedArtists()){
-    $('baseLabel').replaceChildren(new Option('Choose a label',''),...(options?.labels||[]).map(row=>new Option(row.name,row.id)));
+    const choices=(options?.labels||[]).map(row=>new Option(row.name,row.id));
+    const old=source?.credits;
+    if(old?.label===value&&!choices.some(choice=>choice.value===value))
+      choices.push(new Option(old.label_name+' · archived',value));
+    $('baseLabel').replaceChildren(new Option('Choose a label',''),...choices);
     $('baseLabel').value=value;paintArtists(artists);
   }
-  const roster=initRoster({api,onChange:labels=>{if(options){options.labels=labels;paintLabels();}}});
-  $('baseRoster').onclick=()=>roster.open();
+  $('baseRoster').onclick=()=>openRoster?.();
   $('baseLabel').onchange=()=>{paintArtists();changed();};
   $('baseArtists').onchange=changed;
   const captionChanged=()=>{captionRequest=null;};

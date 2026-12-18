@@ -270,3 +270,23 @@ def test_editing_profile_names_preserves_existing_credits(app):
         'label': 'gbr', 'label_name': 'Good Boy Records',
         'artists': ['bam bam'], 'artist_names': ['Bam Bam Jr.'],
     }
+
+
+def test_roster_archive_preserves_track_credits_and_blocks_new_assignments(app):
+    f, writing = app
+    setup(f)
+    post(f, 'roster', {'label': 'gbr', 'artist': 'doja'})
+    created = post(f, 'base', base(artists=['doja']))
+    song = created['publication']['song_id']
+    artist = {'label': 'gbr', 'artist': 'doja'}
+    response = f.client.post('/api/releases/roster/archive', json={**artist, 'archived': True}, headers=f.headers)
+    assert response.is_success, response.text
+    archived = next(label for label in response.json()['labels'] if label['id'] == 'gbr')
+    assert next(row for row in archived['artists'] if row['id'] == 'doja')['archived']
+    assert writing.credits.assignment(song)['artists'] == ['doja']
+    assert writing.credits.checked('gbr', ['doja'], writing.credits.assignment(song)) == ('gbr', ['doja'])
+    with pytest.raises(ValueError, match='active artists'):
+        writing.credits.checked('gbr', ['doja'])
+    response = f.client.post('/api/releases/roster/archive', json={**artist, 'archived': False}, headers=f.headers)
+    assert response.is_success, response.text
+    assert writing.credits.checked('gbr', ['doja']) == ('gbr', ['doja'])

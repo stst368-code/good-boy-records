@@ -271,34 +271,60 @@ class Publisher:
         self.db.execute("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))
         return manifest
 
+    def roster_profiles(self, sync=False):
+        from _gbr_roster import profile_document
+        roster=self.review.writing.credits
+        configured=self.configuration()['configured']
+        if sync and configured:
+            try:
+                raw,_=self.store().read(ROSTER_POINTER)
+                roster.merge_published(profile_document(raw)['labels'])
+            except Exception as exc:
+                return {'labels':roster.roster(include_archived=True),'sync_error':error_text(exc)}
+        return {'labels':roster.roster(include_archived=True),'refresh_public':configured}
+
     def publish_roster(self):
+        from _gbr_roster import FORMAT, IMAGES, find_profile, image_name, image_type, merge_labels, overlay, profile_document, qualified
         self.prep.require()
         roster=self.review.writing.credits
         settings=self.settings();store=self.store()
-        mime={'.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp'}
+        previous,etag=store.read(ROSTER_POINTER)
+        published=profile_document(previous)
+        roster.merge_published(published['labels'])
+        local,edits=roster.publish_snapshot()
+        patches=[]
+        for label,artist,row in qualified(local):
+            public=find_profile(published['labels'],label,artist)
+            if public and (label,artist) not in edits:
+                continue
+            fields={key:row[key] for key in ('name','caption','archived')}
+            fields['image']=None
+            if name:=row['image']:
+                kind=image_type(name)
+                path=roster.images/name
+                object_key=IMAGES+name
+                if not public or image_name(public.get('image'))!=name:
+                    if not path.is_file():
+                        raise ValueError('Choose a new image for '+row['name'])
+                    store.upload({'path':str(path),'key':object_key,'sha256':path.stem,'size':path.stat().st_size,'content_type':kind})
+                fields['image']=settings['public_base']+'/'+object_key
+            patches.append(overlay(label,artist,fields))
+        labels=merge_labels(published['labels'],patches)
 
-        def profile(row):
-            result={key:row[key] for key in ('id','name','caption')}
-            if image:=row['image']:
-                if not re.fullmatch(r'[a-f0-9]{64}\.(?:jpg|png|webp)',image):raise ValueError('Invalid profile image')
-                path=roster.images/image;checksum=path.stem;key='gbr/v2/profiles/'+image
-                store.upload({'path':str(path),'key':key,'sha256':checksum,'size':path.stat().st_size,'content_type':mime[path.suffix]})
-                result['image']=settings['public_base']+'/'+key
-            return result
-
-        labels=[{**profile(row),'artists':[profile(member) for member in row['artists']]} for row in roster.roster()]
         live,_=read_catalogue(store)
-        saved=json.loads((self.root/'_96_website/_data/catalogue.json').read_text(encoding='utf-8-sig')).get('tracks',[])
-        active={track['id']:track for track in [*saved,*live['tracks']] if track['id'] not in live.get('withdrawn',[])}
-        credits={}
+        catalogue=self.root/'_96_website/_data/catalogue.json'
+        saved=json.loads(catalogue.read_text(encoding='utf-8-sig')).get('tracks',[]) if catalogue.is_file() else []
+        active={track['id']:track for track in [*saved,*live['tracks']]
+                if track['id'] not in live.get('withdrawn',[]) and track.get('visibility') in (None,'public')}
+        credits={identifier:credit for identifier,credit in published['tracks'].items() if identifier in active}
         for identifier,track in active.items():
-            if track.get('visibility') not in (None,'public') or not track.get('song_id'):continue
-            credit=roster.assignment(track['song_id'],track.get('variant_id') or '1')
-            if credit:credits[identifier]={key:credit[key] for key in ('label','artists')}
-        raw=encoded({'format':'gbr-roster-v1','labels':labels,'tracks':credits})
-        _,etag=store.read(ROSTER_POINTER)
-        store.compare_put(ROSTER_POINTER,raw,etag=etag)
-        return {'labels':len(labels),'tracks':len(credits)}
+            if track.get('song_id') and (credit:=roster.assignment(track['song_id'],track.get('variant_id') or '1')):
+                credits[identifier]={key:credit[key] for key in ('label','artists','label_name','artist_names')}
+        raw=encoded({'format':FORMAT,'labels':labels,'tracks':credits})
+        if raw!=previous:
+            store.compare_put(ROSTER_POINTER,raw,etag=etag)
+        roster.mark_published(edits)
+        return {'labels':len(labels),'profiles':roster.roster(include_archived=True),'tracks':len(credits)}
 
     def publish_story_inputs(self):
         self.prep.require()
