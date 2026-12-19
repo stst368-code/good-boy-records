@@ -1,3 +1,4 @@
+import {componentBrowser} from './caption-components.js';
 import {catalogueTable} from '/static/catalogue-table.js';
 import {lyricEditor} from './lyric-editor.js';
 import {selectChoices} from '/static/choices.js';
@@ -15,8 +16,9 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
     <div class="writing-heading"><span class="subtle small">Keeps lyric capitalisation, normalises section tags and saves a new variant without replacing its source.</span><button id="baseSave" class="primary" type="button">Save new song</button></div><p id="baseStatus" role="status" class="small"></p>`;
   const caption=document.createElement('section');caption.id='writingCaptions';caption.hidden=true;
   caption.innerHTML=`<div class="generation-panel"><div class="writing-heading"><h2>Caption builder</h2><button id="captionClear" type="button">Clear caption</button></div>
-    <div class="caption-meta"><label>Cluster<input id="captionCluster" list="writingClusters" autocomplete="off" required><datalist id="writingClusters"></datalist></label><label>Version (optional)<input id="captionVersion"></label><label>Song link<select id="captionSong"><option value="">Unlinked · available for any song</option></select></label></div>
-    <p class="subtle small">Choose reference sections to copy into the editable boxes. Duplicate cluster/version names receive -2, -3, …</p></div>
+    <div class="caption-meta"><label>Genre root<select id="captionCluster" required></select></label><label>References<select id="captionOrigin"><option value="both">Both</option><option value="official">Official</option><option value="custom">Custom</option></select></label><label>Version (optional)<input id="captionVersion"></label><label>Song link<select id="captionSong"><option value="">Unlinked · available for any song</option></select></label></div>
+    <p class="subtle small">Choose a root to start. Clear caption to start again with a different root.</p></div>
+    <details class="generation-panel" id="captionComponents" hidden><summary>Component library</summary></details>
     <div id="captionSections" class="caption-sections"></div><div class="generation-panel writing-heading"><span id="captionStatus" role="status" class="small"></span><button id="captionSaveRevision" type="button" class="primary" hidden>Save caption revision</button><button id="captionSave" type="button" class="primary">Save custom caption</button></div>`;
   const library=document.createElement('details');
   library.className='generation-panel';
@@ -109,6 +111,23 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
   $('baseLabel').onchange=()=>{paintArtists();changed();};
   $('baseArtists').onchange=changed;
   const captionChanged=()=>{captionRequest=null;};
+  const genre=$('captionCluster'),origin=$('captionOrigin'),resetReferences=[];
+  const browser=componentBrowser($('captionComponents'),api,genre,origin);
+  function updateRoot(){
+    genre.disabled=Boolean(genre.value);
+    origin.disabled=!genre.value;
+    $('captionSections').hidden=!genre.value;
+    $('captionSections').inert=!genre.value;
+    $('captionSections').style.display=genre.value?'':'none';
+    $('captionLibraryText').disabled=!genre.value;
+    $('captionSave').disabled=!genre.value;
+    $('captionVersion').disabled=!genre.value;
+    $('captionSong').disabled=!genre.value;
+    for(const reset of resetReferences)reset();
+    browser.refresh();
+  }
+  genre.onchange=updateRoot;
+  origin.onchange=()=>{for(const reset of resetReferences)reset();browser.refresh();};
   for(const node of base.querySelectorAll('input,textarea'))node.addEventListener('input',changed);
   for(const node of caption.querySelectorAll('input,select'))node.addEventListener('input',captionChanged);
   function guard(button,status,fn){return async()=>{button.disabled=true;status.textContent='Saving…';try{await fn();}catch(error){status.textContent=error.message;toast(error.message);}finally{button.disabled=false;}};}
@@ -152,7 +171,7 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
     if(!preserveDraft){
       $('captionLibraryText').value=data.caption;loadCaptionText();
       const metadata=data.metadata||libraryRows?.find(row=>row.id===data.id)||{};
-      $('captionCluster').value=metadata.cluster||'';$('captionVersion').value=metadata.version||'';$('captionSong').value=metadata.song_id||'';
+      genre.value=metadata.cluster||'';updateRoot();$('captionVersion').value=metadata.version||'';$('captionSong').value=metadata.song_id||'';
     }
     $('captionLibraryRevision').replaceChildren(new Option('Current',data.current),
       ...data.versions.map(version=>new Option(new Date(version.saved_at*1000).toLocaleString()+' · '+version.id.slice(0,8),version.id)));
@@ -162,7 +181,7 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
     $('captionLibraryStatus').textContent=data.current===data.revision?'':'Viewing an older revision. Save to make this text current.';
     $('captionStatus').textContent='Editing '+data.id+(data.current===data.revision?' · current version':' · saved version');
   }
-  function captionLoading(value){$('captionSections').inert=value;caption.querySelector('.caption-meta').inert=value;$('captionLibraryText').disabled=value;$('captionSave').disabled=value;}
+  function captionLoading(value){$('captionSections').inert=value||!genre.value;caption.querySelector('.caption-meta').inert=value;$('captionLibraryText').disabled=value||!genre.value;$('captionSave').disabled=value||!genre.value;}
   async function loadRevision(revision=''){
     const sequence=++revisionSequence,id=$('captionLibraryPick').value;
     loadedCaption=null;$('captionLibrarySave').disabled=true;
@@ -210,7 +229,10 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
     const selected=$('baseSource').value;
     $('baseSource').replaceChildren(new Option('New song',''),...tracks().map(t=>new Option(`${t.title} · #${t.song_id} / ${t.variant_id}`,t.file)));$('baseSource').value=selected;
     $('writingAlbums').replaceChildren(...options.albums.map(value=>new Option(value,value)));
-    $('writingClusters').replaceChildren(...options.clusters.map(value=>new Option(value,value)));
+    const activeRoot=genre.value;
+    genre.replaceChildren(new Option('Choose a genre root…',''),...options.clusters.map(value=>new Option(value,value)));
+    genre.value=activeRoot;
+    updateRoot();
     selectChoices($('captionSong'),tracks().filter(t=>t.variant_id==='1').map(t=>({value:t.song_id,label:t.title+' · #'+t.song_id})),{empty:'Unlinked · available for any song'});
     paintLabels();
   }
@@ -271,7 +293,8 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
         const search=document.createElement('input');search.type='search';search.placeholder='Search reference examples';search.setAttribute('aria-label','Search '+field.label+' examples');
         const pick=document.createElement('select');pick.setAttribute('aria-label',field.label+' reference');pick.append(new Option('Load a reference…',''));
         let choices=[],serial=0,timer;
-        async function query(){const id=++serial;try{const result=await api('/writing/caption-examples?field='+field.key+'&q='+encodeURIComponent(search.value));if(id!==serial)return;choices=result.examples;pick.replaceChildren(new Option(result.total?`Choose example (${result.total}${result.total>100?' · first 100':''})`:'No matching labelled examples',''),...choices.map((r,i)=>new Option(r.cluster+' / '+r.version+' · '+r.text.slice(0,90),String(i))));}catch(error){pick.replaceChildren(new Option(error.message,''));}}
+        resetReferences.push(()=>{serial++;clearTimeout(timer);choices=[];pick.replaceChildren(new Option('Load a reference…',''));});
+        async function query(){if(!genre.value)return;const id=++serial;try{const result=await api('/writing/caption-examples?'+new URLSearchParams({field:field.key,cluster:genre.value,source:origin.value,q:search.value}));if(id!==serial)return;choices=result.examples;pick.replaceChildren(new Option(result.total?`Choose example (${result.total}${result.total>100?' · first 100':''})`:'No matching labelled examples',''),...choices.map((r,i)=>new Option(r.cluster+' / '+r.version+' · '+r.text.slice(0,90),String(i))));}catch(error){if(id===serial)pick.replaceChildren(new Option(error.message,''));}}
         search.oninput=()=>{clearTimeout(timer);timer=setTimeout(query,300);};pick.onfocus=()=>{if(!choices.length)query();};
         const auditions=document.createElement('div');auditions.className='caption-auditions';auditions.setAttribute('role','group');auditions.setAttribute('aria-label',field.label+' listening examples');let auditionRequest=0;
         text.addEventListener('input',()=>{auditionRequest++;for(const audio of auditions.querySelectorAll('audio'))audio.pause();auditions.replaceChildren();});
@@ -285,7 +308,7 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
       $('captionSections').append(panel);
     }
   }
-  $('captionClear').onclick=()=>{++revisionSequence;captionLoading(false);loadedCaption=null;$('captionLibraryPick').value='';$('captionLibraryRevision').replaceChildren();$('captionLibrarySave').disabled=true;$('captionSaveRevision').hidden=true;$('captionSave').textContent='Save custom caption';for(const audio of caption.querySelectorAll('audio'))audio.pause();for(const node of caption.querySelectorAll('[data-caption-field],input')){node.value='';node.dispatchEvent(new Event('input'));}$('captionLibraryText').value='';$('captionLibraryStatus').textContent='';$('captionSong').value='';captionChanged();$('captionStatus').textContent='';paintLibrary();};
+  $('captionClear').onclick=()=>{++revisionSequence;captionLoading(false);loadedCaption=null;$('captionLibraryPick').value='';$('captionLibraryRevision').replaceChildren();$('captionLibrarySave').disabled=true;$('captionSaveRevision').hidden=true;$('captionSave').textContent='Save custom caption';for(const audio of caption.querySelectorAll('audio'))audio.pause();for(const node of caption.querySelectorAll('[data-caption-field],input')){node.value='';node.dispatchEvent(new Event('input'));}$('captionLibraryText').value='';$('captionLibraryStatus').textContent='';$('captionSong').value='';genre.value='';updateRoot();captionChanged();$('captionStatus').textContent='';paintLibrary();};
   $('captionSave').onclick=guard($('captionSave'),$('captionStatus'),async()=>{
     const request=captionRequest||{request_id:key(),cluster:$('captionCluster').value,version:$('captionVersion').value,song_id:$('captionSong').value,fields:fields()};captionRequest=request;
     const result=await api('/writing/captions',request);if(library.open)await loadLibrary();else libraryRows=null;options=await api('/writing/authoring');buildOptions();await refreshDrafts();onPublished?.('template');

@@ -29,6 +29,21 @@ KINDS = {'new':{'title','lyrics','caption','story'}, 'lyrics':{'lyrics'}, 'capti
 DEFAULTS = {'endpoint':'http://127.0.0.1:8080', 'model':'', 'temperature':0.8, 'top_p':0.95, 'max_tokens':4096}
 
 
+def save_design(folder, identifier, digest, designer):
+    """Match the caption history's content address, including on publication retries."""
+    if designer is None:
+        return
+    path = folder/'.caption-history'/sha(identifier.encode())/(digest+'.json')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix('.' + uuid.uuid4().hex + '.tmp')
+    try:
+        temp.write_text(packed({'recipe': designer['recipe'], 'selected': designer['selected']}),
+                        encoding='utf8')
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def packed(value):return json.dumps(value,ensure_ascii=False,allow_nan=False)
 
@@ -352,7 +367,7 @@ class WritingService:
                                  version_count=1+sum(item.stem!=current for item in versions),version_key=current))
         return {'captions':captions}
 
-    def caption_revision(self, identifier, revision=None, replacement=None, expected=None):
+    def caption_revision(self, identifier, revision=None, replacement=None, expected=None, designer=None):
         folder = (self.root/'_01_writing/_references').resolve()
         with self.lock, gpu_lock('gbr-caption-catalogue:'+str(folder)):
             row = Styles(folder/'styles.csv').by_id.get(identifier)
@@ -366,6 +381,15 @@ class WritingService:
             current = sha(raw)
             if replacement is not None and expected != current:
                 raise Conflict('Caption changed. Reload it before saving.')
+            if designer is not None:
+                if designer['recipe']['root'] != row['cluster']:
+                    raise ValueError('A caption revision must keep its original root')
+                if not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                    raise ValueError('Add musical detail before saving the recipe')
+                if row.get('template_source') == 'minimax':
+                    raise ValueError('Save a custom copy of an official template')
+                if replacement.encode('utf-8') == raw:
+                    raise ValueError('Caption text is unchanged')
             if replacement is not None and replacement.encode('utf-8') != raw:
                 if not replacement.strip():
                     raise ValueError('Caption cannot be empty')
@@ -374,6 +398,7 @@ class WritingService:
                 snapshot = history/(current+'.txt')
                 if not snapshot.exists():
                     snapshot.write_bytes(raw)
+                save_design(folder, identifier, sha(replacement.encode('utf8')), designer)
                 temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
                 try:
                     temporary.write_text(replacement, encoding='utf-8', newline='\n')
@@ -389,7 +414,9 @@ class WritingService:
                     raise ValueError('Caption revision was not found')
                 raw = snapshot.read_bytes()
             from _gbr_database.caption_notes import notes
-            return {'id':identifier,'current':current,'revision':revision or current,
+            design = history / ((revision or current) + '.json')
+            return {'designer': json.loads(design.read_text(encoding='utf8')) if design.exists() else None,
+                    'id':identifier,'current':current,'revision':revision or current,
                     'caption':raw.decode('utf-8-sig'),'note':notes(self.review.db).get((identifier,revision or current),''),
                     'metadata':{'cluster':row['cluster'],'version':row.get('version') or row.get('template_version') or
                                 ('' if row.get('template_source')=='custom' and row['style_primary']==row['cluster'] else row['style_primary']),
@@ -445,6 +472,8 @@ class WritingService:
             raw = plan['caption'].encode();after = plan['after_csv'].encode()
             if sha(catalogue.read_bytes()) not in {plan['before_sha'],sha(after)}:raise Conflict('Style catalogue changed during publication; retained for inspection')
             if target.exists() and target.read_bytes() != raw:raise Conflict('Caption template file changed; it was not overwritten')
+            designer = json.loads(task['request_json']).get('designer')
+            save_design(folder, template_id, plan['caption_sha256'], designer)
             temporary = target.with_name('.'+target.name+'.'+identifier+'.tmp')
             try:
                 if not target.exists():

@@ -50,7 +50,7 @@ def main():
             assert (f.built/'_yaml/my-écho-song__v2.yaml').is_file()
             written=test_authoring.YamlDocument((f.built/'_yaml/my-écho-song__v2.yaml').read_bytes()).values
             assert written['language']=='en, ro' and '{ro} BUNĂ ZIUA' in written['lyrics']
-            page.locator('#writingMode1').click();page.locator('#captionCluster').fill('Rock');page.locator('#captionVersion').fill('Punk')
+            page.locator('#writingMode1').click();page.locator('#captionCluster').select_option('Rock');page.locator('#captionVersion').fill('Punk')
             pick=page.get_by_label('Vocal Style reference',exact=True);pick.focus()
             page.wait_for_function("()=>document.querySelector('[aria-label=\"Vocal Style reference\"]').options.length>1")
             pick.select_option('0');assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery'

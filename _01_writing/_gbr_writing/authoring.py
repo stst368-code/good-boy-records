@@ -13,50 +13,12 @@ from .service import csv_bytes, packed, patch_fields, sha
 from .lyrics import normalize_lyrics
 from _gbr_lyrics import language_value
 from _review.util import atomic_text
-
-
-SECTIONS = [
-    ('Global Metadata', [('basic','Basic Attributes'),('emotion','Global Emotional Progression'),
-        ('imagery','Application Scenarios & Imagery'),('sonics','Sonics & Production Profile')]),
-    ('Vocal Details', [('timbre','Vocal Gender & Timbre'),('vocal_style','Vocal Style'),
-        ('harmony','Harmony/Backing Vocals'),('vocal_fx','Vocal FX')]),
-    ('Arrangement', [('primary','Primary'),('secondary','Secondary'),
-        ('groove','Groove & Foundation Progression'),('textures','Embellishments, Textures & Spatial FX')]),
-]
-LABELS={key:label for _,fields in SECTIONS for key,label in fields}
+from .caption_recipe import Recipe, render
+from .caption_fields import SECTIONS, LABELS, split_caption, compose
 
 
 def normal(value):
     return '\n'.join(line.strip().lower() for line in value.splitlines() if line.strip())
-
-
-def split_caption(text):
-    """Read labelled, multiline reference sections without changing the reference."""
-    result={key:'' for key in LABELS};active=None
-    for line in text.splitlines():
-        clean=line.strip().lstrip('#').strip()
-        matched=False
-        for key,label in LABELS.items():
-            match=re.match(r'^(?:\d+[.)]?\s+|[AB][.)]?\s+)?'+re.escape(label)+r'\s*:\s*(.*)$',clean,re.I)
-            if match:
-                active=key;result[key]=match[1];matched=True;break
-        if matched:continue
-        if clean.rstrip(':') in [s for s,_ in SECTIONS] or clean.startswith('Instrument Lifecycle Description'):
-            active=None
-        elif active and clean:result[active]+=('\n' if result[active] else '')+clean
-    return result
-
-
-def compose(fields):
-    unknown=set(fields)-set(LABELS)
-    if unknown:raise ValueError('Unknown caption fields: '+', '.join(sorted(unknown)))
-    if not any(value.strip() for value in fields.values()):raise ValueError('Enter at least one caption section')
-    lines=[]
-    for heading,items in SECTIONS:
-        lines.append(heading)
-        if heading=='Arrangement':lines.append('Instrument Lifecycle Description (Primary/Secondary Layering):')
-        for key,label in items:lines.append(label+': '+fields.get(key,'').strip())
-    return '\n'.join(lines)+'\n'
 
 
 class Authoring:
@@ -160,12 +122,14 @@ class Authoring:
                                      (key,packed(version)))
         return result
 
-    def examples(self,field,query='',cluster=''):
+    def examples(self,field,query='',cluster='',source='both'):
         if field not in LABELS:raise ValueError('Choose a caption subsection')
         folder=self.w.root/'_01_writing/_references';styles=Styles(folder/'styles.csv');result=[];issues=[]
         terms=query.casefold().split()
         for row in styles.rows:
             if cluster and row['cluster']!=cluster:continue
+            origin = 'official' if row.get('template_source') == 'minimax' else 'custom'
+            if source != 'both' and origin != source:continue
             path=(folder/row['template'].replace('\\','/')).resolve()
             if not path.is_relative_to(folder.resolve()):continue
             try:
@@ -218,7 +182,17 @@ class Authoring:
             if existing:
                 task=self.w.task(request['request_id']);saved=json.loads(task['request_json'])['caption_save']
                 return self.w.save_caption_template(task['id'],saved['id'],'custom',saved['extra'])
-            caption=compose(request['fields']);cluster=request['cluster'].strip();version=request.get('version','').strip()
+            designer = None
+            if 'recipe' in request:
+                recipe = Recipe.model_validate(request['recipe'])
+                designer = render(folder, recipe)
+                cluster, caption = recipe.root, designer['caption']
+                if not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                    raise ValueError('Add musical detail before saving the recipe')
+            else:
+                cluster = request['cluster'].strip()
+                caption = compose(request['fields'])
+            version=request.get('version','').strip()
             if not cluster or not title_key(cluster):raise ValueError('A cluster is required')
             song=str(identifier(request['song_id'])) if request.get('song_id') else ''
             if song:
@@ -226,6 +200,8 @@ class Authoring:
                 if len(masters)!=1:raise ValueError('Choose one registered song for the caption link')
             with gpu_lock('gbr-caption-catalogue:'+str(folder.resolve())):
                 rows=Styles(folder/'styles.csv').rows
+                if cluster not in {r['cluster'] for r in rows}:
+                    raise ValueError('Choose an existing caption root')
                 # Reserve unfinished saves too, so a failed file write never steals a name.
                 for row in self.w.review.db.all("SELECT request_json FROM writing_tasks WHERE kind='manual_caption'"):
                     saved=json.loads(row['request_json']).get('caption_save')
@@ -244,5 +220,5 @@ class Authoring:
                     candidate=template_id+'-'+str(suffix);suffix+=1
                 extra={'version':chosen,'song_id':song}
                 saved={'id':candidate,'extra':extra,'row':{'ID':candidate,'cluster':cluster,'style_primary':chosen or cluster,'template_source':'custom',**extra}}
-                self.draft(request,self.w.template,{'caption':caption,'cluster':cluster,'style':chosen or cluster},reviewer,extra={'caption_save':saved})
+                self.draft(request,self.w.template,{'caption':caption,'cluster':cluster,'style':chosen or cluster},reviewer,extra={'caption_save':saved, 'designer':designer})
             return self.w.save_caption_template(request['request_id'],candidate,'custom',extra)

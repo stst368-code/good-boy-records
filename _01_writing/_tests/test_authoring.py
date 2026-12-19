@@ -151,6 +151,8 @@ def test_manual_endpoints_keep_auth_csrf_and_reject_stale_source(app):
 def test_caption_unicode_names_and_retry_after_locked_index_preserve_references(app):
     f,w=app
     from _gbr_writing.authoring import Authoring
+    with (f.root/'_01_writing/_references/styles.csv').open('a', encoding='utf8') as styles:
+        styles.write('electro,Électronique,Ambient,_minimax_templates/base.txt,minimax\n')
     authoring=Authoring(w);request=caption(cluster='Électronique',version='Été')
     with patch('pathlib.Path.replace',side_effect=PermissionError('styles.csv is open')):
         with pytest.raises(PermissionError):authoring.save_caption(request,None)
