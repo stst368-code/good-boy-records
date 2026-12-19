@@ -25,7 +25,7 @@ async function action(run){
 }
 function reasons(item){
   const list=[];
-  if(item.conflicting_audio)list.push('Same recording has multiple song assignments');
+  if(item.conflicting_audio)list.push('Identical audio is filed under different songs');
   if(item.mismatched_link)list.push('Review assignment differs from cloud recording metadata');
   if(item.missing_object_record)list.push('Cloud audio reference is missing its storage record');
   if(item.upload_state==='failed')list.push(item.error||'Private upload failed');

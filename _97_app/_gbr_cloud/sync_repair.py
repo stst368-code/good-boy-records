@@ -63,6 +63,7 @@ def router(studio, body):
         s = studio(request)
         rows = await s.db.all("""WITH conflicting AS (
             SELECT g.audio_id FROM generations g JOIN gbr_cloud_review_takes t ON g.id=t.generation_id
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed WHERE dismissed.audio_id=g.audio_id)
             GROUP BY g.audio_id HAVING count(DISTINCT t.song_key)>1
         ), worker_issues AS (
             SELECT json_extract(i.value,'$.generation_id') AS generation_id,

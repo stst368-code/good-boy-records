@@ -284,6 +284,35 @@ def test_published_local_alias_stays_out_of_unreviewed_and_linked_files_download
             assert set(zipped.read(name) for name in zipped.namelist())=={RAW,raw_json}
 
 
+def test_dismissed_audio_conflict_hides_review_aliases_and_preserves_records(cloud):
+    core,_=cloud
+    owner,worker,_=make_clients(core)
+    review='/api/collaboration/takes'
+    repair='/api/cloud/admin/sync-repair'
+    take=laptop_take('conflict-a')
+    alias={**take,'generation_id':'conflict-b','song_key':'12','metadata_key':'conflict-b'}
+    with owner,worker:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        register(worker,take)
+        register(worker,alias)
+        assert {row['generation_id'] for row in owner.get(repair).json()['items']}=={'conflict-a','conflict-b'}
+        score=dict.fromkeys(('audio_quality','composition','consistency','realism'),4)
+        assert owner.post(review+'/conflict-a/review',json=score).is_success
+
+        run(core.db.batch([('INSERT INTO gbr_cloud_review_conflict_dismissals VALUES(?,?,?)',
+                           (take['audio_id'],'2026-12-19T00:00:00Z','simon'))]))
+        assert not owner.get(repair).json()['items']
+        for queue in ('all','reviewed','unreviewed'):
+            listing=owner.get(review,params={'queue':queue}).json()
+            assert not {'conflict-a','conflict-b'} & {row['generation_id'] for row in listing['takes']}
+            assert not {'11','12'} & {row['id'] for row in listing['tracks']}
+        assert run(core.one('SELECT composition FROM reviews WHERE generation_id=?',('conflict-a',)))=={'composition':4}
+        assert run(core.one('SELECT song_key FROM gbr_cloud_review_takes WHERE generation_id=?',('conflict-b',)))=={'song_key':'12'}
+
+        run(core.db.batch([('DELETE FROM gbr_cloud_review_conflict_dismissals WHERE audio_id=?',(take['audio_id'],))]))
+        assert {row['generation_id'] for row in owner.get(repair).json()['items']}=={'conflict-a','conflict-b'}
+
+
 def test_owner_downloads_previously_synced_preparation_without_a_review_listing(cloud):
     core,payload=cloud
     owner,worker,_=make_clients(core)

@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_review_takes (
  shared INTEGER NOT NULL DEFAULT 0 CHECK(shared IN (0,1)),created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gbr_cloud_review_by_track ON gbr_cloud_review_takes(song_key,shared);
+CREATE TABLE IF NOT EXISTS gbr_cloud_review_conflict_dismissals (
+ audio_id TEXT PRIMARY KEY REFERENCES audio(id),
+ dismissed_at TEXT NOT NULL,dismissed_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS gbr_cloud_take_reviews (
  generation_id TEXT NOT NULL REFERENCES gbr_cloud_review_takes(generation_id),username TEXT NOT NULL,
  review_json TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,

@@ -17,6 +17,8 @@ from .review_ledger import SCORES, bookmark_statements, reviewer_key, save_ratin
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
 LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
+REVIEW_VISIBLE = """(t.shared=1 OR NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed
+    WHERE dismissed.audio_id=g.audio_id))"""
 R2_SOURCE_COPY = """gbr_cloud_projects copy
     JOIN gbr_cloud_assets asset ON asset.id=copy.source_asset AND asset.sha256=copy.source_sha256
     JOIN gbr_cloud_objects object ON object.sha256=asset.sha256
@@ -149,7 +151,7 @@ def router(studio,body,media):
             LEFT JOIN reviewers v ON v.name_key=?
             LEFT JOIN latest_reviewer_reviews legacy ON legacy.audio_id=a.id AND legacy.reviewer_id=v.id
             LEFT JOIN bookmarks bm ON bm.generation_id=t.generation_id AND bm.reviewer_id=v.id
-            WHERE (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]})'''
+            WHERE (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]}) AND {REVIEW_VISIBLE}'''
         args=(time.time()-SOURCE_ONLINE,name,full,name,name,reviewer_key(profile),track,track,full,name,before,before)
         if queue=='unreviewed':
             # Rank before applying the cursor so older aliases cannot reappear
@@ -167,8 +169,8 @@ def router(studio,body,media):
             query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT 31'''
         rows=await s.db.all(query,args)
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
-            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
-            ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+            WHERE ('''+scope+') AND '+REVIEW_VISIBLE+' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
         for row in rows:
             row.pop('pcm_sha256',None)
             row.pop('audio_rank',None)
@@ -176,7 +178,9 @@ def router(studio,body,media):
             row['label_flagged']=bool(row['label_flagged'])
             row['label_reviewers']=json.loads(row['label_reviewers'])
             if not allowed(profile,'publish'):row['master_id']=None
-        count=await s.one('SELECT count(*) AS total FROM gbr_cloud_review_takes t LEFT JOIN publishing_selection p USING(generation_id) WHERE '+LABEL_QUEUE) if full else None
+        count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
+            JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)
+            WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full else None
         return {'takes':rows[:30],'tracks':filters,'next_before':rows[29]['cursor'] if len(rows)>30 else None,
                 'label_queue_count':count['total'] if count else 0}
 
