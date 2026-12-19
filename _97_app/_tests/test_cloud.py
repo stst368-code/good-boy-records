@@ -818,3 +818,14 @@ def test_cloud_roster_edits_are_private_and_preserve_existing_public_credits(clo
         result = client.post(endpoint + '/publish', json={}).json()['profiles']
         saved = next(row for row in result if row['id'] == 'example label')['artists'][0]
         assert saved['caption'] == 'Updated' and saved['image'] is None and saved['archived']
+
+
+def test_worker_policy_applies_to_processing_claims(cloud):
+    core,_=cloud;revision=save(core)['revision_id'];identifier,_=device(core)
+    request=run(core.enqueue('generation','mix_master',{'song_project_id':revision}))
+    run(core.worker_policy(identifier,{'enabled':False,'capabilities':None}))
+    assert run(core.claim(identifier))['task'] is None
+    run(core.worker_policy(identifier,{'enabled':True,'capabilities':['music_generation']}))
+    assert run(core.claim(identifier))['task'] is None
+    run(core.worker_policy(identifier,{'enabled':True,'capabilities':['audio_render']}))
+    assert run(core.claim(identifier))['task']['id']==request['id']

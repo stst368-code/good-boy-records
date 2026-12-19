@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_devices (
  id TEXT PRIMARY KEY,name TEXT NOT NULL,token_sha256 TEXT NOT NULL UNIQUE,
  capabilities_json TEXT NOT NULL DEFAULT '{}',last_seen REAL NOT NULL DEFAULT 0,revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_worker_policy (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ capabilities_json TEXT
+);
 CREATE TABLE IF NOT EXISTS gbr_cloud_pairs (
  code_sha256 TEXT PRIMARY KEY,expires REAL NOT NULL,used INTEGER NOT NULL DEFAULT 0
 );

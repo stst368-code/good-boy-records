@@ -64,7 +64,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop'};
+const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review.close();generation.close();prep?.close();historyEditor?.close();
@@ -122,15 +122,15 @@ const review=initCloudReview({send,api,openPreparation:showPreparation});
 const generation=initHostedGeneration({send});
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
- for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active;}
+ for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active&&!(id==='cloudWorkerJobs'&&panel==='cloudWorkerOverview');}
  if(id==='cloudWorkerSetup')devices().catch(error=>toast(error.message));
 }
 workerTabs.forEach(tab=>{tab.onclick=()=>workerTab(tab.getAttribute('aria-controls'));});
-let desktopWorkerQueue;
 const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
  showJobs:()=>workerTab('cloudWorkerJobs'),
  async load(automatic){
-  if(!automatic||!desktopWorkerQueue)desktopWorkerQueue=send('/controller/status').then(async ({online,snapshot})=>{
+  if(!q('cloudLegacyWorkers').checked)return loadWorkerSources({cloud:cloudWorkerQueue(send)});
+  const desktopWorkerQueue=send('/controller/status').then(async ({online,snapshot})=>{
    if(!online||!snapshot.worker_queue_supported)return {workers:(snapshot.workers||[]).map(w=>({...w,name:w.label,online:online&&w.online})),jobs:[],
     note:online?'Update desktop Studio to assign or list its local jobs.':'Desktop is offline. Hosted jobs can still run on paired workers.'};
    const first=await desktop.command('worker_queue',{offset:0}),jobs=[...first.jobs];let offset=first.next_offset;
@@ -141,15 +141,16 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
   if(result.sources.generation?.local_processing)result.sources.local=result.sources.generation.local_processing;
   return result;
  },
+ liveOnly:true, autoRefresh:()=>!q('cloudWorkersDialog').hidden,
+ policy:(worker,changes)=>send('/cloud/devices/'+encodeURIComponent(worker.id)+'/policy',changes),
+ cancel:(job)=>job.source==='cloud'?send('/cloud/tasks/'+encodeURIComponent(job.id)+'/cancel',{}):
+   desktop.command('generation_cancel',{job_id:job.id}),
  submit:(source,id,changes)=>source==='cloud'?send('/cloud/tasks/'+encodeURIComponent(id)+'/schedule',changes):
   desktop.command(source==='generation'?'generation_schedule':'local_processing_schedule',{job_id:id,change:changes}),
 });
 const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=>{
-  const [paired,host]=await Promise.allSettled([send('/cloud/devices'),send('/controller/status')]);
-  if(paired.status==='rejected'&&host.status==='rejected')throw paired.reason;
-  const desktopWorkers=host.value?.online?host.value.snapshot?.workers||[]:[];
-  return [...(paired.value?.devices||[]),...desktopWorkers];
- },open:async()=>{q('cloudWorkersDialog').showModal();workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
+  return (await send('/cloud/devices')).devices;
+ },open:async()=>{view('workersButton');workerTab('cloudWorkerJobs');await cloudWorkers.refresh();}});
 q('loginForm').onsubmit=async event=>{
  event.preventDefault();
  try{
@@ -203,13 +204,14 @@ async function devices(){
  const value=await send('/cloud/devices');
  paintDevices(value.devices);workerStatus.refresh();
 }
+function isPod(d){return /runpod|\bpod\b/i.test(d.name||'')||Boolean(d.generation_seen&&!d.last_seen&&!d.source_seen);}
 function paintDevices(rows){
- q('cloudDevices').innerHTML=rows.map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}${d.fallback_only?' · Fallback only':''}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
+ q('cloudDevices').innerHTML=rows.filter(d=>d.online||!isPod(d)).map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}${d.fallback_only?' · Fallback only':''}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
  for(const button of q('cloudDevices').querySelectorAll('[data-revoke]'))button.onclick=async()=>{await send('/cloud/admin/devices/'+button.dataset.revoke+'/revoke',{});await devices();};
 }
 q('cloudSettings').onclick=()=>q('cloudDeviceDialog').showModal();
 q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
-q('cloudWorkersDialog').querySelector('[data-close]').onclick=()=>q('cloudWorkersDialog').close();
+q('cloudLegacyWorkers').onchange=()=>cloudWorkers.refresh();
 q('cloudWorkersRefresh').onclick=()=>cloudWorkers.refresh();
 q('cloudWorkerTimings').onclick=async()=>{
  const status=q('cloudWorkerTimingsStatus');
@@ -223,7 +225,7 @@ q('cloudWorkerTimings').onclick=async()=>{
 };
 
 q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
-q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`py -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render`; }catch(error){toast(error.message);}};
+q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`Windows (desktop):\npy -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render\n\nOR Linux (RunPod, from its own GBR checkout):\npython3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --name RunPod-\$RUNPOD_POD_ID\npython3 _97_app/run_gbr.py cloud-generation-worker --comfy-url http://127.0.0.1:8188`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{try{await send('/cloud/logout',{});session=null;await clearOffline();location.reload();}catch(error){toast(error.message);}};
 q('offlineDownload').onclick=async()=>{
  const gid=q('prepProject')?.value;if(!gid)return toast('Choose a recording first.');

@@ -344,3 +344,25 @@ def test_owner_downloads_previously_synced_preparation_without_a_review_listing(
         assert {row['kind'] for row in items.json()['assets']}=={'original','generation-config','song-project'}
         assert owner.get(path+'/file/yaml').content==payload['yaml']['yaml'].encode()
         assert worker.get(path).status_code==403
+
+
+def test_hosted_cancel_and_worker_dedication(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core,'RunPod A40','Dorne')
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        source=owner.post('/api/cloud-generation/inputs',json={'title':'Cancel fixture','lyrics':'Verse','caption':'Guitar','style':'Rock','expected_revision':0}).json()
+        batch=uuid.uuid4().hex
+        assert owner.post('/api/cloud-generation/batches',json={'id':batch,'input':source['id'],'revision':1,'repetitions':3}).is_success
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+        device=run(core.one('SELECT worker_id FROM gbr_cloud_generation_queue WHERE run_id=?',(first['run_id'],)))['worker_id']
+        assert owner.post('/api/cloud/devices/'+device+'/policy',json={'enabled':True,'capabilities':['lyric_alignment']}).is_success
+        assert owner.post('/api/cloud-generation/takes/'+first['run_id']+'/cancel',json={}).is_success
+        assert pod.post('/api/cloud-generation/jobs/'+first['run_id']+'/progress',json={},headers={'X-GBR-Lease':first['lease']}).status_code==409
+        assert pod.post('/api/cloud-generation/claim',json=work).json()['job'] is None
+        next_take=spare.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert next_take and next_take['run_id']!=first['run_id']
+        assert owner.post('/api/cloud-generation/batches/'+batch+'/cancel',json={}).is_success
+        details=owner.get('/api/cloud-generation/batches/'+batch).json()
+        assert details['status']=='cancelled' and all(r['status']=='cancelled' for r in details['jobs'])

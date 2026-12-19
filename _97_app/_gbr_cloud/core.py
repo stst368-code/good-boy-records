@@ -343,10 +343,10 @@ class CloudStudio:
         stamp=time.time()
         rows=await self.db.all("""SELECT d.id,d.name,d.capabilities_json,d.last_seen,
             g.last_seen generation_seen,g.workflow_sha256 music_workflow,g.gpu generation_gpu,
-            s.last_seen source_seen,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+            s.last_seen source_seen,p.enabled policy_enabled,p.capabilities_json policy_capabilities,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
                 WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') generation_busy
             FROM gbr_cloud_devices d LEFT JOIN gbr_cloud_generation_workers g ON d.id=g.device_id
-            LEFT JOIN gbr_source_workers s ON d.id=s.device_id WHERE d.revoked=0""",(stamp,))
+            LEFT JOIN gbr_source_workers s ON d.id=s.device_id LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id WHERE d.revoked=0""",(stamp,))
         for row in rows:
             row.update(json.loads(row.pop('capabilities_json')))
             row['processing_online']=stamp-row['last_seen']<30
@@ -356,7 +356,30 @@ class CloudStudio:
             if row['music_workflow']:
                 capabilities.append('music_generation')
             if row['source_seen']:capabilities.append('recording_source')
+            row['generation_online']=stamp-(row['generation_seen'] or 0)<60
+            row['reported_capabilities']=list(capabilities)
+            row['enabled']=row.pop('policy_enabled')!=0
+            policy=row.pop('policy_capabilities')
+            row['allowed_capabilities']=json.loads(policy) if policy is not None else None
+            if row['allowed_capabilities'] is not None:
+                # Release tempo is a modifier, not a separate task class.
+                capabilities[:]=[c for c in capabilities if c in row['allowed_capabilities']
+                    or c=='release_tempo' and 'audio_render' in row['allowed_capabilities']]
+            if not row['enabled']:capabilities.clear()
         return rows
+
+    async def worker_policy(self,identifier,body):
+        if set(body)!={'enabled','capabilities'} or type(body['enabled']) is not bool:
+            raise ValueError('Choose enabled status and allowed capabilities')
+        caps=body['capabilities']
+        supported={'music_generation','audio_render','lyric_alignment','video_render','video_generate','recording_source'}
+        if caps is not None and (not isinstance(caps,list) or any(not isinstance(c,str) or c not in supported for c in caps)):
+            raise ValueError('Invalid allowed capabilities')
+        if not await self.one('SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0',(identifier,)):
+            raise KeyError('Paired worker not found')
+        await self.db.batch([('INSERT INTO gbr_cloud_worker_policy VALUES(?,?,?) ON CONFLICT(device_id) DO UPDATE SET enabled=excluded.enabled,capabilities_json=excluded.capabilities_json',
+            (identifier,int(body['enabled']),canonical(sorted(set(caps))) if caps is not None else None))])
+        return {'id':identifier,**body}
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
@@ -426,8 +449,11 @@ class CloudStudio:
                   AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?)
                   AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue WHERE worker_id=? AND lease_until>?)
                   AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>?
-                      AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0)) THEN 1 ELSE 0 END""",
-                 (row['id'],row['allow_low_power'],row['request_json'],device_id,stamp,device_id,stamp,device_id,stamp-30)),
+                      AND NOT coalesce(json_extract(capabilities_json,'$.busy'),0))
+                  AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=? AND
+                    (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(
+                     SELECT 1 FROM json_each(p.capabilities_json) WHERE value=?)))) THEN 1 ELSE 0 END""",
+                 (row['id'],row['allow_low_power'],row['request_json'],device_id,stamp,device_id,stamp,device_id,stamp-30,device_id,row['requirements']['capability'])),
                 ("UPDATE processing_tasks SET status='running',started_at=?,telemetry_json=?,error=NULL WHERE id=?",(now(),canonical({'phase':'transferring','message':'Downloading inputs on '+device['name'],'estimated_seconds':advice.get('estimated_seconds')}),row['id'])),
                 ('UPDATE gbr_cloud_dispatch SET worker_id=?,lease_sha256=?,lease_until=? WHERE task_id=?',(device_id,attempt,stamp+120,row['id'])),
                 ("INSERT INTO gbr_cloud_worker_runs VALUES(?,?,?,?,?,?,?,?,?,NULL,'running',NULL)",
@@ -453,11 +479,13 @@ class CloudStudio:
         for row in rows:
             required=json.loads(row.pop('request_json'))
             row.update(priority=required.get('priority',0),target_worker_id=required.pop('target_device_id',None),
-                       detail=json.loads(row.pop('telemetry_json') or '{}').get('message'), options=[])
+                       progress=json.loads(row.pop('telemetry_json') or '{}'), options=[],
+                       cancellable=True)
+            row['detail']=row['progress'].get('message') or row['progress'].get('phase')
             if row['status']=='waiting':
                 for device in devices:
-                    verdict=assess(device,required)
-                    if verdict['eligible']:
+                    verdict=assess(device,{k:v for k,v in required.items() if k!='target_device_id'})
+                    if verdict['eligible'] and device['processing_online']:
                         row['options'].append({'id':device['id'],'warnings':verdict['warnings']})
         from .hosted_generation import queue_rows
         return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)]}
@@ -536,6 +564,9 @@ class CloudStudio:
         return {'accepted':True}
 
     async def dispatch_action(self,identifier,action,body):
+        if action=='cancel' and not await self.one('SELECT 1 FROM gbr_cloud_dispatch WHERE task_id=?',(identifier,)):
+            from .hosted_generation import cancel_runs
+            return await cancel_runs(self,identifier)
         task=await self.task(identifier)
         if not task or not await self.one('SELECT 1 FROM gbr_cloud_dispatch WHERE task_id=?',(identifier,)):raise KeyError('Cloud processing request not found')
         if await self.one('SELECT 1 FROM gbr_cloud_dispatch WHERE task_id=? AND publishing=1 AND lease_until>?',(identifier,time.time())):raise Conflict('The website catalogue is being updated; wait for publication to finish')

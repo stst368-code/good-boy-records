@@ -40,7 +40,7 @@ database as a reference for resolving those rows.
 
 ## Pair an existing ComfyUI GPU worker
 
-Use a dedicated pairing code from **Workers → Pairing** for each machine or pod.
+Use a dedicated pairing code from **Workers → Pairing** for each machine or pod. Dorne discovers only its own loopback ComfyUI for hosted work; it no longer claims RunPod jobs under its name. RunPod API credentials alone do not install the GBR agent or its private R2 uploader. Run an independent paired agent on each pod; the cloud owns assignment and the agent sends heartbeat, progress, and output directly.
 On a running Linux worker with the GBR checkout and ComfyUI on port 8188:
 
 ```bash
@@ -77,7 +77,7 @@ queue, review workflow and local ComfyUI launcher.
 
 ## Workers interface
 
-Workers is a primary button beside Activity, with processing / available counts.
+Workers is a full-page tab with processing / available counts. The default shows the cloud queue and live paired workers; legacy desktop jobs can be shown separately. Offline pod identities are hidden from the working interface, not deleted from the ledger. Use Enabled and task dedication to control new cloud claims; existing attempts may finish or be cancelled. A generation cancellation fences the active lease immediately and the agent requests safe prompt cancellation on its next progress poll.
 Available means online, enabled and compatible; a busy eligible worker remains
 part of that total. Offline/terminated pods do not inflate available capacity.
 Desktop opens All workers, Worker setup and RunPod tabs using the existing

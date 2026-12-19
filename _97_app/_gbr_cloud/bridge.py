@@ -49,7 +49,7 @@ class Bridge:
             from .generation_worker import discovered_comfy_url,run
             self.music_worker=threading.Thread(target=run,name='gbr-cloud-generation',daemon=True,
                 args=(self.config,self.config.parent/'cloud-generation'),
-                kwargs={'discover':lambda:discovered_comfy_url(self.controller.generation),'stop':self.stop})
+                kwargs={'discover':lambda:discovered_comfy_url(self.controller.generation,local_only=True),'stop':self.stop})
             self.music_worker.start()
         if self.settings().get('render') and (not self.worker or not self.worker.is_alive()):
             self.processor_stop=threading.Event();worker_stop=self.processor_stop

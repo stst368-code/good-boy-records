@@ -242,7 +242,7 @@ class DesktopController:
 
     def apply(self, user, action, value, identifier, *, recovered=False):
         from _gbr_generation.workers import is_local, restart_comfy
-        if action in {'worker_queue','generation_schedule','local_processing_schedule'}:
+        if action in {'worker_queue','generation_schedule','local_processing_schedule','generation_cancel'}:
             from _gbr_generation.jobs import Jobs
             jobs=Jobs(self.generation)
             if action=='worker_queue':
@@ -252,6 +252,7 @@ class DesktopController:
                 if offset==0:data['local_processing']=self.prep.processing.worker_queue()
                 return data
             if action=='generation_schedule':return jobs.schedule(value['job_id'],value['change'])
+            if action=='generation_cancel':return jobs.cancel_selected([value['job_id']])
             return self.prep.processing.schedule(value['job_id'],value['change'])
         if action in ('generate','generate_review'):
             return self.generate(value,identifier,scoped=action=='generate_review')

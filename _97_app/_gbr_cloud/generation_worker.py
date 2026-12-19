@@ -80,7 +80,7 @@ def execute(client,comfy,job,cache,stop):
     def report(phase,**values):
         nonlocal progress
         progress={'phase':phase,**{k:v for k,v in values.items()
-                                   if k in ('prompt_id','node','step','steps','message','execution_started_at')}}
+                                   if k in ('prompt_id','node','node_label','progress_unit','step','steps','message','execution_started_at')}}
 
     target={'backend':'comfyui','address':comfy.address}
     attempt={'protocol':1,'run_id':identifier,'attempt_id':job['attempt_id'],
@@ -128,12 +128,12 @@ def execute(client,comfy,job,cache,stop):
         monitor.join(timeout=1)
 
 
-def discovered_comfy_url(generation):
-    from _gbr_generation.workers import generation_worker_order
+def discovered_comfy_url(generation, *, local_only=False):
+    from _gbr_generation.workers import generation_worker_order,is_local
 
     candidates = []
     for entry in generation.workers.list():
-        if not entry.get('runpod') or not generation.workers.automatic(entry):
+        if not generation.workers.automatic(entry) or (local_only and (entry.get('runpod') or not is_local(entry['connection'].get('address','')))) or (not local_only and not entry.get('runpod')):
             continue
         status = entry['status']
         if (entry['connection']['backend'] == 'comfyui' and status.get('online')

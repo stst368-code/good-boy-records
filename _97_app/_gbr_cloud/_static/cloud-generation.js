@@ -25,8 +25,21 @@ export function initHostedGeneration({send}){
   q('hostedTakes').replaceChildren(...result.jobs.map(row=>{
    const item=document.createElement('li');
    item.textContent=[`Take ${row.ordinal+1}`,row.status,row.worker,row.error||row.progress?.phase?.replaceAll('_',' ')].filter(Boolean).join(' · ');
+   if(['queued','running'].includes(row.status)){
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel take';
+    cancel.onclick=async()=>{if(!confirm('Cancel this take?'))return;cancel.disabled=true;
+     try{await send(url+'/takes/'+encodeURIComponent(row.id)+'/cancel',{});await refresh();}
+     catch(error){message.textContent=error.message;cancel.disabled=false;}};
+    item.append(' ',cancel);
+   }
    return item;
   }));
+  const active=result.jobs.some(row=>['queued','running'].includes(row.status));
+  let cancelBatch=q('hostedCancelBatch');
+  if(!cancelBatch){cancelBatch=document.createElement('button');cancelBatch.type='button';cancelBatch.id='hostedCancelBatch';cancelBatch.textContent='Cancel remaining takes';q('hostedTakes').before(cancelBatch);}
+  cancelBatch.hidden=!active;cancelBatch.onclick=async()=>{if(!confirm('Cancel all unfinished takes in this batch?'))return;cancelBatch.disabled=true;
+   try{await send(url+'/batches/'+encodeURIComponent(id)+'/cancel',{});await refresh();}
+   catch(error){message.textContent=error.message;}finally{cancelBatch.disabled=false;}};
  }
  async function refresh(){
   if(refreshing)return;
@@ -35,7 +48,7 @@ export function initHostedGeneration({send}){
    const value=await send(url+'/batches');
    if(view!==version)return;
    q('hostedWorkers').textContent=value.online?`${value.online} generation ${value.online===1?'worker':'workers'} online`:'No generation workers online. Studio will hold queued takes.';
-   options(queue.elements.worker_id,[['','Any available worker'],...value.workers.map(row=>[row.id,row.name+' · '+row.gpu+(row.online?'':' · offline')])]);
+   options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu+(row.online?'':' · offline')])]);
    q('hostedBatches').replaceChildren(...value.batches.map(row=>{
     const item=document.createElement('li'),button=document.createElement('button');
     button.type='button';button.className='quiet-button';

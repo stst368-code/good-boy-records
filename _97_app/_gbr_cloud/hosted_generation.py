@@ -149,7 +149,9 @@ async def workers(studio):
         EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
             WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') busy
         FROM gbr_cloud_generation_workers w JOIN gbr_cloud_devices d ON d.id=w.device_id
-        WHERE d.revoked=0 ORDER BY online DESC,d.name""",(time.time()-WORKER_ONLINE,time.time()))
+        WHERE d.revoked=0 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=d.id AND
+          (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value='music_generation'))))
+        ORDER BY online DESC,d.name""",(time.time()-WORKER_ONLINE,time.time()))
 
 
 async def queue_rows(studio,devices):
@@ -158,7 +160,7 @@ async def queue_rows(studio,devices):
         CASE WHEN r.status='running' AND q.lease_until>? THEN 'running' ELSE 'waiting' END status,
         CASE WHEN q.lease_until>? THEN q.worker_id END worker_id,q.priority,
         CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END target_worker_id,
-        r.template_sha256 workflow_sha256,json_extract(q.progress_json,'$.phase') detail
+        r.template_sha256 workflow_sha256,q.progress_json,json_extract(q.progress_json,'$.phase') detail
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id
         WHERE r.status IN ('queued','running')
@@ -166,8 +168,10 @@ async def queue_rows(studio,devices):
     for row in rows:
         workflow=row.pop('workflow_sha256')
         row['editable']=row['status']=='waiting'
+        row['cancellable']=True
+        row['progress']=json.loads(row.pop('progress_json') or '{}')
         row['options']=[{'id':node['id'],'warnings':[]} for node in devices
-                        if node.get('music_workflow')==workflow]
+                        if node.get('music_workflow')==workflow and node.get('generation_online') and 'music_generation' in node.get('capabilities',[])]
     return rows
 
 
@@ -191,6 +195,23 @@ async def schedule_run(studio,identifier,body):
     return {'id':identifier,'target_worker_id':worker,'priority':priority}
 
 
+async def cancel_runs(studio,identifier,*,batch=False):
+    # D1 serializes the cancellation with completion's guarded commit. Never
+    # change completed runs or allow an old lease to publish after cancellation.
+    predicate='q.batch_id=?' if batch else 'q.run_id=?'
+    rows=await studio.db.all(f'SELECT q.run_id,q.batch_id FROM gbr_cloud_generation_queue q WHERE {predicate}',(identifier,))
+    if not rows:raise KeyError('Hosted generation not found')
+    batch_id=rows[0]['batch_id']
+    select=f"SELECT q.run_id FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id WHERE {predicate} AND r.status IN ('queued','running')"
+    await studio.db.batch([
+        (f"UPDATE generation_attempts SET status='cancelled',completed_at=?,error='Cancelled in Studio' WHERE status='running' AND run_id IN ({select})",(now(),identifier)),
+        (f"UPDATE gbr_cloud_generation_queue SET lease=NULL,lease_until=NULL,error='Cancelled in Studio' WHERE run_id IN ({select})",(identifier,)),
+        (f"UPDATE generation_runs SET status='cancelled',completed_at=? WHERE id IN ({select})",(now(),identifier)),
+        refresh_batch(batch_id),
+    ])
+    return {'id':identifier,'status':'cancelled'}
+
+
 async def claim(studio,device,value):
     reported=value.get('workflow_sha256');gpu=value.get('gpu')
     if not isinstance(reported,str) or not HEX256.fullmatch(reported) or not isinstance(gpu,str) or not 1<=len(gpu)<=240:
@@ -208,11 +229,14 @@ async def claim(studio,device,value):
               WHERE (r.status='queued' OR (r.status='running' AND q.lease_until<=?))
                 AND r.template_sha256=? AND coalesce(CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END,?)=?
                 AND {MEMBER_VALID}
+                AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=? AND
+                     (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value='music_generation'))))
+                AND NOT EXISTS(SELECT 1 FROM gbr_cloud_devices d WHERE d.id=? AND d.last_seen>? AND coalesce(json_extract(d.capabilities_json,'$.busy'),0))
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue held JOIN generation_runs rr ON rr.id=held.run_id
                                WHERE held.worker_id=? AND held.lease_until>? AND rr.status='running')
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?)
               ORDER BY q.priority DESC,b.created,q.ordinal LIMIT 1)""",
-         (device,attempt,device,device,token,stamp+LEASE_SECONDS,stamp,reported,device,device,device,stamp,device,stamp)),
+         (device,attempt,device,device,token,stamp+LEASE_SECONDS,stamp,reported,device,device,device,device,stamp-30,device,stamp,device,stamp)),
         ("""UPDATE generation_attempts SET status='interrupted',completed_at=?,error='Worker lease expired'
             WHERE status='running' AND run_id=(SELECT run_id FROM gbr_cloud_generation_queue WHERE lease=?)
               AND id<>(SELECT attempt_id FROM gbr_cloud_generation_queue WHERE lease=?)""",(now(),token,token)),
@@ -391,6 +415,19 @@ def router(studio,body):
         if not request.state.staff and value.get('worker_id'):
             raise HTTPException(403,'This account uses automatic generation assignment')
         return await submit_batch(studio(request),profile,value)
+
+    @routes.post('/batches/{identifier}/cancel')
+    async def cancel_batch(identifier:str,request:Request):
+        profile=generation_user(request);s=studio(request);batch=await batch_state(s,identifier)
+        if not request.state.staff and batch['username']!=profile['username']:raise HTTPException(404,'Batch is unavailable')
+        return await cancel_runs(s,identifier,batch=True)
+
+    @routes.post('/takes/{identifier}/cancel')
+    async def cancel_take(identifier:str,request:Request):
+        profile=generation_user(request);s=studio(request)
+        row=await s.one('SELECT b.username FROM gbr_cloud_generation_queue q JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id WHERE q.run_id=?',(identifier,))
+        if not row or not request.state.staff and row['username']!=profile['username']:raise HTTPException(404,'Take is unavailable')
+        return await cancel_runs(s,identifier)
 
     @routes.post('/device-batches')
     async def enqueue_desktop(request:Request):

@@ -221,6 +221,11 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.get('/api/cloud/worker-queue')
     async def worker_queue(request:Request):return await studio(request).worker_queue()
 
+    @app.post('/api/cloud/devices/{identifier}/policy')
+    async def worker_policy(identifier:str,request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        return await studio(request).worker_policy(identifier,await body(request))
+
     @app.get('/api/cloud/worker-timings')
     async def worker_timings(request:Request):
         s=studio(request)
@@ -324,7 +329,10 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.post('/api/cloud/tasks/{identifier}/{action}')
     async def task_update(identifier:str,action:str,request:Request):
         s=studio(request);value=await body(request)
-        if action=='schedule':return await s.schedule(identifier,value)
+        if action=='schedule':
+            if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+            return await s.schedule(identifier,value)
+        if action=='cancel' and not (request.state.staff or request.state.scoped):raise HTTPException(403,'Studio sign-in required')
         if action in {'progress','complete','fail'}:
             if not request.state.device:raise HTTPException(403,'Use a paired machine')
             if action=='progress':return await s.progress(identifier,request.state.device,value['lease'],value.get('progress',{}))
