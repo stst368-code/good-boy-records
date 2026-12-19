@@ -716,16 +716,20 @@ def test_sync_distinguishes_one_sided_changes_from_a_real_conflict(cloud,tmp_pat
     if change in {'local','both'}:local['revision_id']='local-new-version'
     if change in {'remote','both'}:remote['revision_id']='remote-new-version'
     rows=[{'generation_id':'generation','status':'selected','bookmarked_at':None,'head':local['revision_id'],'last_task':3,'tasks':3}]
-    inserted=[];uploaded=[]
+    inserted=[];uploaded=[];reports=[]
     def one(sql,args):return None if 'SELECT 1' in sql else {'n':4,'total':4}
     prep=SimpleNamespace(db=SimpleNamespace(all=lambda *args:deepcopy(rows),one=one,execute=lambda *args:inserted.append(args)),song_projects=SimpleNamespace(get=lambda gid,**kwargs:deepcopy(local)))
     class Transport:
+        url='https://studio.test'
         def request(self,path,body=None):
             if path=='/api/cloud/sync-state':return {'projects':[{'generation_id':'generation','head_id':remote['revision_id'],'status':'selected'}]}
             if path.endswith('/song-project'):return deepcopy(remote)
+            if path=='/api/local-media/sync-issues':
+                reports.append(body)
+                return {}
             raise AssertionError(path)
     monkeypatch.setattr(module.Client,'load',lambda path:Transport())
-    def upload(prep,client,gid,*,expected_head,bookmark=False):
+    def upload(prep,client,gid,*,expected_head,bookmark=False,packed=False):
         uploaded.append(expected_head);return {'revision_id':local['revision_id']}
     monkeypatch.setattr(sync,'sync_recording',upload)
     bridge=module.Bridge(tmp_path,prep);bridge.config.parent.mkdir(parents=True);bridge.config.write_text('{}')
@@ -734,6 +738,8 @@ def test_sync_distinguishes_one_sided_changes_from_a_real_conflict(cloud,tmp_pat
     if change=='local':assert uploaded==[old] and not inserted and not bridge.error
     elif change=='remote':assert not uploaded and len(inserted)==1 and not bridge.error
     else:assert not uploaded and not inserted and 'Both machines' in bridge.error
+    assert len(reports)==1 and reports[0]['phase']=='preparation'
+    assert [issue['generation_id'] for issue in reports[0]['issues']]==(['generation'] if change=='both' else [])
 
 
 def test_history_publication_requires_staff_and_a_current_saved_draft(cloud):
