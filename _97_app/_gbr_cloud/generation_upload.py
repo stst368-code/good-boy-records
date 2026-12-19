@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import time
 
+from _gbr_genre_roots import normalize_genres
 from .client import digest
 from .codec import sha
 from .core import now
@@ -26,6 +27,8 @@ def bundle(path,row):
     pcm,info=audio_identity(path);checksum=row['sha256'];stamp=row['completed_at'] or now()
     yaml_digest=sha(raw);metadata_key=sha(dumps({'yaml':yaml_digest,'metadata':metadata}).encode())
     gid=sha((pcm+metadata_key).encode());song=sha(key.encode())
+    # The recording ID is based on the unmodified source.
+    metadata=normalize_genres(dict(metadata))
     title=str(metadata.get('title') or row['title'])
     style=as_text(first(metadata,'style_primary','style','genre')) or 'Genre unspecified'
     cluster=as_text(metadata.get('cluster'))

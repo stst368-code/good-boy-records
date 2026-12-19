@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 
+from _gbr_genre_roots import canonical_root
 from .access import song_key
 from .codec import canonical, sha
 from .controller_api import (
@@ -60,6 +61,7 @@ def catalogue_entry(value):
         if not isinstance(field,str) or len(field)>maximum:
             raise ValueError('Invalid recording '+name.replace('_',' '))
         clean[name]=field
+    clean['cluster']=canonical_root(clean['cluster'])
     if '/' in clean['original_filename'] or '\\' in clean['original_filename'] or not clean['metadata_key']:
         raise ValueError('Recording catalogue accepts a filename and stable metadata key')
     try:

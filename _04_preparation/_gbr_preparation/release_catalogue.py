@@ -65,7 +65,8 @@ def retain_release_date(track, *previous, recorded_at=(), first_publish_at=None)
 
 def release_genre(meta):
     """The release and its Studio lyric preview use the same genre treatment."""
-    return {'parent_genre':str(meta.get('cluster') or 'Unclassified'),
+    from _gbr_genre_roots import canonical_root
+    return {'parent_genre':canonical_root(str(meta.get('cluster') or 'Unclassified')),
             'child_genre':str(meta.get('style') or meta.get('style_primary') or 'Unspecified'),
             'parent_colour':'#a89069','child_colour':'#c4aa82','taxonomy_order':10000}
 

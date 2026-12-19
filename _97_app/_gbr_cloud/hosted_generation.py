@@ -15,6 +15,7 @@ from .core import Conflict, now
 from .hosted_inputs import DEFAULTS, access_input, generation_user, parameters, read_input, save_input
 from .recording_sources import HEX256, MAX_SOURCE, paired
 from .source_manifest import initial_bundle
+from _gbr_genre_roots import normalize_genres
 from _gbr_render_policy import job_priority
 
 LEASE_SECONDS=180
@@ -83,7 +84,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
         return await batch_state(studio,identifier)
     current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
     await access_input(studio,profile,current)
-    if snapshot is not None:incoming=snapshot
+    if snapshot is not None:incoming=normalize_genres(snapshot)
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Add a caption to this Writing input before queuing generation')
     key=current['song_key'];variant=current['variant_key']
@@ -227,7 +228,8 @@ async def claim(studio,device,value):
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id WHERE q.lease=?""",(token,))
     if not row:return {'job':None}
     frozen=await get_json(studio.bucket,json.loads(row.pop('payload_key')))
-    effective=json.loads(row.pop('effective_json'))
+    normalize_genres(frozen)
+    effective=normalize_genres(json.loads(row.pop('effective_json')))
     return {'job':{**row,**frozen,'parameters':{**frozen['parameters'],**effective}}}
 
 
@@ -270,6 +272,7 @@ async def complete(studio,gid,device,token,value):
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
+    normalize_genres(metadata)
     yaml=value.get('completed_yaml')
     if not isinstance(yaml,str) or len(yaml.encode())>200*1024:
         raise ValueError('Missing or oversized completed generation YAML')

@@ -166,9 +166,11 @@ class Catalogue:
 
 class Styles:
     def __init__(self, path, encoding="utf-8-sig"):
+        from _gbr_genre_roots import canonical_root
         self.rows = read_csv(path, {"ID", "cluster", "style_primary", "template"}, encoding)
         self.by_id = {}
         for row in self.rows:
+            row["cluster"] = canonical_root(row["cluster"])
             if not row["ID"] or row["ID"] in self.by_id:
                 raise ValueError("styles.csv contains a missing or duplicate template ID")
             source = row.get("template_source")
@@ -183,7 +185,9 @@ class Styles:
             self.by_id[row["ID"]] = row
 
     def candidates(self, cluster, style):
-        return [row for row in self.rows if row["cluster"].casefold() == str(cluster).strip().casefold()
+        from _gbr_genre_roots import canonical_root
+        key = canonical_root(str(cluster).strip()).casefold()
+        return [row for row in self.rows if row["cluster"].casefold() == key
                 and row["style_primary"].casefold() == str(style).strip().casefold()]
 
     def choose(self, cluster, style, template_id=None):

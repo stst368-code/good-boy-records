@@ -148,6 +148,9 @@ class Database:
             migration.migrate(conn, ANALYTICS_SQL)
             features_migration.migrate(conn, FEATURE_ANALYTICS_SQL)
             tags.migrate(conn, FEATURE_ANALYTICS_SQL)
+            from _gbr_genre_roots import migrate_local
+            with conn:
+                migrate_local(conn)
 
     def connect(self):
         c = sqlite3.connect(self.path, timeout=30)

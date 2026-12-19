@@ -4,7 +4,6 @@ The source catalogue contains 1,000 MiniMax templates and 23 custom templates. E
 
 | Root | Official | Custom | Instruments | Vocal delivery | Timbres | Effects | Source phrases | Review flags |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| British Brass Band | 0 | 14 | 22 | 29 | 14 | 10 | 271 | 2 |
 | Cinematic Orchestral & Epic | 42 | 0 | 56 | 35 | 20 | 18 | 1050 | 57 |
 | Cinematic Pop Ballad | 54 | 0 | 52 | 38 | 23 | 21 | 1356 | 66 |
 | Club, EDM, House & Trance | 29 | 0 | 22 | 26 | 15 | 25 | 712 | 9 |
@@ -20,9 +19,11 @@ The source catalogue contains 1,000 MiniMax templates and 23 custom templates. E
 | Metal & Heavy Rock | 78 | 1 | 41 | 43 | 22 | 25 | 1972 | 18 |
 | Modern R&B & Neo-Soul | 66 | 1 | 47 | 39 | 23 | 27 | 1670 | 44 |
 | Pop & Alternative Rock | 75 | 0 | 41 | 39 | 23 | 24 | 1887 | 18 |
-| Roots, Traditional & Global | 29 | 0 | 59 | 32 | 22 | 15 | 685 | 67 |
+| Roots, Traditional & Global | 29 | 14 | 70 | 43 | 25 | 16 | 956 | 69 |
 | Soul, Blues & Gospel | 59 | 0 | 49 | 36 | 22 | 24 | 1349 | 50 |
 | Traditional Vocal & Stage | 43 | 0 | 59 | 43 | 27 | 19 | 1016 | 55 |
+
+The 14 British brass band templates belong to Roots, Traditional & Global. Their original template IDs and paths are unchanged. Select Custom in this root to browse their components.
 
 ## Review findings
 

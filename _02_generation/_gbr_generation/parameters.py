@@ -129,6 +129,9 @@ def resolve(document, specification, template=None, freeze=False):
     for key in PARAMETERS - SEEDS - INTEGERS - NUMBERS:
         if key in values and (not isinstance(values[key], str) or not values[key].strip()):
             raise ValueError(f"{key} must be text")
+    if 'cluster' in values:
+        from _gbr_genre_roots import canonical_root
+        values['cluster'] = canonical_root(values['cluster'])
     return values, provenance
 
 

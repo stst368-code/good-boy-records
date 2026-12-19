@@ -24,7 +24,22 @@ export function initCaptions({root,onChange}){
   function load(rows){
     templates=rows;byId=new Map(rows.map(t=>[t.id,t]));controls.clear();grid.replaceChildren();
     const clusters=[...new Set(templates.map(t=>t.cluster))].sort();
-    if(legacy){for(const cluster of clusters){const selected=templates.filter(t=>t.cluster===cluster&&(!legacy.genTemplate||t.id===legacy.genTemplate)&&(!legacy.genCaptionCluster||t.cluster.toLowerCase()===legacy.genCaptionCluster.toLowerCase())&&(!legacy.genCaptionStyle||t.style.toLowerCase()===legacy.genCaptionStyle.toLowerCase()));groups[cluster]={enabled:!!selected.length,template_id:selected.length===templates.filter(t=>t.cluster===cluster).length?'':'@saved',template_ids:selected.map(t=>t.id)};}includeNew=false;legacy=null;}
+    // Keep exactly the templates selected before the two roots were merged.
+    const brass='British Brass Band',traditional='Roots, Traditional & Global';
+    const previousRoot=t=>t.id.startsWith('british-brass-band-')?brass:t.cluster;
+    if(groups[brass]&&clusters.includes(traditional)&&!clusters.includes(brass)){
+      const rows=templates.filter(t=>t.cluster===traditional);
+      const chosen=rows.filter(t=>{
+        const g=groups[previousRoot(t)];
+        if(!g)return includeNew;
+        return g.enabled&&(!g.template_id||g.template_id===t.id||
+          (g.template_id==='@saved'&&g.template_ids.includes(t.id)));
+      });
+      groups[traditional]={enabled:!!chosen.length,template_id:chosen.length===rows.length?'':'@saved',
+        template_ids:chosen.map(t=>t.id)};
+      delete groups[brass];
+    }
+    if(legacy){for(const cluster of clusters){const selected=templates.filter(t=>t.cluster===cluster&&(!legacy.genTemplate||t.id===legacy.genTemplate)&&(!legacy.genCaptionCluster||previousRoot(t).toLowerCase()===legacy.genCaptionCluster.toLowerCase())&&(!legacy.genCaptionStyle||t.style.toLowerCase()===legacy.genCaptionStyle.toLowerCase()));groups[cluster]={enabled:!!selected.length,template_id:selected.length===templates.filter(t=>t.cluster===cluster).length?'':'@saved',template_ids:selected.map(t=>t.id)};}includeNew=false;legacy=null;}
     for(const cluster of clusters){
       groups[cluster]||={enabled:includeNew,template_id:''};
       const row=document.createElement('div');row.className='caption-cluster';const button=document.createElement('button');button.type='button';button.className='caption-cluster-toggle';button.textContent=cluster;button.title=evidence(templates.find(t=>t.cluster===cluster)?.group_stats);button.setAttribute('aria-label','Caption cluster '+cluster);

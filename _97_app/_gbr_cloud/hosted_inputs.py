@@ -6,6 +6,7 @@ import re
 from fastapi import HTTPException
 
 from .access import allowed, song_key
+from _gbr_genre_roots import normalize_genres
 from .codec import canonical, get_json, put_json, sha
 from .core import Conflict, now
 
@@ -57,6 +58,7 @@ def recipe(value,key,variant,*,allow_draft=False):
             raise ValueError('Invalid '+name)
         if (name=='title' or name=='caption' and not allow_draft) and not field.strip():raise ValueError('Enter a '+name)
         clean[name]=field.strip() if name!='lyrics' else field
+    normalize_genres(clean)
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')
     controls=parameters({**{k:metadata[k] for k in DEFAULTS if k in metadata},**supplied})
@@ -89,7 +91,7 @@ async def read_input(studio,identifier,revision=None):
     if not row:return None,None
     if revision is not None and revision!=row['revision']:
         raise Conflict('This Writing input changed. Open the latest revision before submitting')
-    return row,await get_json(studio.bucket,json.loads(row['payload_key']))
+    return row,normalize_genres(await get_json(studio.bucket,json.loads(row['payload_key'])))
 
 
 async def allocate_song(studio,title):

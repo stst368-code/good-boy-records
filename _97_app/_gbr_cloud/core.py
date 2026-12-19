@@ -10,6 +10,7 @@ import time
 import uuid
 
 from .codec import canonical,sha,pack,unpack,put_json,get_json,MAX_JSON
+from _gbr_genre_roots import hydrated_genres, normalize_genres
 from _gbr_render_policy import RELEASE_TEMPO_VERSION,current_release_tempo,assess,assign_requests,job_priority,requirements,pickup,KINDS
 from _gbr_preparation.project_model import validate,duration
 from _gbr_preparation.mastering import preset_catalogue
@@ -37,7 +38,8 @@ class CloudStudio:
             column=item['column_name']
             if column in row:
                 ref=json.loads(item['reference_json'])
-                row[column]=unpack(await self.bucket.read(ref['key'],MAX_JSON),ref)
+                decoded=unpack(await self.bucket.read(ref['key'],MAX_JSON),ref)
+                row[column]=hydrated_genres(column,decoded)
         return row
 
     async def task(self,identifier):
@@ -52,7 +54,7 @@ class CloudStudio:
     async def manifest(self,gid):
         row=await self.one('SELECT * FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
         if not row or not row['manifest_key']:raise KeyError('Recording has not finished uploading from its source machine')
-        return row,await get_json(self.bucket,json.loads(row['manifest_key']))
+        return row,normalize_genres(await get_json(self.bucket,json.loads(row['manifest_key'])))
 
     async def update_manifest(self,gid,head,document,extra=()):
         ref=await put_json(self.bucket,document)
@@ -655,6 +657,7 @@ class CloudStudio:
             supplied={task['id'] for task in manifest.get('task_summaries',[])}
             manifest['task_summaries']=[*manifest.get('task_summaries',[]),*[task for task in previous.get('task_summaries',[]) if task['id'] not in supplied]]
         manifest['recording']=recording
+        normalize_genres(manifest)
         ref=await put_json(self.bucket,manifest)
         head=body.get('initial_revision_id')
         if head and not await self.one("SELECT 1 FROM processing_tasks WHERE id=? AND generation_id=? AND kind='song_project'",(head,gid)):head=None

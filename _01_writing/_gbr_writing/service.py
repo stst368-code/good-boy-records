@@ -20,6 +20,8 @@ from _gbr_worker.hardware import gpu_lock
 from _gbr_worker.llama import LlamaClient, address
 from _review.reviewers import Conflict
 from _review.util import now
+from .caption_components import component_id
+from _gbr_genre_roots import canonical_root
 from .references import retrieve, prompt
 from .credits import Credits, members
 
@@ -27,6 +29,32 @@ FIELDS = {'title','lyrics','caption','story','language','cluster','style','expli
 KINDS = {'new':{'title','lyrics','caption','story'}, 'lyrics':{'lyrics'}, 'caption':{'caption'},
          'both':{'lyrics','caption'}, 'translate':{'lyrics'}}
 DEFAULTS = {'endpoint':'http://127.0.0.1:8080', 'model':'', 'temperature':0.8, 'top_p':0.95, 'max_tokens':4096}
+
+
+def read_design(path):
+    """Translate root-scoped component IDs without changing the original revision."""
+    if not path.exists():
+        return None
+    design = json.loads(path.read_text(encoding='utf8'))
+    recipe = design['recipe']
+    root = canonical_root(recipe['root'])
+    if root == recipe['root']:
+        return design
+
+    selected = design['selected']
+    ids = {uid: component_id(root, item['kind'], item['label']) for uid, item in selected.items()}
+
+    def remap(value):
+        if isinstance(value, list):
+            return [remap(item) for item in value]
+        if isinstance(value, dict):
+            return {key: item if key in ('notes', 'direction') else remap(item)
+                    for key, item in value.items()}
+        return ids.get(value, value) if isinstance(value, str) else value
+
+    design['recipe'] = {**remap(recipe), 'root': root}
+    design['selected'] = {ids[uid]: item for uid, item in selected.items()}
+    return design
 
 
 def save_design(folder, identifier, digest, designer):
@@ -297,7 +325,7 @@ class WritingService:
                 if cluster and not matches:raise ValueError('Cluster/style must match styles.csv; save the caption as an LLM template first for a new style')
                 selected = draft.get('template_ids',[])
                 preferred = next((r for r in matches if r['ID'] in selected), matches[0] if matches else None)
-                row.update(original_cluster=cluster,original_style=preferred['ID'] if preferred else '')
+                row.update(original_cluster=canonical_root(cluster),original_style=preferred['ID'] if preferred else '')
             before = catalogue.read_bytes();after = csv_bytes(before,row,source.name if source and mode == 'archive_replace' else None)
             plan = {'target':str(target),'catalogue':str(catalogue),'before_sha':sha(before),'after_csv':after.decode('utf8'),
                     'archive':str(self.root/'_01_writing/_archive'/identifier/source.name) if source and mode == 'archive_replace' else None,
@@ -415,7 +443,7 @@ class WritingService:
                 raw = snapshot.read_bytes()
             from _gbr_database.caption_notes import notes
             design = history / ((revision or current) + '.json')
-            return {'designer': json.loads(design.read_text(encoding='utf8')) if design.exists() else None,
+            return {'designer': read_design(design),
                     'id':identifier,'current':current,'revision':revision or current,
                     'caption':raw.decode('utf-8-sig'),'note':notes(self.review.db).get((identifier,revision or current),''),
                     'metadata':{'cluster':row['cluster'],'version':row.get('version') or row.get('template_version') or
@@ -450,7 +478,7 @@ class WritingService:
             if not plan:
                 before = catalogue.read_bytes();rows = list(csv.DictReader(io.StringIO(before.decode('utf-8-sig'))))
                 if any(r['ID'] == template_id for r in rows) or target.exists():raise ValueError('Template ID or file already exists')
-                row = {'ID':template_id,'cluster':values['cluster'],'style_primary':values['style'],
+                row = {'ID':template_id,'cluster':canonical_root(values['cluster']),'style_primary':values['style'],
                        'template':template_folder+'/'+template_id+'.txt','template_source':source,**(extra or {})}
                 # Styles uses ID rather than filename; retain every existing row byte.
                 names = next(csv.reader(io.StringIO(before.decode('utf-8-sig'))));out = io.StringIO(newline='')
