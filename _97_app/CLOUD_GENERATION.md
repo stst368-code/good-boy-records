@@ -55,20 +55,21 @@ remain queued while compatible workers are offline. Expired leases can be
 reclaimed, and an old attempt cannot commit a second take.
 
 In Cloud Studio, open **Generation** to save or edit a Writing input and queue
-takes. From desktop Generation, select **Host this generation in Cloud Studio**
-to hand the resolved production recipes to that same queue. Check or assign jobs
+takes. Desktop Generation sends resolved production recipes to that same
+queue automatically. Check or assign jobs
 from **Workers → Jobs**. Studio records every completed take in private Cloud
 Review and its generation ledger.
 
 ## Legacy Desktop controller
 
 **Desktop controller:** open **Desktop** in hosted Studio to queue generation,
-review recordings and control a configured local ComfyUI launcher. Full
-generated recordings stay on the desktop. Playback uses authenticated byte
+review recordings and control a configured local ComfyUI launcher. New
+production recordings delivered by this controller go to private R2 after
+rendering and verification. Worker-only playback uses authenticated byte
 ranges buffered briefly in private R2 and removed after delivery. D1 holds the
 commands, progress and controller presence. The desktop must be online for
-mobile review and remote generation
-control. Promoted recordings retain the existing automated Preparation → D1/R2
+worker-only playback and for this legacy queue to dispatch its jobs.
+Promoted recordings retain the existing automated Preparation → D1/R2
 bundle sync, after which downloaded/manual phone Preparation can work offline.
 
 The Desktop tab retains the legacy controller for the original desktop-only
