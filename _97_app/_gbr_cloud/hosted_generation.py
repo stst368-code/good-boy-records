@@ -95,7 +95,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
         from .hosted_inputs import recipe
         state,_=await stored(studio)
         caption=document(state,caption_selection['id'],caption_selection['revision'])
-        metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster']}
+        metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster'],'style':caption['metadata'].get('style','')}
         incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
         incoming['caption_selection']=caption_selection
 

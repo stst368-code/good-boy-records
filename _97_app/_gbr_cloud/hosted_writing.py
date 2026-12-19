@@ -78,14 +78,14 @@ def document(state,identifier,revision=None):
         if not entry:raise KeyError('Caption version not found')
         return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],
                 'settings':imported_settings(entry['caption']),'designer':entry.get('designer'),'note':entry.get('note',''),
-                'metadata':{'cluster':record['root'],'version':record['version'],'source':'custom'},
+                'metadata':{'cluster':record['root'],'version':record['version'],'source':'custom','style':', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record['root']},
                 'versions':[{'id':k,'saved_at':v['saved_at']} for k,v in record['versions'].items() if k!=current]}
     path=base/row['template'].replace('\\','/');raw=path.read_bytes();current=sha(raw)
     if revision and revision!=current:raise Conflict('Caption reference changed')
     return {'id':identifier,'current':current,'revision':current,'caption':raw.decode('utf-8-sig'),
             'settings':imported_settings(raw.decode('utf-8-sig')),'designer':None,'note':'','versions':[],
             'metadata':{'cluster':row['cluster'],'version':row.get('version') or row['style_primary'],
-                        'source':'official' if row['template_source']=='minimax' else 'custom'}}
+                        'source':'official' if row['template_source']=='minimax' else 'custom','style':row['style_primary']}}
 
 def listing(state):
     base,rows=folder(state)

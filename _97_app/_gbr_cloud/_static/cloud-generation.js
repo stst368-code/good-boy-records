@@ -174,7 +174,7 @@ export function initHostedGeneration({send}){
   editing=value;writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
   await versions(value.id);writingStatus.textContent='Editing revision '+value.revision+'.';
  });
- function loadFields(value){for(const name of ['title','song_id','variant_id','style','language','lyrics','caption','version_name','version_note'])writing.elements[name].value=value.metadata[name]||'';writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));}
+ function loadFields(value){for(const name of ['title','song_id','variant_id','cluster','style','language','lyrics','caption','version_name','version_note'])writing.elements[name].value=value.metadata[name]||'';writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));}
  async function versions(id){const result=await send(url+'/inputs/'+encodeURIComponent(id)+'/versions');options(q('hostedWritingRevision'),result.versions.map(row=>[String(row.revision),'Revision '+row.revision+' · '+new Date(row.created_at).toLocaleString()]));q('hostedWritingRevision').value=String(result.current);q('hostedWritingRevision').disabled=false;}
  q('hostedWritingRevision').onchange=async()=>{if(!editing)return;if(!confirm('Load this saved revision? Unsaved edits will be replaced. Saving creates a new revision.')){q('hostedWritingRevision').value=String(editing.viewed_revision||editing.revision);return;}try{const value=await send(url+'/inputs/'+editing.id+'/versions/'+q('hostedWritingRevision').value);loadFields(value);editing=value;writingStatus.textContent='Viewing revision '+value.viewed_revision+'; save to create a new revision.';}catch(error){writingStatus.textContent=error.message;}};
  q('hostedNewVariant').onclick=action(writing,writingStatus,async()=>{
@@ -202,7 +202,7 @@ export function initHostedGeneration({send}){
     const use=document.createElement('button');use.type='button';use.textContent='Use live caption in this song';use.onclick=()=>{
      const text=q('captionLibraryText').value;if(!text.trim())return;
      if(writing.elements.caption.value&&!confirm('Replace the song’s current caption with the live caption?'))return;
-     writing.elements.caption.value=text;writing.elements.caption.dispatchEvent(new Event('input',{bubbles:true}));writingStatus.textContent='Caption copied into song. Save the Writing input.';
+     writing.elements.caption.value=text;writing.elements.cluster.value=q('captionCluster').value;writing.elements.caption.dispatchEvent(new Event('input',{bubbles:true}));writingStatus.textContent='Caption copied into song. Save the Writing input.';
     };q('cloudCaptionDesigner').before(use);
    }
    designer.configure(await send('/writing/authoring'));await recipes();
