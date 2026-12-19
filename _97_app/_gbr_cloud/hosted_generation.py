@@ -160,11 +160,25 @@ async def queue_rows(studio,devices):
         CASE WHEN r.status='running' AND q.lease_until>? THEN 'running' ELSE 'waiting' END status,
         CASE WHEN q.lease_until>? THEN q.worker_id END worker_id,q.priority,
         CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END target_worker_id,
-        r.template_sha256 workflow_sha256,q.progress_json,json_extract(q.progress_json,'$.phase') detail
+        r.template_sha256 workflow_sha256,q.progress_json,json_extract(q.progress_json,'$.phase') detail,
+        json_extract(r.effective_json,'$.duration') duration,json_extract(r.effective_json,'$.sampler_steps') steps,
+        (SELECT a.started_at FROM generation_attempts a WHERE a.id=q.attempt_id) attempt_started_at
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id
         WHERE r.status IN ('queued','running')
         ORDER BY status<>'running',q.priority DESC,b.created,q.ordinal LIMIT 500""",(stamp,stamp))
+    # Estimate against finished takes on this specific worker and workflow,
+    # scaled by matching requested audio duration and sampling steps.
+    timings=await studio.db.all("""SELECT q.worker_id,r.template_sha256,
+        avg((julianday(r.completed_at)-julianday(a.started_at))*86400.0 /
+            (json_extract(r.effective_json,'$.duration')*json_extract(r.effective_json,'$.sampler_steps'))) factor,
+        count(*) samples
+        FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+        JOIN generation_attempts a ON a.id=q.attempt_id WHERE r.status='succeeded' AND a.status='succeeded'
+        AND r.completed_at>a.started_at AND json_extract(r.effective_json,'$.duration')>0
+        AND json_extract(r.effective_json,'$.sampler_steps')>0
+        GROUP BY q.worker_id,r.template_sha256""")
+    factors={(t['worker_id'],t['template_sha256']):t for t in timings}
     for row in rows:
         workflow=row.pop('workflow_sha256')
         row['editable']=row['status']=='waiting'
@@ -172,6 +186,18 @@ async def queue_rows(studio,devices):
         row['progress']=json.loads(row.pop('progress_json') or '{}')
         row['options']=[{'id':node['id'],'warnings':[]} for node in devices
                         if node.get('music_workflow')==workflow and node.get('generation_online') and 'music_generation' in node.get('capabilities',[])]
+        if row['status']=='running':
+            row['started_at']=row['attempt_started_at'] or row['started_at']
+            timing=factors.get((row['worker_id'],workflow))
+            if timing and timing['factor'] and row['duration'] and row['steps']:
+                row['progress']['estimated_seconds']=round(timing['factor']*row['duration']*row['steps'])
+                row['progress']['eta_samples']=timing['samples']
+        elif row['target_worker_id'] and not any(o['id']==row['target_worker_id'] for o in row['options']):
+            row['detail']='Assigned worker unavailable or excluded. Choose Automatic or another worker.'
+        elif not row['options']:
+            row['detail']='No live enabled worker with this music workflow.'
+        else:
+            row['detail']='Waiting for a compatible worker to become available.'
     return rows
 
 

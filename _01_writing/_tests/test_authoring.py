@@ -420,3 +420,9 @@ def test_caption_import_review_and_recoverable_source(app):
     assert saved['id']
     loaded=f.client.get('/api/writing/caption-library/'+saved['id']).json()
     assert loaded['designer']['recipe']['imported']['original']==pasted
+    palette=f.client.get('/api/writing/caption-palette',params={'root':'Rock','source':'custom'}).json()
+    assert next(row for row in palette if row['id']==brick['id'])['occurrences']>0
+    uncertain=post(f,'caption-import',{'text':'Global Metadata\nBasic Attributes: Rock. 110 BPM or 130 BPM.\nArrangement\nPrimary: acustic guitar.','root':'Rock'})
+    assert uncertain['recipe']['tempo'] is None
+    assert not uncertain['recipe']['instruments']
+    assert any(span['status']=='partial' and span['choices'] for span in uncertain['spans'])

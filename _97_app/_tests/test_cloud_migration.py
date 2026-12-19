@@ -366,3 +366,19 @@ def test_hosted_cancel_and_worker_dedication(cloud):
         assert owner.post('/api/cloud-generation/batches/'+batch+'/cancel',json={}).is_success
         details=owner.get('/api/cloud-generation/batches/'+batch).json()
         assert details['status']=='cancelled' and all(r['status']=='cancelled' for r in details['jobs'])
+
+
+def test_desktop_hosted_discovery_never_claims_remote_pod():
+    sys.path.insert(0,str(ROOT/"_99_tools/_workers_infdit"))
+    sys.path.insert(0,str(ROOT/"_02_generation"))
+    from _gbr_cloud.generation_worker import discovered_comfy_url
+    from _gbr_generation.workers import Workers
+    registry=Workers(SimpleNamespace())
+    local={'id':'local','enabled':True,'connection':{'backend':'comfyui','address':'http://127.0.0.1:8188'},
+           'status':{'online':True,'compatible':True,'busy':False}}
+    remote={**local,'id':'runpod|remote','runpod':{'eligible':True,'auto_allocate':True},
+            'connection':{'backend':'comfyui','address':'https://remote.example'}}
+    registry.list=lambda:[remote,local]
+    assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True)==local['connection']['address']
+    registry.list=lambda:[remote]
+    assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True) is None

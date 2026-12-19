@@ -1,0 +1,87 @@
+"""Cloud-only worker management, with no connected desktop controller."""
+import argparse
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path[:0]=[str(ROOT),str(ROOT/'_97_app'),str(Path(__file__).parent)]
+from test_cloud import cloud,device,run,Bucket
+from _gbr_cloud.api import create_app
+from _gbr_cloud.auth import password_hash
+from _gbr_cloud.client import Client
+from _gbr_cloud.hosted_generation import music_workflow
+from cloud_commands import build
+
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);args=parser.parse_args()
+    from fastapi.responses import FileResponse,Response
+    from playwright.sync_api import sync_playwright,expect
+    import uvicorn
+    with tempfile.TemporaryDirectory() as temporary:
+        folder=Path(temporary);fixture=cloud.__wrapped__(folder);core,_=next(fixture)
+        worker,token=device(core,'RunPod A40')
+        old,_=device(core,'RunPod old')
+        run(core.db.batch([('UPDATE gbr_cloud_devices SET last_seen=0 WHERE id=?',(old,))]))
+        public=build(folder/'build')/'public'
+        async def assets(path):
+            file=(public/path).resolve()
+            return FileResponse(file) if file.is_relative_to(public.resolve()) and file.is_file() else Response(status_code=404)
+        app=create_app(core.db,core.bucket,secret='ui-test',password=password_hash('ui-test-password-only'),assets=assets,public=Bucket())
+        sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='error',loop='asyncio'))
+        thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()
+        try:
+            deadline=time.monotonic()+10
+            while not server.started and time.monotonic()<deadline:time.sleep(.05)
+            assert server.started
+            url=f'http://127.0.0.1:{port}'
+            pod=Client(url,token)
+            info={'gpu':'NVIDIA A40','workflow_sha256':music_workflow()['sha256']}
+            assert pod.request('/api/cloud-generation/claim',info)['job'] is None
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+                page=browser.new_page(viewport={'width':1440,'height':900});errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)));page.on('dialog',lambda dialog:dialog.accept())
+                page.goto(url);page.locator('#loginPassword').fill('ui-test-password-only');page.locator('#loginForm button').click()
+                page.locator('#workersButton').click()
+                workspace=page.locator('#cloudWorkersDialog')
+                expect(workspace).to_be_visible()
+                expect(workspace.get_by_role('row').filter(has_text='RunPod old')).to_have_count(0)
+                device_row=workspace.locator('#cloudWorkerOverview').get_by_role('row').filter(has_text='RunPod A40')
+                expect(device_row).to_be_visible()
+                device_row.get_by_label('Dedicate RunPod A40').select_option('music_generation')
+                expect(device_row.get_by_label('Dedicate RunPod A40')).to_have_value('music_generation')
+                device_row.get_by_label('Enable RunPod A40').uncheck()
+                expect(device_row).to_contain_text('Disabled')
+                device_row.get_by_label('Enable RunPod A40').check()
+                expect(device_row).not_to_contain_text('Disabled')
+                page.locator('#cloudGenerationTab').click()
+                input_id=page.evaluate("""async()=>{const r=await fetch('/api/cloud-generation/inputs',{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify({title:'Worker browser test',caption:'Guitar',lyrics:'Verse',style:'Rock',expected_revision:0})});return (await r.json()).id;}""")
+                batch=uuid.uuid4().hex
+                assert page.evaluate("""async([id,batch])=>{const r=await fetch('/api/cloud-generation/batches',{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify({id:batch,input:id,revision:1,repetitions:2})});return r.ok;}""",[input_id,batch])
+                page.locator('#workersButton').click()
+                job=workspace.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Worker browser test').first
+                expect(job).to_contain_text('waiting')
+                job.get_by_label('Assign',exact=False).select_option(worker)
+                expect(job.get_by_label('Assign',exact=False)).to_have_value(worker)
+                active=pod.request('/api/cloud-generation/claim',info)['job']
+                pod.request('/api/cloud-generation/jobs/'+active['run_id']+'/progress',{'progress':{'phase':'comfy_generating','step':12,'steps':30}},headers={'X-GBR-Lease':active['lease']})
+                active_row=workspace.locator('[data-job-key="cloud|'+active['run_id']+'"]')
+                expect(active_row).to_contain_text('12 / 30 steps',timeout=12000)
+                active_row.get_by_role('button',name='Cancel',exact=True).click()
+                expect(active_row).to_have_count(0)
+                page.set_viewport_size({'width':390,'height':844})
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                assert not errors,errors
+                browser.close()
+        finally:server.should_exit=True;thread.join(timeout=5);fixture.close()
+    print('Cloud worker page, dedication, live progress, cancellation and mobile passed.')
+
+
+if __name__=='__main__':main()

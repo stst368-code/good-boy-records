@@ -199,6 +199,10 @@ def main(command,arguments):
         parser.add_argument('--comfy-url',default='http://127.0.0.1:8188')
         parser.add_argument('--once',action='store_true')
         args=parser.parse_args(arguments)
+        from urllib.parse import urlsplit
+        parsed=urlsplit(args.comfy_url)
+        if parsed.scheme not in {'http','https'} or parsed.hostname not in {'127.0.0.1','localhost','::1'} or parsed.username or parsed.password:
+            raise ValueError('Run the hosted generation agent on the ComfyUI machine itself with a loopback URL. Each RunPod needs its own paired identity.')
         from _gbr_cloud.generation_worker import run
         try:run(DEVICE,RUNTIME/'cloud-generation',args.comfy_url,once=args.once)
         except KeyboardInterrupt:return 130

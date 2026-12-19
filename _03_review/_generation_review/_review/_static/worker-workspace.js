@@ -180,7 +180,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     const elapsed=job.started_at?Math.max(0,(Date.now()-Date.parse(job.started_at))/1000):null;
     const time=s=>Math.floor(s/60)+'m '+Math.floor(s%60)+'s';
     if(Number.isFinite(elapsed))state.append(element('small',time(elapsed)+' elapsed'));
-    if(Number.isFinite(p.estimated_seconds)&&Number.isFinite(elapsed))state.append(element('small','Estimated remaining: '+time(Math.max(0,p.estimated_seconds-elapsed))));
+    if(Number.isFinite(p.estimated_seconds)&&Number.isFinite(elapsed))state.append(element('small','Estimated remaining: '+time(Math.max(0,p.estimated_seconds-elapsed))+(p.eta_samples?' · '+p.eta_samples+' past jobs':'')));
     else state.append(element('small','ETA unavailable'));
    }
    const assignment=row.insertCell(),priorityCell=row.insertCell(),owner=workers.find(w=>w.key===job.workerKey);

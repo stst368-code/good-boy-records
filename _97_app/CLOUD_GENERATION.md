@@ -97,8 +97,8 @@ No pod is created or stopped by this implementation.
 
 ### Desktop controller mode
 
-When the desktop is online, prefer using its existing Generation and Review
-controllers. An authenticated outbound connection can let the phone submit
+For legacy desktop-only jobs, use its existing Generation and Review
+controllers. New hosted jobs should use the cloud-owned queue instead. An authenticated outbound connection can let the phone submit
 generation jobs, view progress and record reviews without exposing Windows
 ports. The desktop can dispatch both its local GPU and its existing RunPod
 workers, receive their outputs and keep the complete source recordings locally.
@@ -257,3 +257,5 @@ preview at that point and uses the start for older releases. To add a point
 to an existing release without uploading audio again, use **Save preview
 point** in desktop Library or **Save website POI only** when editing the
 published recording in Cloud Studio.
+
+Job details show actual reported stage/step counts, elapsed time and a historical ETA where comparable completed jobs exist. Waiting jobs explain unavailable assignments or missing capabilities. A cloud generation agent must point to its own loopback ComfyUI; a remote proxy address would misreport device ownership.

@@ -67,6 +67,7 @@ export function captionImporter(panel,{api,apply,roots,origin,currentRoot,toast}
       const card=node(issues,'article',null,'cd-import-issue');
       node(card,'strong',chars.slice(span.start,span.end).join(''));
       node(card,'small',human(span.field)+' · '+(span.status==='partial'?'Review match':'Caption-only'));
+      if(span.status==='partial'&&!span.choices?.length)node(card,'small','Edit the pasted wording or set this value on the form after Apply.');
       if(span.choices?.length){
         const select=document.createElement('select');select.setAttribute('aria-label','Resolve '+span.label);
         select.add(new Option('Keep as caption-only text',''));

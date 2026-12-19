@@ -107,9 +107,24 @@ def library(folder, root, source='both'):
     for row in manual:
         if row['root']!=root:continue
         uid=component_id(root,row['kind'],row['label'])
-        if uid in items:
-            items[uid]={**items[uid],'sources':sorted(set(items[uid]['sources'])|{'custom'})}
-        else:items[uid]={'id':uid,'kind':row['kind'],'label':row['label'],'sources':['custom'],'evidence':[]}
+        kind,label=row['kind'],row['label']
+        item=items.get(uid,{'id':uid,'kind':kind,'label':label,'sources':[],'evidence':[]})
+        refs=list(item['evidence'])
+        pattern=re.compile(r'(?<!\w)'+re.escape(normal(label))+r'(?!\w)')
+        for template_id,template in data['templates'].items():
+            if template['source']!='custom':continue
+            for field,sentences in template['sentences'].items():
+                if kind.startswith('phrase.') and kind!='phrase.'+field:continue
+                if kind not in FIELDS.get(field,()) and not kind.startswith('phrase.') and not (kind=='style' and field=='basic') and not (kind=='layer' and field=='secondary'):continue
+                for i,sentence in enumerate(sentences):
+                    if kind.startswith('phrase.'):
+                        matched=normal(sentence)==normal(label)
+                    else:
+                        match=pattern.search(normal(sentence))
+                        matched=bool(match and not NEGATIVE.search(normal(sentence)[:match.start()]))
+                    ref=(template_id,field,i)
+                    if matched and ref not in refs:refs.append(ref)
+        items[uid]={**item,'sources':sorted(set(item['sources'])|{'custom'}),'evidence':refs}
     return {**data,'components':items}
 
 

@@ -476,17 +476,40 @@ class CloudStudio:
             JOIN processing_tasks t ON t.id=d.task_id JOIN generations g ON g.id=t.generation_id
             JOIN songs s ON s.id=g.song_id WHERE t.status IN ('waiting','queued','running')
             ORDER BY t.status<>'running',coalesce(json_extract(d.request_json,'$.priority'),0) DESC,t.rowid''')
+        history=await self.db.all("""SELECT worker_id,kind,count(*) samples,
+            avg((finished_at-started_at)/json_extract(requirements_json,'$.duration')) factor
+            FROM gbr_cloud_worker_runs WHERE status='done' AND finished_at>started_at
+            AND json_extract(requirements_json,'$.duration')>0 GROUP BY worker_id,kind""")
+        estimates={(r['worker_id'],r['kind']):r for r in history}
         for row in rows:
             required=json.loads(row.pop('request_json'))
             row.update(priority=required.get('priority',0),target_worker_id=required.pop('target_device_id',None),
                        progress=json.loads(row.pop('telemetry_json') or '{}'), options=[],
                        cancellable=True)
             row['detail']=row['progress'].get('message') or row['progress'].get('phase')
+            if row['status']=='running':
+                timing=estimates.get((row['worker_id'],row['kind']))
+                if timing and timing['factor']:
+                    row['progress']['estimated_seconds']=round(timing['factor']*required['duration'])
+                    row['progress']['eta_samples']=timing['samples']
+                elif required['capability']!='audio_render':
+                    # An audio encode benchmark is not an alignment/video ETA.
+                    row['progress'].pop('estimated_seconds',None)
             if row['status']=='waiting':
+                reasons=[]
                 for device in devices:
                     verdict=assess(device,{k:v for k,v in required.items() if k!='target_device_id'})
                     if verdict['eligible'] and device['processing_online']:
                         row['options'].append({'id':device['id'],'warnings':verdict['warnings']})
+                    elif device['processing_online'] and required['capability'] in device.get('reported_capabilities',[]):
+                        reasons.extend(verdict['reasons'])
+                if row['pickup']=='automatic':
+                    if row['target_worker_id'] and not any(o['id']==row['target_worker_id'] for o in row['options']):
+                        row['detail']='Assigned worker unavailable or excluded. Choose Automatic or another worker.'
+                    elif not row['options']:
+                        row['detail']='; '.join(dict.fromkeys(reasons)) or 'No live enabled worker reports '+required['capability'].replace('_',' ')+'.'
+                    elif all(o['warnings'] for o in row['options']) and not row['allow_low_power']:
+                        row['detail']='Eligible workers require low-power override or more resources.'
         from .hosted_generation import queue_rows
         return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)]}
 
