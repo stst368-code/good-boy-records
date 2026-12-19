@@ -78,6 +78,32 @@ def test_mixed_showcase_import_preserves_public_ids_formats_sources_and_room(pub
     assert review.db.all("SELECT id FROM processing_tasks WHERE kind='library_import'")==before
 
 
+def test_recording_filename_does_not_override_showcase_composition_title(publication,tmp_path):
+    _,_,publisher,_,_,_,_=publication
+    master=publisher.root/'_01_writing/_built/track_list.csv'
+    audio_file=tmp_path/'a-golden-life'/'a-golden-life.flac'
+    audio_file.parent.mkdir()
+    sidecar=audio_file.with_suffix('.yaml')
+    sidecar.write_text('title: so-stupid\n',encoding='utf-8')
+    item={'source':str(audio_file),'title':'a-golden-life','files':[str(sidecar)]}
+    original='song_id,song_name,filename\n1,a-golden-life,a-golden-life.yaml\n'
+    master.write_text(original,encoding='utf-8')
+
+    _,_,unmatched,notes,_=publisher.library_import.normalise(item)
+    assert unmatched['title']=='so-stupid' and 'song_id' not in unmatched
+    assert any(note.startswith('Master song identity unavailable') for note in notes)
+
+    master.write_text(original+'4,so-stupid,so-stupid.yaml\n',encoding='utf-8')
+    _,_,matched,_,_=publisher.library_import.normalise(item)
+    assert matched['song_id']==4
+
+    _,_,path_only,_,_=publisher.library_import.normalise({**item,'files':[]})
+    assert path_only['song_id']==1
+
+    _,_,selected,_,_=publisher.library_import.normalise({**item,'decision':{'song_id':'1'}})
+    assert selected['song_id']==1
+
+
 def test_import_consolidates_an_existing_reviewed_recording_without_faking_reviews(publication,tmp_path):
     review,prep,publisher,store,gid,source,raw=publication
     old=tmp_path/'porto-showcase';old.mkdir();copy=old/'same-song.flac';shutil.copyfile(source,copy);copy.with_suffix('.yaml').write_bytes(raw)

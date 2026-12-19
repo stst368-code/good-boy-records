@@ -344,7 +344,12 @@ class LibraryImport:
                 notes.append(key+' exact checkpoint suffix restored')
         master=self.p.root/'_01_writing/_built/track_list.csv'
         songs=list(csv.DictReader(master.open(encoding='utf-8-sig',newline=''))) if master.is_file() else []
-        candidates={name_key(meta.get('title')),name_key(track.get('displayTitle')),name_key(track.get('composition')),name_key(source.parent.name),name_key(source.stem)}
+        sidecar_title=meta.get('title') if file is not None or raw_override is not None else None
+        candidates={name_key(title) for title in (sidecar_title,track.get('displayTitle'),track.get('composition'))}-{''}
+        # A historical filename can belong to another song. Only use paths
+        # when the sidecar and public catalogue provide no composition title.
+        if not candidates:
+            candidates={name_key(source.parent.name),name_key(source.stem)}-{''}
         matches=[]
         for row in songs:
             aliases={name_key(row.get('song_name')),name_key(Path(row.get('filename') or '').stem)}- {''}
