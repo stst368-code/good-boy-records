@@ -20,6 +20,7 @@ export function initImportReview({q,api,toast,esc,onFinished}){
   q('libraryImportProgress').max=state.items?.length||1;
   q('libraryImportProgress').value=state.completed||0;
   q('libraryImportStart').disabled=running||complete;
+  q('libraryImportPause').hidden=!running;
   q('libraryImportStart').textContent=state.items?.length?'Run reviewed imports / retry':'Scan and import showcase';
   q('libraryImportFinish').hidden=!state.ready_to_finish;
   if(complete)onFinished();
@@ -107,6 +108,7 @@ export function initImportReview({q,api,toast,esc,onFinished}){
   panel.hidden=true;++request;
   show(await api(endpoint,{directory:path.value,synchronise:q('libraryImportSync').checked}));
  });
+ q('libraryImportPause').onclick=guard(async()=>{await api(endpoint+'/pause',{});q('libraryImportStatus').textContent='Pause requested after the current recording.';});
  q('libraryImportFinish').onclick=guard(async()=>show(await api(endpoint+'/finish',{})));
  return show;
 }

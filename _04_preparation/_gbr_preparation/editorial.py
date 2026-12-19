@@ -130,6 +130,26 @@ def validate_lyrics(data, baseline, duration):
     return annotate(result)
 
 
+def validate_light_fade(value,length):
+    if not isinstance(value,dict) or set(value)-{'start','strength','curve','source','smoothing','sensitivity','fade_only','envelope'}:
+        raise ValueError('Invalid lighting fade')
+    curve=value.get('curve','linear');source=value.get('source','mix')
+    if curve not in ('linear','exponential','logarithmic','waveform') or source not in ('mix','vocals','accompaniment'):
+        raise ValueError('Invalid lighting curve or audio source')
+    fade_only=value.get('fade_only',True)
+    if type(fade_only) is not bool:raise ValueError('Invalid fade direction')
+    result={'start':number(value.get('start',0),0,length,'fade start'),
+            'strength':number(value.get('strength',1),0,1,'fade strength'),
+            'curve':curve,'source':source,'fade_only':fade_only,
+            'smoothing':number(value.get('smoothing',.25),.03,2,'waveform smoothing'),
+            'sensitivity':number(value.get('sensitivity',1),.1,3,'waveform sensitivity')}
+    if curve=='waveform' and 'envelope' in value:
+        envelope=value['envelope']
+        if not isinstance(envelope,list) or not 2<=len(envelope)<=128:raise ValueError('Invalid lighting envelope')
+        result['envelope']=[number(item,0,1,'envelope level') for item in envelope]
+    return result
+
+
 def lighting(data, features):
     sensitivity=number(data.get('sensitivity',1),.25,3,'light sensitivity')
     duration=features['duration'];sections=[]
@@ -141,6 +161,8 @@ def lighting(data, features):
         label=section.get('label','')
         if not isinstance(label,str) or len(label)>200:raise ValueError('Invalid section label')
         sections.append({'start':start,'end':end,'boost':number(section.get('boost',1),0,3,'section boost'),'label':label})
+        if section.get('fade'):
+            sections[-1]['fade']=validate_light_fade(section['fade'],end-start)
     if len(sections)>200:raise ValueError('At most 200 light sections per recording')
     events=[];previous=0.;last=-10.
     for frame in features['frames']:

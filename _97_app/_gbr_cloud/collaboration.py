@@ -85,7 +85,13 @@ def router(studio,body,media):
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
             'all':'1=1',
-            'unreviewed':'r.revision IS NULL AND legacy.id IS NULL AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0',
+            'unreviewed':"""r.revision IS NULL AND legacy.id IS NULL
+                AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0
+                AND coalesce(json_extract(c.source_json,'$.recording.released_audio'),0)=0
+                AND NOT EXISTS(SELECT 1 FROM generations published
+                    JOIN publishing_selection public ON public.generation_id=published.id
+                    JOIN audio recording ON recording.id=published.audio_id
+                    WHERE public.status='published' AND recording.pcm_sha256=a.pcm_sha256)""",
             'reviewed':'r.revision IS NOT NULL OR legacy.id IS NOT NULL',
             'bookmarked':'coalesce(q.bookmarked,bm.generation_id IS NOT NULL)=1',
             'skipped':'q.skipped=1',

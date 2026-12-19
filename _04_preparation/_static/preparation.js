@@ -1,3 +1,4 @@
+import {showDownloads} from '/static/track-downloads.js';
 import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
 import {initWorkbench} from './workbench.js';
@@ -8,7 +9,7 @@ export function initPreparation({api,toast,access=null}){
  root.innerHTML=`
  <header class="prep-heading prep-page-heading">
   <h1>Preparation</h1>
-  <div class="prep-header-actions"><button id="prepBackLibrary" hidden>Back to Library</button><button id="prepRefresh" class="secondary">Refresh tracks</button></div>
+  <div class="prep-header-actions"><button id="prepBackLibrary" hidden>Back to Library</button><button id="prepDownload" type="button" class="secondary">Download</button><button id="prepRefresh" class="secondary">Refresh tracks</button></div>
  </header>
  <div class="prep-project-bar"><label>Recording<select id="prepProject"></select></label><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label></div>
  <p id="prepNotice" role="status"></p>
@@ -93,6 +94,7 @@ export function initPreparation({api,toast,access=null}){
    </div>
    <p id="prepReleaseAudio" class="prep-note"></p>
    <button id="prepFlagForPublishing" class="secondary" type="button" hidden>Flag for publishing</button>
+   <button id="prepPublishPoi" type="button" class="secondary" hidden>Save website POI only</button>
    <button id="prepComplete" class="primary">Finish & publish</button>
   </section>
   <details id="prepYamlDetails" class="prep-yaml">
@@ -347,6 +349,7 @@ export function initPreparation({api,toast,access=null}){
  const privateBookmark = p => p?.bookmarked && p.status==='not_selected';
  function updatePublishButton(p) {
   const canFlag=can('flag')&&cloudProjects&&p?.ready&&privateBookmark(p);
+  q('prepPublishPoi').hidden=!libraryMode||!cloudProjects||!can('edit_published');
   q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
   q('prepComplete').hidden=Boolean(canFlag)||!can(libraryMode?'edit_published':'publish');
   q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing first':'';
@@ -595,10 +598,18 @@ export function initPreparation({api,toast,access=null}){
    toast('Flagged for publishing.');
   }finally{flagging.delete(id);updatePublishButton(project());}
  });
+ q('prepDownload').onclick=()=>showDownloads(selected);
+ q('prepPublishPoi').onclick=handle(async()=>{
+  const poi=timeline.poiSeconds();
+  if(poi==null)throw Error('Set the Point of Interest on the timeline first.');
+  await api(`/releases/library/recordings/${encodeURIComponent(selected)}/poi`,{poi,visibility:q('prepReleaseVisibility').value});
+  toast('Website preview point updated.');
+ });
  q('prepComplete').onclick=handle(async()=>{
   if(!timeline.canSwitch())throw Error('Wait for the current song save to finish');
   timeline.releaseReady();
   const id=selected,sequence=openSequence,published=libraryMode,onBack=back;
+  if(!published&&timeline.poiSeconds()==null)throw Error('Set and save the Point of Interest before publishing.');
   if(!can(published?'edit_published':'publish')||completing.has(id)||privateBookmark(project()))return;
   const options={master_id:timeline.artifact()||null,artwork_id:q('prepReleaseArtwork').value||null,
    include_flac:q('prepIncludeFlac').checked,visibility:q('prepReleaseVisibility').value};

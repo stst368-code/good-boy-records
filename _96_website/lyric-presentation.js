@@ -94,7 +94,7 @@
         cur.style.transform='translate3d(0,'+(-shift)+'px,0)';cur.style.setProperty('--lyric-shift',cur.style.transform);
       }
     }
-    function render(data,time,duration,{mode='none',visible={},censor=scope.GBRCensor,force=false}={}){
+    function render(data,time,duration,{mode='none',visible={},contrast=1,censor=scope.GBRCensor,force=false}={}){
       const revision=censor?.revision||censor?.data?.revision||'';
       if(source!==data||mask?.mode!==mode||mask?.revision!==revision){
         source=data;const words=Object.values(data).flatMap(lane=>lane.lines.flatMap(line=>line.words||[]));
@@ -125,7 +125,7 @@
           const position=(time-Number(word.start))/(Number(word.end)-Number(word.start));
           span.querySelectorAll('.word-part').forEach(piece=>{const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start)),progress=Math.max(0,Math.min(1,fraction));
             const emphasis=Math.max(0,Math.min(2,Number(part.emphasis??100)/100)),active=i===state.word&&fraction>=0&&fraction<1;
-            const brightness=active?1+(emphasis-1)*Math.min(1,progress*4):1;
+            const brightness=active?Math.max(0,1+(emphasis-1)*contrast*Math.min(1,progress*4)):1;
             piece.style.setProperty('--part-progress',(100*progress)+'%');
             piece.style.setProperty('--part-brightness',brightness.toFixed(3));
             piece.style.setProperty('--part-glow',Math.max(0,(brightness-1)*5).toFixed(2)+'px');});

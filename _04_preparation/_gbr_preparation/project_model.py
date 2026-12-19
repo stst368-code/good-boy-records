@@ -71,7 +71,7 @@ def validate(project, source_duration, baseline):
     from .editorial import validate_lyrics
     from .mastering import validate_effects
     from .mastering import mix_recipe
-    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts','alignment_task_id','artwork_layers','tempo'}:
+    if not isinstance(project, dict) or set(project)-{'version','segments','sounds','words','approved','mix','artwork_id','language','lighting','stem_task_id','vocal_cuts','alignment_task_id','artwork_layers','tempo','lyric_contrast','poi'}:
         raise ValueError('Invalid song project')
     if project.get('version') != 1:
         raise ValueError('Unsupported song project version')
@@ -114,6 +114,10 @@ def validate(project, source_duration, baseline):
     tempo = validate_tempo(project.get('tempo'), total)
     if tempo:
         result['tempo'] = tempo
+    if 'lyric_contrast' in project:
+        result['lyric_contrast'] = number(project['lyric_contrast'], 0, 2, 'lyric illumination contrast')
+    if project.get('poi') is not None:
+        result['poi'] = number(project['poi'], 0, max(0,total-.001), 'point of interest')
     sounds = project.get('sounds', [])
     if not isinstance(sounds,list) or len(sounds)>MAX_SOUNDS:
         raise ValueError('Use up to 128 sound clips per song')
@@ -183,13 +187,16 @@ def validate(project, source_duration, baseline):
     cues=light.get('cues',[])
     if not isinstance(cues,list) or len(cues)>200:raise ValueError('Use up to 200 lighting cues')
     for cue in cues:
-        if not isinstance(cue,dict) or set(cue)-{'segment_id','at','offset','duration','boost','label'}:
+        if not isinstance(cue,dict) or set(cue)-{'segment_id','at','offset','duration','boost','label','fade'}:
             raise ValueError('Invalid light cue')
         anchor=cue.get('segment_id')
         if anchor is not None and anchor not in by_id:raise ValueError('Light cue anchor is unavailable')
         result['lighting']['cues'].append({'segment_id':anchor,'at':number(cue.get('at',0),0,total,'light cue'),
             'offset':number(cue.get('offset',0),0,total,'light offset'),'duration':number(cue.get('duration',2),.01,120,'light duration'),
             'boost':number(cue.get('boost',1),0,3,'light boost'),'label':str(cue.get('label',''))[:160]})
+        if cue.get('fade') is not None:
+            from .editorial import validate_light_fade
+            result['lighting']['cues'][-1]['fade']=validate_light_fade(cue['fade'],result['lighting']['cues'][-1]['duration'])
     return result
 
 

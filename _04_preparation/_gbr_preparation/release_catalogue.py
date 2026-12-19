@@ -138,3 +138,18 @@ def share_token(track_id, version):
     alphabet='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';result=''
     while value:value,digit=divmod(value,62);result=alphabet[digit]+result
     return (result or '0').zfill(8)[-8:]
+
+
+def update_preview_point(catalogue,track_ids,value):
+    """Patch a single public catalogue row without changing media references."""
+    import math
+
+    matches=[track for track in catalogue.get('tracks',[]) if track.get('id') in track_ids or track.get('release_id') in track_ids]
+    if len(matches)!=1:raise ValueError('Find exactly one published recording before saving its point of interest')
+    track=matches[0];length=track.get('duration')
+    if type(value) not in (int,float) or not math.isfinite(value) or value<0:
+        raise ValueError('Enter a valid point of interest in seconds')
+    if isinstance(length,(int,float)) and length>0 and value>=length:
+        raise ValueError('The point of interest must precede the end of the published recording')
+    track['poi']=round(value,3)
+    return track

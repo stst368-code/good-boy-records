@@ -188,3 +188,38 @@ the completed audio. Repeat with two compatible workers to verify that an expire
 lease can be claimed by the other worker. Start RunPod instances through RunPod
 or the desktop RunPod controls. Hosted Studio owns the submitted queue, and
 paired workers claim work once they are available.
+
+## Legacy showcase import audit
+
+Use **Pause import** to stop after the current recording. The importer keeps its
+receipts and your saved identity decisions. Published audio is excluded from
+Unreviewed even when several generations point to the same recording.
+
+Run this on a working SQLite copy to list receipts, exact PCM aliases, saved
+decisions and review scores without changing the database.
+
+```powershell
+py -3 _97_app/run_gbr.py audit-legacy-import --database "current-copy.sqlite3"
+```
+
+Supply `--before` with a pre-import SQLite backup, `--cloud-snapshot` with a D1
+export restored into a scratch SQLite database, and `--catalogue` with a
+published catalogue JSON to compare the same recordings across snapshots.
+Keep the current D1 export and original SQLite copy before applying a data
+repair. Different hashes require further evidence, especially for old MP3
+releases and their lossless source. Keep those recordings until the match is
+confirmed.
+
+## Preparation and website previews
+
+Blank space in the Primary or Secondary lyric lane opens the bottom word editor
+at that timestamp. Loading aligned words can add syllable parts. English uses
+CMU pronunciations for stress when the spelling breaks agree. Other languages
+use the available hyphenation dictionaries, with stress rules for Spanish and
+Polish. Unknown pronunciations can be corrected with the existing `|` editor.
+
+Set a release point with **Set POI here**. The website starts its gallery
+preview at that point and uses the start for older releases. To add a point
+to an existing release without uploading audio again, use **Save preview
+point** in desktop Library or **Save website POI only** when editing the
+published recording in Cloud Studio.

@@ -46,6 +46,9 @@ async def options(studio,gid,value):
         "SELECT 1 FROM publishing_selection WHERE generation_id=? AND status IN ('selected','published')",(gid,)
     ):
         raise ValueError('Flag this recording for publishing in Review first')
+    selection=await studio.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+    if (not selection or selection['status']!='published') and current['project'].get('poi') is None:
+        raise ValueError('Set and save the Point of Interest in the Preparation timeline before publishing')
     master=await studio.one("SELECT * FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind='master_candidate'",(value.get('master_id'),gid))
     if not master:raise ValueError('Render and select a master for the latest saved timeline')
     task=await studio.task(json.loads(master['metadata_json']).get('processing_task_id'))
@@ -135,6 +138,9 @@ async def publish(studio,public,task,assets,device,token):
         'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
+    track['lyric_contrast']=project.get('lyric_contrast',1)
+    if 'poi' in project:track['poi']=min(master_duration-.001,TempoMap(project.get('tempo')).output(project['poi']))
+    if 'poi' not in track and old.get('poi') is not None:track['poi']=old['poi']
     if layers:track['artwork_layers']={role:urls[logical] for role,logical in depth_files.items()}
     original=await studio.one('SELECT rowid __rid,* FROM generation_metadata WHERE generation_id=?',(gid,))
     original=await studio.hydrate('generation_metadata',original)
@@ -180,6 +186,7 @@ async def publish(studio,public,task,assets,device,token):
             present=next((t for t in catalogue['tracks'] if t['id']==identifier),None)
             if present and present.get('release_id') not in {None,task['id'],old.get('release_id')}:raise Conflict('Another release replaced this public recording; reload before retrying')
             if present:
+                if 'poi' not in track and present.get('poi') is not None:track['poi']=present['poi']
                 first_release=False
                 retain_release_date(track,present,recorded_at=recorded_at)
             catalogue['tracks']=[t for t in catalogue['tracks'] if t['id']!=identifier]
@@ -202,3 +209,31 @@ async def publish(studio,public,task,assets,device,token):
     if target not in {'public','easter'} and old_room!='public':await change('public',False)
     await change(target,True)
     return track
+
+
+async def save_poi(studio,gid,value,visibility):
+    from _gbr_preparation.release_catalogue import update_preview_point
+
+    if not studio.public:raise ValueError('Public release storage is unavailable')
+    if not await studio.one("SELECT 1 FROM publishing_selection WHERE generation_id=? AND status='published'",(gid,)):
+        raise ValueError('Choose a published Library recording')
+    receipts=await studio.db.all("""SELECT rowid __rid,id,recipe_json FROM processing_tasks
+        WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY rowid DESC LIMIT 25""",(gid,))
+    identities=set()
+    for receipt in receipts:
+        row=await studio.hydrate('processing_tasks',receipt)
+        identities.add(row['id'])
+        if identifier:=json.loads(row['recipe_json']).get('track',{}).get('id'):identities.add(identifier)
+    pointer,format_name=destination(visibility)
+    for _ in range(4):
+        raw,etag=await studio.public.read_version(pointer,MAX_JSON)
+        if not raw:raise ValueError('Choose the recording’s current website destination')
+        catalogue=json.loads(raw)
+        if catalogue.get('format')!=format_name:raise ValueError('Unknown website catalogue format')
+        track=update_preview_point(catalogue,identities,value)
+        encoded=(canonical({**catalogue,'generated_at':now()})+'\n').encode()
+        if await studio.public.compare_put(pointer,encoded,etag):
+            await studio.db.batch([("INSERT INTO review_history(generation_id,action,details_json,created_at) VALUES(?,'published_poi_changed',?,?)",
+                                   (gid,canonical({'track':track['id'],'poi':track['poi']}),now()))])
+            return {'poi':track['poi']}
+    raise Conflict('The catalogue changed during the update. Try again.')

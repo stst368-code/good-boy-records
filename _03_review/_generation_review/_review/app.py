@@ -803,6 +803,8 @@ def create_app(config_path, start_worker=True, database_path=None):
     app.include_router(censorship_routes)
     app.state.censorship=censorship
     sys.path.insert(0,str(repo_root/'_97_app'))
+    from _gbr_cloud.track_downloads import desktop_routes
+    app.include_router(desktop_routes(preparation,studio_access,publisher))
     from _gbr_cloud.bridge import Bridge
     app.state.cloud=Bridge(repo_root,preparation,generation,publisher)
 

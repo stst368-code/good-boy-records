@@ -581,7 +581,7 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
             layer=io.BytesIO();Image.new('RGBA',(64,64),(20,40,90,alpha)).save(layer,format='PNG')
             layers[role]=client.request('/api/preparation/projects/generation/artwork/import',{'layer':role,'content':base64.b64encode(layer.getvalue()).decode()})['id']
         saved=run(core.save_project('generation',{'parent_revision_id':saved['revision_id'],'source_sha256':value['source_sha256'],
-            'input_artifact_id':None,'project':{**changed,'artwork_layers':layers}}))
+            'input_artifact_id':None,'project':{**changed,'artwork_layers':layers,'poi':.12}}))
         release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
         assert not public.files
         task=run(core.claim(identifier))['task'];assert task['id']==release['id']

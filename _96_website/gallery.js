@@ -150,5 +150,71 @@
     return {image, tile, x:slot % columns, y:Math.floor(slot / columns), columns, rows};
   }
 
-  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, loadPreviews, previewFor};
+  function coverPlayback({sources, enabled, level}) {
+    let hovered=null, pending=null, active=null;
+    const voices=new Set();
+    function discard(voice){
+      cancelAnimationFrame(voice.frame);
+      voice.audio.pause();
+      voice.audio.removeAttribute('src');
+      voice.audio.load();
+      voices.delete(voice);
+      if(active===voice)active=null;
+    }
+    function fade(voice,volume,ms,remove=false){
+      cancelAnimationFrame(voice.frame);
+      const started=performance.now(),initial=voice.audio.volume;
+      function tick(now){
+        const t=Math.min(1,(now-started)/ms);
+        voice.audio.volume=initial+(volume-initial)*t;
+        if(t<1)voice.frame=requestAnimationFrame(tick);
+        else if(remove)discard(voice);
+      }
+      voice.frame=requestAnimationFrame(tick);
+    }
+    function stop(){
+      clearTimeout(pending);
+      pending=hovered=null;
+      for(const voice of voices)discard(voice);
+    }
+    function hover(track){
+      if(!enabled()){stop();return;}
+      if(track===hovered)return;
+      clearTimeout(pending);
+      hovered=track;
+      if(!track){for(const voice of voices)fade(voice,0,1000,true);return;}
+      if(active?.track===track){fade(active,level(),150);return;}
+      const crossing=voices.size>0;
+      if(crossing)for(const voice of voices)fade(voice,0,150,true);
+      pending=setTimeout(()=>{
+        if(hovered!==track||!enabled())return;
+        const urls=sources(track),audio=new Audio();
+        if(!urls.length)return;
+        const voice={track,audio,frame:0};
+        const start=Math.max(0,Number(track.poi)||0);
+        let candidate=0;
+        voices.add(voice);
+        audio.volume=0;
+        audio.preload='auto';
+        audio.onended=()=>discard(voice);
+        audio.onerror=()=>{
+          if(hovered===track&&enabled()&&++candidate<urls.length)audio.src=urls[candidate];
+          else discard(voice);
+        };
+        audio.onloadedmetadata=()=>{
+          if(hovered!==track||!enabled()){discard(voice);return;}
+          audio.currentTime=Math.min(start,Math.max(0,audio.duration-.05));
+          audio.play().then(()=>{
+            if(!voices.has(voice)||hovered!==track||!enabled()){discard(voice);return;}
+            active=voice;
+            fade(voice,level(),crossing?150:250);
+          }).catch(()=>discard(voice));
+        };
+        audio.src=urls[0];
+      },crossing?0:150);
+    }
+    return {hover,stop};
+  }
+
+  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, loadPreviews, previewFor, coverPlayback};
 })();

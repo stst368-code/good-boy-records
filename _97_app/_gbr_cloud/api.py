@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.responses import JSONResponse,Response,StreamingResponse
 
-from .access import account,public_account,scoped_access,username
+from .access import account,allowed,public_account,scoped_access,username
 from .auth import session,session_claims,session_matches,password_ok
 from .codec import canonical,sha,put_json,get_json,MAX_JSON
 from .core import CloudStudio,Conflict,now
@@ -401,6 +401,14 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if kind not in {'mix_master','mix_preview','visuals','lyric_alignment'}:raise ValueError('Use the dedicated release or video controls')
         return await studio(request).enqueue(gid,kind,value)
 
+    @app.post('/api/releases/library/recordings/{gid}/poi')
+    async def publish_poi(gid:str,request:Request):
+        from .publication import save_poi
+        profile=request.state.profile
+        if not profile or not allowed(profile,'edit_published'):raise HTTPException(403,'This account cannot edit publications')
+        value=await body(request)
+        return await save_poi(studio(request),gid,value.get('poi'),value.get('visibility','public'))
+
     @app.post('/api/releases/projects/{gid}/finish')
     @app.post('/api/releases/library/recordings/{gid}/prepare')
     async def finish(gid:str,request:Request):
@@ -507,6 +515,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
 
     from .collaboration import router as collaboration_router
     app.include_router(collaboration_router(studio,body,media))
+    from .track_downloads import cloud_routes
+    app.include_router(cloud_routes(studio))
     from .recording_sources import router as source_router
     app.include_router(source_router(studio,body))
     from .recording_archive import router as archive_router

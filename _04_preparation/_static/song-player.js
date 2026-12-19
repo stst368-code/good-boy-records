@@ -192,6 +192,12 @@ export function createSongPlayer({getProject,sourceUrl,clipUrl=soundUrl,getStemA
  };
  return {time,active,pause,play,seek,
   async waveformDetail(){context ||= new AudioContext();return detailFromAudio(await buffer(sourceUrl()));},
+  async lightAudio(source,stemId){
+   const url=source==='mix'?sourceUrl():getStemAssets(stemId)?.[source];
+   if(!url)throw Error('Separate the requested stem before generating this envelope.');
+   context ||= new AudioContext();
+   return buffer(url);
+  },
   scrubStart(at,time){pause();mode='draft';anchor=Math.max(0,Math.min(duration(getProject()),at));onTick?.();return scrubber.start(anchor,time);},
   scrubTo(at,time){anchor=Math.max(0,Math.min(duration(getProject()),at));const rate=scrubber.move(anchor,time);onTick?.();return rate;},
   scrubEnd(){scrubber.stop();onTick?.();},scrubbing:scrubber.active,

@@ -34,7 +34,7 @@ def prepare_configuration(root, path):
 def main(argv=None):
     from platform_commands import COMMANDS, dispatch
     argv = list(sys.argv[1:] if argv is None else argv)
-    database_command = bool(argv) and (argv[0] in {'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1'} or argv[0].startswith('cloud-'))
+    database_command = bool(argv) and (argv[0] in {'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1', 'audit-legacy-import'} or argv[0].startswith('cloud-'))
     if not database_command and '--help' not in argv and '-h' not in argv:
         from _gbr_layout import migrate
         try:
@@ -52,7 +52,7 @@ def main(argv=None):
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             raise SystemExit(str(exc)) from exc
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
-        "Device commands: setup-generation, doctor-generation, setup-runpod, doctor-runpod, test-generation, init-db, migrate, check-references, plan-r2, check-comfy, doctor-processing, setup-processing, processing-worker, cleanup-generations, inspect-database, repair-database, prepare-d1, verify-d1. "
+        "Device commands: setup-generation, doctor-generation, setup-runpod, doctor-runpod, test-generation, init-db, migrate, check-references, plan-r2, check-comfy, doctor-processing, setup-processing, processing-worker, cleanup-generations, inspect-database, repair-database, prepare-d1, verify-d1, audit-legacy-import. "
         "Cloud commands: cloud-deploy, cloud-connect, cloud-sync, cloud-worker, cloud-generation-worker, cloud-archive, cloud-reconcile, cloud-build. "
         "Use COMMAND --help for options. init-db creates an empty DB; migrate imports existing history."))
     parser.add_argument("--config", type=Path, default=REVIEW_ROOT / "config.json")

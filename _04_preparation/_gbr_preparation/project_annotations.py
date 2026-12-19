@@ -40,12 +40,30 @@ def annotations(project,source_sha,revision,features,final_duration):
     words=rendered_words(project,final_duration)
     clock=TempoMap(project.get('tempo'))
     lyrics={'format':'gbr-lyrics-v1','source_sha256':source_sha,'language':project['language'],'words':words,
-        'raw_lyrics':raw_lyrics(words),'approved':project['approved'],'song_project_id':revision}
+        'raw_lyrics':raw_lyrics(words),'approved':project['approved'],'song_project_id':revision,
+        'lyric_contrast':project.get('lyric_contrast',1)}
+    if 'poi' in project:
+        lyrics['poi']=min(final_duration-.001,clock.output(project['poi']))
     offsets={s['id']:s['at'] for s in spans(project)};sections=[]
     for cue in project['lighting']['cues']:
         at=offsets[cue['segment_id']]+cue['offset'] if cue.get('segment_id') else cue['at']
         end=min(features['duration'],clock.output(at+cue['duration']))
-        at=clock.output(at)
-        if end>at:sections.append({'start':at,'end':end,'boost':cue['boost'],'label':cue['label']})
+        left=clock.output(at)
+        if end<=left:continue
+        section={'start':left,'end':end,'boost':cue['boost'],'label':cue['label']}
+        if cue.get('fade'):
+            fade=cue['fade']
+            fade_at=min(end,clock.output(at+fade['start']))
+            section['fade']={**fade,'start':fade_at-left}
+            if project.get('tempo') and (envelope:=fade.get('envelope')):
+                length=max(.001,cue['duration']-fade['start'])
+                last=len(envelope)-1
+                levels=[]
+                for index in range(last+1):
+                    point=min(last,max(0,(clock.input(fade_at+(end-fade_at)*index/last)-at-fade['start'])/length*last))
+                    low=int(point)
+                    levels.append(envelope[low]+(envelope[min(last,low+1)]-envelope[low])*(point-low))
+                section['fade']['envelope']=levels
+        sections.append(section)
     lights=lighting({'sensitivity':project['lighting']['sensitivity'],'sections':sections},features)
     return lyrics,lights

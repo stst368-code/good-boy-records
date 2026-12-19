@@ -68,3 +68,34 @@ export function createLightPreview(host){
  const resize=new ResizeObserver(()=>update(latestProject,latestWave,latestTime));resize.observe(canvas);
  return {panel,update};
 }
+
+export function waveformFade(project,cue,audio){
+ const fade=cue.fade,count=64;
+ const sections=spans(project).filter(segment=>segment.kind==='audio'&&segment.mode!=='mute')
+  .map(segment=>({...segment,pieces:warp(segment)}));
+ const channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));
+ const rate=audio.sampleRate,begin=cue.start+fade.start;
+ const amplitude=time=>{
+  const section=sections.find(segment=>time>=segment.at&&time<segment.until);
+  if(!section)return 0;
+  const local=time-section.at,piece=section.pieces.find(([start,end])=>local>=start&&local<end);
+  if(!piece)return 0;
+  const [start,end,from,to]=piece;
+  const center=Math.floor((from+(local-start)/(end-start)*(to-from))*rate);
+  const half=Math.max(1,Math.floor(rate*fade.smoothing*.5));
+  const step=Math.max(1,Math.floor(half/150));
+  let energy=0,samples=0;
+  for(const channel of channels){
+   for(let n=Math.max(0,center-half);n<Math.min(channel.length,center+half);n+=step){energy+=channel[n]**2;samples++;}
+  }
+  return Math.sqrt(energy/Math.max(1,samples))*10**((section.gain_db||0)/20);
+ };
+ const values=Array.from({length:count},(_,i)=>amplitude(begin+Math.max(0,cue.end-begin)*i/(count-1)));
+ const ceiling=Math.max(.0001,...values);
+ let previous=1;
+ return values.map((value,index)=>{
+  const t=index/(count-1),level=index===0?1:Math.min(1,value/ceiling*fade.sensitivity)*(1-t);
+  previous=fade.fade_only?Math.min(previous,level):level;
+  return Math.round(previous*1000)/1000;
+ });
+}

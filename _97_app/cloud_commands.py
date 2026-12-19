@@ -45,7 +45,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py','track_downloads.py']:
         shutil.copyfile(SOURCE/name,package/name)
     workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
     workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))
@@ -55,7 +55,7 @@ def build(destination=None):
     sys.path.insert(0,str(ROOT))
     from _gbr_censorship import baseline
     (package/'_bundled_data.py').write_text('import json\nBASELINE=json.loads('+repr(json.dumps(baseline(),ensure_ascii=False))+')\n',encoding='utf-8')
-    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py','_gbr_roster.py','_gbr_roster_document.py']:
+    for name in ['_gbr_censorship.py','_gbr_vocals.py','_gbr_lyrics.py','_gbr_render_policy.py','_gbr_alignment.py','_gbr_syllables.py','_gbr_alignment_study.py','_gbr_generation_lineage.py','_gbr_review_defects.py','_gbr_history.py','_gbr_roster.py','_gbr_roster_document.py']:
         shutil.copyfile(ROOT/name,code/name)
     from _gbr_roster_document import profile_document
     roster=profile_document((ROOT/'_96_website/_data/roster.json').read_bytes())

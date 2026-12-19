@@ -171,6 +171,26 @@ class Library:
         item['artworks']=self.db.all("SELECT id,kind FROM generation_artifacts WHERE kind IN ('cover_artwork','album_artwork') AND json_extract(metadata_json,'$.source_generation_id')=?",(gid,))
         return item
 
+    def save_poi(self,gid,value):
+        from .publishing import encoded
+        from .release_catalogue import update_preview_point
+
+        with self.publisher.lock:
+            record=self.record(gid)
+            pointer,format_name=destination(record['visibility'])
+            store=self.publisher.store();raw,etag=store.read(pointer)
+            if not raw:raise ValueError('Publish or align the existing catalogue before changing its preview point')
+            catalogue=json.loads(raw)
+            if catalogue.get('format')!=format_name:raise ValueError('Unknown website catalogue format')
+            track=update_preview_point(catalogue,{record['track']['id'],record['prepared_id']},value)
+            stamp=now();catalogue['generated_at']=stamp
+            store.compare_put(pointer,encoded(catalogue),etag=etag)
+            with self.db.transaction() as connection:
+                connection.execute("UPDATE processing_tasks SET recipe_json=json_set(recipe_json,'$.track.poi',?) WHERE id=?",(track['poi'],record['prepared_id']))
+                connection.execute("INSERT INTO review_history(generation_id,action,details_json,created_at) VALUES(?,'published_poi_changed',?,?)",
+                                   (gid,canonical({'track':track['id'],'poi':track['poi']}),stamp))
+            return {'poi':track['poi']}
+
     def save(self,gid,body):
         record=self.record(gid);changes=body.get('changes',{})
         allowed={'title','cluster','style','language','explicit','lyrics','album_name','album_position','display_order'}

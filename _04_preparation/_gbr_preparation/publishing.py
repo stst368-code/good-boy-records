@@ -490,6 +490,13 @@ class Publisher:
         moves=self.db.all("SELECT recipe_json FROM processing_tasks WHERE kind='showcase_move' AND status<>'cancelled' AND input_sha256=(SELECT audio_id FROM generations WHERE id=?)",(gid,))
         return any(any(f['relative'].startswith('_release/'+pid+'/') for f in json.loads(m['recipe_json'])['items']) for m in moves)
 
+    def require_poi(self,gid):
+        selection=self.eligible(gid)
+        if selection['status']=='published' or self.legacy.identity(gid):return
+        revision=self.prep.song_projects.revision(gid)
+        if not revision or revision['recipe']['project'].get('poi') is None:
+            raise ValueError('Set and save the Point of Interest in the Preparation timeline before publishing')
+
     def start_complete(self,gid,options):
         # One explicit action from Preparation. MP3 is always prepared; R2 work
         # follows the verified local move, without requiring another UI action.
@@ -676,6 +683,14 @@ class Publisher:
                 'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
                 'release_id':identifier,'generation_datetime':meta.get('generation_datetime')}
             track['visibility']=options.get('visibility','public')
+            timeline=self.prep.song_projects.revision(gid)
+            project=timeline['recipe']['project'] if timeline else {}
+            if project.get('poi') is not None and not reuse:
+                from .project_tempo import TempoMap
+                track['poi']=min(info.duration-.001,TempoMap(project.get('tempo')).output(project['poi']))
+            elif reuse and reuse['track'].get('poi') is not None:
+                track['poi']=reuse['track']['poi']
+            track['lyric_contrast']=project.get('lyric_contrast',1)
             if inputs:=generation_inputs(self.prep.metadata.original(gid)['parsed_json']):
                 track['generation_inputs']=inputs
             writing=getattr(self.review,'writing',None)
@@ -857,6 +872,10 @@ class Publisher:
                 self.eligible(gid)
                 stamp=now()
                 retain_release_date(recipe['track'],present,*other_tracks,recorded_at=recorded_at,first_publish_at=stamp if first_release else None)
+                if recipe['track'].get('poi') is None:
+                    for previous in (present,*other_tracks):
+                        if previous and previous.get('poi') is not None:
+                            recipe['track']['poi']=previous['poi'];break
                 catalogue['tracks']=[t for t in catalogue['tracks'] if t.get('id')!=recipe['track']['id']]+[recipe['track']]
                 catalogue['withdrawn']=[t for t in catalogue.get('withdrawn',[]) if t!=recipe['track']['id']]
                 catalogue['generated_at']=stamp;raw=encoded(catalogue)

@@ -1,3 +1,4 @@
+import {showDownloads} from '/static/track-downloads.js';
 import {mountReviewRatings,REVIEW_SCORES as SCORES} from '/static/review-ratings.js';
 import {initDefectReview} from '/static/defect-review.js';
 import {initReviewPlayback,reviewTime as audioTime} from './review-playback.js';
@@ -11,6 +12,7 @@ export function initCloudReview({send,api,openPreparation}){
  workspace.append(document.getElementById('cloudReviewTemplate').content.cloneNode(true));
  root.append(workspace);
  const q=id=>document.getElementById(id);
+ q('reviewDownload').onclick=()=>showDownloads(selected?.generation_id);
  const audio=document.createElement('audio');
  audio.hidden=true;audio.preload='metadata';q('reviewCard').append(audio);
 

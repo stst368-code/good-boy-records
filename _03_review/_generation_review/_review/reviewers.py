@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import datetime
 from .util import now
 from .metadata_identity import worker_intermediate
-from .filtering import PROJECTION, matches, prepare, song_names, available_audio, available_page
+from .filtering import PROJECTION, PUBLISHED_AUDIO, matches, prepare, song_names, available_audio, available_page
 
 
 class Conflict(Exception):
@@ -66,7 +66,7 @@ class ReviewerQueues:
             FROM generations g JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
             LEFT JOIN generation_metadata m ON m.generation_id=g.id
             WHERE NOT EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
-            AND NOT EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=g.id AND p.status='published')
+            AND NOT {PUBLISHED_AUDIO}
             AND NOT EXISTS(SELECT 1 FROM queue_skips k WHERE k.audio_id=g.audio_id AND k.session_id=?)
             ORDER BY g.rowid""", (session["id"],))]
         if names:
@@ -99,7 +99,7 @@ class ReviewerQueues:
         filters, names = self.queue_filters({**json.loads(session['filters_json']), **(overrides or {})})
         rows = [dict(row) for row in c.execute(f'''SELECT g.id,g.audio_id,g.original_directory,{PROJECTION},
             EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id) AS reviewed,
-            EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=g.id AND p.status='published') AS published,
+            {PUBLISHED_AUDIO} AS published,
             EXISTS(SELECT 1 FROM queue_skips k WHERE k.audio_id=g.audio_id AND k.session_id=?) AS skipped
             FROM generations g JOIN songs s ON s.id=g.song_id LEFT JOIN generation_metadata m ON m.generation_id=g.id''', (session['id'],))]
         seen, reviewed, skipped = set(), set(), set()
@@ -148,11 +148,13 @@ class ReviewerQueues:
         with self.db.transaction() as c:
             self.sweep(c)
             session = self.session(c, rid)
-            row = c.execute('SELECT id,audio_id FROM generations WHERE id=?', (gid,)).fetchone()
+            row = c.execute('SELECT g.id,g.audio_id FROM generations g WHERE g.id=?', (gid,)).fetchone()
             if not row:
                 raise KeyError('Recording not found')
             if c.execute('SELECT 1 FROM reviews WHERE audio_id=?', (row['audio_id'],)).fetchone():
                 raise Conflict('This recording has a review. Use Reassess for your own review or Listen.', 'already_reviewed')
+            if c.execute(f"SELECT 1 FROM generations g WHERE g.id=? AND {PUBLISHED_AUDIO}", (gid,)).fetchone():
+                raise Conflict('This recording is already published. Open it in Library.', 'already_published')
             lease = c.execute('SELECT reviewer_id FROM queue_reservations WHERE audio_id=?', (row['audio_id'],)).fetchone()
             if lease and lease[0] != rid:
                 raise Conflict('This recording is reserved by another reviewer. Try again after it is released.', 'reserved')

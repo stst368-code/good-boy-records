@@ -8,12 +8,13 @@ TITLE = "COALESCE(NULLIF(trim(json_extract(m.parsed_json,'$.title')),''),NULLIF(
 GENRE = "COALESCE(NULLIF(trim(json_extract(m.parsed_json,'$.style_primary')),''),NULLIF(trim(json_extract(m.parsed_json,'$.style')),''),NULLIF(trim(json_extract(m.parsed_json,'$.genre')),''),NULLIF(trim(json_extract(m.parsed_json,'$.intended_genre')),''),NULLIF(trim(json_extract(m.parsed_json,'$.cluster')),''),s.genre,'Genre not supplied')"
 CLUSTER = "COALESCE(NULLIF(trim(json_extract(m.parsed_json,'$.cluster')),''),'Cluster not supplied')"
 PROJECTION = f"{TITLE} AS title,{GENRE} AS genre,{CLUSTER} AS cluster,g.song_id AS db_song_id,g.original_filename,COALESCE(json_extract(m.parsed_json,'$.song_id'),json_extract(m.parsed_json,'$.canonical_song_id')) AS catalogue_song_id,COALESCE(json_type(m.parsed_json,'$.song_id'),json_type(m.parsed_json,'$.canonical_song_id')) AS catalogue_song_type"
+PUBLISHED_AUDIO = "EXISTS(SELECT 1 FROM generations released JOIN publishing_selection p ON p.generation_id=released.id WHERE released.audio_id=g.audio_id AND p.status='published')"
 FIELDS = (('titles','song_key'),('clusters','cluster'),('genres','genre'))
 
 
 def song_names(service):
     rows=service.db.all(f'''SELECT g.id,g.audio_id,g.original_directory,{PROJECTION},
-        EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id) AS reviewed
+        EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id) AS reviewed, {PUBLISHED_AUDIO} AS published
         FROM generations g JOIN songs s ON s.id=g.song_id
         LEFT JOIN generation_metadata m ON m.generation_id=g.id''')
     root=getattr(service,'song_catalogue_root',lambda:None)()
@@ -97,7 +98,7 @@ def publishing_rows(service,rid,bucket='',status='',bookmarked=False,names=None,
             if r['generation_id'] in resolved and not worker_intermediate(resolved[r['generation_id']]['original_directory'])]
     if verify_media:
         present = available_audio(service.db, (row['audio_id'] for row in rows))
-        rows = [row for row in rows if row['audio_id'] in present]
+        rows = [row for row in rows if row['audio_id'] in present and not row['published']]
     return rows
 
 
@@ -114,7 +115,7 @@ def options(service,rid,filters=None,scope='queue',bucket='',status='',bookmarke
                 if not worker_intermediate(row['original_directory']) and bool(row['reviewed']) == (scope == 'rated')]
         if scope == 'queue':
             present = available_audio(service.db, (row['audio_id'] for row in rows))
-            rows = [row for row in rows if row['audio_id'] in present]
+            rows = [row for row in rows if row['audio_id'] in present and not row['published']]
     # Convert legacy text sessions when the user reopens the chooser; source/history stay intact.
     selected={key:list(filters.get(key) or []) for key,_ in FIELDS}
     if not selected['titles'] and filters.get('song'):

@@ -1,7 +1,7 @@
 import '/api/preparation/lyric-assets/lyric-presentation.js';
 import {dictionaryEngine} from '/static/censorship-client.js';
 
-export function createSongPreview({host,getWords,getTime,getDuration,getMetadata}){
+export function createSongPreview({host,getWords,getTime,getDuration,getMetadata,getContrast=()=>1}){
  if(!document.getElementById('gbrSharedLyricStyle')){
   const style=document.createElement('link');style.id='gbrSharedLyricStyle';style.rel='stylesheet';style.href='/api/preparation/lyric-assets/lyric-view.css';document.head.append(style);
  }
@@ -32,7 +32,7 @@ export function createSongPreview({host,getWords,getTime,getDuration,getMetadata
    root.style.setProperty('--studio-backing-size',Math.min(25,Math.max(15,(backing-7)/1.2))+'px');
   }
   if(!globalThis.GBRCensor)return;
-  renderer.render(lanes,getTime(),getDuration(),{mode:section.querySelector('select').value,visible,censor:dictionaryEngine()||globalThis.GBRCensor});
+  renderer.render(lanes,getTime(),getDuration(),{mode:section.querySelector('select').value,visible,contrast:getContrast(),censor:dictionaryEngine()||globalThis.GBRCensor});
  }
  section.querySelector('select').onchange=update;
  const wrap=host.querySelector('.song-canvas-wrap');

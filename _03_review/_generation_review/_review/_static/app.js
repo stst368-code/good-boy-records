@@ -19,6 +19,7 @@ const studioWorkers=initWorkerStatus({button:$('workersButton'),getWorkers:async
   if(results.every(r=>r.status==='rejected'))throw results[0].reason;
   return rows;
 },open:async()=> (await loadTool('workers')).open()});
+import {showDownloads} from './track-downloads.js';
 const audio=$('audio'), canvas=$('waveform');
 const DIMENSIONS=REVIEW_SCORES.map(([key])=>key);
 const state={track:null,preview:null,scores:{},view:'listen',source:'review',mode:'quick',loadingReview:false,durations:{fast:10,quick:20,standard:50},ratingIndex:0,lastSampleMode:'quick',waitForRetune:false,analysisIds:new Set(),submitting:false,advancePending:false,autoSubmit:localStorage.getItem('gbr-auto-submit')!=='false',saveError:false,flagSaving:false,flagError:false,flags:null,draftFlags:{distribution:false,bookmarked:false,rejected:false},flagWrite:Promise.resolve(),submissionId:'',reservationLost:false,reviewerId:localStorage.getItem('gbr-reviewer-id')||'',reviewer:null,selection:null,selecting:false,canBack:false,canConfigure:false,canManageHost:false,listened:new Set(),heard:0,fullCompleted:false,fullIntervals:[],lastTime:0,comparison:null,chosen:[],queue:{order:'random',direction:'asc',song:'',genre:'',directory:''}};
@@ -451,6 +452,7 @@ audio.addEventListener('ended', guarded(async () => {
   }
 }));
 $('reviewPlay').onclick = guarded(playReview);
+$('reviewDownload').onclick = ()=>showDownloads(state.track?.id);
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.onclick = () => setMode(button.dataset.mode, {}, {activate: !player.current || player.current === reviewAudio});
 }

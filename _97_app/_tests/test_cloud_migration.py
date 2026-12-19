@@ -1,6 +1,7 @@
 """Multi-worker recording relay, lossless restore and hosted generation recovery."""
 from concurrent.futures import ThreadPoolExecutor
 import gzip
+import json
 from pathlib import Path
 import sys
 import threading
@@ -245,3 +246,39 @@ def test_legacy_reconciliation_reports_conflicts_and_only_inserts_missing_rows(c
         assert [row['status'] for row in receipt]==['conflict','imported']
         assert run(core.one("SELECT title FROM songs WHERE id='song'"))=={'title':'Example'}
         assert host.post(path,json={'table':'songs','rows':rows,'apply':True}).json()['rows'][1]['status']=='same'
+
+
+def test_published_local_alias_stays_out_of_unreviewed_and_linked_files_download(cloud):
+    from io import BytesIO
+    from zipfile import ZipFile
+    core,_=cloud
+    owner,worker,standby=make_clients(core)
+    with owner,worker,standby,ThreadPoolExecutor(max_workers=1) as pool:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        take=laptop_take('released-local')
+        raw_json=b'{"lighting":"verified"}'
+        take['files']=[{'id':'fade-asset','name':'lights.json','kind':'project_lighting','size':len(raw_json),
+                        'mtime_ns':'10','mime':'application/json'}]
+        take['released_audio']=True
+        register(worker,take)
+        assert worker.post('/api/local-media/poll',json={}).status_code==200
+        assert not any(t['generation_id']=='released-local' for t in owner.get('/api/collaboration/takes?queue=unreviewed').json()['takes'])
+        path='/api/collaboration/takes/released-local/downloads'
+        assert {a['id'] for a in owner.get(path).json()['assets'] if a['available']}=={'original','fade-asset'}
+        response=pool.submit(owner.get,path+'/zip',params=[('file','fade-asset'),('file','original')])
+        deadline=time.monotonic()+7
+        served=set()
+        while not response.done() and time.monotonic()<deadline:
+            for row in worker.post('/api/local-media/poll',json={'stream':True}).json()['streams']:
+                media=json.loads(row['media_json'])
+                value=raw_json if media.get('asset_id')=='fade-asset' else RAW
+                start=row['byte_start'];part=value[start:start+row['byte_count']]
+                reply=worker.put('/api/local-media/ranges/'+row['id'],content=part,headers={'X-GBR-Lease':row['lease']})
+                assert reply.status_code==200,reply.text
+                served.add(media.get('asset_id'))
+            time.sleep(.05)
+        reply=response.result(timeout=10)
+        assert served=={None,'fade-asset'}
+        assert reply.status_code==200
+        with ZipFile(BytesIO(reply.content)) as zipped:
+            assert set(zipped.read(name) for name in zipped.namelist())=={RAW,raw_json}

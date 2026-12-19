@@ -10,7 +10,7 @@ WORKER = ROOT / '_99_tools' / '_workers_infdit'
 COMMANDS = {'setup-generation', 'doctor-generation', 'test-generation', 'setup-runpod', 'doctor-runpod',
             'migrate', 'init-db', 'check-references', 'plan-r2', 'check-comfy', 'doctor-processing', 'setup-processing', 'processing-worker', 'cleanup-generations', 'backfill-vocals',
             'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1',
-            'cloud-build','cloud-deploy','cloud-connect','cloud-sync','cloud-worker','cloud-archive','cloud-generation-worker','cloud-reconcile'}
+            'audit-legacy-import','cloud-build','cloud-deploy','cloud-connect','cloud-sync','cloud-worker','cloud-archive','cloud-generation-worker','cloud-reconcile'}
 
 
 def dispatch(arguments):
@@ -21,6 +21,30 @@ def dispatch(arguments):
     if command in {'inspect-database', 'repair-database', 'prepare-d1', 'verify-d1'}:
         from database_commands import main
         return main(command, tail)
+    if command=='audit-legacy-import':
+        from contextlib import closing
+        parser=argparse.ArgumentParser(description='Read legacy import decisions, receipts and exact audio aliases from a Studio database.')
+        parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
+        parser.add_argument('--before',type=Path,help='A SQLite backup from before the import')
+        parser.add_argument('--cloud-snapshot',type=Path,help='Read a restored D1 export as SQLite')
+        parser.add_argument('--catalogue',type=Path,help='Compare the known public IDs against a published catalogue JSON')
+        args=parser.parse_args(tail)
+        sys.path.insert(0,str(ROOT/'_98_database'))
+        from _gbr_database.showcase_audit import add_comparison,audit,snapshot
+        with closing(snapshot(args.database)) as connection:
+            report=audit(connection)
+            add_comparison(report,'current',connection)
+        for label,path in [('before',args.before),('cloud',args.cloud_snapshot)]:
+            if path:
+                with closing(snapshot(path)) as connection:
+                    add_comparison(report,label,connection)
+        if args.catalogue:
+            document=json.loads(args.catalogue.read_text(encoding='utf-8-sig'))
+            ids={str(track['id']):track for track in document.get('tracks',[]) if 'id' in track}
+            report['catalogue']={row['public_id']:({k:item.get(k) for k in ('displayTitle','song_id','variant_id','release_id')} if (item:=ids.get(row['public_id'])) else None)
+                                 for row in report['receipts'] if row['public_id']}
+        print(json.dumps(report,indent=2,ensure_ascii=False))
+        return 0
     if command=='backfill-vocals':
         from backfill_vocals import main
         return main(tail)

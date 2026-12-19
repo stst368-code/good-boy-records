@@ -160,3 +160,10 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_generation_workers (
  device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),workflow_sha256 TEXT NOT NULL,
  last_seen REAL NOT NULL,gpu TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS gbr_recording_files (
+  generation_id TEXT NOT NULL REFERENCES generations(id),
+  device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
+  files_json TEXT NOT NULL,
+  PRIMARY KEY(generation_id,device_id)
+);

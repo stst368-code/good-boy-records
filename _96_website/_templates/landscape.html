@@ -4988,7 +4988,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="releases.js?v=2"></script>
 <script src="release-dates.js"></script>
 <script src="release-lineage.js"></script>
-<script src="gallery.js?v=20261202"></script>
+<script src="gallery.js?v=20261219"></script>
 <script src="rooms.js"></script>
 <script src="censor-words.js?v=20261202-modes"></script>
 <script src="vocal-censor.js?v=20261202-expanded"></script>
@@ -5226,6 +5226,7 @@ function switchAudioFormat(fmt){
 }
 function startPlaybackNow(){
   if(!power||!audio.src)return;
+  coverPlayback.stop();
   if(wakeLockWanted)acquireWakeLock();
   const reportFailure=error=>{
     // Replacing the media source cancels any pending play request.
@@ -5343,7 +5344,7 @@ async function loadLyrics(t){
   }
 }
 function updateLyrics(force=false){
-  (ui.lyric._gbrRenderer||=GBRLyrics.createRenderer(ui.lyric)).render(lyricLanes,audio.currentTime||0,audio.duration,{mode:typeof censorMode==='undefined'?censorEnabled:censorMode,force});
+  (ui.lyric._gbrRenderer||=GBRLyrics.createRenderer(ui.lyric)).render(lyricLanes,audio.currentTime||0,audio.duration,{mode:typeof censorMode==='undefined'?censorEnabled:censorMode,contrast:tracks[index]?.lyric_contrast??1,force});
 }
 window.addEventListener('gbr:censorship',()=>{liveCensor?.setWords(lyricLines.flatMap(line=>line.words||[]));updateLyrics(true);});
 function syncCensor(){
@@ -7574,6 +7575,16 @@ if(ui.deskFormatToggle)ui.deskFormatToggle.onclick=()=>{
   clickSound('toggle');
   switchAudioFormat(preferredAudioFormat==='flac'?'mp3':'flac');
 };
+const coverPlayback=GBRGallery.coverPlayback({
+  sources:track=>audioCandidates(track,'mp3'),
+  enabled:()=>power&&audio.paused&&!pointer.down&&viewMode==='tracks'&&ui.tracksButton.getAttribute('aria-expanded')!=='true',
+  level:()=>Math.min(1,volume),
+});
+audio.addEventListener('play',coverPlayback.stop);
+ui.power.addEventListener('click',coverPlayback.stop);
+ui.tracksButton.addEventListener('click',coverPlayback.stop);
+ui.stage.addEventListener('pointerdown',coverPlayback.stop);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)coverPlayback.stop();});
 function hitNode(clientX,clientY){
   if(viewMode==='knowledge')return hitKnowledgeNode(clientX,clientY);
   const r=canvas.getBoundingClientRect(),sx=clientX-r.left,sy=clientY-r.top;
@@ -7585,10 +7596,11 @@ function hitNode(clientX,clientY){
   }
   return {best,sx,sy,r};
 }
-canvas.addEventListener('mousemove',event=>{
-  if(pointer.down)return;
+canvas.addEventListener('pointermove',event=>{
+  if(pointer.down||event.pointerType!=='mouse')return;
   const {best,sx,sy,r}=hitNode(event.clientX,event.clientY);
   const knowledge=viewMode==='knowledge';
+  coverPlayback.hover(!knowledge&&best?tracks[best.n.i]:null);
   knowledgeHoverId=knowledge?best?.n?.id||null:null;
   hoverIndex=!knowledge&&best?best.n.i:-1;
   ui.mapTip.style.display=best?'block':'none';
@@ -7605,7 +7617,7 @@ canvas.addEventListener('mousemove',event=>{
     ui.mapTip.querySelector('small').textContent=[...labels.values()].join(' · ');
   }
 });
-canvas.addEventListener('mouseleave',()=>{if(!pointer.down){hoverIndex=-1;knowledgeHoverId=null;ui.mapTip.style.display='none'}});
+canvas.addEventListener('mouseleave',()=>{coverPlayback.hover(null);if(!pointer.down){hoverIndex=-1;knowledgeHoverId=null;ui.mapTip.style.display='none'}});
 ui.stage.addEventListener('pointerdown',e=>{if(e.button>0)return;if(e.target.closest('.utility-nav,.knowledge-density,.knowledge-reader,.knowledge-world-card,.side-panel,.genre-strip,.zoom-controls'))return;if(!power)return;try{ui.stage.setPointerCapture(e.pointerId)}catch(_){};if(e.pointerType==='touch'){touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2){window.GBRcoverEgg?.reset();const pts=[...touches.values()],cx=(pts[0].x+pts[1].x)/2,cy=(pts[0].y+pts[1].y)/2,d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),r=canvas.getBoundingClientRect();pinch={distance:d,zoom:camera.targetZoom,world:screenToWorld(cx-r.left,cy-r.top)};pointer.down=false}else if(touches.size===1){pointer={down:true,id:e.pointerId,startX:e.clientX,startY:e.clientY,camX:camera.targetX,camY:camera.targetY,moved:false}}}else pointer={down:true,id:e.pointerId,startX:e.clientX,startY:e.clientY,camX:camera.targetX,camY:camera.targetY,moved:false};ui.stage.classList.add('is-panning')});
 ui.stage.addEventListener('pointermove',e=>{if(e.pointerType==='touch'&&touches.has(e.pointerId)){touches.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size===2&&pinch){const pts=[...touches.values()],cx=(pts[0].x+pts[1].x)/2,cy=(pts[0].y+pts[1].y)/2,d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),r=canvas.getBoundingClientRect(),next=Math.max(cameraMinZoom(),Math.min(10,pinch.zoom*d/Math.max(1,pinch.distance))),sx=cx-r.left,sy=cy-r.top,w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=pinch.world.x-(sx-w/2)/next;camera.targetY=pinch.world.y-(sy-h/2)/next;updateZoomLabel();return}}if(!pointer.down||pointer.id!==e.pointerId)return;const dx=e.clientX-pointer.startX,dy=e.clientY-pointer.startY;if(Math.hypot(dx,dy)>4){pointer.moved=true;window.GBRcoverEgg?.reset();}camera.targetX=pointer.camX-dx/camera.targetZoom;camera.targetY=pointer.camY-dy/camera.targetZoom;});
 function coverEggTap(e){

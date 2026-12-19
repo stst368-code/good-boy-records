@@ -26,6 +26,20 @@
   }
   return {drive,progress};
  }
+ function fadeAt(fade,time,length){
+  if(!fade)return smooth((length-time)/Math.min(.24,length*.25));
+  const progress=clamp((time-fade.start)/Math.max(.001,length-fade.start),0,1);
+  let remaining=1-progress;
+  if(fade.curve==='exponential')remaining**=2;
+  if(fade.curve==='logarithmic')remaining=Math.sqrt(remaining);
+  if(fade.curve==='waveform'&&fade.envelope?.length>=2){
+   const point=progress*(fade.envelope.length-1),index=Math.floor(point);
+   const from=fade.envelope[index],to=fade.envelope[index+1]??from;
+   remaining=from+(to-from)*(point-index);
+  }
+  const edge=clamp((length-time)/.02,0,1);
+  return clamp(1-(1-remaining)*fade.strength,0,1)*edge;
+ }
  function manualAt(cues,now){
   let drive=0;
   for(const cue of cues||[]){
@@ -33,12 +47,12 @@
    if(!Number.isFinite(start)||!Number.isFinite(end)||length<=0||now<start||now>=end)continue;
    // A smooth rise and fall, not a repeated strobe. The cue holds between
    // the ramps, so resizing changes the duration of the whole-sky bloom.
-   const rise=Math.min(.12,length*.25),fall=Math.min(.24,length*.25);
+   const rise=Math.min(.12,length*.25);
    const strength=clamp((Number(cue.boost)||0)/1.5,0,1);
-   drive=Math.max(drive,strength*smooth((now-start)/rise)*smooth((end-now)/fall));
+   drive=Math.max(drive,strength*smooth((now-start)/rise)*fadeAt(cue.fade,now-start,length));
   }
   return drive;
  }
  const manualCues=payload=>Array.isArray(payload?.dance?.cues)?payload.dance.cues:Array.isArray(payload?.sections)?payload.sections:[];
- root.GBRLighting=Object.freeze({autoEvents,automaticAt,manualAt,manualCues});
+ root.GBRLighting=Object.freeze({autoEvents,automaticAt,manualAt,manualCues,fadeAt});
 })(globalThis);

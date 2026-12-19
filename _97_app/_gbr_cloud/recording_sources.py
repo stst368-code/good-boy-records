@@ -53,6 +53,7 @@ def catalogue_entry(value):
     clean={name:value[name] for name in ('generation_id','audio_id','song_id','pcm_sha256','sha256','size',
                                          'duration','sample_rate','channels','mime','mtime_ns')}
     clean['mtime_ns']=str(clean['mtime_ns'])
+    clean['released_audio']=value.get('released_audio') is True
     for name,maximum in [('title',500),('style',240),('cluster',240),('original_filename',500),
                          ('created_at',50),('generation_timestamp',50),('metadata_key',240)]:
         field=value.get(name) or ''
@@ -65,6 +66,19 @@ def catalogue_entry(value):
         clean['song_key']=song_key(value.get('song_key'))
     except ValueError:
         clean['song_key']='local-'+sha(clean['song_id'].encode())[:32]
+    files=value.get('files',[])
+    if not isinstance(files,list) or len(files)>64:raise ValueError('Invalid linked recording files')
+    clean['files']=[]
+    for item in files:
+        if not isinstance(item,dict) or not ID.fullmatch(str(item.get('id',''))) or not ID.fullmatch(str(item.get('kind',''))):
+            raise ValueError('Invalid linked file identity')
+        if not isinstance(item.get('name'),str) or any(char in item['name'] for char in ('/','\\')) or len(item['name'])>220:
+            raise ValueError('Invalid linked filename')
+        if not re.fullmatch(r'[a-z0-9.+-]+/[a-z0-9.+-]+',str(item.get('mime',''))) or not re.fullmatch(r'\d{1,22}',str(item.get('mtime_ns',''))):
+            raise ValueError('Invalid linked format or timestamp')
+        if type(item.get('size')) is not int or not 0<item['size']<=MAX_SOURCE:
+            raise ValueError('Invalid linked file size')
+        clean['files'].append({key:item[key] for key in ('id','kind','name','size','mtime_ns','mime')})
     return clean
 
 
@@ -98,6 +112,9 @@ async def register_source(studio,device,entry):
         ("""INSERT OR IGNORE INTO gbr_cloud_projects(generation_id,source_sha256,source_asset,
             source_json,manifest_key,updated_at) SELECT id,?,'',?,'',? FROM generations WHERE id=?""",
          (digest,canonical({**source,'recording':summary}),now(),gid)),
+        ("""UPDATE gbr_cloud_projects SET source_json=json_set(source_json,'$.recording.released_audio',?)
+            WHERE generation_id=? AND source_sha256=? AND ?""",
+         (int(row['released_audio']),gid,digest,int(row['released_audio']))),
         ("""INSERT INTO gbr_cloud_review_takes(generation_id,song_key,created_at)
             SELECT generation_id,?,? FROM gbr_cloud_projects WHERE generation_id=?
             ON CONFLICT(generation_id) DO UPDATE SET song_key=excluded.song_key
@@ -112,6 +129,10 @@ async def register_source(studio,device,entry):
             ON CONFLICT(generation_id,device_id) DO UPDATE SET sha256=excluded.sha256,
                 size_bytes=excluded.size_bytes,mime=excluded.mime,mtime_ns=excluded.mtime_ns""",
          (device,digest,size,row['mime'],row['mtime_ns'],gid,digest)),
+        ("""INSERT INTO gbr_recording_files SELECT generation_id,device_id,? FROM gbr_recording_sources
+            WHERE generation_id=? AND device_id=?
+            ON CONFLICT(generation_id,device_id) DO UPDATE SET files_json=excluded.files_json""",
+         (canonical(row['files']),gid,device)),
     ])
     known=await studio.one('SELECT sha256 FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,device))
     if not known:
@@ -176,7 +197,7 @@ def router(studio,body):
     @routes.post('/catalogue')
     async def catalogue(request:Request):
         host=paired(request);s=studio(request)
-        rows=(await body(request,128*1024)).get('takes')
+        rows=(await body(request,1024*1024)).get('takes')
         if not isinstance(rows,list) or not 1<=len(rows)<=16:
             raise ValueError('Send up to 16 source entries per request')
         indexed=[];conflicts=[]

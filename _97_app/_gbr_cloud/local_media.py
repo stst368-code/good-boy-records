@@ -22,6 +22,8 @@ CATALOGUE_SQL="""SELECT g.id generation_id,g.audio_id,g.song_id,g.metadata_key,g
        coalesce(json_extract(m.parsed_json,'$.song_id'),json_extract(m.parsed_json,'$.canonical_song_id')) song_key,
        coalesce(json_extract(m.parsed_json,'$.style_primary'),json_extract(m.parsed_json,'$.style'),s.genre) style,
        coalesce(p.status,'not_selected') publication_status,
+       EXISTS(SELECT 1 FROM generations public JOIN publishing_selection publication ON publication.generation_id=public.id
+              WHERE public.audio_id=g.audio_id AND publication.status='published') released_audio,
        EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=g.id) bookmarked,
        EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id AND json_extract(r.flags_json,'$.rejected')=1) rejected
        FROM generations g JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
@@ -58,7 +60,7 @@ def source_entry(row,path,record=None):
     return {
         **{key:row[key] for key in ('generation_id','audio_id','song_id','metadata_key','pcm_sha256','duration',
                                     'sample_rate','channels','song_key')},
-        'title':clean_text(row['title'],500),'style':clean_text(row['style'],240),'cluster':clean_text(row['cluster'],240),
+        'released_audio':bool(row['released_audio']),'title':clean_text(row['title'],500),'style':clean_text(row['style'],240),'cluster':clean_text(row['cluster'],240),
         'created_at':clean_text(row['created_at'],50),'generation_timestamp':clean_text(row['generation_timestamp'],50),
         'original_filename':path.name[:500],'mtime_ns':str(stat.st_mtime_ns),
         'sha256':checksum,'size':stat.st_size,
@@ -74,6 +76,24 @@ def source_bundle(db,row,source,waveform=None):
     summary={key:row[key] for key in ('generation_id','audio_id','song_key','title','style','cluster')}
     media={key:source[key] for key in ('sha256','size','duration','sample_rate','channels')}
     return initial_bundle(summary,media,fields,yaml,waveform)
+
+
+def managed_files(prep):
+    rows=prep.db.all("""SELECT a.id,a.kind,a.uri,
+         coalesce(json_extract(a.metadata_json,'$.source_generation_id'),t.generation_id) generation_id
+         FROM generation_artifacts a LEFT JOIN processing_tasks t ON t.id=json_extract(a.metadata_json,'$.processing_task_id')
+         WHERE t.generation_id IS NOT NULL OR json_extract(a.metadata_json,'$.source_generation_id') IS NOT NULL""")
+    files={}
+    for row in rows:
+        gid=row['generation_id']
+        try:
+            path=prep.artifact(row['id']);stat=path.stat()
+        except (OSError,ValueError,KeyError):
+            continue
+        if not stat.st_size:continue
+        files.setdefault(gid,[]).append({'id':row['id'],'name':path.name[:220],'kind':row['kind'],'size':stat.st_size,
+             'mtime_ns':str(stat.st_mtime_ns),'mime':MIME_OVERRIDES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream'})
+    return files
 
 
 def source_file(db,archiver,gid):
@@ -112,6 +132,7 @@ class LocalMedia:
             self.signature=(client.url,client.token)
             self.sent={}
         entries=[];present=set();conflicts=[]
+        files=managed_files(self.prep)
 
         def send():
             receipt=client.request('/api/local-media/catalogue',{'takes':[value for _,value in entries]})
@@ -130,9 +151,12 @@ class LocalMedia:
             path,record=location
             try:
                 stat=path.stat()
-                mark=(str(path),stat.st_size,stat.st_mtime_ns,row['song_key'],row['title'],row['style'])
+                mark=(str(path),stat.st_size,stat.st_mtime_ns,row['song_key'],row['title'],row['style'],row['released_audio'],canonical(files.get(gid,[])[:64]))
                 if self.sent.get(gid)!=mark:
-                    entries.append((mark,source_entry(row,path,record)))
+                    source=source_entry(row,path,record)
+                    source['files']=files.get(gid,[])[:64]
+                    if len(entries)>=4:send()
+                    entries.append((mark,source))
                     if len(entries)==PAGE:send()
                 present.add(gid)
             except OSError:
@@ -150,7 +174,14 @@ class LocalMedia:
         headers={'X-GBR-Lease':row['lease']}
         try:
             media=json.loads(row['media_json'])
-            path=source_file(self.db,self.prep.review.archiver,media['generation_id'])
+            if identifier:=media.get('asset_id'):
+                linked=self.db.one("""SELECT 1 FROM generation_artifacts a LEFT JOIN processing_tasks t
+                    ON t.id=json_extract(a.metadata_json,'$.processing_task_id') WHERE a.id=?
+                    AND coalesce(json_extract(a.metadata_json,'$.source_generation_id'),t.generation_id)=?""",(identifier,media['generation_id']))
+                if not linked:raise ValueError('Asset no longer belongs to this recording')
+                path=self.prep.artifact(identifier)
+            else:
+                path=source_file(self.db,self.prep.review.archiver,media['generation_id'])
             count=int(row['byte_count']);start=int(row['byte_start'])
             with path.open('rb') as audio:
                 info=os.fstat(audio.fileno())

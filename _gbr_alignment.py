@@ -227,4 +227,6 @@ def merge_alignment(current,aligned,duration):
             raise ValueError('Source lyrics changed. This alignment was not applied to your edited words.')
         result.append(deepcopy(word) if word.get('confirmed') or word.get('omitted') else
                       {**deepcopy(word),**{k:found[k] for k in TIMING_KEYS if k in found}})
-    return prepare_alignment(result,duration)
+    prepared,order=prepare_alignment(result,duration)
+    from _gbr_syllables import apply_syllables
+    return [apply_syllables(word) for word in prepared],order

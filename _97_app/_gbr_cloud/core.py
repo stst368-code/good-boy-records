@@ -635,6 +635,7 @@ class CloudStudio:
         if existing and existing['manifest_key']:
             previous=await get_json(self.bucket,json.loads(existing['manifest_key']))
             if previous['recording'].get('bookmarked'):recording['bookmarked']=True
+            if previous['recording'].get('released_audio'):recording['released_audio']=True
             overrides=previous.get('cloud_overrides',{})
             for field in ('yaml','identity'):
                 if overrides.get(field) and field in previous:manifest[field]=previous[field]

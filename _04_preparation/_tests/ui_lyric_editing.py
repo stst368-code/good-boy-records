@@ -288,6 +288,36 @@ def main():
             page.locator('#songUndoBottom').click();assert len(ui.project(page)['segments'])==1
             page.locator('#songSave').click();page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
             page.reload();open_tab();assert len(prep.song_projects.get(gid)['project']['words'])==10
+            for lane,backing in [('primary',False),('secondary',True)]:
+                page.locator('#songFit').click()
+                page.mouse.click(**ui.point(page,7.4,lane))
+                missing=page.get_by_role('textbox',name='New lyrics')
+                missing.fill('inserted');missing.press('Enter')
+                word=next(w for w in draft()['words'] if w['text']=='inserted')
+                assert abs(word['start']-7.4)<.02 and word['backing']==backing
+                page.locator('#songUndoBottom').click()
+                assert not any(w['text']=='inserted' for w in draft()['words'])
+                page.locator('#songRedoBottom').click()
+                assert any(w['text']=='inserted' for w in draft()['words'])
+                page.locator('#songUndoBottom').click()
+            page.locator('#songFit').click()
+            page.mouse.click(**point(4.2,12));page.locator('#songSetPoi').click()
+            assert abs(draft()['poi']-4.2)<.03 and page.locator('#songPreviewPoi').is_enabled()
+            contrast=page.locator('#songLyricContrast')
+            contrast.evaluate("el=>{el.value=.25;el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));}")
+            assert draft()['lyric_contrast']==.25
+            page.locator('#songFit').click()
+            page.mouse.click(**ui.point(page,6.3,'lights'))
+            page.locator('[data-fade=enabled]').check()
+            page.locator('[data-fade=guide]').check()
+            page.wait_for_function("gid=>JSON.parse(localStorage.getItem('gbr-song-draft:'+gid)).project.lighting.cues[0].fade.envelope?.length===64",arg=gid)
+            fade=draft()['lighting']['cues'][0]['fade']
+            assert fade['curve']=='waveform' and fade['envelope']==sorted(fade['envelope'],reverse=True)
+            page.locator('#prepDownload').click()
+            page.get_by_role('heading',name='Download track assets').wait_for()
+            page.get_by_text('Select all available files').wait_for()
+            assert page.get_by_role('link',name='Built-this-house-original.flac',exact=False).count() or page.get_by_role('link',name='original.flac',exact=False).count()
+            page.get_by_role('button',name='Close',exact=True).last.click()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             if args.screenshots:
                 ui.pick_word(page,0)

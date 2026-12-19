@@ -32,7 +32,7 @@ class IdentityConflict(ValueError):
 
 class LibraryImport:
     def __init__(self,publisher):
-        self.p=publisher;self.db=publisher.db;self.lock=threading.Lock();self.running=False
+        self.p=publisher;self.db=publisher.db;self.lock=threading.Lock();self.running=False;self.pause_requested=threading.Event()
         if publisher.prep.enabled:
             state=self.state()
             if state['status']=='running':
@@ -108,15 +108,21 @@ class LibraryImport:
             if state['status']=='verified':return state
             if state.get('directory') and state['directory']!=str(root) and state.get('items'):
                 raise ValueError('Resume the saved review from its original showcase directory')
-            if state.get('directory')==str(root) and state.get('status') in {'failed','interrupted','running','completed_with_issues','done'}:
+            if state.get('directory')==str(root) and state.get('status') in {'failed','interrupted','running','completed_with_issues','done','paused'}:
                 for item in state['items']:
                     if item['status']=='failed' and not item.get('conflict'):item['status']='pending'
             else:
                 root,items=self.discover(directory)
                 state={'id':uuid.uuid4().hex,'directory':str(root),'items':items,'completed':0,'failed':0,'created_at':now(),'synchronise':bool(synchronise)}
+            self.pause_requested.clear()
             state.update(status='running',synchronise=bool(synchronise),message='Import queued',updated_at=now(),owner=self.p.prep.owner());self.persist(state);self.running=True
             self.p.pool.submit(self.run,state)
             return state
+
+    def pause(self):
+        self.p.prep.require()
+        self.pause_requested.set()
+        return self.state()
 
     @staticmethod
     def needs_identity(item):
@@ -280,7 +286,8 @@ class LibraryImport:
         url=release_url(self.p.settings(),recipe['track'],record['visibility'])
         with self.db.transaction() as connection:
             original=connection.execute('SELECT * FROM publishing_selection WHERE generation_id=?',(previous,)).fetchone()
-            if target!=previous:connection.execute("UPDATE publishing_selection SET status='not_selected',updated_at=? WHERE generation_id=?",(stamp,previous))
+            if target!=previous:
+                connection.execute("UPDATE publishing_selection SET status='withdrawn',updated_at=? WHERE generation_id=?",(stamp,previous))
             connection.execute("""INSERT INTO publishing_selection(generation_id,status,selected_at,published_at,external_reference,updated_at)
                 VALUES(?,'published',?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET status='published',
                 external_reference=excluded.external_reference,published_at=excluded.published_at,updated_at=excluded.updated_at""",
@@ -342,11 +349,10 @@ class LibraryImport:
         for row in songs:
             aliases={name_key(row.get('song_name')),name_key(Path(row.get('filename') or '').stem)}- {''}
             if candidates&aliases:matches.append(row)
-        if not matches:matches=[row for row in songs if str(meta.get('song_id') or '')==row.get('song_id')]
-        if not matches:
-            prefixes=[(len(alias),row) for row in songs for alias in {name_key(row.get('song_name')),name_key(Path(row.get('filename') or '').stem)} if alias and any(key.startswith(alias+'-') for key in candidates)]
-            if prefixes:
-                longest=max(length for length,_ in prefixes);matches=[row for length,row in prefixes if length==longest]
+        # An explicit catalogue ID and an exact title may disagree. Keep both
+        # candidates so a saved decision can resolve the conflict.
+        identity={str(identity) for identity in (meta.get('song_id'),track.get('song_id')) if str(identity).isdigit()}
+        matches.extend(row for row in songs if row['song_id'] in identity)
         matched={row['song_id']:row for row in matches}
         decision=item.get('decision',{})
         if decision.get('song_id'):
@@ -623,6 +629,8 @@ class LibraryImport:
     def run(self,state):
         try:
             for index,item in enumerate(state['items']):
+                if self.pause_requested.is_set():
+                    state.update(status='paused',message='Import paused. Saved decisions can be resumed.');return
                 if self.p.stopping:
                     state.update(status='interrupted',message='Application closed; resume this import in Library');return
                 if item['status']=='done' or (item.get('conflict') and item['status']=='failed'):continue
@@ -632,6 +640,8 @@ class LibraryImport:
                 except IdentityConflict as exc:item.update(status='failed',error=str(exc),conflict=True)
                 except Exception as exc:item.update(status='failed',error=str(exc))
                 state['completed']=sum(i['status']=='done' for i in state['items']);state['failed']=sum(i['status']=='failed' for i in state['items']);self.persist(state)
+            if self.pause_requested.is_set():
+                state.update(status='paused',message='Import paused before source cleanup and R2 alignment.');return
             self.cleanup(state)
             if state.get('synchronise'):
                 state['publications']=self.queue_sync(state)

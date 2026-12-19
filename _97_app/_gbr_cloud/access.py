@@ -100,7 +100,7 @@ async def scoped_access(studio,request):
             return
         if parts[5]=='finish' and method=='POST' and take['status']=='selected' and allowed(profile,'publish'):
             return
-    if len(parts)==7 and parts[2:5]==['releases','library','recordings'] and parts[6]=='prepare' and method=='POST':
+    if len(parts)==7 and parts[2:5]==['releases','library','recordings'] and parts[6] in ('prepare','poi') and method=='POST':
         take=await shared_take(studio,profile,parts[5])
         if take['status']=='published' and allowed(profile,'edit_published'):
             return
