@@ -13,9 +13,6 @@ export function initCloudReview({send,api,openPreparation}){
  root.append(workspace);
  const q=id=>document.getElementById(id);
  q('reviewDownload').onclick=()=>showDownloads(selected?.generation_id);
- const archiveButton=document.createElement('button');
- archiveButton.type='button';archiveButton.textContent='Archive in R2';archiveButton.hidden=true;
- q('reviewShare').parentElement.append(archiveButton);
  const audio=document.createElement('audio');
  audio.hidden=true;audio.preload='metadata';q('reviewCard').append(audio);
 
@@ -37,8 +34,10 @@ export function initCloudReview({send,api,openPreparation}){
  cloudActions.innerHTML=`<button id="reviewShare" type="button" hidden></button>
    <button id="reviewPrep" type="button" hidden>Open in Preparation</button>
    <button id="reviewFinish" type="button" hidden>Publish rendered master</button>
-   <button id="reviewHandle" type="button" hidden>Mark handled</button>`;
+   <button id="reviewHandle" type="button" hidden>Mark handled</button>
+   <button id="reviewArchive" type="button" hidden>Archive in R2</button>`;
  q('reviewTools').append(cloudActions);
+ const archiveButton=q('reviewArchive');
  const feedback=document.createElement('section');feedback.id='reviewFeedbackList';
  feedback.setAttribute('aria-label','Team feedback');feedback.hidden=true;q('reviewView').append(feedback);
  q('captureButton').hidden=true;q('rescanEmpty').hidden=true;q('spectralToggle').hidden=true;
