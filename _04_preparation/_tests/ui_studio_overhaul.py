@@ -100,10 +100,10 @@ def main():
             stage('preparation');page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
             assert page.locator('#workbenchTab-lyrics').get_attribute('aria-selected')=='true'
             assert page.locator('#songEditingTools').is_hidden()
-            page.locator('#workbenchTab-sounds').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-sounds').click()
             assert page.locator('#songEditingTools').is_visible()
             assert page.locator('#workbenchPane-sounds #songEditingTools').count()==1
-            page.locator('#workbenchTab-lyrics').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             assert page.locator('#songEditingTools').is_hidden()
             ui.pick_word(page,'(fuck)')
             assert 'Primary' in page.locator('[data-object=switchLane]').inner_text()
@@ -112,7 +112,7 @@ def main():
             saved=prep.song_projects.get(gid)['project']
             assert saved['approved'] and saved['words'][1]['censor_override']=='never'
             assert [(w['start'],w['end']) for w in saved['words']]==original_timings
-            page.locator('#workbenchTab-details').click();name=page.get_by_label('Recording display name',exact=True);name.fill('A distinct recording name')
+            page.locator('.workbench-primary [data-mode=track]').click();page.locator('#workbenchTab-details').click();name=page.get_by_label('Recording display name',exact=True);name.fill('A distinct recording name')
             page.locator('.recording-display-form').get_by_role('button',name='Save name',exact=True).click()
             page.wait_for_function("()=>document.querySelector('.recording-display-form output').textContent==='Name saved'")
             assert prep.publisher.studio.name(gid)['display_name']=='A distinct recording name'
@@ -124,7 +124,7 @@ def main():
             page.set_viewport_size({'width':390,'height':900})
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             screenshot('preparation-vocal-lanes-mobile')
-            page.locator('#workbenchTab-effects').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-effects').click()
             speed=page.get_by_label('Whole song (%)')
             speed.fill('120');speed.press('Tab')
             assert '6.67' in page.locator('.prep-release-tempo output').inner_text()

@@ -13,6 +13,7 @@ export function initPreparation({api,toast,access=null}){
  </header>
  <div class="prep-project-bar"><label>Recording<select id="prepProject"></select></label><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label></div>
  <p id="prepNotice" role="status"></p>
+ <section id="prepPublishedLibrary" hidden><div class="published-library-tools"><h1>Published</h1><label>Search<input id="prepPublishedSearch" type="search" placeholder="Track, genre or style"></label><label>Genre<select id="prepPublishedGenre"><option value="">All genres</option></select></label><button id="prepPublishedRefresh" type="button">Refresh</button></div><p id="prepPublishedCount"></p><div id="prepPublishedGrid" class="published-grid"></div></section>
  <details id="prepQueue" class="prep-processing prep-disclosure">
   <summary>Processing queue <span id="prepQueueStatus" role="status"></span></summary>
   <button id="prepResumeQueue" class="secondary">Check / resume queue</button>
@@ -68,7 +69,7 @@ export function initPreparation({api,toast,access=null}){
      <label>Middle<input type="file" accept="image/png,image/webp" data-depth-layer="middle"><output data-depth-status="middle"></output></label>
      <label>Foreground<input type="file" accept="image/png,image/webp" data-depth-layer="foreground"><output data-depth-status="foreground"></output></label>
     </div><button type="button" id="prepClearDepth" class="secondary">Clear layers</button></details>
-    <button id="prepImportArtwork" class="secondary">Attach artwork</button>
+    <button id="prepImportArtwork" class="secondary">Attach artwork</button><button id="prepRetire" type="button" class="secondary" hidden>Retire from website</button>
     <details id="prepBriefDetails" class="prep-disclosure">
      <summary>Artwork brief</summary>
      <label>Image family<select id="prepFamily"><option value="comfyui">ComfyUI</option></select></label>
@@ -113,6 +114,7 @@ export function initPreparation({api,toast,access=null}){
  const controls=[['vocal_db','Vocals / dB',-24,12,.5,0],['accompaniment_db','Accompaniment / dB',-24,12,.5,0],['gain_db','Gain / dB',-24,12,.5,0],['bass_db','Bass / dB',-12,12,.5,0],['mid_db','Mid / dB',-12,12,.5,0],['treble_db','Treble / dB',-12,12,.5,0],['reverb','Room reverb',0,1,.05,0],['room_seconds','Room decay / sec',.1,4,.1,1.2],['fade_in','Fade in / sec',0,30,.5,0],['fade_out','Fade out / sec',0,60,.5,0]];
  const q=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  q('prepControls').innerHTML=controls.map(([key,label,min,max,step,value])=>`<label>${label}<input type="range" data-mix="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-value="${key}">${value}</output></label>`).join('');
+ let gallery=false,gallerySignature='';
  let projects=[],selected='',timer,lastPreview=null,lastBrief=null,previewStart=0,libraryMode=false,back=null,yamlFor='',yamlSequence=0,identity=null;
  let releaseDestinationFor='',cloudProjects=false;
  let openSequence=0,refreshSequence=0,polling=false,configured=false,historySignature='',projectSignature='';
@@ -351,6 +353,7 @@ export function initPreparation({api,toast,access=null}){
   const canFlag=can('flag')&&cloudProjects&&p?.ready&&privateBookmark(p);
   q('prepPublishPoi').hidden=!libraryMode||!cloudProjects||!can('edit_published');
   q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
+  q('prepRetire').hidden=!libraryMode||!cloudProjects||scoped;
   q('prepComplete').hidden=Boolean(canFlag)||!can(libraryMode?'edit_published':'publish');
   q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing first':'';
   q('prepFlagForPublishing').hidden=!canFlag;
@@ -475,6 +478,27 @@ export function initPreparation({api,toast,access=null}){
   }
   yamlFor=key;
  }
+ function paintGallery(){
+  const genre=q('prepPublishedGenre'),previous=genre.value;
+  const genres=[...new Set(projects.map(p=>p.preview_genre?.parent_genre||p.cluster).filter(Boolean))].sort();
+  genre.replaceChildren(new Option('All genres',''),...genres.map(v=>new Option(v,v)));if(genres.includes(previous))genre.value=previous;
+  const query=q('prepPublishedSearch').value.trim().toLowerCase(),filter=genre.value;
+  const rows=projects.filter(p=>(!filter||(p.preview_genre?.parent_genre||p.cluster)===filter)&&[p.title,p.style,p.cluster,p.preview_genre?.parent_genre].join(' ').toLowerCase().includes(query)).sort((a,b)=>(a.title||'').localeCompare(b.title||''));
+  q('prepPublishedCount').textContent=rows.length+' published recordings';
+  const signature=JSON.stringify(rows.map(p=>[p.generation_id,p.title,p.style,p.cover_asset_id,p.published_artwork_url,p.ready]));
+  if(signature===gallerySignature)return;gallerySignature=signature;
+  q('prepPublishedGrid').replaceChildren(...rows.map(p=>{
+   const card=document.createElement('button');card.type='button';card.className='published-cover';
+   const art=document.createElement('span');art.className='published-cover-art';art.textContent='GBR';
+   const url=p.published_artwork_url||(p.cover_asset_id?'/api/preparation/artifacts/'+encodeURIComponent(p.cover_asset_id):'');
+   if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url;img.onerror=()=>img.remove();art.append(img);}
+   const copy=document.createElement('span');copy.className='published-cover-copy';const title=document.createElement('strong');title.textContent=p.title;const meta=document.createElement('small');meta.textContent=[p.preview_genre?.parent_genre||p.cluster,p.style,p.published_visibility,p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');copy.append(title,meta);card.append(art,copy);
+   card.onclick=handle(async()=>{if(!p.ready)throw Error('This recording is awaiting its source upload');gallery=false;root.dataset.publishedGallery='false';q('prepPublishedLibrary').hidden=true;selected=p.generation_id;await refresh();});return card;
+  }));
+ }
+ function showGallery(){timeline.pause();gallery=true;root.dataset.publishedGallery='true';q('prepPublishedLibrary').hidden=false;q('prepWorkspace').hidden=true;gallerySignature='';paintGallery();}
+ q('prepPublishedSearch').oninput=paintGallery;q('prepPublishedGenre').onchange=paintGallery;
+ q('prepPublishedRefresh').onclick=handle(()=>refresh());
  async function refresh(){
   const sequence=++refreshSequence;
   const query=new URLSearchParams({focused:selected,published:String(libraryMode),flagged_only:String(flaggedOnly())});
@@ -482,8 +506,9 @@ export function initPreparation({api,toast,access=null}){
   if(sequence!==refreshSequence)return;
   projects=result.projects;
   cloudProjects=Boolean(result.cloud);
+  if(gallery){paintGallery();q('prepNotice').textContent='';return;}
   q('prepNotice').textContent=result.enabled?(projects.length?'':result.cloud&&!libraryMode&&flaggedOnly()?'Clear “Flagged for publish only” to see synced bookmarks.':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
-  const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${privateBookmark(p)?' · bookmarked':!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
+  const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${libraryMode?'':p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${privateBookmark(p)?' · bookmarked':!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
   const signature=JSON.stringify(options);
   if(signature!==projectSignature){projectChoices(options);projectSignature=signature;}
   if(!projects.some(p=>p.generation_id===selected))selected=options[0]?.[0]||'';
@@ -672,7 +697,14 @@ export function initPreparation({api,toast,access=null}){
   }
  });
  q('prepBrief').onclick=handle(async()=>{const id=selected,result=await api(`/preparation/projects/${encodeURIComponent(id)}/artwork`,{family:q('prepFamily').value,direction:q('prepDirection').value,references:[...root.querySelectorAll('[data-reference]:checked')].map(e=>e.dataset.reference),seed:0});if(selected!==id)return;lastBrief=result;q('prepPrompt').value=lastBrief.prompt;await refresh()});
- q('prepBackLibrary').onclick=handle(async()=>{if(!timeline.canSwitch())throw Error('Wait for the current song save to finish before leaving');await back?.();});
+ q('prepRetire').onclick=handle(async()=>{
+  const p=project();if(!p||!libraryMode||!cloudProjects||scoped)return;
+  if(!confirm('Retire “'+p.title+'” from the website? The recording, media, reviews and preparation history will be kept.'))return;
+  q('prepRetire').disabled=true;
+  try{await api('/releases/library/recordings/'+encodeURIComponent(p.generation_id)+'/withdraw',{});toast('Recording retired. Media and history retained.');showGallery();await refresh();}
+  finally{q('prepRetire').disabled=false;}
+ });
+ q('prepBackLibrary').onclick=handle(async()=>{if(!timeline.canSwitch())throw Error('Wait for the current song save to finish before leaving');if(back)await back();else{showGallery();await refresh();}});
  q('prepFlaggedOnly').onchange=handle(async()=>{
   const input=q('prepFlaggedOnly');
   if(!timeline.canSwitch()){
@@ -698,7 +730,7 @@ export function initPreparation({api,toast,access=null}){
    configured=false;
    q('prepWorkspace').inert=true;q('prepProject').disabled=true;
    startPolling();
-   libraryMode=Boolean(options.published||options.library);
+   libraryMode=Boolean(options.published||options.library);gallery=Boolean(options.library&&!options.recording&&!options.published);root.dataset.publishedGallery=String(gallery);q('prepPublishedLibrary').hidden=!gallery;gallerySignature='';
    back=options.onBack||null;
    const recording=options.recording||options.published;
    if(recording)selected=recording;
@@ -724,7 +756,7 @@ export function initPreparation({api,toast,access=null}){
    if(sequence!==openSequence)return;
    if(options.recording&&selected!==recording)throw Error('This recording is no longer in Preparation.');
    if(options.master_id)await timeline.chooseSource(options.master_id);
-   if(projects.length)await references();
+   if(projects.length&&!gallery)await references();
    if(sequence!==openSequence)return;
   },
   close(){

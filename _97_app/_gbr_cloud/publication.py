@@ -122,7 +122,10 @@ async def publish(studio,public,task,assets,device,token):
         master_duration=lights['duration']
         await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})
     except KeyError:pass
+    from .hosted_inputs import current_authoring_metadata
     meta=settings['metadata'];recording=settings['recording'];title=display_title(meta.get('title') or recording.get('title'))
+    authoring=await current_authoring_metadata(studio,str(meta['song_id']),str(meta['variant_id']))
+    meta={**meta,**authoring}
     identifier='gbr-'+str(meta['song_id'])+'-'+str(meta['variant_id'])+'-'+str(recording['audio_id'])[:16]
     previous=await studio.one("SELECT rowid __rid,* FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
     previous=await studio.hydrate('processing_tasks',previous)
@@ -151,7 +154,11 @@ async def publish(studio,public,task,assets,device,token):
         AND json_extract(input.value,'$.variant_id') IN (?,'1') AND json_type(input.value,'$.credits')='object'
         ORDER BY json_extract(input.value,'$.variant_id')=? DESC LIMIT 1''',
         (str(meta['song_id']),str(meta['variant_id']),str(meta['variant_id'])))
-    if credit:track['credits']=json.loads(credit['credit'])
+    if 'label' in authoring:
+        if authoring['label']:track['credits']={'label':authoring['label'],'artists':authoring.get('artists',[])}
+    elif meta.get('label'):
+        track['credits']={'label':meta['label'],'artists':meta.get('artists',[])}
+    elif credit:track['credits']=json.loads(credit['credit'])
     if study:=settings.get('alignment_analysis'):track['alignment_analysis']=study
     lineage=projection(settings.get('generation_lineage'))
     previous_lineage=projection(old.get('generation_lineage'))
@@ -237,3 +244,43 @@ async def save_poi(studio,gid,value,visibility):
                                    (gid,canonical({'track':track['id'],'poi':track['poi']}),now()))])
             return {'poi':track['poi']}
     raise Conflict('The catalogue changed during the update. Try again.')
+
+
+async def withdraw_recording(studio,gid):
+    """Remove one verified release from its current website room; keep all assets."""
+    if not studio.public:raise ValueError('Public release storage is unavailable')
+    selection=await studio.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+    if not selection or selection['status']!='published':raise ValueError('Choose a published recording')
+    pending=await studio.one("SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish') AND status IN ('waiting','queued','running')",(gid,))
+    if pending:raise Conflict('Wait for active publication before retiring this recording')
+    receipt=await studio.one("SELECT rowid __rid,id,recipe_json FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY completed_at DESC,rowid DESC LIMIT 1",(gid,))
+    if not receipt:raise Conflict('No verified publication receipt for this recording')
+    receipt=await studio.hydrate('processing_tasks',receipt)
+    recipe=json.loads(receipt['recipe_json'])
+    track=recipe.get('track') or {}
+    identifier=track.get('id')
+    room=track.get('visibility') or recipe.get('release_options',{}).get('visibility') or recipe.get('published_visibility')
+    if not identifier or not room:raise Conflict('Publication identity or room is missing; repair the release receipt before retiring')
+    pointer,format_name=destination(room)
+    for _ in range(5):
+        raw,etag=await studio.public.read_version(pointer,MAX_JSON)
+        if not raw:raise Conflict('Website catalogue is unavailable')
+        catalogue=json.loads(raw)
+        if catalogue.get('format')!=format_name or not isinstance(catalogue.get('tracks'),list):raise ValueError('Unknown website catalogue format')
+        matches=[t for t in catalogue['tracks'] if t.get('id')==identifier]
+        if len(matches)>1:raise Conflict('Duplicate publication identity; repair the catalogue first')
+        if matches and matches[0].get('release_id') not in {receipt['id'],track.get('release_id')}:
+            raise Conflict('A newer release replaced this recording; refresh before retiring')
+        if not matches:
+            if identifier not in catalogue.get('withdrawn',[]):raise Conflict('Recording not found in the recorded website room')
+            break
+        catalogue['tracks']=[t for t in catalogue['tracks'] if t.get('id')!=identifier]
+        catalogue['withdrawn']=sorted(set(catalogue.get('withdrawn',[]))|{identifier})
+        catalogue['generated_at']=now()
+        encoded=(canonical(catalogue)+'\n').encode()
+        await studio.public.put(pointer.rsplit('/',1)[0]+'/catalogues/'+sha(encoded)+'.json',encoded,'application/json')
+        if await studio.public.compare_put(pointer,encoded,etag):break
+    else:raise Conflict('Website catalogue changed during retirement; retry')
+    await studio.db.batch([("UPDATE publishing_selection SET status='withdrawn',updated_at=? WHERE generation_id=? AND status='published'",(now(),gid)),
+                           ("INSERT INTO review_history(generation_id,action,details_json,created_at) VALUES(?,'published_withdrawn',?,?)",(gid,canonical({'track':identifier,'visibility':room}),now()))])
+    return {'withdrawn':True,'media_retained':True}

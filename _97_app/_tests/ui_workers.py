@@ -28,6 +28,7 @@ def main():
         worker,token=device(core,'RunPod A40')
         old,_=device(core,'RunPod old')
         run(core.db.batch([('UPDATE gbr_cloud_devices SET last_seen=0 WHERE id=?',(old,))]))
+        run(core.db.batch([("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('generation','published','2026-12-19') ON CONFLICT(generation_id) DO UPDATE SET status='published'",())]))
         public=build(folder/'build')/'public'
         async def assets(path):
             file=(public/path).resolve()
@@ -44,6 +45,7 @@ def main():
             pod=Client(url,token)
             info={'gpu':'NVIDIA A40','workflow_sha256':music_workflow()['sha256']}
             assert pod.request('/api/cloud-generation/claim',info)['job'] is None
+            pod.request('/api/cloud-generation/inventory',{'status':'ready','reachable':True,'version':'QA','models':{'Text encoders':['minimax-test.safetensors']},'reason':'Required models detected'})
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(executable_path=args.browser,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
                 page=browser.new_page(viewport={'width':1440,'height':900});errors=[]
@@ -55,6 +57,7 @@ def main():
                 expect(workspace.get_by_role('row').filter(has_text='RunPod old')).to_have_count(0)
                 device_row=workspace.locator('#cloudWorkerOverview').get_by_role('row').filter(has_text='RunPod A40')
                 expect(device_row).to_be_visible()
+                expect(device_row).to_contain_text('minimax-test.safetensors')
                 device_row.get_by_label('Dedicate RunPod A40').select_option('music_generation')
                 expect(device_row.get_by_label('Dedicate RunPod A40')).to_have_value('music_generation')
                 device_row.get_by_label('Enable RunPod A40').uncheck()
@@ -89,12 +92,30 @@ def main():
                 page.locator('#hostedLoadInput').click()
                 expect(page.locator('#hostedWritingRevision')).to_have_value('1')
                 page.locator('#cloudGenerationTab').click()
-                page.locator('#hostedSelectTracks').click()
+                expect(page.locator('#hostedTrackBrowser')).to_be_visible()
+                expect(page.locator('#hostedCaptionBrowser')).to_be_visible()
+                assert page.locator('#hostedQueueForm details').count()==0
+                assert {'alphabetical','caption','shuffle','newest','oldest','selection','album','filename'}==set(page.locator('#hostedQueueForm select[name=order] option').evaluate_all('nodes=>nodes.map(n=>n.value)'))
                 page.locator('#hostedTrackAge').select_option('1')
                 expect(page.locator('#hostedTrackTable')).to_contain_text('Worker browser test')
-                page.locator('#hostedSelectCaptions').click()
                 page.locator('#hostedCaptionSearch').fill('UK Drill')
                 expect(page.locator('#hostedCaptionTable')).to_contain_text('UK Drill')
+                page.locator('#hostedTrackTable .generation-card').first.click()
+                page.locator('#hostedCaptionTable .generation-card').first.click()
+                expect(page.locator('#hostedPlanCount')).to_have_text('1 takes')
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                page.locator('#publishedTab').click()
+                expect(page.locator('#prepPublishedLibrary')).to_be_visible()
+                expect(page.locator('#prepPublishedGrid .published-cover')).to_have_count(1)
+                page.locator('#prepPublishedGrid .published-cover').first.click()
+                expect(page.locator('#workbenchTab-lyrics')).to_be_visible()
+                expect(page.locator('#songAlign')).to_be_visible()
+                page.locator('.workbench-primary [data-mode=track]').click()
+                expect(page.locator('#workbenchTab-details')).to_be_visible()
+                page.locator('#workbenchTab-release').click()
+                expect(page.locator('#prepRetire')).to_be_visible()
+                page.locator('#prepBackLibrary').click()
+                expect(page.locator('#prepPublishedLibrary')).to_be_visible()
                 page.locator('#workersButton').click()
                 page.set_viewport_size({'width':390,'height':844})
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

@@ -220,6 +220,8 @@ class CloudStudio:
 
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None):
         rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
+            ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
+            ,(SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) published_artwork_url
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
             ,(SELECT t.id FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
             ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
@@ -343,17 +345,19 @@ class CloudStudio:
         stamp=time.time()
         rows=await self.db.all("""SELECT d.id,d.name,d.capabilities_json,d.last_seen,
             g.last_seen generation_seen,g.workflow_sha256 music_workflow,g.gpu generation_gpu,
-            s.last_seen source_seen,p.enabled policy_enabled,p.capabilities_json policy_capabilities,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+            s.last_seen source_seen,inv.reported_at inventory_seen,inv.inventory_json,p.enabled policy_enabled,p.capabilities_json policy_capabilities,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
                 WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') generation_busy
             FROM gbr_cloud_devices d LEFT JOIN gbr_cloud_generation_workers g ON d.id=g.device_id
-            LEFT JOIN gbr_source_workers s ON d.id=s.device_id LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id WHERE d.revoked=0""",(stamp,))
+            LEFT JOIN gbr_source_workers s ON d.id=s.device_id LEFT JOIN gbr_cloud_worker_inventory inv ON inv.device_id=d.id LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id WHERE d.revoked=0""",(stamp,))
         for row in rows:
             row.update(json.loads(row.pop('capabilities_json')))
+            row['inventory']=json.loads(row.pop('inventory_json') or '{}')
+            row['inventory_age']=round(stamp-row['inventory_seen']) if row['inventory_seen'] else None
             row['processing_online']=stamp-row['last_seen']<30
-            row['online']=row['processing_online'] or stamp-(row['generation_seen'] or 0)<60 or stamp-(row['source_seen'] or 0)<30
+            row['online']=row['processing_online'] or stamp-(row['generation_seen'] or 0)<60 or stamp-(row['source_seen'] or 0)<30 or stamp-(row['inventory_seen'] or 0)<90
             row['busy']=bool(row.get('busy') and row['processing_online'] or row['generation_busy'])
             capabilities=row.setdefault('capabilities',[])
-            if row['music_workflow']:
+            if row['music_workflow'] and stamp-(row['generation_seen'] or 0)<60 and not (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status') in ('unavailable','incompatible')):
                 capabilities.append('music_generation')
             if row['source_seen']:capabilities.append('recording_source')
             row['generation_online']=stamp-(row['generation_seen'] or 0)<60
@@ -385,7 +389,7 @@ class CloudStudio:
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
-                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version'}
+                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version','tools','running_apps'}
         values={k:v for k,v in body.items() if k in allowed}
         if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
         for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
@@ -405,6 +409,9 @@ class CloudStudio:
             if not isinstance(gpu,dict) or not isinstance(gpu.get('name'),str) or not gpu['name'].strip():raise ValueError('Invalid GPU report')
             if type(gpu.get('vram_bytes')) is not int or not 0<gpu['vram_bytes']<=2**50:raise ValueError('Invalid GPU memory')
             values['gpu']={'name':gpu['name'][:160],'vram_bytes':gpu['vram_bytes']}
+        if 'running_apps' in values and (not isinstance(values['running_apps'],list) or any(v not in ('FFmpeg','Demucs','WhisperX','ComfyUI') for v in values['running_apps'])):raise ValueError('Invalid running application report')
+        if 'tools' in values:
+            if not isinstance(values['tools'],dict) or len(canonical(values['tools']))>4000 or any(type(v) is not bool for v in values['tools'].values()):raise ValueError('Invalid processing tool report')
         values['capabilities']=sorted(set(values['capabilities']))
         await self.db.batch([('UPDATE gbr_cloud_devices SET capabilities_json=?,last_seen=? WHERE id=? AND revoked=0',(canonical(values),time.time(),identifier))])
         return {'accepted':True}

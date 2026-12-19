@@ -10,13 +10,26 @@
 <main id="cloudGeneration" class="cloud-generation" hidden>
   <header><h1>Generation</h1><p id="hostedWorkers" class="subtle"></p></header>
   <form id="hostedQueueForm" class="cloud-generation-panel">
-    <div class="desktop-controls">
-      <label>Track and variant<select name="input"></select></label><button id="hostedSelectTracks" type="button">Browse / multi-select tracks</button><span id="hostedSelectionCount"></span>
-      <label id="hostedCaptionLabel">Independent caption<select id="hostedCaption"><option value="">Use each song’s saved caption</option></select></label><button type="button" id="hostedSelectCaptions">Browse / multi-select captions</button><span id="hostedCaptionCount"></span><label id="hostedCaptionRevisionLabel">Caption revision<select id="hostedCaptionRevision" disabled></select></label><label id="hostedCaptionAgeLabel">Caption age<select id="hostedCaptionAge"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label><label id="hostedCaptionSortLabel">Caption sort<select id="hostedCaptionSort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title</option></select></label><label id="hostedWorkerLabel">Worker<select name="worker_id"></select></label>
-      <label>Repetitions<input name="repetitions" type="number" min="1" max="100" value="1" required></label>
-      <button type="submit">Queue in Studio</button>
+    <div class="generation-selectors">
+      <section id="hostedTrackBrowser" class="generation-selector" aria-label="Lyrics selection">
+        <div class="generation-selector-heading"><h2>Lyrics sets</h2><span id="hostedSelectionCount"></span></div>
+        <div class="generation-filters"><input id="hostedTrackSearch" type="search" aria-label="Find lyrics" placeholder="Search lyrics sets"><select id="hostedTrackAge" aria-label="Lyric age"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><select id="hostedTrackSort" aria-label="Lyric sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">A–Z</option></select></div>
+        <div class="generation-selection-actions"><button type="button" id="hostedAllTracks">Select visible</button><button type="button" id="hostedClearTracks">Clear</button></div>
+        <div id="hostedTrackTable" class="generation-card-grid" role="group" aria-label="Lyrics sets"></div>
+      </section>
+      <section id="hostedCaptionBrowser" class="generation-selector" aria-label="Caption selection">
+        <div class="generation-selector-heading"><h2>Captions</h2><span id="hostedCaptionCount"></span></div>
+        <div class="generation-filters"><input id="hostedCaptionSearch" type="search" aria-label="Find captions" placeholder="Search captions"><select id="hostedCaptionAge" aria-label="Caption age"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><select id="hostedCaptionSort" aria-label="Caption sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">A–Z</option></select><select id="hostedCaptionRoot" aria-label="Caption root"><option value="">All roots</option></select><select id="hostedCaptionSource" aria-label="Caption source"><option value="">All sources</option><option value="official">Official</option><option value="custom">Custom</option></select></div>
+        <div class="generation-selection-actions"><button type="button" id="hostedAllCaptions">Select visible</button><button type="button" id="hostedClearCaptions">Clear</button><label id="hostedCaptionRevisionLabel">Revision<select id="hostedCaptionRevision" disabled><option>Current versions</option></select></label></div>
+        <div id="hostedCaptionTable" class="generation-card-grid" role="group" aria-label="Captions"></div>
+      </section>
     </div>
-    <details id="hostedCaptionBrowser" hidden open><summary>Caption selection</summary><label>Find captions<input id="hostedCaptionSearch" type="search"></label><div id="hostedCaptionTable"></div><button type="button" id="hostedClearCaptions">Clear caption selection</button></details><details id="hostedTrackBrowser" hidden open><summary>Track selection</summary><label>Find tracks<input type="search" id="hostedTrackSearch"></label><label>Age<select id="hostedTrackAge"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label><label>Sort<select id="hostedTrackSort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title</option></select></label><div id="hostedTrackTable"></div><button type="button" id="hostedClearTracks">Clear selection</button></details><details><summary>Generation settings</summary><div class="desktop-controls">
+    <section class="generation-bottom" aria-label="Generation parameters">
+      <div class="generation-selector-heading"><h2>Generation parameters</h2><output id="hostedPlanCount"></output></div>
+      <div class="generation-parameters">
+      <label>Generation order<select name="order"><option value="alphabetical">Song A–Z · all captions per song</option><option value="caption">Caption · all songs per caption</option><option value="shuffle">Random · shuffle every take</option><option value="newest">Song · newest first</option><option value="oldest">Song · oldest first</option><option value="selection">Selection order</option><option value="album">Album track order</option><option value="filename">Filename</option></select></label>
+      <label id="hostedWorkerLabel">Worker<select name="worker_id"></select></label>
+      <label>Repetitions<input name="repetitions" type="number" min="1" max="100" value="1" required></label>
       <label>Duration (s)<input name="duration" placeholder="360 or 120-360,60"></label>
       <label>Steps<input name="sampler_steps" placeholder="35 or 30-40,5"></label>
       <label>Sampler<input name="sampler" maxlength="240" placeholder="Saved default"></label>
@@ -27,8 +40,8 @@
       <label>Sampler CFG<input name="sampler_cfg" placeholder="1.7"></label>
       <label>Encoder seed<input name="encoder_seed" placeholder="auto"></label><label>Sampler seed<input name="sampler_seed" placeholder="auto"></label>
       <p class="subtle">Lists and numeric ranges create every combination. Blank uses the saved defaults.</p>
-    </div></details>
-    <p id="hostedQueueStatus" role="status"></p>
+      </div><div class="generation-submit"><p id="hostedQueueStatus" role="status"></p><button type="submit" class="primary">Queue in Studio</button></div>
+    </section>
   </form>
   <section class="cloud-generation-panel" aria-label="Hosted batches"><h2>Batches</h2>
     <div class="desktop-controls"><label><input type="checkbox" id="hostedSelectBatches"> Select all active batches</label><button type="button" id="hostedCancelSelectedBatches" disabled>Cancel selected batches</button><button type="button" id="hostedCancelAllBatches" disabled>Cancel all generations</button></div><ul id="hostedBatches" class="generation-hosted-list"></ul>
@@ -44,6 +57,12 @@
         <label>Variant ID<input name="variant_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" value="1" required></label>
         <label>Genre root<input name="cluster" maxlength="240"></label><label>Style<input name="style" maxlength="240"></label>
         <label>Language<input name="language" maxlength="40" value="en"></label>
+        <label>Label<select name="label"><option value="">Unassigned</option></select></label>
+        <label>Artists<select name="artists" multiple size="4" aria-label="Artists"></select></label>
+        <label>Album<input name="album_name" maxlength="500" list="hostedAlbumNames"><datalist id="hostedAlbumNames"></datalist></label>
+        <label>Album position<input name="album_position" type="number" min="1" max="999999" step="1"></label>
+        <label>Inspiration artist<input name="inspiration_author" maxlength="500"></label>
+        <label>Song inspiration<input name="inspiration_track" maxlength="500"></label>
       </div>
       <label>Version name<input name="version_name" maxlength="120"></label><label>Version note<textarea name="version_note" rows="2" maxlength="2000"></textarea></label><label>Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false"></textarea></label>
       <label>Caption <small>Required to generate</small><textarea name="caption" rows="6" maxlength="20000"></textarea></label>

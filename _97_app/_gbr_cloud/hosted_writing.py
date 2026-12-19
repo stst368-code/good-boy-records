@@ -62,7 +62,7 @@ def folder(state):
         current=record['versions'][record['current']]
         write_if_changed(base/path,current['caption'])
         rows[identifier]={**rows.get(identifier,{}),'ID':identifier,'cluster':record['root'],
-                          'template_source':'custom','template':path,'style_primary':record['version'] or record['root'],'version':record['version']}
+                          'template_source':'custom','template':path,'style_primary':record.get('style') or record['version'] or record['root'],'version':record['version']}
     stream=io.StringIO(newline='');writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
     writer.writeheader();writer.writerows(rows.values())
     write_if_changed(base/'styles.csv',stream.getvalue())
@@ -78,8 +78,9 @@ def document(state,identifier,revision=None):
         if not entry:raise KeyError('Caption version not found')
         return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],
                 'settings':imported_settings(entry['caption']),'designer':entry.get('designer'),'note':entry.get('note',''),
-                'metadata':{'cluster':record['root'],'version':record['version'],'source':'custom','style':', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record['root']},
-                'versions':[{'id':k,'saved_at':v['saved_at']} for k,v in record['versions'].items() if k!=current]}
+                'desktop_notes':entry.get('desktop_notes',[]),
+                'metadata':{'cluster':record['root'],'version':record['version'],'source':'custom','style':', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},
+                'versions':[{'id':k,'saved_at':v['saved_at']} for k,v in sorted(record['versions'].items(),key=lambda pair:pair[1]['saved_at'],reverse=True) if k!=current]}
     path=base/row['template'].replace('\\','/');raw=path.read_bytes();current=sha(raw)
     if revision and revision!=current:raise Conflict('Caption reference changed')
     return {'id':identifier,'current':current,'revision':current,'caption':raw.decode('utf-8-sig'),
@@ -103,12 +104,73 @@ def listing(state):
                        'updated_at':record['versions'][record['current']]['saved_at'] if record else DATES.get(row['template'].replace('\\','/'))})
     return {'captions':result}
 
+
+async def import_desktop(studio,value):
+    """Merge verified desktop caption snapshots without replacing a cloud head."""
+    from _gbr_genre_roots import canonical_root
+    if not isinstance(value,dict):raise ValueError('Invalid desktop caption archive')
+    state,tag=await stored(studio)
+    before=canonical(state)
+    base,rows=folder(state)
+    if 'bricks' in value:
+        bricks=value['bricks']
+        if not isinstance(bricks,list) or len(bricks)>500:raise ValueError('Send up to 500 custom components')
+        added=0
+        for brick in bricks:
+            root=canonical_root(brick['root'])
+            result=add_custom_component(base,root,brick['kind'],brick['label'])
+            if not result['existing']:
+                state['bricks'].append({'root':root,'kind':result['kind'],'label':result['label']});added+=1
+        if canonical(state)!=before:await commit(studio,state,tag)
+        return {'added':added}
+    identifier=value.get('id','');root=canonical_root(value.get('root',''));version=value.get('version','')
+    if not isinstance(identifier,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}',identifier):raise ValueError('Invalid caption ID')
+    if not isinstance(version,str) or len(version)>500 or root not in catalogue(base):raise ValueError('Invalid caption root or version')
+    row=rows.get(identifier)
+    if row and row['template_source']=='minimax':raise ValueError('Official templates are read-only')
+    record=state['captions'].get(identifier)
+    if (record and record['root']!=root) or (row and row['cluster']!=root):raise Conflict('Caption ID belongs to another root')
+    revision=value.get('revision','');caption=value.get('caption','');note=value.get('note','')
+    if not isinstance(caption,str) or not 1<=len(caption)<=200000 or sha(caption.encode())!=revision:
+        raise ValueError('Caption revision checksum differs')
+    if not isinstance(note,str) or len(note)>2000:raise ValueError('Invalid caption version note')
+    stamp=value.get('saved_at')
+    if type(stamp) not in (int,float) or not 0<=stamp<=time.time()+86400:raise ValueError('Invalid caption revision date')
+    design=value.get('designer')
+    if design is not None:
+        if not isinstance(design,dict) or not isinstance(design.get('selected'),dict):raise ValueError('Invalid saved designer state')
+        if Recipe.model_validate(design['recipe']).root!=root:raise ValueError('Saved designer root differs')
+    if record is None:
+        if not value.get('head'):raise Conflict('Import the desktop caption head first')
+        record=state['captions'][identifier]={'root':root,'version':version,'style':str(value.get('style') or (row or {}).get('style_primary') or root)[:500],'current':revision,'versions':{}}
+        if row:
+            raw=(base/row['template'].replace('\\','/')).read_bytes()
+            previous=sha(raw)
+            if previous!=revision:
+                try:
+                    from ._caption_seed import DATES
+                except ImportError:DATES={}
+                record['versions'][previous]={'caption':raw.decode('utf-8'),'designer':None,'note':'Bundled catalogue snapshot','saved_at':DATES.get(row['template'].replace('\\','/'),0)}
+    entry=record['versions'].get(revision)
+    if entry is None:
+        record['versions'][revision]={'caption':caption,'designer':design,'note':note,'saved_at':stamp}
+    else:
+        if entry['caption']!=caption:raise Conflict('Caption checksum collision')
+        if entry.get('designer') is None and design:entry['designer']=design
+        if note and not entry.get('note'):entry['note']=note
+        elif note and note!=entry.get('note'):
+            notes=entry.setdefault('desktop_notes',[])
+            if note not in notes:notes.append(note)
+    if canonical(state)!=before:await commit(studio,state,tag)
+    return {'id':identifier,'revision':revision,'current':record['current'],'versions':len(record['versions'])}
+
 def router(studio,body):
     routes=APIRouter(prefix='/api/writing',dependencies=[Depends(staff_only)])
     @routes.get('/authoring')
     async def authoring(request:Request):
         state,_=await stored(studio(request));base,_=folder(state)
-        return {'clusters':list(catalogue(base)),'sections':[{'name':name,'fields':[{'key':k,'label':v} for k,v in fields]} for name,fields in SECTIONS]}
+        albums=await studio(request).db.all("SELECT DISTINCT json_extract(metadata_json,'$.album_name') name FROM catalogue_songs UNION SELECT DISTINCT json_extract(metadata_json,'$.album_name') name FROM catalogue_variants")
+        return {'clusters':list(catalogue(base)),'albums':sorted({r['name'] for r in albums if isinstance(r['name'],str) and r['name']}),'sections':[{'name':name,'fields':[{'key':k,'label':v} for k,v in fields]} for name,fields in SECTIONS]}
     @routes.get('/caption-roots')
     async def caption_roots(request:Request):
         state,_=await stored(studio(request));return {'roots':roots(folder(state)[0])}

@@ -48,7 +48,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
         <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output><button id="cdImport">Paste / Import</button></div><div class="cd-actions"><button id="cdUndoImport" hidden>Undo import</button><button id="cdOriginalImport" hidden>View original pasted caption</button></div>
         <div id="cdRevision" hidden>
           <label>Version<select id="captionLibraryRevision"></select></label>
-          <details><summary>Version note</summary><textarea aria-label="Version note" id="captionLibraryNote" rows="3" maxlength="2000"></textarea><button id="captionNoteSave">Save note</button></details>
+          <details><summary>Version note</summary><textarea aria-label="Version note" id="captionLibraryNote" rows="3" maxlength="2000"></textarea><button id="captionNoteSave">Save note</button><div id="captionDesktopNotes" hidden></div></details>
         </div>
         <p id="cdState" class="subtle" role="status"></p>
         <textarea id="captionLibraryText" aria-label="Full caption" rows="19" maxlength="200000" spellcheck="true"></textarea>
@@ -208,6 +208,8 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     full.value=data?.caption||'';full.disabled=true;
     $('cdRevision').hidden=!data;
     note.value=data?.note||'';
+    const desktopNotes=$('captionDesktopNotes');desktopNotes.hidden=!data?.desktop_notes?.length;
+    desktopNotes.textContent=(data?.desktop_notes||[]).map(text=>'Imported desktop note: '+text).join('\n');
     if(data){
       history.replaceChildren(new Option('Current',data.current),...data.versions.map(v=>
         new Option(new Date(v.saved_at*1000).toLocaleString()+' · '+v.id.slice(0,8),v.id)));

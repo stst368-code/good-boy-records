@@ -259,3 +259,35 @@ point** in desktop Library or **Save website POI only** when editing the
 published recording in Cloud Studio.
 
 Job details show actual reported stage/step counts, elapsed time and a historical ETA where comparable completed jobs exist. Waiting jobs explain unavailable assignments or missing capabilities. A cloud generation agent must point to its own loopback ComfyUI; a remote proxy address would misreport device ownership.
+
+## Cloud authoring, generation and published recordings
+
+Writing supports version names and notes, label and artist assignments, album
+position, inspiration credits, and the independent caption designer. The model
+assistant is no longer an exposed desktop authoring workflow; its old records
+are retained. After deploying the updated cloud package, start the updated paired
+desktop once to import custom caption components, caption revisions and
+published desktop lyric snapshots. Imports are additive and idempotent: a
+different desktop snapshot becomes a historical revision and does not replace
+the current cloud head. The desktop controller reports any rejected records.
+Keep the desktop source until the history has been verified.
+
+Generation uses always-visible lyric and caption grids with search, age, root
+and source filters. Empty caption selection uses each lyric set's saved caption.
+Choose song-first, caption-first, shuffle (individual takes), song age, selection,
+album or filename order. These are queue submission orders; concurrent workers and
+manual priorities can change completion order. All parameter combinations and
+repetitions count toward the 500 pending take limit.
+
+Updated generation workers report ComfyUI reachability, version, required nodes,
+available checkpoint filenames and readiness. Processing workers report detected
+audio, alignment and video runtime dependencies. These are detected capabilities,
+not proof that a particular model is currently resident in GPU memory. Inventory
+is timestamped and an older worker that has not reported it is marked unverified.
+Rebuild/restart agents after deployment so these fields populate.
+
+Published opens an artwork grid. Open a card to edit with the existing timeline,
+using Timeline tools or Track & release below it. Retirement is a staff-only
+action in Artwork & release: it removes the exact verified entry from its current
+website catalogue and preserves assets, reviews and the private project. Releases
+with missing publication identities or active publication work are refused.

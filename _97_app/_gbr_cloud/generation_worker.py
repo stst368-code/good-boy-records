@@ -154,34 +154,62 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
     if fixed is None and discover is None:
         raise ValueError('Choose a ComfyUI worker or a discovery source')
     stop = stop or threading.Event()
-    workflow = music_workflow()['sha256']
+    frozen=music_workflow();workflow=frozen['sha256']
+    inventory_due=0;last_address=None;report={}
     while not stop.is_set():
+        client=None
         try:
+            client=Client.load(config)
             address = fixed.address if fixed else discover()
-            if address:
+            if not address:
+                if time.monotonic()>=inventory_due or last_address:
+                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'No eligible idle ComfyUI endpoint discovered. It may be stopped, busy, disabled, or incompatible.'})
+                    inventory_due=time.monotonic()+30;last_address=None
+            else:
                 comfy = fixed or comfy_client(address)
                 with gpu_lock('gbr-controller:comfyui:' + comfy.address):
-                    system = comfy.request('/system_stats', timeout=10)
-                    if not gpu_available(system):
-                        raise ValueError('Hosted music generation requires a GPU on this ComfyUI server')
-                    client = Client.load(config)
-                    gpu = next((d.get('name') for d in system.get('devices', []) if d.get('vram_total')), None) or 'ComfyUI GPU'
-                    value = client.request('/api/cloud-generation/claim', {'workflow_sha256':workflow, 'gpu':gpu[:240]})
-                    if job := value.get('job'):
-                        journal = Path(cache)/job['run_id']/job['attempt_id']/'comfy.json'
-                        previous = comfy.address
-                        if journal.is_file():
-                            previous = json.loads(journal.read_text(encoding='utf-8'))['hardware']['address']
-                        if previous == comfy.address:
-                            execute(client, comfy, job, cache, stop)
-                        else:
-                            # An accepted prompt stays on its original server after rediscovery.
-                            with gpu_lock('gbr-controller:comfyui:' + previous):
-                                execute(client, comfy_client(previous), job, cache, stop)
-        except (CloudError, OSError, ValueError, RuntimeError, KeyError) as error:
-            if once:
-                raise
-            LOG.warning('Hosted generation worker waiting: %s', error)
-        if once:
-            return
+                    if time.monotonic()>=inventory_due or address!=last_address:
+                        system=comfy.request('/system_stats',timeout=10)
+                        nodes=comfy.request('/object_info',timeout=10)
+                        report=describe_inventory(system,nodes,frozen,gpu_available)
+                        client.request('/api/cloud-generation/inventory',report)
+                        inventory_due=time.monotonic()+30;last_address=address
+                    if report['status']=='ready':
+                        value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow,'gpu':report['gpu'][:240]})
+                        if job := value.get('job'):
+                            journal=Path(cache)/job['run_id']/job['attempt_id']/'comfy.json'
+                            previous=comfy.address
+                            if journal.is_file():previous=json.loads(journal.read_text(encoding='utf-8'))['hardware']['address']
+                            if previous==comfy.address:execute(client,comfy,job,cache,stop)
+                            else:
+                                with gpu_lock('gbr-controller:comfyui:'+previous):execute(client,comfy_client(previous),job,cache,stop)
+        except (CloudError,OSError,ValueError,RuntimeError,KeyError) as error:
+            if once:raise
+            LOG.warning('Hosted generation worker waiting: %s',error)
+            last_address=None;report={}
+            if client and time.monotonic()>=inventory_due:
+                try:client.request('/api/cloud-generation/inventory',{'status':'unavailable','reachable':False,'reason':'ComfyUI or inventory probe failed: '+type(error).__name__})
+                except (CloudError,OSError):pass
+                inventory_due=time.monotonic()+15
+        if once:return
         stop.wait(5)
+
+
+def describe_inventory(system,nodes,workflow,gpu_available):
+    def choices(node,key):
+        value=nodes.get(node,{}).get('input',{}).get('required',{}).get(key,[[]])[0]
+        return [v[:240] for v in value if isinstance(v,str)][:120] if isinstance(value,list) else []
+    models={label:choices(node,key) for label,node,key in [
+        ('Text encoders','CLIPLoader','clip_name'),('Diffusion models','UNETLoader','unet_name'),('VAEs','VAELoader','vae_name')]}
+    missing=sorted({n['class_type'] for n in workflow['graph'].values()}-set(nodes))
+    missing_models=[label for label,values in models.items() if not any('minimax' in v.casefold() for v in values)]
+    gpu=next((d.get('name') for d in system.get('devices',[]) if d.get('vram_total')),None) or 'No GPU'
+    reason=[]
+    if not gpu_available(system):reason.append('No compatible GPU detected')
+    if missing:reason.append('Missing workflow nodes: '+', '.join(missing))
+    if missing_models:reason.append('No MiniMax models in: '+', '.join(missing_models))
+    return {'status':'incompatible' if reason else 'ready','reachable':True,'gpu':gpu,
+            'version':str(system.get('system',{}).get('comfyui_version','Unknown'))[:100],
+            'workflow_sha256':workflow['sha256'],'reason':'; '.join(reason) or 'Required nodes and MiniMax model families detected',
+            'models':models,'missing_nodes':missing,'samplers':choices('KSampler','sampler_name'),
+            'schedulers':choices('KSampler','scheduler')}

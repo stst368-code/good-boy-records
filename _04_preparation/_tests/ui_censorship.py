@@ -57,7 +57,7 @@ def main():
             manager.locator('[data-close]').click();
             if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
             page.locator('#preparationTab').click();page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
-            page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,'bucket');page.wait_for_selector('.song-censor-info');assert 'kick the bucket' in page.locator('.song-censor-info').inner_text()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();ui.pick_word(page,'bucket');page.wait_for_selector('.song-censor-info');assert 'kick the bucket' in page.locator('.song-censor-info').inner_text()
             assert 'Corporate' in page.locator('.song-censor-info').inner_text()
             generation=page.locator('#songInspector [data-key=censor_override]')
             generation.select_option(label='Allow for this gen only')
@@ -84,10 +84,10 @@ def main():
             page.get_by_role('button',name='Censor for track',exact=True).wait_for()
             assert not get_rules(prep.db,gid)
             # Return to the saved take before the existing global-book regression.
-            page.locator('#workbenchTab-versions').click()
+            page.locator('.workbench-primary [data-mode=track]').click();page.locator('#workbenchTab-versions').click()
             page.locator('#songReload').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")
-            page.locator('#workbenchTab-lyrics').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             ui.pick_word(page,'gremlinxyz')
             ui.pick_word(page,'MEETING',['Shift'])
             page.locator('[data-censor-classify=corporate]').click()

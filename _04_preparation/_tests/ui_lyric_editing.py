@@ -48,7 +48,7 @@ def main():
                 if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
-                page.locator('#workbenchTab-lyrics').click();page.wait_for_selector('#workspaceLoading',state='hidden')
+                page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.wait_for_selector('#workspaceLoading',state='hidden')
             open_tab()
             def draft():
                 return page.evaluate("id=>JSON.parse(localStorage.getItem('gbr-song-draft:'+id)).project",gid)
@@ -149,7 +149,7 @@ def main():
             field=page.locator('#songInspector [data-word-parts]')
             assert field.input_value()=='built' and draft()['words']==before_trim
             assert page.locator('#songInlineWords,#songEditText,.song-selection-preview').count()==0
-            page.mouse.click(**point(6,12));page.locator('#workbenchTab-queue').click();page.locator('#songAddWords').click()
+            page.mouse.click(**point(6,12));page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songAddWords').click()
             field.fill('brand');field.press('Space');field.press_sequentially('new')
             assert field.input_value()=='brand new'
             assert page.locator('#songPlay').get_attribute('aria-label')=='Play song'
@@ -221,8 +221,8 @@ def main():
                     assert copy.get(key)==original.get(key),key
                 assert abs((copy['end']-copy['start'])-(original['end']-original['start']))<.001
             page.locator('#songUndo').click();assert draft()['words']==before_copy
-            ui.pick_word(page,0);page.locator('#workbenchTab-queue').click();page.locator('#songCopyWords').click()
-            page.locator('#songFit').click();page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click();page.locator('#workbenchTab-lyrics').click()
+            ui.pick_word(page,0);page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songCopyWords').click()
+            page.locator('#songFit').click();page.mouse.click(**point(6.8,12));page.locator('#songPasteWords').click();page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             assert len(draft()['words'])==len(before_copy)+1
             page.locator('#songUndo').click();assert draft()['words']==before_copy
             # Copy/paste in a text field keeps ordinary browser text editing.

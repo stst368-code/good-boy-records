@@ -9,11 +9,17 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  const panels=scoped?toolPanels.filter(([name])=>name!=='video'):toolPanels;
  const find=selector=>root.querySelector(selector),editor=find('.song-editor');
  const dock=document.createElement('div');dock.className='workbench-dock';
- const tabs=document.createElement('div');tabs.className='workbench-tabs';tabs.role='tablist';tabs.setAttribute('aria-label','Timeline tools');
+ const tabs=document.createElement('div');tabs.className='workbench-tabs';tabs.role='tablist';tabs.setAttribute('aria-label','Editor tools');
+ const primary=document.createElement('div');primary.className='workbench-primary';primary.setAttribute('role','group');primary.setAttribute('aria-label','Editor mode');
+ const groupOf=name=>['sounds','effects','lyrics','video'].includes(name)?'timeline':'track';
+ for(const [mode,label] of [['timeline','Timeline tools'],['track','Track & release']]){
+  const b=document.createElement('button');b.type='button';b.dataset.mode=mode;b.textContent=label;primary.append(b);
+ }
+ const navigation=document.createElement('div');navigation.className='workbench-navigation';navigation.append(primary,tabs);
  const body=document.createElement('div');body.className='workbench-body';
  const content=document.createElement('div');content.className='workbench-content';
  const inspector=find('.song-inspector');inspector.classList.add('workbench-inspector');
- body.append(inspector,content);dock.append(tabs,body);
+ body.append(inspector,content);dock.append(navigation,body);
  const footer=find('.song-render');editor.insertBefore(dock,footer);
  const panelNodes=new Map();
  const flatten=node=>{
@@ -79,10 +85,10 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  // inspector. Move recording naming to Track details rather than another row.
  const lyricToolbar=sources.lyrics.querySelector('.song-lyric-toolbar');
  const toolsHeading=document.createElement('h3');toolsHeading.textContent='Lyric alignment and editing commands';
- sources.queue.prepend(lyricToolbar);sources.queue.prepend(toolsHeading);
+ sources.lyrics.prepend(lyricToolbar);sources.lyrics.prepend(toolsHeading);
  const approve=find('#songApprove');footer.insertBefore(approve,find('#songMaster'));
- sources.lyrics.querySelector('h3')?.remove();
- sources.lyrics.insertAdjacentHTML('beforeend','<p class="song-hint">Select a lyric on the timeline to open its word editor. Drag words or their edges to adjust timing. Alignment is in Processing.</p>');
+ 
+ sources.lyrics.insertAdjacentHTML('beforeend','<p class="song-hint">Select a lyric on the timeline to open its word editor. Drag words or their edges to adjust timing. Run alignment, refine timing or edit the selected words here.</p>');
  const form=heading.querySelector('.recording-display-form');if(form)sources.details.prepend(form);
  find('#songFit').textContent='↔';find('#songFit').setAttribute('aria-label','Fit whole song');
  find('#songLyricState').classList.add('workbench-sr');
@@ -107,7 +113,9 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  new MutationObserver(updateArt).observe(find('#prepCoverImage'),{attributes:true,attributeFilter:['src']});updateArt();
  const setPane=(name,focus=false)=>{
   if(!panelNodes.has(name))name='sounds';
-  root.dataset.prepPane=name;
+  root.dataset.prepPane=name;const mode=groupOf(name);root.dataset.prepMode=mode;
+  for(const button of primary.children)button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
+  for(const button of tabs.children)button.hidden=groupOf(button.dataset.pane)!==mode;
   for(const tab of tabs.children){
    const active=tab.dataset.pane===name;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
    panelNodes.get(tab.dataset.pane).hidden=!active;if(active&&focus)tab.focus();
@@ -116,11 +124,12 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
   try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
   root.dispatchEvent(new CustomEvent('preppanechange',{detail:name}));
  };
+ primary.onclick=event=>{const mode=event.target.closest('button')?.dataset.mode;if(mode)setPane(mode==='timeline'?'lyrics':'details');};
  tabs.onclick=event=>{const tab=event.target.closest('[role=tab]');if(tab)setPane(tab.dataset.pane);};
  tabs.onkeydown=event=>{
-  const index=panels.findIndex(([name])=>name===root.dataset.prepPane);
-  const next={ArrowRight:(index+1)%panels.length,ArrowLeft:(index+panels.length-1)%panels.length,Home:0,End:panels.length-1}[event.key];
-  if(next!=null){event.preventDefault();setPane(panels[next][0],true);}
+  const group=panels.filter(([name])=>groupOf(name)===root.dataset.prepMode);const index=group.findIndex(([name])=>name===root.dataset.prepPane);
+  const next={ArrowRight:(index+1)%group.length,ArrowLeft:(index+group.length-1)%group.length,Home:0,End:group.length-1}[event.key];
+  if(next!=null){event.preventDefault();setPane(group[next][0],true);}
  };
  art.onclick=()=>setPane('release');queueButton.onclick=()=>setPane('queue');
  root.addEventListener('click',event=>{if(event.target.closest('[data-object="revealEffect"]'))setPane('effects');});

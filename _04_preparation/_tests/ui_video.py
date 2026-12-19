@@ -51,7 +51,7 @@ def main():
                 if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Video studio test'")
-            preparation();page.locator('#workbenchTab-video').click();page.locator('#videoWorkspace').wait_for(state='visible');print('Opened Video',flush=True)
+            preparation();page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-video').click();page.locator('#videoWorkspace').wait_for(state='visible');print('Opened Video',flush=True)
             crop=page.locator('#videoCropCanvas');crop.wait_for(state='visible');crop.scroll_into_view_if_needed();box=crop.bounding_box()
             def point(x,y):return (box['x']+x*box['width'],box['y']+y*box['height'])
             page.mouse.move(*point(.05,.45));page.mouse.down();page.mouse.move(*point(.30,.70),steps=8);page.mouse.up()
@@ -85,7 +85,7 @@ def main():
             assert not any(j['status']=='failed' for j in prep.video.jobs(gid)),prep.video.jobs(gid)
             page.locator('[data-watch-video]').first.click();page.locator('#videoRenderedPlayer').wait_for(state='visible')
             # Native input changes and draft saves survive a reload.
-            page.reload();preparation();page.locator('#workbenchTab-video').click();page.locator('#videoWorkspace').wait_for(state='visible')
+            page.reload();preparation();page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-video').click();page.locator('#videoWorkspace').wait_for(state='visible')
             assert page.locator('[data-edit=left]').input_value()=='10'
             assert page.locator('#videoZoneList .video-zone').count()==1
             page.locator('#videoComposite').click();page.locator('#videoSeek').evaluate("e=>{e.value=1;e.dispatchEvent(new Event('input'));}")

@@ -2,11 +2,13 @@
 import json
 import math
 import re
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
 from .access import allowed, song_key
 from _gbr_genre_roots import normalize_genres
+from _gbr_roster import key as roster_key
 from .codec import canonical, get_json, put_json, sha
 from .core import Conflict, now
 
@@ -58,6 +60,24 @@ def recipe(value,key,variant,*,allow_draft=False):
             raise ValueError('Invalid '+name)
         if (name=='title' or name=='caption' and not allow_draft) and not field.strip():raise ValueError('Enter a '+name)
         if field or name not in ('version_name','version_note'):clean[name]=field if name in ('lyrics','caption') else field.strip()
+    for name,limit in [('label',128),('album_name',500),('inspiration_author',500),('inspiration_track',500)]:
+        if name not in value and name not in metadata:continue
+        field=value.get(name,metadata.get(name)) or ''
+        if not isinstance(field,str) or len(field)>limit:raise ValueError('Invalid '+name)
+        clean[name]=roster_key(field) if name=='label' else field.strip()
+    if 'artists' in value or 'artists' in metadata:
+        artists=value.get('artists',metadata.get('artists')) or []
+        if not isinstance(artists,list) or len(artists)>50 or any(not isinstance(a,str) or len(a)>128 for a in artists):raise ValueError('Invalid artists')
+        clean['artists']=list(dict.fromkeys(roster_key(a) for a in artists if roster_key(a)))
+        if clean['artists'] and not clean.get('label'):raise ValueError('Choose a label for these artists')
+    if 'album_position' in value or 'album_position' in metadata:
+        position=value.get('album_position',metadata.get('album_position'))
+        if position in ('',None):clean['album_position']=None
+        elif not re.fullmatch(r'[1-9][0-9]{0,5}',str(position)):raise ValueError('Album position must be a positive whole number')
+        else:
+            if not clean.get('album_name'):raise ValueError('Choose an album before assigning its position')
+            clean['album_position']=int(position)
+    if 'album_name' in clean:clean['album_bool']='t' if clean['album_name'] else 'f'
     normalize_genres(clean)
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')
@@ -91,7 +111,37 @@ async def read_input(studio,identifier,revision=None):
     if not row:return None,None
     if revision is not None and revision!=row['revision']:
         raise Conflict('This Writing input changed. Open the latest revision before submitting')
-    return row,normalize_genres(await get_json(studio.bucket,json.loads(row['payload_key'])))
+    value=normalize_genres(await get_json(studio.bucket,json.loads(row['payload_key'])))
+    # Older cloud snapshots predate these metadata controls. Expose existing
+    # catalogue assignments without silently changing any saved revision.
+    value['metadata']={**await catalogue_metadata(studio,row['song_key'],row['variant_key']),**value['metadata']}
+    return row,value
+
+
+async def catalogue_metadata(studio,song,variant):
+    fields=('label','artists','album_name','album_position','inspiration_author','inspiration_track','version_name','version_note')
+    result={}
+    for sql,args in [('SELECT metadata_json FROM catalogue_songs WHERE song_id=?',(song,)),
+                     ('SELECT metadata_json FROM catalogue_variants WHERE song_id=? AND variant_id=?',(song,variant))]:
+        row=await studio.one(sql,args)
+        if not row:continue
+        meta=json.loads(row['metadata_json'] or '{}')
+        for field in fields:
+            if field in meta:result[field]=meta[field]
+        if 'artists' not in meta and meta.get('artist'):
+            result['artists']=[roster_key(v) for v in str(meta['artist']).split(',') if roster_key(v)]
+    return result
+
+
+async def current_authoring_metadata(studio,song,variant):
+    value=await catalogue_metadata(studio,song,variant)
+    identifier=sha(canonical([song,variant]).encode())
+    row=await studio.one('SELECT payload_key FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
+    if row:
+        meta=(await get_json(studio.bucket,json.loads(row['payload_key'])))['metadata']
+        for k in ('label','artists','album_name','album_position','inspiration_author','inspiration_track','version_name','version_note'):
+            if k in meta:value[k]=meta[k]
+    return value
 
 
 async def allocate_song(studio,title):
@@ -100,6 +150,14 @@ async def allocate_song(studio,title):
         SELECT CAST(coalesce(MAX(CAST(song_id AS INTEGER)),0)+1 AS TEXT),?,'{}'
         FROM catalogue_songs WHERE song_id NOT GLOB '*[^0-9]*' RETURNING song_id""",(title,))
     return song_key(row['song_id'])
+
+
+def desktop_stamp(value):
+    try:
+        stamp=datetime.fromisoformat(str(value.get('desktop_saved_at','')).replace('Z','+00:00'))
+        if stamp.tzinfo is not None:return stamp.astimezone(timezone.utc).isoformat()
+    except (ValueError,TypeError):pass
+    return now()
 
 
 async def save_input(studio,value,editor,*,seed=False):
@@ -114,22 +172,51 @@ async def save_input(studio,value,editor,*,seed=False):
     identifier=sha(canonical([key,variant]).encode())
     current=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
     if seed and current:
-        remote=json.loads(current['payload_key'])
-        different=remote['sha256']!=sha(canonical(clean).encode())
-        return {**current,'seed_state':'different' if different else 'same'}
+        # Never replace an existing cloud head with a desktop snapshot.
+        ref=canonical(await put_json(studio.bucket,clean))
+        found=await studio.one('SELECT revision FROM gbr_cloud_writing_revisions WHERE input_id=? AND payload_key=?',(identifier,ref))
+        if found:return {**current,'seed_state':'same' if ref==current['payload_key'] else 'historical','imported_revision':found['revision']}
+        await studio.db.batch([("""INSERT INTO gbr_cloud_writing_revisions
+            SELECT ?,coalesce((SELECT max(revision) FROM gbr_cloud_writing_revisions WHERE input_id=?),0)+1,?,?,?
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_writing_revisions WHERE input_id=? AND payload_key=?)""",
+            (identifier,identifier,ref,editor,desktop_stamp(value),identifier,ref))])
+        saved=await studio.one('SELECT revision FROM gbr_cloud_writing_revisions WHERE input_id=? AND payload_key=?',(identifier,ref))
+        return {**current,'seed_state':'historical','imported_revision':saved['revision']}
     expected=0 if seed else value.get('expected_revision')
     if type(expected) is not int or expected<0:
         raise ValueError('Supply the Writing input version you edited')
     if expected!=(current['revision'] if current else 0):
         raise Conflict('This Writing input was saved elsewhere. Reopen the latest revision')
-    title=clean['metadata']['title'];stamp=now();version=expected+1
+    latest=await studio.one('SELECT coalesce(max(revision),0) latest FROM gbr_cloud_writing_revisions WHERE input_id=?',(identifier,))
+    high=latest['latest'];version=max(expected,high)+1
+    title=clean['metadata']['title'];stamp=desktop_stamp(value) if seed else now()
+    if not seed and 'label' in clean['metadata']:
+        from .roster import state
+        from _gbr_roster import find_profile
+        labels,*_=await state(studio)
+        meta=clean['metadata'];label=meta['label'];artists=meta.get('artists',[])
+        prior={}
+        if current:prior={**await catalogue_metadata(studio,key,variant),**(await get_json(studio.bucket,json.loads(current['payload_key'])))['metadata']}
+        if label:
+            profile=find_profile(labels,label)
+            if (not profile or profile.get('archived')) and label!=prior.get('label'):raise ValueError('Choose an active record label')
+            available={a['id'] for a in (profile or {}).get('artists',[]) if not a.get('archived')}
+            if label==prior.get('label'):available.update(prior.get('artists',[]))
+            if set(artists)-available:raise ValueError('Choose artists belonging to the record label')
+        elif artists:raise ValueError('Choose a record label')
+    catalogue_meta={k:v for k,v in clean['metadata'].items() if k in ('title','cluster','style','label','artists','album_name','album_position','album_bool','inspiration_author','inspiration_track','version_name','version_note')}
+    if 'artists' in catalogue_meta:catalogue_meta['artist']=', '.join(catalogue_meta['artists'])
+    catalogue_meta['cloud_studio']=True
+    patch=canonical(catalogue_meta)
     ref=canonical(await put_json(studio.bucket,clean))
     try:
         await studio.db.batch([
             ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN coalesce(
-               (SELECT revision FROM gbr_cloud_writing_inputs WHERE id=?),0)=? THEN 1 ELSE 0 END""",(identifier,expected)),
-            ("INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)",(key,title,canonical({'cloud_studio':True}))),
-            ("INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)",(key,variant,key+'-'+variant+'.yaml',canonical({'cloud_studio':True}))),
+               (SELECT revision FROM gbr_cloud_writing_inputs WHERE id=?),0)=? AND coalesce((SELECT max(revision) FROM gbr_cloud_writing_revisions WHERE input_id=?),0)=? THEN 1 ELSE 0 END""",(identifier,expected,identifier,high)),
+            ("INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)",(key,title,patch)),
+            ("UPDATE catalogue_songs SET title=?,metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND ?='1'",(title,patch,key,variant)),
+            ("INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)",(key,variant,key+'-'+variant+'.yaml',patch)),
+            ("UPDATE catalogue_variants SET metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND variant_id=?",(patch,key,variant)),
             ("""INSERT INTO gbr_cloud_writing_inputs VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                title=excluded.title,revision=excluded.revision,payload_key=excluded.payload_key,
                editor=excluded.editor,updated_at=excluded.updated_at""",(identifier,key,variant,title,version,ref,editor,stamp)),
@@ -141,8 +228,7 @@ async def save_input(studio,value,editor,*,seed=False):
         if seed:
             raced=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
             if raced:
-                remote=json.loads(raced['payload_key'])
-                return {**raced,'seed_state':'different' if remote['sha256']!=sha(canonical(clean).encode()) else 'same'}
+                return await save_input(studio,value,editor,seed=True)
         raise Conflict('This Writing input was saved elsewhere. Reopen the latest revision') from error
     return {'id':identifier,'song_key':key,'variant_key':variant,'title':title,'revision':version,
             'updated_at':stamp}

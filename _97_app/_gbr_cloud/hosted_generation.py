@@ -396,9 +396,14 @@ def router(studio,body):
     @routes.get('/inputs')
     async def inputs(request:Request):
         profile=generation_user(request);s=studio(request)
-        rows=await s.db.all("""SELECT id,song_key,variant_key,title,revision,updated_at FROM gbr_cloud_writing_inputs i
+        rows=await s.db.all("""SELECT i.id,i.song_key,i.variant_key,i.title,i.revision,i.updated_at,
+            coalesce(json_extract(v.metadata_json,'$.album_name'),json_extract(m.metadata_json,'$.album_name')) album_name,
+            coalesce(json_extract(v.metadata_json,'$.album_position'),json_extract(m.metadata_json,'$.album_position')) album_position,
+            json_extract(v.metadata_json,'$.version_name') version_name,v.filename file
+            FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key
+            LEFT JOIN catalogue_variants v ON v.song_id=i.song_key AND v.variant_id=i.variant_key
             WHERE ?=1 OR EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=i.song_key)
-            ORDER BY title COLLATE NOCASE,variant_key LIMIT 5000""",(request.state.staff,profile['username']))
+            ORDER BY i.title COLLATE NOCASE,i.variant_key""",(request.state.staff,profile['username']))
         return {'inputs':rows}
 
     @routes.get('/inputs/{identifier}')
@@ -494,6 +499,15 @@ def router(studio,body):
         snapshot=recipe(incoming,current['song_key'],current['variant_key'])
         profile={'username':'simon','role':'owner','revision':0}
         return await submit_batch(s,profile,{**value,'input':current['id'],'revision':current['revision']},snapshot=snapshot)
+
+    @routes.post('/inventory')
+    async def report_inventory(request:Request):
+        s=studio(request);device=paired(request);value=await body(request,64*1024)
+        if not isinstance(value,dict) or value.get('status') not in ('ready','unavailable','incompatible','busy','unchecked'):
+            raise ValueError('Invalid ComfyUI inventory status')
+        if type(value.get('reachable')) is not bool:raise ValueError('Invalid ComfyUI connectivity')
+        await s.db.batch([('INSERT INTO gbr_cloud_worker_inventory VALUES(?,?,?) ON CONFLICT(device_id) DO UPDATE SET reported_at=excluded.reported_at,inventory_json=excluded.inventory_json',(device,time.time(),canonical(value)))])
+        return {'accepted':True}
 
     @routes.post('/claim')
     async def take_job(request:Request):

@@ -603,6 +603,14 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         published=run(core.projects(published=True))['projects'][0]
         assert published['generation_id']=='generation' and published['published_visibility']=='public'
         assert any(t['completed'] and t['mean_compute_seconds'] is not None for t in run(core.worker_timings()))
+        retired=web.post('/api/releases/library/recordings/generation/withdraw',headers=origin,json={})
+        assert retired.is_success,retired.text
+        assert retired.json()['media_retained']
+        updated=json.loads(public.files['gbr/v2/catalogue.json'])
+        assert not updated['tracks'] and track['id'] in updated['withdrawn']
+        assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='withdrawn'
+        assert run(core.project('generation'))['project']
+
 
 
 def test_wrong_or_out_of_order_alignment_cannot_corrupt_source_words(cloud):

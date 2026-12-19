@@ -69,6 +69,23 @@ def hardware(comfy,period):
             'ram_total_bytes':psutil.virtual_memory().total,'gpu':gpu},comfy_gpu
 
 
+@lru_cache(maxsize=2)
+def running_apps(period):
+    """Only report known GBR-related process categories, never command lines."""
+    import psutil
+    observed=set()
+    for process in psutil.process_iter(['name','cmdline']):
+        try:
+            name=(process.info.get('name') or '').lower()
+            args=' '.join(process.info.get('cmdline') or []).lower().replace('\\','/')
+            if 'ffmpeg' in name:observed.add('FFmpeg')
+            if 'demucs' in args:observed.add('Demucs')
+            if 'whisperx' in args:observed.add('WhisperX')
+            if 'comfyui' in args and 'main.py' in args:observed.add('ComfyUI')
+        except (psutil.AccessDenied,psutil.NoSuchProcess):continue
+    return sorted(observed)
+
+
 def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     import psutil
     from _gbr_render_policy import RELEASE_TEMPO_VERSION
@@ -81,7 +98,7 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     if comfy_gpu and 'video_render' in supported:supported.append('video_generate')
     try:battery=psutil.sensors_battery()
     except (OSError,NotImplementedError):battery=None
-    return {**profile,'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
+    return {**profile,'running_apps':running_apps(int(time.monotonic()//15)),'tools':{'FFmpeg':bool(ffmpeg),'FFprobe':bool(shutil.which('ffprobe')),'NumPy':bool(importlib.util.find_spec('numpy')),'SoundFile':bool(importlib.util.find_spec('soundfile')),'Pillow':bool(importlib.util.find_spec('PIL')),'Alignment runtime':bool(alignment and alignment_python()),'ComfyUI GPU detected':comfy_gpu},'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
             'scratch_available_bytes':shutil.disk_usage(directory).free,
             'on_battery':bool(battery and not battery.power_plugged),'busy':False,'fallback_only':fallback_only,
             'audio_realtime_factor':benchmark(directory) if audio else None,

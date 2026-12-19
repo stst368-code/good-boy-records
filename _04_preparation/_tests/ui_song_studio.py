@@ -67,7 +67,7 @@ def main():
                 bounds=page.locator('#songTimeline').bounding_box();bounds['y']+=page.evaluate('scrollY');return bounds
             initial_bounds=document_bounds()
             for pane in ['effects','lyrics','release','queue','versions','details','sounds']:
-                page.locator('#workbenchTab-'+pane).click()
+                page.locator('.workbench-primary [data-mode='+('timeline' if pane in ('sounds','effects','lyrics','video') else 'track')+']').click();page.locator('#workbenchTab-'+pane).click()
                 assert page.locator('#workbenchTab-'+pane).get_attribute('aria-selected')=='true'
                 assert page.locator('#preparationView [role=tabpanel]:visible').count()==1
                 assert page.locator('#songTimeline:visible').count()==1 and page.locator('#songLightPreview:visible').count()==1
@@ -116,7 +116,7 @@ def main():
             assert page.locator('#songSaveState').text_content().startswith('Unsaved')
             assert page.locator('#songSoundList [data-clip]').count()==7
             # The source lyric editor keeps drag corrections and omitted-word recovery.
-            page.locator('#workbenchTab-lyrics').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             ui.pick_word(page,0)
             initial=ui.project(page)['words'][0]['start']
             page.locator('#songTimeline').focus();page.keyboard.press('ArrowRight')
@@ -126,14 +126,14 @@ def main():
             ui.set_speed(page,75);ui.set_speed(page,100)
             # Existing preset controls now take their range from this timeline.
             ui.select_range(page,1,5)
-            page.locator('#workbenchTab-effects').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-effects').click()
             page.locator('[data-preset=parametric_eq]').click()
             effect=page.locator('#prepEffectChain li').first
             effect.locator('[data-parameter=frequency]').fill('330');effect.locator('[data-parameter=frequency]').press('Tab')
             effect.locator('[data-parameter=gain_db]').fill('4');effect.locator('[data-parameter=gain_db]').press('Tab')
             effect.locator('[data-scope=selection]').click()
             assert effect.locator('.studio-automation [data-curve=rise]').is_visible();effect.locator('[data-curve=rise]').click()
-            page.locator('#workbenchTab-lyrics').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             ui.set_sensitivity(page,1.5)
             page.locator('#songApprove').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")

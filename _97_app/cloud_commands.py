@@ -53,7 +53,7 @@ def build(destination=None):
         shutil.copyfile(ROOT/'_01_writing/_gbr_writing'/name,writer/name)
     refs=ROOT/'_01_writing/_references'
     files={p.relative_to(refs).as_posix():p.read_bytes().decode('utf-8') for p in refs.rglob('*')
-           if p.is_file() and (p.suffix=='.txt' or p.name in ('styles.csv','custom-components.json'))}
+           if p.is_file() and '.caption-history' not in p.parts and (p.suffix=='.txt' or p.name in ('styles.csv','custom-components.json'))}
     # The catalogue's age filters need actual revision dates, not deployment time.
     dates={}
     try:

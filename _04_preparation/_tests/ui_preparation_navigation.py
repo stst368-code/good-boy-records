@@ -108,8 +108,8 @@ def main():
             page.locator('#songPlay').click()
             # Switching must keep a draft on its own recording without forcing
             # a database version save or accidentally publishing old audio.
-            page.locator('#workbenchTab-lyrics').click()
-            page.locator('#workbenchTab-queue').click();page.locator('#songLanguage').fill('de');page.locator('#songLanguage').press('Tab')
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songLanguage').fill('de');page.locator('#songLanguage').press('Tab')
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Unsaved')")
             page.locator('#prepProject').select_option(first);loaded('Recording 13')
             page.locator('#prepProject').select_option(second);loaded('Recording 14')
@@ -119,7 +119,7 @@ def main():
             page.locator('#prepProject').select_option(first);loaded('Recording 13')
             alignment_pattern=f'**/api/preparation/projects/{first}/alignment-preview';alignment=[]
             page.route(alignment_pattern,lambda route:alignment.append(route))
-            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songLoadAlignment').click()
             deadline=time.monotonic()+5
             while not alignment and time.monotonic()<deadline:page.wait_for_timeout(50)
             assert alignment
@@ -177,7 +177,7 @@ def main():
             tab('listen');tab('preparation');loaded('Recording 13')
             assert page.locator('#songListen').input_value()=='draft'
             # Finish stays bound to the clicked recording across selection.
-            page.locator('#workbenchTab-release').click()
+            page.locator('.workbench-primary [data-mode=track]').click();page.locator('#workbenchTab-release').click()
             page.locator('#prepReleaseLyrics').uncheck()
             editorial_pattern=f'**/api/preparation/projects/{first}/editorial*';finishing=[];requests=[]
             page.route(editorial_pattern,lambda route:finishing.append(route))

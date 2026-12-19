@@ -8,7 +8,7 @@ import threading
 import time
 
 from .client import Client, CloudError
-from .codec import canonical
+from .codec import canonical,sha
 from .core import now
 
 LOG = logging.getLogger(__name__)
@@ -29,6 +29,9 @@ class DesktopController:
         self._catalogue_sent = None
         self._writing_seeded = {}
         self._writing_issues = {}
+        self._caption_seeded = {}
+        self._history_seeded = set()
+        self._history_due = 0
         self.catalogue_error = ''
 
     def start(self):
@@ -100,26 +103,39 @@ class DesktopController:
                     raise
                 self._catalogue_sent=signature
             if catalogue.get('root'):
-                self.seed_writing(client,Path(catalogue['root']),available)
+                self.seed_writing(client,Path(catalogue['root']),available,credits)
+            if writing and writing.ready and time.monotonic()>=self._history_due:
+                self._history_due=time.monotonic()+120
+                self.seed_caption_history(client,writing)
+                self.seed_lyric_history(client)
             details=list(self._writing_issues.values())
             self.catalogue_error=('Writing: '+'; '.join(details[:3])+f' ({len(details)} total)') if details else ''
         except (OSError,ValueError,RuntimeError,KeyError) as error:
             self.catalogue_error='Writing catalogue: '+str(error)
 
-    def seed_writing(self,client,root,rows):
+    def seed_writing(self,client,root,rows,credits=None):
         from _gbr_generation.hosted import writing_source
         from _gbr_generation.yaml_document import YamlDocument
+        from datetime import datetime,timezone
 
         pending=[]
+        credits=credits or {}
+        masters={row['song_id']:json.loads(row['metadata_json'] or '{}') for row in self.db.all('SELECT song_id,metadata_json FROM catalogue_songs')}
+        variants={(row['song_id'],row['variant_id']):json.loads(row['metadata_json'] or '{}') for row in self.db.all('SELECT song_id,variant_id,metadata_json FROM catalogue_variants')}
+        notes={row['key']:json.loads(row['value_json']) for row in self.db.all("SELECT key,value_json FROM platform_settings WHERE key LIKE 'writing_lyric_version:%'")}
         for row in rows:
             path=root/row['relative']
             identity=(client.url,row['song_id'],row['variant_id'])
             try:
                 stat=path.stat()
-                marker=(stat.st_mtime_ns,stat.st_size)
+                song,variant=identity[1:]
+                meta=self.local_authoring_metadata(song,variant,credits,masters,variants,notes)
+                marker=(stat.st_mtime_ns,stat.st_size,canonical(meta))
                 if self._writing_seeded.get(identity)==marker:continue
                 document=YamlDocument(path.read_bytes())
                 source=writing_source(document,row['song_id'],row['variant_id'],row['title'])
+                source.update(meta)
+                source['desktop_saved_at']=datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat()
             except (OSError,ValueError) as error:
                 self._writing_issues[identity]=path.name+': '+str(error)
                 continue
@@ -144,10 +160,94 @@ class DesktopController:
                 continue
             self._writing_seeded[identity]=marker
             if row.get('seed_state')=='different':
-                self._writing_issues[identity]=source['title']+': desktop and cloud Writing revisions differ; both were retained'
-            else:
-                self._writing_issues.pop(identity,None)
+                self._writing_issues[identity]=source['title']+': cloud must be updated to import the desktop revision'
+                self._writing_seeded.pop(identity,None)
+            else:self._writing_issues.pop(identity,None)
         return True
+
+    def local_authoring_metadata(self,song,variant,credits,masters,variants,notes):
+        result={}
+        fields=('label','album_name','album_position','inspiration_author','inspiration_track')
+        for data in (masters.get(song,{}),variants.get((song,variant),{})):
+            for key in fields:
+                if data.get(key) not in ('',None):result[key]=data[key]
+        credit=credits.get((song,variant)) or credits.get((song,'1'))
+        if credit:result.update(label=credit['label'],artists=credit['artists'])
+        version=notes.get(f'writing_lyric_version:{song}:{variant}')
+        if version:
+            result.update({k:version[k] for k in ('version_name','version_note') if k in version})
+        return result
+
+    def seed_lyric_history(self,client):
+        """Published desktop authoring snapshots, not model-assistant drafts."""
+        from _gbr_generation.hosted import writing_source
+        from _gbr_generation.yaml_document import YamlDocument
+        for task in self.db.all("SELECT id,source_yaml,result_yaml,publication_json,created_at,completed_at FROM writing_tasks WHERE status='published' AND kind IN ('manual_base','lyrics','both','new','translate')"):
+            plan=json.loads(task['publication_json'] or '{}')
+            song,variant=plan.get('song_id'),plan.get('variant_id')
+            if not song or not variant or (str(song),str(variant)) not in {(str(r['song_key']),str(r['variant_id'])) for r in self._catalogue}:continue
+            for field in ('result_yaml','source_yaml') if plan.get('mode')=='archive_replace' else ('result_yaml',):
+                raw=task[field]
+                if not raw:continue
+                if isinstance(raw,str):raw=raw.encode()
+                marker=(client.url,client.token,task['id'],field,sha(raw))
+                if marker in self._history_seeded:continue
+                try:
+                    document=YamlDocument(raw)
+                    # The source of a new variant is its parent, not an older
+                    # revision of that variant; only archive replacements use it.
+                    source=writing_source(document,str(song),str(variant),str(document.values.get('title') or 'Imported song'))
+                    source['desktop_saved_at']=task['completed_at'] or task['created_at']
+                    response=client.request('/api/cloud-generation/seed',{'inputs':[source]})
+                    if response.get('issues'):raise ValueError(response['issues'][0]['error'])
+                    if not response.get('inputs'):raise ValueError('Cloud did not acknowledge historical lyric')
+                    if response['inputs'][0].get('seed_state')=='different':continue
+                    self._history_seeded.add(marker)
+                    self._writing_issues.pop(('history',task['id'],field),None)
+                except (ValueError,OSError,KeyError) as error:
+                    self._writing_issues[('history',task['id'],field)]=f"Historical lyric {song}/{variant}: {error}"
+
+    def seed_caption_history(self,client,writing):
+        from _gbr_generation.catalogue import Styles
+        from _gbr_database.caption_notes import notes
+        from _gbr_writing.service import read_design
+        references=(writing.root/'_01_writing/_references').resolve()
+        saved_notes=notes(self.db)
+        bricks=references/'custom-components.json'
+        if bricks.is_file():
+            raw=bricks.read_bytes();marker=(client.url,client.token,'bricks',sha(raw))
+            if marker not in self._caption_seeded:
+                values=json.loads(raw)
+                for offset in range(0,len(values),200):
+                    try:client.request('/api/writing/desktop-seed',{'bricks':values[offset:offset+200]})
+                    except CloudError as error:
+                        if error.status==404:return
+                        raise
+                self._caption_seeded[marker]=True
+        for row in Styles(references/'styles.csv').rows:
+            if row.get('template_source')=='minimax':continue
+            identity=row['ID'];path=(references/row['template'].replace('\\','/')).resolve()
+            if not path.is_relative_to(references) or not path.is_file():continue
+            history=references/'.caption-history'/sha(identity.encode())
+            for index,revision_path in enumerate([path,*sorted(history.glob('*.txt'))]):
+                try:
+                    raw=revision_path.read_bytes();digest=sha(raw)
+                    if index and revision_path.stem!=digest:raise ValueError('Caption history checksum differs')
+                    payload={'id':identity,'root':row['cluster'],'version':row.get('version') or row.get('template_version') or row['style_primary'],
+                             'style':row['style_primary'],'revision':digest,'caption':raw.decode('utf-8'),'note':saved_notes.get((identity,digest),''),
+                             'designer':read_design(history/(digest+'.json')),'saved_at':revision_path.stat().st_mtime,'head':index==0}
+                    marker=(client.url,client.token,identity,digest)
+                    signature=sha(canonical(payload).encode())
+                    if self._caption_seeded.get(marker)==signature:continue
+                    try:client.request('/api/writing/desktop-seed',payload)
+                    except CloudError as error:
+                        if error.status==404:return
+                        if error.status not in (400,409,422):raise
+                        raise ValueError(error)
+                    self._caption_seeded[marker]=signature
+                    self._writing_issues.pop(('caption',identity,str(revision_path)),None)
+                except (OSError,ValueError,KeyError) as error:
+                    self._writing_issues[('caption',identity,str(revision_path))]=f'Caption history {identity}: {error}'
 
     def run(self):
         snapshot_due=0; last_stream=0

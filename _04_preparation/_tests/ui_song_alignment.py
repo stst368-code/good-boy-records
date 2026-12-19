@@ -53,7 +53,7 @@ def main():
                 if page.locator('#workspaceMenu').is_visible():page.locator('#workspaceMenu').click()
                 page.locator('#preparationTab').click()
                 page.wait_for_function("()=>document.getElementById('songTitle')?.textContent==='Alignment test'&&!document.getElementById('prepWorkspace').inert")
-                page.locator('#workbenchTab-lyrics').click()
+                page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             open_tab()
             # The alignment can finish after this song version was saved.
             ui.set_sensitivity(page,1.5)
@@ -73,7 +73,7 @@ def main():
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('newer alignment available')",timeout=10000)
             ui.pick_word(page,0)
             assert abs(ui.project(page)['words'][0]['start']-.8)<.001
-            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songLoadAlignment').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')")
             assert abs(ui.project(page)['words'][0]['start']-.8)<.001
             assert ui.project(page)['words'][0]['confirmed']
@@ -94,12 +94,12 @@ def main():
                 identifier=alignment_result(prep,gid,[1.5,2.75,4.75,6.75])
                 route.fulfill(content_type='application/json',body=json.dumps({'id':identifier,'status':'queued'}))
             page.route(f'**/api/preparation/projects/{gid}/jobs',rerun)
-            page.locator('#workbenchTab-queue').click();page.locator('#songAlign').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songAlign').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')",timeout=10000)
             ui.pick_word(page,0)
             assert abs(ui.project(page)['words'][0]['start']-.8)<.001
             page.locator('#songClearChecks').click()
-            page.locator('#workbenchTab-queue').click();page.locator('#songAlign').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songAlign').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')",timeout=10000)
             assert abs(ui.project(page)['words'][0]['start']-1.5)<.001
             assert ui.project(page)['words'][0]['text']=='Kept'
@@ -110,7 +110,7 @@ def main():
             assert ui.project(page)['words'][0]['confirmed']
             alignment_result(prep,gid,[.6,1.6,4.75,6.75])
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('newer alignment available')",timeout=10000)
-            page.locator('#workbenchTab-queue').click();page.locator('#songLoadAlignment').click()
+            page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click();page.locator('#songLoadAlignment').click()
             page.wait_for_function("()=>document.getElementById('songAlignmentStatus').textContent.includes('loaded')")
             page.locator('#songSave').click()
             page.wait_for_function("()=>document.getElementById('songSaveState').textContent.startsWith('Saved')")

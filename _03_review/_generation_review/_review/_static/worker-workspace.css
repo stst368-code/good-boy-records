@@ -21,3 +21,5 @@
 .worker-drop-ready{background:#21382e}
 .worker-drop-over{outline:2px solid #9bddb6;outline-offset:-2px;background:#274936}
 @media(max-width:650px){.worker-workspace-scroll{max-height:55dvh}.worker-job-table{min-width:565px}.worker-workspace-table td,.worker-workspace-table th{padding:.5rem}}
+
+.worker-inventory{min-width:220px;max-width:460px;overflow-wrap:anywhere}.worker-inventory small{line-height:1.45}.worker-inventory strong{font-size:.9rem}

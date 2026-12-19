@@ -192,3 +192,7 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_runpod_devices (
  device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),
  pod_id TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS gbr_cloud_worker_inventory (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),reported_at REAL NOT NULL,inventory_json TEXT NOT NULL
+);

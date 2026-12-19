@@ -90,7 +90,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
                 dedicated=await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(row['id'],))
                 if dedicated:
                     import re
-                    permitted=(path=='/api/cloud-generation/claim' and request.method=='POST'
+                    permitted=(path in ('/api/cloud-generation/claim','/api/cloud-generation/inventory') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud-generation/jobs/[a-f0-9]+/(progress|complete|fail)',path) and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/objects/[a-f0-9]{64}',path) and request.method in ('GET','PUT')
                         or path=='/api/cloud/uploads' and request.method=='POST'
@@ -468,6 +468,12 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if kind not in {'mix_master','mix_preview','visuals','lyric_alignment'}:raise ValueError('Use the dedicated release or video controls')
         return await studio(request).enqueue(gid,kind,value)
 
+    @app.post('/api/releases/library/recordings/{gid}/withdraw')
+    async def withdraw(gid:str,request:Request):
+        from .publication import withdraw_recording
+        if not request.state.staff:raise HTTPException(403,'Only Studio staff can retire releases')
+        return await withdraw_recording(studio(request),gid)
+
     @app.post('/api/releases/library/recordings/{gid}/poi')
     async def publish_poi(gid:str,request:Request):
         from .publication import save_poi
@@ -619,8 +625,15 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         import sys
         from pathlib import Path
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_01_writing'))
-    from .hosted_writing import router as writing_router
+    from .hosted_writing import router as writing_router,import_desktop
     app.include_router(writing_router(studio,body))
+    @app.post('/api/writing/desktop-seed')
+    async def seed_desktop_captions(request:Request):
+        s=studio(request)
+        active=await s.one('SELECT device_id FROM gbr_desktop_host WHERE slot=1')
+        if not active or not request.state.device or active['device_id']!=request.state.device:
+            raise HTTPException(403,'Only the paired desktop controller can import caption history')
+        return await import_desktop(s,await body(request,1024**2))
     from .ledger_reconcile import router as ledger_router
     app.include_router(ledger_router(studio,body))
 

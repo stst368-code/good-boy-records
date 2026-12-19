@@ -38,7 +38,7 @@ def main():
             page=browser.new_page(viewport={'width':args.width,'height':1080});page.on('pageerror',lambda error:errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{port}');page.locator('#knownReviewers button',has_text='Simon').click();page.locator('#preparationTab').click()
             page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')&&!document.getElementById('prepWorkspace').inert")
-            page.wait_for_selector('#songTimeline[data-waveform=ready]');page.locator('#workbenchTab-lyrics').click()
+            page.wait_for_selector('#songTimeline[data-waveform=ready]');page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()
             ui.pick_word(page,0)
             def point(at,y=278):
                 g=ui.geometry(page)

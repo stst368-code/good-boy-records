@@ -1,7 +1,7 @@
 import {captionDesigner} from './caption-designer.js';
 import {catalogueTable} from '/static/catalogue-table.js';
 import {lyricEditor} from './lyric-editor.js';
-export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDrafts}) {
+export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDrafts=async()=>{}}) {
   const assistant=root.querySelector('.writing-grid');
   assistant.id='writingAssistant';assistant.hidden=true;
   const nav=document.createElement('div');nav.className='writing-tabs';nav.setAttribute('role','tablist');nav.setAttribute('aria-label','Writing tools');
@@ -13,16 +13,16 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
     <div class="writing-heading"><span class="subtle small">Keeps lyric capitalisation, normalises section tags and saves a new variant without replacing its source.</span><button id="baseSave" class="primary" type="button">Save new song</button></div><p id="baseStatus" role="status" class="small"></p>`;
   const caption=document.createElement('section');caption.id='writingCaptions';caption.hidden=true;
   root.insertBefore(nav,assistant);root.insertBefore(base,assistant);root.insertBefore(caption,assistant);
-  const panels=[base,caption,assistant],buttons=[];nav.id='writingControls';nav.hidden=true;
+  const panels=[base,caption],buttons=[];nav.id='writingControls';nav.hidden=true;
   function showSection(name){
-    const index={lyrics:0,captions:1,assistant:2}[name]??0;
+    const index={lyrics:0,captions:1}[name]??0;
     panels.forEach((panel,i)=>{panel.hidden=i!==index;buttons[i].setAttribute(i===2?'aria-pressed':'aria-selected',String(i===index));});
-    root.dataset.writingSection=['lyrics','captions','assistant'][index];
+    root.dataset.writingSection=['lyrics','captions'][index];
     root.dispatchEvent(new CustomEvent('workspace-section-change',{bubbles:true}));
   }
   panels.forEach((panel,index)=>{
-    const button=document.createElement('button');button.type='button';button.textContent=['Lyrics','Captions','Model assistant'][index];
-    button.id=index===2?'writingMode2':'writingControl'+index;button.onclick=()=>showSection(['lyrics','captions','assistant'][index]);buttons.push(button);
+    const button=document.createElement('button');button.type='button';button.textContent=['Lyrics','Captions'][index];
+    button.id=index===2?'writingMode2':'writingControl'+index;button.onclick=()=>showSection(['lyrics','captions'][index]);buttons.push(button);
     panel.setAttribute('role',index===2?'region':'tabpanel');panel.setAttribute('aria-labelledby',index===2?button.id:'writingMode'+index);
     if(index===2){button.className='quiet-button';root.querySelector('.section-heading').append(button);}else nav.append(button);
   });

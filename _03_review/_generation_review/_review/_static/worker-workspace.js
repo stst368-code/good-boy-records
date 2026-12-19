@@ -84,7 +84,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  function paintWorkers(){
   const table=element('table');table.className='worker-workspace-table';
   const header=table.createTHead().insertRow();
-  for(const label of ['Worker','Status',...capabilityColumns.map(([,name])=>name),'Active','Queued here','']){
+  for(const label of ['Worker','Status','Detected software & models',...capabilityColumns.map(([,name])=>name),'Active','Queued here','']){
    const th=element('th',label);th.scope='col';header.append(th);
   }
   const body=table.createTBody();
@@ -95,6 +95,22 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const detail=[backendLabels[worker.backend]||sourceLabels[worker.source],gpu,worker.fallback_only?'Fallback only':''].filter(Boolean);
    name.append(element('small',detail.join(' · ')));row.append(name);
    row.insertCell().textContent=status(worker);
+   const inventory=row.insertCell();inventory.className='worker-inventory';
+   if(worker.source==='cloud'){
+    const info=worker.inventory||{},age=worker.inventory_age;
+    const current=age!=null&&age<90;
+    const generation=worker.generation_online;
+    inventory.append(element('strong',info.status?(current?'ComfyUI: '+(info.reachable?'reachable':info.status==='unchecked'?'not discovered':'unreachable'):'ComfyUI: last report (stale)'):'ComfyUI: '+(generation?'claiming jobs, inventory not reported':'not verified')));
+    if(info.version)inventory.append(element('small','Version '+info.version));
+    if(info.reason)inventory.append(element('small',info.reason));
+    inventory.append(element('small','Music dispatch: '+(generation&&worker.capabilities.includes('music_generation')?'registered and live':'not currently eligible')+(age!=null?' · inventory '+age+'s ago':'')));
+    for(const [label,models] of Object.entries(info.models||{})){
+     inventory.append(element('small',label+': '+(models.length?models.join(', '):'none reported')));
+    }
+    if(worker.running_apps)inventory.append(element('small','Detected running apps: '+(worker.running_apps.join(', ')||'none of the monitored apps')+(worker.processing_online?'':' (last report)')));
+    if(worker.tools&&Object.keys(worker.tools).length)inventory.append(element('small','Processing tools: '+Object.entries(worker.tools).map(([label,available])=>label+' '+(available?'✓':'—')).join(' · ')+(worker.processing_online?'':' (last report)')));
+    if(!info.status&&!worker.tools)inventory.append(element('small','Update this worker to report detected software and models.'));
+   }else inventory.textContent=worker.backend||'Not reported';
    for(const [id,label] of capabilityColumns){
     const cell=row.insertCell(),can=worker.capabilities.includes(id);
     cell.textContent=can?'✓':'—';cell.setAttribute('aria-label',can?`${label} supported`:`${label} unavailable`);

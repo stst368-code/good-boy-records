@@ -439,3 +439,51 @@ def test_dedicated_runpod_credentials_are_scoped(cloud):
             assert owner.post('/api/cloud/admin/runpod-token',json={'revoke':True}).is_success
         with TestClient(create_app(core.db,core.bucket,secret='test-secret',password=password_hash(PASSWORD)),base_url=ORIGIN) as pod:
             assert pod.post('/api/cloud/runpod/enrol',json={'pod_id':'other','token':token}).status_code==403
+
+
+def test_history_import_does_not_replace_cloud_head(cloud):
+    core,_=cloud
+    owner,host,other=make_clients(core)
+    with owner,host,other:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        device_id=run(core.one("SELECT id FROM gbr_cloud_devices WHERE name='Dorne'"))['id']
+        run(core.db.batch([("INSERT INTO gbr_desktop_host VALUES(1,?,?,'{}')",(device_id,time.time()))]))
+        path='/api/writing/desktop-seed'
+        text='Global Metadata\nBasic Attributes: Hip-Hop & Rap / UK Drill. 130 BPM.'
+        payload={'id':'desktop-qa','root':'Hip-Hop & Rap','style':'UK Drill','version':'Desktop QA','revision':sha(text.encode()),'caption':text,'saved_at':time.time()-100,'head':True,'note':'First'}
+        assert other.post(path,json=payload).status_code==403
+        assert host.post(path,json=payload).is_success
+        changed={**payload,'caption':text+'\nNew detail','head':True}
+        changed['revision']=sha(changed['caption'].encode())
+        response=host.post(path,json=changed)
+        assert response.is_success,response.text
+        assert response.json()['current']==payload['revision']
+        assert response.json()['versions']==2
+        assert host.post(path,json=changed).json()['versions']==2
+        assert owner.get('/api/writing/caption-library/desktop-qa').json()['caption']==text
+        inp='/api/cloud-generation/inputs'
+        saved=owner.post(inp,json={'title':'Historical lyrics','lyrics':'Cloud current','caption':'Guitar','expected_revision':0,'album_name':'QA album','album_position':2,'inspiration_author':'Test artist'}).json()
+        source={'song_id':saved['song_key'],'variant_id':'1','title':'Historical lyrics','lyrics':'Desktop version','caption':'Guitar','desktop_saved_at':time.time()-100}
+        result=host.post('/api/cloud-generation/seed',json={'inputs':[source]})
+        assert result.is_success,result.text
+        assert result.json()['inputs'][0]['seed_state']=='historical'
+        assert owner.get(inp+'/'+saved['id']).json()['metadata']['lyrics']=='Cloud current'
+        assert owner.get(inp+'/'+saved['id']+'/versions/2').json()['metadata']['lyrics']=='Desktop version'
+        assert host.post('/api/cloud-generation/seed',json={'inputs':[source]}).json()['inputs'][0]['imported_revision']==2
+        saved2=owner.post(inp,json={'song_id':saved['song_key'],'title':'Historical lyrics','lyrics':'New cloud edit','caption':'Guitar','expected_revision':1})
+        assert saved2.is_success,saved2.text
+        assert saved2.json()['revision']==3
+
+
+def test_worker_inventory_reports_missing_models(cloud):
+    from _gbr_cloud.generation_worker import describe_inventory
+    core,_=cloud
+    owner,host,_=make_clients(core)
+    with owner,host:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        info=describe_inventory({'system':{},'devices':[{'name':'Test GPU','vram_total':100}]},{},music_workflow(),lambda _:True)
+        assert info['status']=='incompatible' and info['missing_nodes']
+        assert host.post('/api/cloud-generation/inventory',json=info).is_success
+        row=next(r for r in owner.get('/api/cloud/devices').json()['devices'] if r['name']=='Dorne')
+        assert row['inventory']['status']=='incompatible' and row['online']
+        assert 'music_generation' not in row['capabilities']
