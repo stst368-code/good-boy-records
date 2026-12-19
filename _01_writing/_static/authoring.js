@@ -11,7 +11,7 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
   base.innerHTML=`<div class="writing-heading"><h2>Lyrics</h2><span class="subtle small">Write, revise and save song variants</span></div>
     <label>Start from<select id="baseSource"><option value="">New song</option></select></label>
     <div class="writing-base-grid"><label>Song name<input id="baseTitle" maxlength="500" autocomplete="off"></label><label class="base-lyrics">Lyrics<textarea id="baseLyrics" rows="18" spellcheck="false"></textarea></label>
-    <div class="base-metadata"><label>Languages<input id="baseLanguage" value="en" placeholder="en, ro, de" maxlength="500"></label><p class="subtle small">Separate codes with commas. In the lyrics, {en} or {ro} changes the language for following words. These markers stay out of music generation.</p><label>Label<select id="baseLabel" required><option value="">Choose a label</option></select></label><label>Artist<select id="baseArtists" multiple size="3"></select></label><div class="actions"><button id="baseRoster" type="button">Labels &amp; artists</button><button id="baseSaveCredits" type="button" hidden>Save credits</button></div><label>Inspiration artist<input id="baseInspirationAuthor"></label><label>Song inspiration<input id="baseInspirationTrack"></label><label>Album<input id="baseAlbum" list="writingAlbums" autocomplete="off"><datalist id="writingAlbums"></datalist></label><label>Album position<input id="basePosition" type="number" min="1" step="1"></label></div></div>
+    <div class="base-metadata"><label>Version name <input id="baseVersionName" maxlength="120"></label><label>Version note <textarea id="baseVersionNote" rows="3" maxlength="2000"></textarea></label><button id="baseSaveVersion" type="button" hidden>Save version details</button><label>Languages<input id="baseLanguage" value="en" placeholder="en, ro, de" maxlength="500"></label><p class="subtle small">Separate codes with commas. In the lyrics, {en} or {ro} changes the language for following words. These markers stay out of music generation.</p><label>Label<select id="baseLabel" required><option value="">Choose a label</option></select></label><label>Artist<select id="baseArtists" multiple size="3"></select></label><div class="actions"><button id="baseRoster" type="button">Labels &amp; artists</button><button id="baseSaveCredits" type="button" hidden>Save credits</button></div><label>Inspiration artist<input id="baseInspirationAuthor"></label><label>Song inspiration<input id="baseInspirationTrack"></label><label>Album<input id="baseAlbum" list="writingAlbums" autocomplete="off"><datalist id="writingAlbums"></datalist></label><label>Album position<input id="basePosition" type="number" min="1" step="1"></label></div></div>
     <div class="writing-heading"><span class="subtle small">Keeps lyric capitalisation, normalises section tags and saves a new variant without replacing its source.</span><button id="baseSave" class="primary" type="button">Save new song</button></div><p id="baseStatus" role="status" class="small"></p>`;
   const caption=document.createElement('section');caption.id='writingCaptions';caption.hidden=true;
   caption.innerHTML=`<div class="generation-panel"><div class="writing-heading"><h2>Caption builder</h2><button id="captionClear" type="button">Clear caption</button></div>
@@ -220,6 +220,9 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
       if(file){const loaded=await api('/writing/base?file='+encodeURIComponent(file));if($('baseSource').value!==file)return;source=loaded;}
       const metadata=source?.metadata||{},values=source?.values||{};
       $('baseTitle').value=values.title||metadata.song_name||'';$('baseLyrics').value=values.lyrics||'';
+      $('baseVersionName').value=source?.version?.version_name||'';
+      $('baseVersionNote').value=source?.version?.version_note||'';
+      $('baseSaveVersion').hidden=!file;
       $('baseLanguage').value=Array.isArray(values.language)?values.language.join(', '):values.language||'en';
       $('baseLyrics').dispatchEvent(new Event('input',{bubbles:true}));
       for(const [id,name] of [['baseInspirationAuthor','inspiration_author'],['baseInspirationTrack','inspiration_track'],['baseAlbum','album_name'],['basePosition','album_position']])$(id).value=metadata[name]||'';
@@ -228,11 +231,18 @@ export function initAuthoring({root,api,toast,onPublished,openRoster,refreshDraf
       $('baseSave').textContent=file?'Save as new variant':'Save new song';$('baseStatus').textContent=file?'The selected source is preserved. Saving creates the next variant.':'';
     }catch(error){$('baseStatus').textContent=error.message;toast(error.message);}finally{$('baseSave').disabled=!!file&&!source;}
   };
+  function versionDetails(){return {version_name:$('baseVersionName').value,version_note:$('baseVersionNote').value};}
+  $('baseSaveVersion').onclick=guard($('baseSaveVersion'),$('baseStatus'),async()=>{
+    const file=$('baseSource').value;
+    if(!source||source.file!==file)throw Error('Reload the selected track before saving');
+    await api('/writing/base/version',{file,...versionDetails()});
+    $('baseStatus').textContent='Version details saved.';
+  });
   $('baseSave').onclick=guard($('baseSave'),$('baseStatus'),async()=>{
     if($('baseSource').value&&!source)throw new Error('Reload the selected track before saving');
     if(!$('baseLabel').value)throw new Error('Choose a label before saving');
     const request=baseRequest||{request_id:key(),file:$('baseSource').value,source_sha256:source?.sha256||'',title:$('baseTitle').value,lyrics:$('baseLyrics').value,preserve_case:true,language:$('baseLanguage').value,
-      label:$('baseLabel').value,artists:selectedArtists(),inspiration_author:$('baseInspirationAuthor').value,inspiration_track:$('baseInspirationTrack').value,album_name:$('baseAlbum').value,album_position:$('basePosition').value?Number($('basePosition').value):null};
+      ...versionDetails(),label:$('baseLabel').value,artists:selectedArtists(),inspiration_author:$('baseInspirationAuthor').value,inspiration_track:$('baseInspirationTrack').value,album_name:$('baseAlbum').value,album_position:$('basePosition').value?Number($('basePosition').value):null};
     baseRequest=request;const result=await api('/writing/base',request);
     $('baseTitle').value=result.values.title;$('baseLyrics').value=result.values.lyrics;
     // Keep the request and saved result together; editing creates a new request.
