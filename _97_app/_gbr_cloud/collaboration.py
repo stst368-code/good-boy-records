@@ -109,7 +109,9 @@ def router(studio,body,media):
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
             ELSE 'offline' END AS source_availability,
             coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
-            json_extract(c.source_json,'$.recording.style') style,s.cluster,
+            json_extract(c.source_json,'$.recording.style') style,
+            CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null')
+                THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END AS cluster,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
