@@ -175,6 +175,38 @@ class Authoring:
             if len(result)>=8:break
         return {'recordings':result,'rating':'Latest overall review bucket 4 or 5'}
 
+    def neighbor_take(self, template_id, revision):
+        """Highest latest overall rating of an available exact-caption recording."""
+        folder = self.w.root / '_01_writing/_references'
+        row = Styles(folder/'styles.csv').by_id.get(template_id)
+        if not row:
+            raise ValueError('Caption reference was not found')
+        path = (folder/row['template'].replace(chr(92), '/')).resolve()
+        if not path.is_relative_to(folder.resolve()):
+            raise ValueError('Caption reference is outside _references')
+        raw = path.read_bytes()
+        if sha(raw) != revision:
+            raise Conflict('Caption reference changed. Refresh the designer.')
+        wanted = ' '.join(raw.decode('utf-8-sig').split())
+        records = self.w.review.db.all("""SELECT g.id,g.audio_id,s.title,r.average,
+            m.parsed_json,gr.effective_json,gr.template_id,gr.template_sha256
+            FROM generations g JOIN songs s ON s.id=g.song_id
+            JOIN latest_reviews r ON r.audio_id=g.audio_id
+            JOIN generation_metadata m ON m.generation_id=g.id
+            LEFT JOIN generation_output_links link ON link.review_generation_id=g.id
+            LEFT JOIN generation_runs gr ON gr.id=link.run_id
+            WHERE r.average IS NOT NULL ORDER BY r.average DESC,r.created_at DESC,g.id""")
+        for record in records:
+            metadata = json.loads(record['parsed_json'] or '{}')
+            effective = json.loads(record['effective_json'] or '{}')
+            caption = effective.get('caption') or metadata.get('caption')
+            matched = (' '.join(caption.split()) == wanted if isinstance(caption, str) and caption else
+                       record['template_id'] == template_id and record['template_sha256'] == revision)
+            if matched and self.w.review.archiver.available(record['audio_id']):
+                return {'take': {'id': record['id'], 'title': record['title'], 'score': record['average'],
+                                 'playback_url': '/api/playback/'+record['id']+'?mode=full'}}
+        return {'take': None}
+
     def save_caption(self,request,reviewer):
         folder=self.w.root/'_01_writing/_references'
         with self.w.lock:

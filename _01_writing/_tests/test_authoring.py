@@ -186,7 +186,7 @@ def test_caption_auditions_match_exact_elements_good_latest_ratings_and_availabl
     reference=compose({'vocal_style':'Gentle lead vocals','basic':'Rock band'})
     (f.root/'_01_writing/_references/_minimax_templates/base.txt').write_text(reference)
     def recording(name,score,caption_text):
-        path=f.root/(name+'.flac');sf.write(path,np.sin(np.arange(16000)*(.03+score*.001)),16000,subtype='PCM_24')
+        path=f.root/(name+'.flac');sf.write(path,np.sin(np.arange(16000)*(.03+score*.001+sum(map(ord,name))*.000001)),16000,subtype='PCM_24')
         path.with_suffix('.yaml').write_text('title: '+name+'\ncaption: '+json.dumps(caption_text)+'\nlyrics: words\n')
         aid=service.indexer.index(path);gid=service.db.one('SELECT id FROM generations WHERE audio_id=?',(aid,))['id'];rid=service.default_reviewer_id
         with service.db.transaction() as db:
@@ -203,6 +203,15 @@ def test_caption_auditions_match_exact_elements_good_latest_ratings_and_availabl
     rows=response.json()['recordings'];assert [row['id'] for row in rows]==[good]
     assert rows[0]['bucket']==5 and rows[0]['playback_url'].startswith('/api/playback/')
     playback=f.client.get(rows[0]['playback_url']);assert playback.status_code==200 and playback.headers['content-type']=='audio/flac'
+    from hashlib import sha256
+    template=f.root/'_01_writing/_references/_minimax_templates/base.txt'
+    args={'template_id':'base','revision':sha256(template.read_bytes()).hexdigest()}
+    route='/api/writing/caption-neighbor-take'
+    assert f.client.get(route,params=args).json()['take']['id']==poor
+    best,best_audio=recording('best-exact',4,reference)
+    assert f.client.get(route,params=args).json()['take']['id']==best
+    best_audio.unlink()
+    assert f.client.get(route,params=args).json()['take']['id']==poor
     audio.unlink()
     assert not f.client.get('/api/writing/caption-auditions',params={'field':'vocal_style','template_id':'base'}).json()['recordings']
 
@@ -347,6 +356,17 @@ def test_designer_mixed_sources_preserves_text_and_history(app):
     assert '120–128 BPM' in preview['caption'] and '118' not in preview['caption']
     assert 'An unusual, unclassified sound.' in preview['caption']
     assert set(preview['selected'])=={guitar,piano}
+    assert preview['context']['joint_count']==0
+    assert preview['context']['scores'][guitar]==0
+    assert preview['context']['scores'][piano]==0
+    single={'root':'Rock','instruments':[{'role':'primary','instrument':guitar}]}
+    found=post(f,'caption-recipes/preview',single)['context']
+    assert found['nearest']['id']=='base' and found['nearest']['caption']==original
+    assert found['root_tempo']=={'min':118,'max':118,'count':1}
+    assert found['scores'][piano]==0
+    phrase=next(i for i,v in a.items() if v['kind']=='phrase.primary')
+    phrase_preview=post(f,'caption-recipes/preview',{'root':'Rock','phrases':{'primary':[phrase]}})
+    assert a[phrase]['label'] in phrase_preview['caption']
     edited=preview['caption'].replace('Warm female voice.', 'Warm, clear female voice.')
     body={'request_id':uuid.uuid4().hex,'version':'Mixed','recipe':recipe,'edited_caption':edited}
     saved=post(f,'caption-recipes',body)

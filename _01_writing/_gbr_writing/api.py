@@ -8,6 +8,7 @@ from .service import WritingService
 from .authoring import Authoring
 from .caption_components import library, page, roots
 from .caption_recipe import Recipe, render
+from .caption_context import context
 
 
 class Body(BaseModel):
@@ -155,11 +156,15 @@ def router(root, review, local, reviewer_id):
     @routes.get('/caption-palette')
     def palette(root: str, source: Literal['official', 'custom', 'both'] = 'both'):
         data = library(references(), root, source)
-        return page(data, limit=len(data['components']))['items']
+        return [dict(id=c['id'], kind=c['kind'], label=c['label'], sources=c['sources'],
+                     occurrences=len(c['evidence'])) for c in sorted(data['components'].values(),
+                        key=lambda c: (-len(c['evidence']), c['label'].casefold(), c['kind']))]
 
     @routes.post('/caption-recipes/preview')
     def preview_recipe(body: Recipe):
-        return render(references(), body)
+        result = render(references(), body)
+        result['context'] = context(references(), body, result['selected'])
+        return result
 
     @routes.post('/caption-recipes')
     def save_recipe(body: RecipeSave, request: Request):
@@ -175,6 +180,10 @@ def router(root, review, local, reviewer_id):
     def examples(field: str, q: str = '', cluster: str = '',
                  source: Literal['official', 'custom', 'both'] = 'both'):
         return authoring.examples(field, q, cluster, source)
+    @routes.get('/caption-neighbor-take')
+    def neighbor_take(template_id: str, revision: str):
+        return authoring.neighbor_take(template_id, revision)
+
     @routes.get('/caption-auditions')
     def auditions(field:str,template_id:str):return authoring.auditions(field,template_id)
     @routes.post('/captions')

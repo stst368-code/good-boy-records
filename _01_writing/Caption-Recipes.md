@@ -33,13 +33,15 @@ All routes use the existing Studio writing access controls and the `/api/writing
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/caption-roots` | Current roots and template counts by source |
-| GET | `/caption-palette` | Return non-phrase choices for one root and source filter. |
+| GET | `/caption-palette` | Return component and phrase choices for one root and source filter. |
 | GET | `/caption-components` | Require `root`. Accept `source=official\|custom\|both`, `q`, `kind`, `offset` and `limit`. The response includes available kinds and counts. |
 | GET | `/caption-components` | Add `component=<id>` for source examples or `review=true` for the review queue. |
-| POST | `/caption-recipes/preview` | Submit a recipe to get the three sections, field values, word count, empty fields and selected components. |
+| POST | `/caption-recipes/preview` | Submit a recipe to get the three sections, field values, word count, empty fields, selected components, historical co-occurrence, observed tempo ranges and nearest template. |
 | POST | `/caption-recipes` | Submit `recipe`, a fresh 32-character lowercase hex `request_id` and an optional `version`. Retry with the same body. |
 | POST | `/caption-recipes/{id}` | Submit `recipe` and the current revision hash in `expected`. A revision keeps its original root. Save an official reference as a new custom recipe. |
 | GET | `/caption-library/{id}` | Read `designer.recipe` and `designer.selected` with the exact caption. Use `?revision=<hash>` for a past version. Text-only versions return a null designer. |
+
+The tempo sliders are editable independently of the observed root, style and combined-tag ranges. Exact numeric controls allow 1–999 BPM. Compatibility uses both reference sources and compares each candidate to the other selected tags. Red means no observed joint occurrence, and a small reference sample is not proof of musical incompatibility. The nearest neighbor is a complete saved template in the same root, ranked by selected component overlap (style has extra weight) and tempo distance. Playback chooses the highest latest overall rating among locally available takes that used the exact caption, including verified template provenance where the caption text is missing.
 
 The recipe root supplies the genre. Component IDs include the root, category and normalised label. Changing filters preserves existing selections. The preview resolves all IDs against the chosen root, rejects foreign IDs and preserves the order of singers, instruments and passages. Fixed tempo takes a single `bpm`. A range also takes an inclusive `upper`. Key, scale and meter can be left unspecified.
 

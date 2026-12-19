@@ -1,3 +1,4 @@
+import {paintCompatibility} from './caption-cards.js';
 export function componentBrowser(panel,api,genre,origin,add){
   const filters=document.createElement('div');
   filters.className='caption-meta';
@@ -14,7 +15,7 @@ export function componentBrowser(panel,api,genre,origin,add){
     return el;
   }
   const size=24;
-  let offset=0,serial=0,timer;
+  let offset=0,serial=0,timer,context=null;
   const prev=button('Previous',()=>{offset=Math.max(0,offset-size);load();});
   const next=button('Next',()=>{offset+=size;load();});
   bar.append(prev,status,next);
@@ -75,6 +76,7 @@ export function componentBrowser(panel,api,genre,origin,add){
     }
     const rowEl=document.createElement('div');rowEl.className='cd-result';
     rowEl.append(details);
+    if(row.id)rowEl.dataset.component=row.id;
     if(!row.reason){
       const insert=button('+',()=>add(row));
       insert.setAttribute('aria-label','Add '+row.label);rowEl.append(insert);
@@ -100,6 +102,7 @@ export function componentBrowser(panel,api,genre,origin,add){
       status.textContent=result.total ? (offset+1)+'–'+(offset+result.items.length)+' of '+result.total :
         'No matches. Try Both or change your search.';
       result.items.forEach(entry);
+      paintCompatibility(list,context);
     }catch(error){if(current===serial)status.textContent=error.message;}
   }
   function refresh(){
@@ -107,5 +110,5 @@ export function componentBrowser(panel,api,genre,origin,add){
   }
   panel.ontoggle=refresh;kind.onchange=refresh;
   search.oninput=()=>{serial++;clearTimeout(timer);timer=setTimeout(refresh,200);};
-  return {refresh,reset(){kind.value='';search.value='';refresh();}};
+  return {refresh,compatibility(value){context=value;paintCompatibility(list,context);},reset(){kind.value='';search.value='';refresh();}};
 }

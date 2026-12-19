@@ -76,6 +76,8 @@ export function paintCards(canvas,r,choices,known,sections,change){
   function picker(parent,title,kind,add,current,empty){
     const list=values(kind,current);
     const input=select(parent,title,list,current,id=>{add(id||null);change();},list.length?empty:'No matches');
+    input.dataset.componentKind=kind;
+    for(const opt of input.options)if(opt.value)opt.dataset.component=opt.value;
     input.disabled=!list.length;
     return input;
   }
@@ -134,22 +136,57 @@ export function paintCards(canvas,r,choices,known,sections,change){
   }
   const global=card('01','Musical settings');
   source(global,['basic','emotion']);
-  const tempo=grid(global);
-  select(tempo,'Tempo',[['fixed','Fixed BPM'],['range','BPM range']],r.tempo?.mode,mode=>{
-    const bpm=r.tempo?.bpm??120;
-    r.tempo=mode?{mode,bpm,upper:mode==='range'?Math.min(999,bpm+8):null}:null;change();
-  },'Unspecified').id='cdTempo';
-  if(r.tempo){
-    for(const key of r.tempo.mode==='range'?['bpm','upper']:['bpm']){
-      const input=node('input',field(tempo,key==='upper'?'Maximum BPM':r.tempo.mode==='range'?'Minimum BPM':'BPM'));
-      input.type='number';input.min='1';input.max='999';input.step='1';input.value=r.tempo[key];
-      input.oninput=()=>{r.tempo[key]=input.valueAsNumber;change(false);};
+  const tempo=node('div',global,'cd-tempo');
+  const control=node('div',tempo,'cd-actions');
+  const active=node('input',node('label',control,'cd-toggle'));active.type='checkbox';active.checked=!!r.tempo;
+  node('span',active.parentNode,'','Set tempo');
+  const range=node('input',node('label',control,'cd-toggle'));range.type='checkbox';range.checked=r.tempo?.mode==='range';
+  node('span',range.parentNode,'','Range');range.id='cdRangeTempo';
+  range.disabled=false;
+  active.onchange=()=>{r.tempo=active.checked?{mode:'fixed',bpm:120,upper:null}:null;change();};
+  range.onchange=()=>{const bpm=r.tempo?.bpm??120;r.tempo={mode:range.checked?'range':'fixed',
+    bpm:Math.min(bpm,range.checked?998:999),upper:range.checked?Math.min(999,bpm+8):null};change();};
+  const domain=Math.max(300,r.tempo?.upper||0,r.tempo?.bpm||0);
+  tempo.dataset.tempoMax=domain;
+  const tracks=node('div',tempo,'cd-tempo-tracks');
+  node('div',tempo,'cd-tempo-markers');
+  const inputs={};
+  for(const key of r.tempo?.mode==='range'?['bpm','upper']:['bpm']){
+    const title=key==='upper'?'Maximum BPM':range.checked?'Minimum BPM':'BPM';
+    const row=node('div',tracks,'cd-tempo-row');
+    const slider=node('input',row);slider.type='range';slider.min='1';slider.max=domain;slider.step='1';
+    slider.setAttribute('aria-label',title+' slider');slider.value=r.tempo?.[key]??120;
+    const input=node('input',field(row,title));input.type='number';input.min='1';input.max='999';input.step='1';
+    input.value=r.tempo?.[key]??120;
+    inputs[key]={slider,input};
+    function set(v){
+      if(!Number.isInteger(v)||v<1||v>999)return;
+      const previous=r.tempo?.[key];
+      if(!r.tempo){r.tempo={mode:'fixed',bpm:v,upper:null};active.checked=true;}
+      if(range.checked){
+        if(key==='bpm'&&v>=r.tempo.upper)v=r.tempo.upper-1;
+        if(key==='upper'&&v<=r.tempo.bpm)v=r.tempo.bpm+1;
+      }
+      r.tempo[key]=v;input.value=v;
+      if(v>Number(tempo.dataset.tempoMax)){tempo.dataset.tempoMax=v;for(const item of Object.values(inputs))item.slider.max=v;}
+      slider.max=tempo.dataset.tempoMax;
+      slider.value=v;if(previous!==v)change(false);
     }
+    slider.oninput=()=>set(slider.valueAsNumber);
+    input.oninput=()=>{const v=input.valueAsNumber;if(!range.checked||(key==='bpm'?v<r.tempo.upper:v>r.tempo.bpm))set(v);};
+    input.onchange=()=>{set(input.valueAsNumber);input.value=r.tempo?.[key]??120;};
   }
   const music=grid(global);
-  select(music,'Key',['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B','Cb','B#','E#','Fb'],r.key,v=>{r.key=v||null;change();},'Any');
-  select(music,'Scale',[...new Set(['major','minor','dorian','phrygian','lydian','mixolydian','locrian','harmonic minor','melodic minor',r.scale].filter(Boolean))],r.scale,v=>{r.scale=v||null;change();},'Any');
-  select(music,'Metre',[...new Set(['2/4','3/4','4/4','5/4','6/8','7/8','9/8','12/8',...choices.filter(c=>c.kind==='meter').map(c=>c.label),r.meter].filter(Boolean))],r.meter,v=>{r.meter=v||null;change();},'Any');
+  const keySelect=select(music,'Key',['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B','Cb','B#','E#','Fb'],r.key,v=>{r.key=v||null;change();},'Any');
+  const scaleSelect=select(music,'Scale',[...new Set(['major','minor','dorian','phrygian','lydian','mixolydian','locrian','harmonic minor','melodic minor',r.scale].filter(Boolean))],r.scale,v=>{r.scale=v||null;change();},'Any');
+  const meterSelect=select(music,'Metre',[...new Set(['2/4','3/4','4/4','5/4','6/8','7/8','9/8','12/8',...choices.filter(c=>c.kind==='meter').map(c=>c.label),r.meter].filter(Boolean))],r.meter,v=>{r.meter=v||null;change();},'Any');
+  for(const [input,kind,match] of [[keySelect,'key',c=>c.label.split(' ')[0]],
+      [scaleSelect,'key',c=>c.label.split(' ').slice(1).join(' ')],[meterSelect,'meter',c=>c.label]]){
+    for(const opt of input.options)if(opt.value){
+      const ids=choices.filter(c=>c.kind===kind&&match(c)===opt.value).map(c=>c.id);
+      if(ids.length)opt.dataset.components=ids.join(' ');
+    }
+  }
   const tone=grid(global);
   multi(tone,'Style','style',r.styles);multi(tone,'Mood progression','mood',r.moods);
 
@@ -215,7 +252,7 @@ export function paintCards(canvas,r,choices,known,sections,change){
       for(const id of parts){
         const toggle=node('label',choices,'cd-toggle'),box=node('input',toggle);
         box.type='checkbox';box.checked=a.instruments.includes(id);
-        node('span',toggle,'',name(id));
+        node('span',toggle,'',name(id));toggle.dataset.component=id;
         box.onchange=()=>{if(box.checked)push(a.instruments,id);else a.instruments=a.instruments.filter(v=>v!==id);change();};
       }
     }
@@ -235,7 +272,40 @@ export function paintCards(canvas,r,choices,known,sections,change){
     for(const {key,label} of fields){
       const input=node('input',field(extra,label));input.placeholder='Add a direction';input.maxLength=3000;input.value=r.notes[key]||'';
       input.oninput=()=>{if(input.value)r.notes[key]=input.value;else delete r.notes[key];change(false);};
-      if(r.phrases[key]?.length)tokenList(extra,r.phrases[key]);
+      multi(extra,'Add '+label+' phrase','phrase.'+key,r.phrases[key]??=[]);
     }
+  }
+}
+
+// Native selects may ignore option CSS on mobile. The symbols and tooltip
+// also convey the same evidence without relying on the browser's colours.
+export function paintCompatibility(container,context){
+  const scores=context?.scores||{};
+  for(const el of container.querySelectorAll('[data-component],[data-components]')){
+    const ids=(el.dataset.components||el.dataset.component).split(' ');
+    const values=ids.map(id=>scores[id]).filter(v=>v!=null);
+    const score=values.length?Math.max(...values):null;
+    const mark=score==null?'':score===0?'🔴 ':score<70?'🟡 ':'🟢 ';
+    const color=score==null?'':`hsl(${Math.round(score*1.2)} 72% 63%)`;
+    if(el.tagName==='OPTION'){
+      el.dataset.label??=el.textContent;
+      el.textContent=mark+el.dataset.label;el.style.color=color;el.style.backgroundColor=score==null?'':'#20242b';
+    }else{
+      el.style.borderLeft=score==null?'':`3px solid ${color}`;
+    }
+    el.title=score==null?'':score+'% of reference captions matching the other selected tags';
+  }
+  const tempo=container.querySelector('[data-tempo-max]');
+  if(!tempo)return;
+  const maximum=Number(tempo.dataset.tempoMax);
+  const markers=tempo.querySelector('.cd-tempo-markers');markers.replaceChildren();
+  for(const [label,bounds] of [['Root',context?.root_tempo],['Style',context?.style_tempo],['Selected tags',context?.context_tempo]]){
+    if(!bounds)continue;
+    const title=node('div',markers,'cd-tempo-label',label+' · '+bounds.min+'–'+bounds.max+' BPM ('+bounds.count+' captions)');
+    const track=node('div',markers,'cd-reference-track');
+    const band=node('div',track,'cd-reference-band');
+    band.style.left=(100*(bounds.min-1)/(maximum-1))+'%';
+    band.style.width=Math.max(.6,100*(bounds.max-bounds.min)/(maximum-1))+'%';
+    band.title=title.textContent;
   }
 }

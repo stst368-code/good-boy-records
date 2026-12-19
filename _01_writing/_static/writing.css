@@ -81,3 +81,16 @@
  .cd-preview{max-height:none}
  #writingCaptions{scroll-margin-top:156px}
 }
+.cd-tempo{display:grid;gap:8px}
+.cd-tempo-row{display:grid;grid-template-columns:minmax(0,1fr) 105px;align-items:center;gap:10px}
+#writingCaptions .cd-tempo-row input[type=range]{accent-color:var(--cd-ink);min-height:28px;padding:0}
+.cd-tempo-markers{display:grid;gap:3px;margin-right:115px}
+.cd-tempo-label{font-size:11px;color:var(--muted)}
+.cd-reference-track{position:relative;height:5px;background:#ffffff18;border-radius:4px;margin-bottom:4px}
+.cd-reference-band{position:absolute;height:100%;background:#77c7b6;border-radius:4px;min-width:2px}
+.cd-reference-band::before,.cd-reference-band::after{content:'';position:absolute;top:-2px;height:9px;width:2px;background:#b7e5d9}
+.cd-reference-band::after{right:0}
+#cdNeighborText{font:13px/1.55 ui-monospace,monospace;resize:vertical;min-height:210px}
+#cdNeighborAudio{width:100%}
+#cdNeighbor{display:grid;gap:8px;border-top:1px solid var(--cd-edge);padding-top:14px;margin-top:16px}
+#cdCompatibility{font-size:12px;margin:8px 0;color:var(--muted)}

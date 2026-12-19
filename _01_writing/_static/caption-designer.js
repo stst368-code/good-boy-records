@@ -1,6 +1,6 @@
 import {catalogueTable} from '/static/catalogue-table.js';
 import {componentBrowser} from './caption-components.js';
-import {paintCards,insertComponent} from './caption-cards.js';
+import {paintCards,insertComponent,paintCompatibility} from './caption-cards.js';
 
 const blank=root=>({root,styles:[],moods:[],production:[],effects:[],backing:[],instruments:[],
   singers:[],arrangement:[],phrases:{},notes:{},instrumental:false});
@@ -42,7 +42,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     </nav>
     <div class="cd-work" hidden>
       <details id="captionComponents" class="generation-panel" open><summary>Component library</summary></details>
-      <div id="captionSections" class="cd-flow"></div>
+      <div><p id="cdCompatibility" role="status"></p><div id="captionSections" class="cd-flow"></div></div>
       <aside id="cdPreview" class="generation-panel cd-preview">
         <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output></div>
         <div id="cdRevision" hidden>
@@ -58,6 +58,13 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
         <div class="cd-actions"><button id="cdRecover" hidden>Use text without cards</button><button id="cdResetText" hidden>Use rendered text</button><button id="cdCopy">Copy caption</button></div>
         <div class="cd-actions"><button class="primary" id="captionSave">Save custom caption</button>
           <button id="captionSaveRevision" hidden>Save revision</button></div>
+        <section id="cdNeighbor">
+          <h3>Nearest neighbor</h3>
+          <p id="cdNeighborStatus" class="subtle">Choose components or tempo to find a reference.</p>
+          <textarea id="cdNeighborText" aria-label="Nearest neighbor caption" readonly rows="10"></textarea>
+          <p id="cdNeighborTake" class="subtle"></p>
+          <audio id="cdNeighborAudio" controls preload="none" hidden></audio>
+        </section>
       </aside>
     </div>
     <p role="status" id="captionStatus"></p>`;
@@ -69,6 +76,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
   for(const button of panel.querySelectorAll('button'))button.type='button';
   let recipe=blank(''),opened=null,options,rows=null,choices=[],known={},requestId,dirty=false,busy=false;
   let previewId=0,paletteId=0,libraryId=0,timer,rendered=null,valid=false,pending=false;
+  let context=null,neighborKey=null,takeSequence=0;
   const endpoint=id=>'/writing/caption-library/'+encodeURIComponent(id);
   function readable(message){
     if(!message?.startsWith('['))return message;
@@ -104,6 +112,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
   }
   function draw(){
     paintCards($('captionSections'),recipe,choices,known,options.sections,changed);
+    paintCompatibility(panel,context);
   }
   function changed(repaint=true){
     mark();if(repaint)draw();preview();
@@ -113,6 +122,35 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     try{insertComponent(recipe,row);changed();status.textContent='Added '+row.label;}
     catch(e){report(e.message);}
   });
+  function showContext(next){
+    context=next;
+    const count=next?.tag_count||0;
+    $('cdCompatibility').textContent=count===0?'Select components to see observed compatibility.':
+      (count>1&&!next.joint_count?'No caption contains every selected tag. ':'')+
+      '🔴 Unseen · 🟡 Less frequent · 🟢 Common. Colours reflect co-occurrence with other selected tags.';
+    paintCompatibility(panel,context);
+    browser.compatibility(context);
+    const neighbor=next?.nearest;
+    $('cdNeighborText').value=neighbor?.caption||'';
+    $('cdNeighborStatus').textContent=neighbor?
+      neighbor.id+' · '+neighbor.source+(neighbor.selected?' · '+neighbor.matched+'/'+neighbor.selected+' tags matched':' · reference tempo'):
+      'Choose components or tempo to find a reference.';
+    const key=neighbor?neighbor.id+':'+neighbor.revision:null;
+    if(key===neighborKey)return;
+    neighborKey=key;
+    const sequence=++takeSequence;
+    const audio=$('cdNeighborAudio');
+    audio.pause();audio.removeAttribute('src');audio.load();audio.hidden=true;
+    $('cdNeighborTake').textContent=neighbor?'Looking for rated recordings…':'';
+    if(!neighbor)return;
+    api('/writing/caption-neighbor-take?'+new URLSearchParams({template_id:neighbor.id,revision:neighbor.revision}))
+      .then(result=>{
+        if(sequence!==takeSequence)return;
+        const take=result.take;
+        $('cdNeighborTake').textContent=take?'Highest rated available take · '+take.title+' · '+Number(take.score).toFixed(2)+'/5':'No rated recording with this exact caption available.';
+        if(take){audio.src=take.playback_url;audio.hidden=false;}
+      }).catch(e=>{if(sequence===takeSequence)$('cdNeighborTake').textContent='Recording lookup unavailable: '+e.message;});
+  }
   async function palette(reset=false){
     const id=++paletteId;
     choices=[];
@@ -146,7 +184,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
         if(merged===null||!conflict.hidden){
           conflict.hidden=false;conflict.querySelector('textarea').value=next;
         }else if(merged!==full.value)full.value=merged;
-        rendered=next;valid=true;
+        rendered=next;valid=true;showContext(data.context);
       }catch(e){
         if(id!==previewId)return;
         valid=false;state.textContent=readable(e.message);
@@ -157,6 +195,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     ++previewId;clearTimeout(timer);
     opened=data;dirty=false;requestId=null;rendered=null;valid=false;pending=false;
     conflict.hidden=true;status.textContent='';state.textContent='';library.hidden=true;
+    showContext(null);
     known={...data?.designer?.selected};
     recipe=data?.designer?.recipe??{...blank(name),...(data?{source_text:data.caption,...data.settings}:{})};
     root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;
