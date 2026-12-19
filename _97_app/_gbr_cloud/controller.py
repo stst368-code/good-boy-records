@@ -28,6 +28,7 @@ class DesktopController:
         self._catalogue_due = 0
         self._catalogue_sent = None
         self._writing_seeded = {}
+        self._writing_issues = {}
         self.catalogue_error = ''
 
     def start(self):
@@ -100,7 +101,8 @@ class DesktopController:
                 self._catalogue_sent=signature
             if catalogue.get('root'):
                 self.seed_writing(client,Path(catalogue['root']),available)
-            self.catalogue_error=''
+            details=list(self._writing_issues.values())
+            self.catalogue_error=('Writing: '+'; '.join(details[:3])+f' ({len(details)} total)') if details else ''
         except (OSError,ValueError,RuntimeError,KeyError) as error:
             self.catalogue_error='Writing catalogue: '+str(error)
 
@@ -112,25 +114,39 @@ class DesktopController:
         for row in rows:
             path=root/row['relative']
             identity=(client.url,row['song_id'],row['variant_id'])
-            if identity in self._writing_seeded:continue
             try:
+                stat=path.stat()
+                marker=(stat.st_mtime_ns,stat.st_size)
+                if self._writing_seeded.get(identity)==marker:continue
                 document=YamlDocument(path.read_bytes())
                 source=writing_source(document,row['song_id'],row['variant_id'],row['title'])
-                if not str(source['caption']).strip():continue
-            except (OSError,ValueError):continue
-            pending.append((identity,source))
-            if len(pending)==4:
+            except (OSError,ValueError) as error:
+                self._writing_issues[identity]=path.name+': '+str(error)
+                continue
+            pending.append((identity,marker,source))
+            if len(pending)==2:
                 if not self.send_writing_seeds(client,pending):return
                 pending=[]
         if pending:self.send_writing_seeds(client,pending)
 
     def send_writing_seeds(self,client,entries):
         try:
-            client.request('/api/cloud-generation/seed',{'inputs':[value for _,value in entries]})
+            result=client.request('/api/cloud-generation/seed',{'inputs':[value for _,_,value in entries]})
         except CloudError as error:
             if error.status==404:return False
             raise
-        for identity,_ in entries:self._writing_seeded[identity]=True
+        saved={(row['song_key'],row['variant_key']):row for row in result['inputs']}
+        errors={issue['index']:issue['error'] for issue in result.get('issues',[])}
+        for index,(identity,marker,source) in enumerate(entries):
+            row=saved.get(identity[1:])
+            if row is None:
+                self._writing_issues[identity]=source['title']+': '+errors.get(index,'cloud did not confirm the Writing input')
+                continue
+            self._writing_seeded[identity]=marker
+            if row.get('seed_state')=='different':
+                self._writing_issues[identity]=source['title']+': desktop and cloud Writing revisions differ; both were retained'
+            else:
+                self._writing_issues.pop(identity,None)
         return True
 
     def run(self):

@@ -45,7 +45,7 @@ def parameters(value):
     return result
 
 
-def recipe(value,key,variant):
+def recipe(value,key,variant,*,allow_draft=False):
     if not isinstance(value,dict):
         raise ValueError('Enter a track title, lyrics and a caption')
     metadata=value.get('metadata') or {}
@@ -55,7 +55,7 @@ def recipe(value,key,variant):
         field=value.get(name,metadata.get(name)) or ''
         if not isinstance(field,str) or len(field)>limit:
             raise ValueError('Invalid '+name)
-        if name in ('title','caption') and not field.strip():raise ValueError('Enter a '+name)
+        if (name=='title' or name=='caption' and not allow_draft) and not field.strip():raise ValueError('Enter a '+name)
         clean[name]=field.strip() if name!='lyrics' else field
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')
@@ -104,14 +104,17 @@ async def save_input(studio,value,editor,*,seed=False):
     variant=song_key(value.get('variant_id') or '1')
     if seed or value.get('song_id'):
         key=song_key(value.get('song_id'))
-        clean=recipe(value,key,variant)
+        clean=recipe(value,key,variant,allow_draft=True)
     else:
-        clean=recipe(value,'1',variant)
+        clean=recipe(value,'1',variant,allow_draft=True)
         key=await allocate_song(studio,clean['metadata']['title'])
-        clean=recipe(value,key,variant)
+        clean=recipe(value,key,variant,allow_draft=True)
     identifier=sha(canonical([key,variant]).encode())
     current=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
-    if seed and current:return current
+    if seed and current:
+        remote=json.loads(current['payload_key'])
+        different=remote['sha256']!=sha(canonical(clean).encode())
+        return {**current,'seed_state':'different' if different else 'same'}
     expected=0 if seed else value.get('expected_revision')
     if type(expected) is not int or expected<0:
         raise ValueError('Supply the Writing input version you edited')
@@ -135,7 +138,9 @@ async def save_input(studio,value,editor,*,seed=False):
         if 'CHECK constraint' not in str(error):raise
         if seed:
             raced=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
-            if raced:return raced
+            if raced:
+                remote=json.loads(raced['payload_key'])
+                return {**raced,'seed_state':'different' if remote['sha256']!=sha(canonical(clean).encode()) else 'same'}
         raise Conflict('This Writing input was saved elsewhere. Reopen the latest revision') from error
     return {'id':identifier,'song_key':key,'variant_key':variant,'title':title,'revision':version,
             'updated_at':stamp}

@@ -84,6 +84,8 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
     current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
     await access_input(studio,profile,current)
     if snapshot is not None:incoming=snapshot
+    if not incoming['metadata']['caption'].strip():
+        raise ValueError('Add a caption to this Writing input before queuing generation')
     key=current['song_key'];variant=current['variant_key']
     title=incoming['metadata']['title'];stamp=now()
     workflow=music_workflow()
@@ -348,7 +350,14 @@ def router(studio,body):
     async def seed_inputs(request:Request):
         device=paired(request);s=studio(request);values=(await body(request,640*1024)).get('inputs')
         if not isinstance(values,list) or not 1<=len(values)<=8:raise ValueError('Send up to eight Writing inputs')
-        return {'inputs':[await save_input(s,item,'worker:'+device,seed=True) for item in values]}
+        saved=[];issues=[]
+        for index,item in enumerate(values):
+            try:
+                if not isinstance(item,dict):raise ValueError('Invalid Writing input')
+                saved.append(await save_input(s,item,'worker:'+device,seed=True))
+            except ValueError as error:
+                issues.append({'index':index,'error':str(error)[:300]})
+        return {'inputs':saved,'issues':issues}
 
     @routes.get('/batches')
     async def list_batches(request:Request):
