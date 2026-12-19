@@ -54,7 +54,19 @@ def build(destination=None):
     refs=ROOT/'_01_writing/_references'
     files={p.relative_to(refs).as_posix():p.read_bytes().decode('utf-8') for p in refs.rglob('*')
            if p.is_file() and (p.suffix=='.txt' or p.name in ('styles.csv','custom-components.json'))}
-    (package/'_caption_seed.py').write_text('DATA='+repr(base64.b64encode(zlib.compress(json.dumps(files,ensure_ascii=False).encode(),9)).decode())+'\n',encoding='utf-8')
+    # The catalogue's age filters need actual revision dates, not deployment time.
+    dates={}
+    try:
+        log=subprocess.run(['git','log','--format=GBR_DATE:%ct','--name-only','--','_01_writing/_references'],
+                           cwd=ROOT,capture_output=True,text=True,check=True,timeout=30).stdout
+        stamp=None
+        for line in log.splitlines():
+            if line.startswith('GBR_DATE:'):stamp=int(line.split(':',1)[1])
+            elif stamp and line.startswith('_01_writing/_references/'):
+                dates.setdefault(line.removeprefix('_01_writing/_references/'),stamp)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        pass
+    (package/'_caption_seed.py').write_text('DATES='+repr(dates)+'\n'+'DATA='+repr(base64.b64encode(zlib.compress(json.dumps(files,ensure_ascii=False).encode(),9)).decode())+'\n',encoding='utf-8')
     workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
     workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))
               for field,name in [('graph','music-full.json'),('bindings','music-bindings.json')]}

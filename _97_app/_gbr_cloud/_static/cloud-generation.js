@@ -14,6 +14,11 @@ export function initHostedGeneration({send}){
  const trackTable=catalogueTable({root:q('hostedTrackTable'),label:'Generation songs and variants',selection:()=>selected,onChange:selectionCount,columns:[['song_key','Song ID'],['variant_key','Variant']]});
  function selectionCount(){q('hostedSelectionCount').textContent=selected.size?selected.size+' selected (including hidden selections)':'';}
  let captions=[];
+ const selectedCaptions=new Set();
+ const captionTable=catalogueTable({root:q('hostedCaptionTable'),label:'Independent caption catalogue',groupNoun:'roots',leafNoun:'captions',selection:()=>selectedCaptions,onChange:()=>{q('hostedCaptionCount').textContent=selectedCaptions.size?selectedCaptions.size+' selected (current versions)':'';},columns:[['source','Source'],['version','Version']]});
+ q('hostedSelectCaptions').onclick=()=>{q('hostedCaptionBrowser').hidden=!q('hostedCaptionBrowser').hidden;paintCaptions();};
+ q('hostedCaptionSearch').oninput=paintCaptions;
+ q('hostedClearCaptions').onclick=()=>{selectedCaptions.clear();q('hostedCaptionCount').textContent='';paintCaptions();};
  const age=(value,days)=>!days||value&&Date.now()-value<=Number(days)*86400000;
  const stamp=row=>Date.parse(row.updated_at)||0;
  function paintTracks(){
@@ -26,6 +31,8 @@ export function initHostedGeneration({send}){
  function paintCaptions(){
   const sort=q('hostedCaptionSort').value,previous=q('hostedCaption').value;
   const rows=captions.filter(r=>age((r.updated_at||0)*1000,q('hostedCaptionAge').value)).sort((a,b)=>sort==='title'?a.style.localeCompare(b.style):sort==='new'?(b.updated_at||0)-(a.updated_at||0):(a.updated_at||0)-(b.updated_at||0));
+  const query=q('hostedCaptionSearch').value.toLowerCase();
+  captionTable.render(rows.filter(r=>[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(query)).map(r=>({...r,parent_id:r.cluster,parent_title:r.cluster,title:r.style,subtitle:r.version||r.id,updated_at:r.updated_at||0})),{reveal:!!query,sort:sort==='title'?'title':'updated_at',direction:sort==='new'?-1:1});
   options(q('hostedCaption'),[['','Use each song’s saved caption'],...rows.map(r=>[r.id,r.cluster+' · '+r.style+(r.updated_at?' · '+new Date(r.updated_at*1000).toLocaleDateString():'')])]);
   if(previous&&!rows.some(r=>r.id===previous))message.textContent='Caption excluded by age filter; choose another caption.';
   if(q('hostedCaption').value!==previous)void captionVersions();
@@ -139,11 +146,13 @@ export function initHostedGeneration({send}){
    combos=combos.flatMap(c=>vals.map(v=>({...c,[key]:v})));
   }
   const caption=captions.find(r=>r.id===q('hostedCaption').value);
-  const payloads=chosen.flatMap(input=>combos.map(parameters=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(caption?{caption_selection:{id:caption.id,revision:q('hostedCaptionRevision').value||caption.revision}}:{})})));
+  const captionChoices=selectedCaptions.size?captions.filter(r=>selectedCaptions.has(r.id)).map(r=>({id:r.id,revision:r.revision})):caption?[{id:caption.id,revision:q('hostedCaptionRevision').value||caption.revision}]:[null];
+  if(chosen.length*combos.length*captionChoices.length*repetitions>500)throw Error('Choose no more than 500 takes per submission');
+  const payloads=chosen.flatMap(input=>combos.flatMap(parameters=>captionChoices.map(c=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{})}))));
   const total=payloads.length*repetitions;if(total>500)throw Error('Choose no more than 500 takes per submission');
   const signature=JSON.stringify(payloads);
   if(pending?.signature!==signature)pending={signature,ids:payloads.map(()=>crypto.randomUUID().replaceAll('-','')),done:0};
-  if(total>1&&!confirm('Queue '+total+' takes across '+chosen.length+' variants and '+combos.length+' parameter combinations?'))return;
+  if(total>1&&!confirm('Queue '+total+' takes across '+chosen.length+' variants, '+captionChoices.length+' caption choices and '+combos.length+' parameter combinations?'))return;
   try{
    for(let i=pending.done;i<payloads.length;i++){
     const result=await send(url+'/batches',{...payloads[i],id:pending.ids[i]});
@@ -201,7 +210,7 @@ export function initHostedGeneration({send}){
   async open(profile){
    account=profile;
    const staff=['owner','studio'].includes(account.role);
-   for(const id of ['hostedWorkerLabel','hostedCaptionLabel','hostedCaptionRevisionLabel','hostedCaptionAgeLabel','hostedCaptionSortLabel'])q(id).hidden=!staff;
+   for(const id of ['hostedWorkerLabel','hostedCaptionLabel','hostedSelectCaptions','hostedCaptionRevisionLabel','hostedCaptionAgeLabel','hostedCaptionSortLabel'])q(id).hidden=!staff;
    if(staff){try{captions=(await send('/writing/caption-library')).captions;paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];
    await Promise.all([recipes(),refresh()]);
    timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},6000);

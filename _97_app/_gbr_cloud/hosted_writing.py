@@ -89,6 +89,10 @@ def document(state,identifier,revision=None):
 
 def listing(state):
     base,rows=folder(state)
+    try:
+        from ._caption_seed import DATES
+    except ImportError:
+        DATES={}
     result=[]
     for identifier,row in rows.items():
         record=state['captions'].get(identifier)
@@ -96,7 +100,7 @@ def listing(state):
                        'source':'official' if row['template_source']=='minimax' else 'custom',
                        'version_count':len(record['versions']) if record else 1,
                        'revision':record['current'] if record else sha((base/row['template'].replace('\\','/')).read_bytes()),
-                       'updated_at':record['versions'][record['current']]['saved_at'] if record else None})
+                       'updated_at':record['versions'][record['current']]['saved_at'] if record else DATES.get(row['template'].replace('\\','/'))})
     return {'captions':result}
 
 def router(studio,body):
