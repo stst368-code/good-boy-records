@@ -121,6 +121,23 @@ def main():
             assert 'A restless pulse' in full.input_value()
             page.locator('#cdKeep').click()
             assert page.locator('#captionSaveRevision').is_enabled()
+            page.on('dialog',lambda d:d.accept())
+            before=full.input_value()
+            page.locator('#cdImport').click()
+            importer=page.get_by_role('dialog',name='Paste / Import Caption')
+            importer.get_by_label('Pasted caption').fill('**Global Metadata**\n**Basic Attributes:** Rock. 110 BPM.\n**Arrangement**\n**Primary:** acoustic guitar, strange zorbophone.')
+            importer.get_by_role('button',name='Parse caption').click()
+            importer.locator('.cd-match-exact').first.wait_for()
+            assert importer.locator('.cd-match-unmatched').count()>0
+            importer.get_by_role('button',name='Apply',exact=True).click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('strange zorbophone')")
+            assert page.get_by_label('BPM',exact=True).input_value()=='110'
+            page.get_by_label('BPM',exact=True).fill('111')
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('111 BPM')")
+            assert 'strange zorbophone' in full.input_value()
+            page.locator('#cdUndoImport').click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A restless pulse')")
+            assert full.input_value()==before
             assert not errors,errors
             browser.close();print(json.dumps({'base_and_variant':'passed','reusable_caption_designer':'passed','1440_3840_390_layout':'passed','js_errors':errors}))
     finally:

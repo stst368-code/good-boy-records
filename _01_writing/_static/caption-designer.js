@@ -1,4 +1,5 @@
 import {catalogueTable} from '/static/catalogue-table.js';
+import {captionImporter} from './caption-import.js';
 import {componentBrowser} from './caption-components.js';
 import {paintCards,insertComponent,paintCompatibility} from './caption-cards.js';
 
@@ -26,7 +27,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
   panel.innerHTML=`
     <div class="generation-panel cd-head">
       <div class="writing-heading"><h2>Caption designer</h2>
-        <div class="cd-actions"><button id="cdBrowse">Open caption</button><button id="captionClear">New caption</button></div></div>
+        <div class="cd-actions"><button id="cdBrowse">Open caption</button><button id="cdImportStart">Paste / Import Caption</button><button id="captionClear">New caption</button></div></div>
       <div class="cd-grid cd-setup">
         <label>Genre root<select id="captionCluster" required><option value="">Choose a genre root…</option></select></label>
         <label>Library<select id="captionOrigin"><option value="both">Both</option><option value="official">Official</option><option value="custom">Custom</option></select></label>
@@ -44,7 +45,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
       <details id="captionComponents" class="generation-panel" open><summary>Component library</summary></details>
       <div><p id="cdCompatibility" role="status"></p><div id="captionSections" class="cd-flow"></div></div>
       <aside id="cdPreview" class="generation-panel cd-preview">
-        <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output></div>
+        <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output><button id="cdImport">Paste / Import</button></div><div class="cd-actions"><button id="cdUndoImport" hidden>Undo import</button><button id="cdOriginalImport" hidden>View original pasted caption</button></div>
         <div id="cdRevision" hidden>
           <label>Version<select id="captionLibraryRevision"></select></label>
           <details><summary>Version note</summary><textarea aria-label="Version note" id="captionLibraryNote" rows="3" maxlength="2000"></textarea><button id="captionNoteSave">Save note</button></details>
@@ -76,7 +77,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
   for(const button of panel.querySelectorAll('button'))button.type='button';
   let recipe=blank(''),opened=null,options,rows=null,choices=[],known={},requestId,dirty=false,busy=false;
   let previewId=0,paletteId=0,libraryId=0,timer,rendered=null,valid=false,pending=false;
-  let context=null,neighborKey=null,takeSequence=0;
+  let context=null,neighborKey=null,takeSequence=0,undoImport=null;
   const endpoint=id=>'/writing/caption-library/'+encodeURIComponent(id);
   function readable(message){
     if(!message?.startsWith('['))return message;
@@ -89,6 +90,8 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     return !busy&&(!(dirty||note.value!==(opened?.note||''))||confirm('Discard unsaved caption or note changes?'));
   }
   function update(){
+    $('cdUndoImport').hidden=!undoImport;
+    $('cdOriginalImport').hidden=!recipe.imported;
     const official=opened?.metadata.source==='official';
     const text=full.value;
     $('cdRecover').hidden=valid||pending||!opened||!text.trim();
@@ -192,6 +195,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     },immediate?0:180);
   }
   function start(name,data=null){
+    undoImport=null;
     ++previewId;clearTimeout(timer);
     opened=data;dirty=false;requestId=null;rendered=null;valid=false;pending=false;
     conflict.hidden=true;status.textContent='';state.textContent='';library.hidden=true;
@@ -240,6 +244,26 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
       [r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))
       .map(r=>({...r,parent_id:r.cluster,parent_title:r.cluster,title:r.style||r.id,subtitle:r.id,history:String(r.version_count)})),{reveal:!!q});
   }
+  const importer=captionImporter(panel,{api,toast,roots:()=>options?.clusters||[],origin:()=>origin.value,currentRoot:()=>recipe.root,
+    apply(result){
+      if((recipe.root||full.value)&&!confirm('Replace the current form selections and caption with this import? You can undo the import.'))return false;
+      const snapshot={recipe:structuredClone(recipe),opened,known:{...known},text:full.value,rendered,version:version.value,note:note.value,dirty};
+      const sameRoot=recipe.root===result.root, previous=sameRoot?opened:null;
+      start(result.root,previous);
+      undoImport=snapshot;recipe=result.recipe;known={...known,...result.selected};
+      full.value=result.caption;rendered=result.caption;conflict.hidden=true;mark();draw();palette(true);preview(true);update();
+      return true;
+    }});
+  $('cdImportStart').onclick=$('cdImport').onclick=()=>importer.open('');
+  $('cdOriginalImport').onclick=()=>importer.open(recipe.imported?.original||'');
+  $('cdUndoImport').onclick=()=>{
+    if(!undoImport||!confirm('Restore the caption and form from before the import? Changes since importing will be discarded.'))return;
+    const snapshot=undoImport;start(snapshot.recipe.root,snapshot.opened);
+    recipe=snapshot.recipe;known=snapshot.known;full.value=snapshot.text;rendered=snapshot.rendered;
+    version.value=snapshot.version;note.value=snapshot.note;dirty=snapshot.dirty;
+    if(recipe.root){draw();palette(true);preview(true);}else full.disabled=false;
+    update();
+  };
   $('cdBrowse').onclick=async()=>{
     library.hidden=!library.hidden;if(library.hidden)return;
     const id=++libraryId;search.focus();

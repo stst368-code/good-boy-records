@@ -98,7 +98,39 @@ def library(folder, root, source='both'):
         except OSError:
             stamp = None
         files.append((uid, origin, relative, styles, stamp))
-    return _build(folder, root, tuple(files))
+    data = _build(folder, root, tuple(files))
+    if source=='official':return data
+    path=folder/'custom-components.json'
+    if not path.is_file():return data
+    manual=json.loads(path.read_text(encoding='utf-8'))
+    items=dict(data['components'])
+    for row in manual:
+        if row['root']!=root:continue
+        uid=component_id(root,row['kind'],row['label'])
+        if uid in items:
+            items[uid]={**items[uid],'sources':sorted(set(items[uid]['sources'])|{'custom'})}
+        else:items[uid]={'id':uid,'kind':row['kind'],'label':row['label'],'sources':['custom'],'evidence':[]}
+    return {**data,'components':items}
+
+
+def add_custom_component(folder,root,kind,label):
+    from .caption_fields import LABELS
+    from .caption_terms import VOCABULARY
+    from uuid import uuid4
+    if root not in catalogue(folder):raise ValueError('Choose an existing root')
+    if kind not in {*VOCABULARY,'style','layer',*('phrase.'+k for k in LABELS if k!='basic')}:
+        raise ValueError('Choose a valid reusable component category')
+    label=label.strip()
+    if not label or len(label)>500 or '\n' in label or '\r' in label:raise ValueError('Enter a single-line component name, up to 500 characters')
+    uid=component_id(root,kind,label)
+    if uid in library(folder,root)['components']:
+        return {'id':uid,'kind':kind,'label':label,'existing':True}
+    path=folder/'custom-components.json'
+    rows=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    rows.append({'root':root,'kind':kind,'label':label})
+    temporary=path.with_name(path.name+'.'+uuid4().hex+'.tmp')
+    temporary.write_text(json.dumps(rows,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');temporary.replace(path)
+    return {'id':uid,'kind':kind,'label':label,'existing':False}
 
 
 @lru_cache(maxsize=12)

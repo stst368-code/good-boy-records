@@ -384,3 +384,39 @@ def test_designer_mixed_sources_preserves_text_and_history(app):
         response=f.client.post('/api/writing/'+url,headers=f.headers,json={'expected':official['current'],**edits})
         assert response.status_code==400
     assert path.read_text()==original
+
+
+def test_caption_import_review_and_recoverable_source(app):
+    f,w=app
+    setup(f)
+    folder=f.root/'_01_writing/_references'
+    original=compose({'basic':'Rock. 115 BPM. D minor.','primary':'Acoustic guitar. Piano.','timbre':'Warm female voice.',
+                      'vocal_style':'Melodic singing.','textures':'Vinyl crackle.'})
+    (folder/'_minimax_templates/base.txt').write_text(original)
+    pasted='**Global Metadata**\n**Basic Attributes:** Rock. 120–125 BPM. D minor.\n**Arrangement**\n**Primary:** Acoustic guitar, invented zorbophone.\n**Embellishments, Textures & Spatial FX:** Vinyl crackle. Mystery sound from a cave.\n'
+    parsed=post(f,'caption-import',{'text':pasted})
+    assert parsed['root']=='Rock'
+    recipe=parsed['recipe']
+    assert recipe['tempo']['bpm']==120 and recipe['tempo']['upper']==125
+    assert recipe['key']=='D' and recipe['scale']=='minor'
+    assert len(recipe['instruments'])==1
+    assert any(s['status']=='unmatched' and 'zorbophone' in s['label'] for s in parsed['spans'])
+    assert post(f,'caption-recipes/preview',recipe)['caption']==parsed['caption']
+    assert 'Global Metadata\nBasic Attributes:' in parsed['caption']
+    changed={**recipe,'tempo':{'mode':'fixed','bpm':138},'instruments':[]}
+    preview=post(f,'caption-recipes/preview',changed)
+    assert '138 BPM' in preview['caption'] and '120–125 BPM' not in preview['caption']
+    assert 'Acoustic guitar' not in preview['caption'] and 'invented zorbophone' in preview['caption']
+    assert 'Mystery sound from a cave' in preview['caption']
+    assert preview['recipe']['imported']['original']==pasted
+    assert not (folder/'custom-components.json').exists()
+    brick=post(f,'caption-custom-component',{'root':'Rock','kind':'instrument','label':'Zorbophone'})
+    assert not brick['existing']
+    unmatched=next(s for s in parsed['spans'] if 'zorbophone' in s['label'])
+    resolved=post(f,'caption-import',{'text':pasted,'root':'Rock','resolutions':{f"{unmatched['start']}:{unmatched['end']}":brick['id']}})
+    assert any(x['instrument']==brick['id'] for x in resolved['recipe']['instruments'])
+    assert post(f,'caption-recipes/preview',resolved['recipe'])['caption']==resolved['caption']
+    saved=post(f,'caption-recipes',{'recipe':resolved['recipe'],'version':'Imported','request_id':uuid.uuid4().hex})
+    assert saved['id']
+    loaded=f.client.get('/api/writing/caption-library/'+saved['id']).json()
+    assert loaded['designer']['recipe']['imported']['original']==pasted

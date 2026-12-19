@@ -219,7 +219,7 @@ class Authoring:
                 recipe = Recipe.model_validate(request['recipe'])
                 designer = render(folder, recipe, request.get('edited_caption'))
                 cluster, caption = recipe.root, designer['caption']
-                if not recipe.source_text and not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                if not (recipe.source_text or recipe.imported) and not any(v for k, v in designer['fields'].items() if k != 'basic'):
                     raise ValueError('Add musical detail before saving the recipe')
             else:
                 cluster = request['cluster'].strip()

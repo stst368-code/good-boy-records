@@ -78,6 +78,19 @@ class CaptionSave(Body):
     version: str = Field(default='',max_length=500)
     fields: dict[str,str] = Field(max_length=12)
 
+class CaptionImport(Body):
+    text: str = Field(min_length=1,max_length=200000)
+    root: str = Field(default='',max_length=500)
+    source: Literal['official','custom','both'] = 'both'
+    resolutions: dict[str,str] = Field(default_factory=dict,max_length=1000)
+
+
+class CustomComponent(Body):
+    root: str = Field(min_length=1,max_length=500)
+    kind: str = Field(min_length=1,max_length=100)
+    label: str = Field(min_length=1,max_length=500)
+
+
 class RecipeSave(Body):
     request_id: str = Field(pattern=r'^[a-f0-9]{32}$')
     version: str = Field(default='', max_length=500)
@@ -159,6 +172,17 @@ def router(root, review, local, reviewer_id):
         return [dict(id=c['id'], kind=c['kind'], label=c['label'], sources=c['sources'],
                      occurrences=len(c['evidence'])) for c in sorted(data['components'].values(),
                         key=lambda c: (-len(c['evidence']), c['label'].casefold(), c['kind']))]
+
+    @routes.post('/caption-import')
+    def import_caption(body: CaptionImport):
+        from .caption_import import review
+        return review(references(),body.text,body.root,body.source,body.resolutions)
+
+    @routes.post('/caption-custom-component')
+    def create_component(body: CustomComponent):
+        from .caption_components import add_custom_component
+        with service.lock:
+            return add_custom_component(references(),body.root,body.kind,body.label)
 
     @routes.post('/caption-recipes/preview')
     def preview_recipe(body: Recipe):

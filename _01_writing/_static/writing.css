@@ -94,3 +94,19 @@
 #cdNeighborAudio{width:100%}
 #cdNeighbor{display:grid;gap:8px;border-top:1px solid var(--cd-edge);padding-top:14px;margin-top:16px}
 #cdCompatibility{font-size:12px;margin:8px 0;color:var(--muted)}
+
+.cd-import-dialog{width:min(1200px,96vw);max-height:91dvh;overflow:auto;padding:18px;background:var(--panel,#17222b);color:inherit;border:1px solid var(--line,#42545f);border-radius:10px}
+.cd-import-dialog textarea{display:block;width:100%;box-sizing:border-box}
+.cd-import-dialog .cd-import-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.cd-import-highlight{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;padding:12px;border:1px solid var(--line,#42545f);border-radius:6px;font:inherit;max-height:60dvh;overflow:auto}
+.cd-import-highlight mark{color:inherit;padding:1px 2px;border-radius:3px}
+.cd-match-exact{background:#245a3b;color:#c2f4d4!important}
+.cd-match-partial{background:#635320;color:#fff1a8!important}
+.cd-match-unmatched{background:#6c3034;color:#ffd3d3!important}
+.cd-import-fields>div,.cd-import-issue{border:1px solid var(--line,#42545f);border-radius:6px;margin:6px 0;padding:9px}
+.cd-import-fields p{margin:4px 0;overflow-wrap:anywhere}
+.cd-import-fields strong,.cd-import-issue small{display:block}
+.cd-import-issue label{display:grid;gap:4px;margin:8px 0}
+.cd-import-issue input,.cd-import-issue select{max-width:100%;box-sizing:border-box}
+.cd-import-issues{max-height:44dvh;overflow:auto}
+@media(max-width:720px){.cd-import-dialog .cd-import-columns{grid-template-columns:1fr}.cd-import-highlight,.cd-import-issues{max-height:38dvh}}

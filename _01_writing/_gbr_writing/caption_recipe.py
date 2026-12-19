@@ -59,10 +59,32 @@ class Passage(Model):
     direction: Note = ''
 
 
+class SourceSpan(Model):
+    field: str
+    start: int = Field(ge=0,le=200000)
+    end: int = Field(ge=0,le=200000)
+
+
+class ImportedSource(Model):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    original: str = Field(max_length=200000)
+    blocks: list[SourceSpan] = Field(max_length=2000)
+    matches: list[SourceSpan] = Field(max_length=10000)
+    baseline: dict[str,str] = Field(max_length=12)
+
+    @model_validator(mode='after')
+    def validate_ranges(self):
+        for span in [*self.blocks,*self.matches]:
+            if span.field not in LABELS or not 0<=span.start<=span.end<=len(self.original):
+                raise ValueError('Invalid original caption range')
+        return self
+
+
 class Recipe(Model):
     # Preserve whitespace in imported documents, including the final newline.
     model_config = ConfigDict(str_strip_whitespace=False)
     source_text: str = Field(default='', max_length=200000)
+    imported: ImportedSource | None = None
     schema_version: Literal[1] = 1
     root: str = Field(min_length=1, max_length=500)
     tempo: Tempo | None = None
@@ -172,6 +194,47 @@ def extend_source(recipe, fields):
     return text
 
 
+
+def render_imported(data, fields):
+    """Keep original wording until a mapped field changes; replace only matched spans."""
+    original=data.original
+    changed={k for k in LABELS if fields[k]!=data.baseline.get(k,'')}
+    from .caption_import import normalize_caption
+    if not changed:return normalize_caption(original)
+    edits=[]
+    for field in changed:
+        blocks=[s for s in data.blocks if s.field==field]
+        if not blocks:
+            if fields[field]:
+                edits.append((len(original),len(original),'\n'+LABELS[field]+': '+fields[field]))
+            continue
+        first=True
+        for block in blocks:
+            ranges=sorted((m.start,m.end) for m in data.matches if m.field==field and block.start<=m.start<=m.end<=block.end)
+            pieces=[];cursor=block.start
+            for lo,hi in ranges:
+                if lo<cursor:continue
+                pieces.append(original[cursor:lo]);cursor=hi
+            pieces.append(original[cursor:block.end])
+            remaining=''.join(pieces).strip(' ,;')
+            if ranges:
+                # Builder-authored scaffolding is not independent caption content.
+                residual=re.sub(r'(?i)\bSinger [A-P]\s*\((?:lead|backing|duet|choir)\)\s*:?','',remaining)
+                residual=re.sub(r'(?i)\b(?:the mood starts|then becomes)\b','',residual)
+                if not re.search(r'\w',residual):remaining=''
+                elif residual!=remaining and fields[field]:
+                    # Retain unknown words; the regenerated field supplies its own speaker/mood prefix.
+                    remaining=residual.strip(' ,;')
+            if not re.search(r'\w',remaining):remaining=''
+            # Preserve even awkward residual prose; never silently drop unknown words.
+            addition=fields[field] if first else ''
+            replacement=' '.join(v for v in (remaining,addition) if v)
+            edits.append((block.start,block.end,replacement))
+            first=False
+    for lo,hi,value in sorted(edits,key=lambda e:(e[0],e[1]),reverse=True):
+        original=original[:lo]+value+original[hi:]
+    return normalize_caption(original)
+
 def render(folder, recipe, edited_caption=None):
     # The source filter affects discovery only. Existing selections can mix both.
     data = library(folder, recipe.root)
@@ -183,7 +246,7 @@ def render(folder, recipe, edited_caption=None):
             raise ValueError(f'Invalid {kind} component for {recipe.root}: {uid}')
         if uid not in selected:
             selected[uid] = dict(kind=kind, label=item['label'], sources=item['sources'],
-                                 example=evidence(data, item['evidence'][0]))
+                                 example=evidence(data, item['evidence'][0]) if item['evidence'] else None)
         return item['label']
 
     def labels(ids, kind):
@@ -246,12 +309,12 @@ def render(folder, recipe, edited_caption=None):
     for key, text in recipe.notes.items():
         put(key, text)
     fields = {k: ' '.join(values) for k, values in parts.items()}
-    caption = extend_source(recipe, fields) if recipe.source_text else compose(fields)
+    caption = render_imported(recipe.imported,fields) if recipe.imported else extend_source(recipe, fields) if recipe.source_text else compose(fields)
     if edited_caption is not None:
         if not edited_caption.strip():
             raise ValueError('Caption cannot be empty')
         caption = edited_caption
-    if recipe.source_text or edited_caption is not None:
+    if recipe.source_text or recipe.imported or edited_caption is not None:
         fields = split_caption(caption)
     if len(caption) > 200000:
         raise ValueError('Caption exceeds 200,000 characters')

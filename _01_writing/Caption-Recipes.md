@@ -78,3 +78,23 @@ For existing prose supply `source_text` in the recipe. A save or revision can in
 Use `phrases` to add original sentences under their own field names, for example IDs from `phrase.imagery` under `imagery`. Use `notes` for additional wording. Basic Attributes is generated from the structured settings. Preview leaves unspecified fields empty. It does not invent a complete arrangement.
 
 Recipes create reusable custom captions. Studio keeps the design and selected source examples in the local caption history alongside the rendered revision. The history directory is ignored by Git. Copying the caption text alone will not transfer the editable recipe to another machine.
+
+
+## Paste / Import Caption
+
+Paste text in the designer toolbar or beside Live caption. The preview detects an
+unambiguous root (or asks for one), then scans only the selected root/catalogue.
+Green marks exact mapped values; amber marks aliases, spelling candidates,
+ambiguous or structurally unassignable matches; red marks unmatched wording.
+No catalogue writes occur during parsing. Confirm any proposed custom component
+explicitly; reusable components are saved in `_references/custom-components.json`
+and are available in the custom/both palette. Such a confirmed catalogue addition
+persists independently of applying/cancelling the import.
+
+The import stores the raw pasted source, original field offsets, mapped spans
+and the baseline card rendering in the existing recipe JSON. Live caption uses
+canonical headings, including missing sections, while preserving unmapped text.
+Changing cards replaces mapped material in affected fields and retains unmatched
+text; the original is recoverable from the preview. Undo import restores the
+previous draft and selections before saving. Direct edits to live caption
+continue to use the existing overlapping-edit conflict workflow.

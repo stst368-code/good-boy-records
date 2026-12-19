@@ -459,7 +459,7 @@ class WritingService:
             if designer is not None:
                 if designer['recipe']['root'] != row['cluster']:
                     raise ValueError('A caption revision must keep its original root')
-                if not designer['recipe'].get('source_text') and not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                if not (designer['recipe'].get('source_text') or designer['recipe'].get('imported')) and not any(v for k, v in designer['fields'].items() if k != 'basic'):
                     raise ValueError('Add musical detail before saving the recipe')
                 if replacement.encode('utf-8') == raw:
                     raise ValueError('Caption text is unchanged')
