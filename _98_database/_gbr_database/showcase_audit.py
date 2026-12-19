@@ -1,4 +1,5 @@
 """Read-only audit of legacy showcase import decisions and recording aliases."""
+from collections import Counter
 import json
 from pathlib import Path
 import sqlite3
@@ -43,7 +44,81 @@ def audit(connection):
                          'aliases':aliases[row['pcm_sha256']]})
     history=[dict(row) for row in connection.execute("""SELECT generation_id,action,details_json,created_at
         FROM review_history WHERE action IN ('showcase_imported','showcase_identity_resolved') ORDER BY id""")]
-    return {'import_status':state.get('status'),'decisions':decisions,'receipts':sources,'history':history}
+    return {'import_status':state.get('status'),'decisions':decisions,'receipts':sources,'history':history,
+            'import_progress':import_progress(state),
+            'release_identities':release_identities(connection,aliases),
+            'review_queue':review_queue(connection)}
+
+
+def import_progress(state):
+    items=state.get('items',[])
+    unresolved=[]
+    for index,item in enumerate(items,1):
+        identity_pending=any(note.startswith('Master song identity unavailable')
+                             for note in item.get('result',{}).get('notes',[]))
+        issue={key:item[key] for key in ('error','sync_error') if item.get(key)}
+        if item.get('status')!='done' or identity_pending or issue or item.get('cleanup_pending'):
+            unresolved.append({'item':index,'title':item.get('title'),'status':item.get('status'),
+                               'conflict':bool(item.get('conflict')),'identity_pending':identity_pending,
+                               'cleanup_pending':len(item.get('cleanup_pending') or []),**issue})
+    return {'total':len(items),'item_statuses':dict(Counter(item.get('status','unknown') for item in items)),
+            'error':state.get('error'),'message':state.get('message'),'outstanding':unresolved}
+
+
+def release_identities(connection,aliases):
+    ids=[record['id'] for records in aliases.values() for record in records
+         if record['publication_status']=='published']
+    if not ids:return []
+    rows=connection.execute("""SELECT g.id generation_id,
+        (SELECT json_extract(recipe_json,'$.metadata') FROM processing_tasks t
+         WHERE t.generation_id=g.id AND t.kind='preparation_yaml' AND t.status='done'
+         ORDER BY rowid DESC LIMIT 1) saved_yaml,
+        (SELECT json_extract(recipe_json,'$.display_name') FROM processing_tasks t
+         WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done'
+         ORDER BY rowid DESC LIMIT 1) display_name,
+        (SELECT json_extract(prepared.recipe_json,'$.track') FROM processing_tasks p
+         JOIN processing_tasks prepared ON prepared.id=json_extract(p.recipe_json,'$.prepared_id')
+         WHERE p.generation_id=g.id AND p.kind='release_publish' AND p.status='done'
+           AND prepared.kind='release_prepare' AND prepared.status='done'
+         ORDER BY p.rowid DESC LIMIT 1) release
+        FROM generations g WHERE g.id IN (SELECT value FROM json_each(?)) ORDER BY g.id""",
+        (json.dumps(ids),)).fetchall()
+    return [{'generation_id':row['generation_id'],'display_name':row['display_name'],
+             'saved_yaml':identity_fields(row['saved_yaml'],('title','song_id','variant_id')),
+             'release':identity_fields(row['release'],('id','displayTitle','group_title','song_id','variant_id','visibility'))}
+            for row in rows]
+
+
+def identity_fields(raw,fields):
+    if not raw:return None
+    data=json.loads(raw)
+    return {field:data.get(field) for field in fields}
+
+
+def review_queue(connection):
+    # Keep the published-audio and saved-review checks at the audio level, as in Review.
+    # This export describes database candidates before playback availability and session filters.
+    rows=connection.execute("""SELECT a.id audio_id,a.pcm_sha256,a.duration,g.id generation_id,
+        g.original_filename,g.created_at,g.generation_timestamp,
+        coalesce(json_extract(m.parsed_json,'$.song_id'),json_extract(m.parsed_json,'$.canonical_song_id')) catalogue_song_id,
+        coalesce(nullif(trim(json_extract(m.parsed_json,'$.title')),''),
+                 nullif(trim(json_extract(m.parsed_json,'$.song')),''),
+                 nullif(trim(json_extract(m.parsed_json,'$.song_title')),''),s.title) title
+        FROM generations g JOIN audio a ON a.id=g.audio_id JOIN songs s ON s.id=g.song_id
+        LEFT JOIN generation_metadata m ON m.generation_id=g.id
+        WHERE NOT EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id)
+        AND NOT EXISTS(SELECT 1 FROM generations published JOIN publishing_selection p ON p.generation_id=published.id
+                       WHERE published.audio_id=g.audio_id AND p.status='published')
+        ORDER BY g.rowid""")
+    candidates={}
+    for row in rows:
+        entry=candidates.setdefault(row['audio_id'],{k:row[k] for k in ('audio_id','pcm_sha256','duration')}|{'generations':[]})
+        entry['generations'].append({k:row[k] for k in ('generation_id','original_filename','created_at',
+                                                       'generation_timestamp','catalogue_song_id','title')})
+    sessions=[dict(row) for row in connection.execute("""SELECT id,current_generation_id,previous_generation_id,
+        filters_json,updated_at FROM sessions WHERE current_generation_id IS NOT NULL OR previous_generation_id IS NOT NULL
+        ORDER BY updated_at DESC LIMIT 25""")]
+    return {'audio_count':len(candidates),'candidates':list(candidates.values()),'sessions':sessions}
 
 
 def compare_recording(snapshot_connection,pcm):

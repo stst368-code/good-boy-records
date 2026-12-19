@@ -210,6 +210,12 @@ repair. Different hashes require further evidence, especially for old MP3
 releases and their lossless source. Keep those recordings until the match is
 confirmed.
 
+The report also includes the import's final error, outstanding items, the saved
+Preparation and release identities, and the distinct audio records eligible for
+Review in SQLite. The queue list is taken before playback availability,
+reviewer filters and reservations. For an incident confined to desktop Studio,
+run the command against the desktop database without a D1 export.
+
 ## Preparation and website previews
 
 Blank space in the Primary or Secondary lyric lane opens the bottom word editor
