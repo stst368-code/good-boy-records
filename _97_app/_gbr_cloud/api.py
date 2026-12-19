@@ -427,15 +427,36 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def waveform(gid:str,request:Request,artifact:str|None=None):return (await studio(request).manifest(gid))[1]['waveform']
     @app.get('/api/preparation/projects/{gid}/yaml')
     async def yaml(gid:str,request:Request):return {**(await studio(request).manifest(gid))[1]['yaml'],'cloud':True}
+    async def identity_choices(s,manifest):
+        choices=manifest.get('identity') or {}
+        if choices.get('songs'):
+            return choices
+        # Source-worker staging can create a Preparation project without a
+        # snapshot of Writing. Use the registered desktop catalogue in that case.
+        row=await s.one("""SELECT c.inputs_json FROM gbr_desktop_host h
+            JOIN gbr_desktop_catalogue c USING(device_id)
+            JOIN gbr_cloud_devices d ON d.id=h.device_id WHERE h.slot=1 AND d.revoked=0""")
+        entries=json.loads(row['inputs_json']) if row else []
+        songs={entry['song_key']:entry['title'] for entry in entries if entry.get('variant_id','1')=='1'}
+        variants=[{'song_id':entry['song_key'],'id':entry['variant_id'],'title':entry.get('version') or entry['title']}
+                  for entry in entries if entry['song_key'] in songs and entry.get('variant_id','1')!='1']
+        document=manifest['yaml']
+        fields=document.get('metadata') or {}
+        return {**choices,'songs':[{'id':sid,'title':title} for sid,title in songs.items()],
+                'variants':variants,'song_id':str(fields.get('song_id') or '') or None,
+                'variant_id':str(fields.get('variant_id') or '') or None,'sha256':document.get('sha256')}
+
     @app.get('/api/preparation/projects/{gid}/identity')
     async def identity(gid:str,request:Request):
-        manifest=(await studio(request).manifest(gid))[1]
-        return manifest.get('identity',{'songs':[],'variants':[],'song_id':None,'variant_id':None,'sha256':manifest['yaml'].get('sha256')})
+        s=studio(request)
+        _,manifest=await s.manifest(gid)
+        return await identity_choices(s,manifest)
 
     @app.post('/api/preparation/projects/{gid}/identity')
     async def save_identity(gid:str,request:Request):
         import re
-        s=studio(request);head,manifest=await s.manifest(gid);value=await body(request);choices=manifest.get('identity',{})
+        s=studio(request);head,manifest=await s.manifest(gid);value=await body(request)
+        choices=await identity_choices(s,manifest)
         if value.get('expected_sha256')!=manifest['yaml'].get('sha256'):raise Conflict('YAML metadata changed; reload before saving')
         sid,vid=str(value.get('song_id')),str(value.get('variant_id'))
         if sid not in {r['id'] for r in choices.get('songs',[])}:raise ValueError('Choose a registered master song')
@@ -448,6 +469,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             if not count:raw=key+': '+text+'\n'+raw
         document.update(yaml=raw,sha256=sha(raw.encode()),metadata={**document['metadata'],'song_id':int(sid),'variant_id':int(vid)})
         choices.update(song_id=sid,variant_id=vid,sha256=document['sha256'])
+        manifest['identity']=choices
         manifest.setdefault('cloud_overrides',{}).update(yaml=True,identity=True)
         await s.update_manifest(gid,head,manifest)
         return {**document,'cloud':True}

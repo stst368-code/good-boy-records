@@ -100,7 +100,7 @@ def router(studio,body,media):
         }
         if queue not in filters_sql:raise ValueError('Choose a review queue')
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
-        rows=await s.db.all(f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,
+        take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,a.pcm_sha256,
             c.manifest_key<>'' AS source_ready,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) THEN 'archive'
@@ -132,12 +132,28 @@ def router(studio,body,media):
             LEFT JOIN reviewers v ON v.name_key=?
             LEFT JOIN latest_reviewer_reviews legacy ON legacy.audio_id=a.id AND legacy.reviewer_id=v.id
             LEFT JOIN bookmarks bm ON bm.generation_id=t.generation_id AND bm.reviewer_id=v.id
-            WHERE (? IS NULL OR {cursor}<?) AND (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]})
-            ORDER BY cursor DESC LIMIT 31''',(time.time()-SOURCE_ONLINE,name,full,name,name,reviewer_key(profile),before,before,track,track,full,name))
+            WHERE (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]})'''
+        args=(time.time()-SOURCE_ONLINE,name,full,name,name,reviewer_key(profile),track,track,full,name,before,before)
+        if queue=='unreviewed':
+            # Rank before applying the cursor so older aliases cannot reappear
+            # on later pages. Keep different song assignments visible.
+            query=f'''WITH eligible AS ({take_sql}), ranked AS (
+                SELECT eligible.*,row_number() OVER (
+                    PARTITION BY CASE WHEN pcm_sha256 IS NULL OR pcm_sha256='' THEN generation_id ELSE pcm_sha256 END,song_key
+                    ORDER BY (source_availability='offline'),cursor DESC
+                ) AS audio_rank FROM eligible
+            )
+            SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
+            ORDER BY cursor DESC LIMIT 31'''
+        else:
+            query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT 31'''
+        rows=await s.db.all(query,args)
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id WHERE '''+scope+
             ' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
         for row in rows:
+            row.pop('pcm_sha256',None)
+            row.pop('audio_rank',None)
             row['review']=json.loads(row.pop('review_json') or 'null')
             row['label_flagged']=bool(row['label_flagged'])
             row['label_reviewers']=json.loads(row['label_reviewers'])

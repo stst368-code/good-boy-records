@@ -462,8 +462,9 @@ export function initPreparation({api,toast,access=null}){
   q('prepYamlCaption').textContent=value.metadata.caption||'No caption stored';
   q('prepYamlLyrics').textContent=value.metadata.lyrics||'No lyrics stored';
   q('prepYamlRaw').textContent=value.yaml||'No original YAML stored';
-  q('prepIdentity').hidden=libraryMode||scoped;
-  if(!libraryMode&&!scoped){
+  const canEditIdentity=!scoped&&(!libraryMode||value.cloud);
+  q('prepIdentity').hidden=!canEditIdentity;
+  if(canEditIdentity){
    const catalogue=await api(`/preparation/projects/${encodeURIComponent(id)}/identity`);
    if(request!==yamlSequence||id!==selected)return;
    identity=catalogue;
