@@ -52,12 +52,12 @@ def recipe(value,key,variant,*,allow_draft=False):
     metadata=value.get('metadata') or {}
     if not isinstance(metadata,dict):raise ValueError('Invalid Writing metadata')
     clean={'song_id':key,'variant_id':variant}
-    for name,limit in [('title',500),('caption',20000),('lyrics',40000),('cluster',240),('style',240),('language',40)]:
+    for name,limit in [('title',500),('caption',20000),('lyrics',40000),('cluster',240),('style',240),('language',40),('version_name',120),('version_note',2000)]:
         field=value.get(name,metadata.get(name)) or ''
         if not isinstance(field,str) or len(field)>limit:
             raise ValueError('Invalid '+name)
         if (name=='title' or name=='caption' and not allow_draft) and not field.strip():raise ValueError('Enter a '+name)
-        clean[name]=field.strip() if name!='lyrics' else field
+        if field or name not in ('version_name','version_note'):clean[name]=field if name in ('lyrics','caption') else field.strip()
     normalize_genres(clean)
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')

@@ -183,3 +183,12 @@ CREATE TABLE IF NOT EXISTS gbr_recording_files (
   files_json TEXT NOT NULL,
   PRIMARY KEY(generation_id,device_id)
 );
+
+-- Dedicated music pods have no desktop-controller or administration privileges.
+CREATE TABLE IF NOT EXISTS gbr_cloud_runpod_enrolment (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),token_sha256 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_runpod_devices (
+ device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),
+ pod_id TEXT NOT NULL
+);

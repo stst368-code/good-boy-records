@@ -35,7 +35,10 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const matrix=element('div');matrix.className='worker-workspace-scroll';matrix.tabIndex=0;
  const summary=element('p');summary.className='subtle';summary.setAttribute('role','status');
  const alerts=element('p');alerts.className='worker-workspace-alert';alerts.setAttribute('role','status');
- overview.append(summary,matrix,alerts);
+ const offline=element('input');offline.type='checkbox';offline.checked=!liveOnly;
+ const offlineLabel=element('label');offlineLabel.append(offline,' Show offline workers');
+ overview.append(summary,...(liveOnly?[offlineLabel]:[]),matrix,alerts);
+ offline.onchange=()=>{void refresh();};
  const toolbar=element('div');toolbar.className='worker-workspace-toolbar';
  const filter=element('select');filter.setAttribute('aria-label','Jobs for worker');
  const refreshButton=button('Refresh jobs',()=>refresh());toolbar.append(filter,refreshButton);
@@ -47,6 +50,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const list=element('div');list.className='worker-workspace-scroll';list.tabIndex=0;
  const jobStatus=element('p');jobStatus.className='worker-workspace-alert';jobStatus.setAttribute('role','status');
  jobsPanel.append(toolbar,targets,list,jobStatus);
+ const selected=new Set();
  let workers=[],jobs=[],chosen='',dragged=null,inFlight=null,saving=false;
  const dialog=jobsPanel.closest('dialog');
  let refreshTimer;
@@ -135,7 +139,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const job=jobs.find(item=>item.key===dragged);resetDrop();
    if(!allowed(job,worker))return;
    event.preventDefault();
-   const assignment=[...list.querySelectorAll('[data-job-key]')].find(row=>row.dataset.jobKey===job.key)?.querySelector('input');
+   const assignment=[...list.querySelectorAll('[data-job-key]')].find(row=>row.dataset.jobKey===job.key)?.querySelector('.worker-job-low-power input');
    const allow=Boolean(assignment?.checked);
    void assign(job,worker.id,allow);
   };
@@ -152,6 +156,25 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   if(option?.warnings?.length&&!allow){report(option.warnings.join('. ')+'. Select Allow low power for this job to assign it.');paintJobs();return;}
   return change(job,{worker_id:id,...(job.source==='cloud'?{allow_low_power:allow}:{})});
  }
+ const canCancel=job=>Boolean(job.cancellable||(job.source==='generation'&&job.kind==='generation'&&['prepared','running'].includes(job.status)));
+ const selectionStatus=element('span');
+ const stopSelected=button('Cancel selected',()=>stopJobs(jobs.filter(j=>selected.has(j.key)&&canCancel(j))));
+ const stopAll=button('Cancel all',()=>stopJobs(jobs.filter(canCancel),true));
+ if(cancel)toolbar.append(selectionStatus,stopSelected,stopAll);
+ async function stopJobs(items,all=false){
+  if(saving||!items.length||!confirm('Cancel '+items.length+(all?' jobs across all filters':' selected jobs')+'? Running work may be lost.'))return;
+  saving=true;paintJobs();report('Cancelling '+items.length+' jobs…');
+  let completed=0,failed=[];
+  for(let index=0;index<items.length;index+=5){
+   await Promise.all(items.slice(index,index+5).map(async job=>{
+    try{await cancel(job);selected.delete(job.key);completed++;}
+    catch(error){failed.push((job.title||job.id)+': '+error.message);}
+   }));
+   report('Cancellation requests: '+completed+'/'+items.length);
+  }
+  saving=false;await refresh();
+  report(completed+' cancellation requests accepted.'+(failed.length?' '+failed.length+' failed: '+failed.join('; '):''));
+ }
  function paintJobs(){
   if(chosen&&!workers.some(w=>w.key===chosen))chosen='';
   filter.replaceChildren(new Option('All workers',''),...workers.map(w=>new Option(w.name,w.key)));filter.value=chosen;
@@ -162,12 +185,24 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const tag=button(worker.name,()=>choose(chosen===worker.key?'':worker.key));tag.dataset.workerKey=worker.key;
    tag.title='Drop an eligible queued job here';attachDrop(tag,worker);return tag;
   }));
+  const eligible=visible.filter(canCancel);
+  if(cancel){
+   const total=jobs.filter(j=>canCancel(j)&&selected.has(j.key)).length;
+   selectionStatus.textContent=total+' selected';stopSelected.disabled=saving||!total;stopAll.disabled=saving||!jobs.some(canCancel);
+  }
   const table=element('table');table.className='worker-workspace-table worker-job-table';
   const header=table.createTHead().insertRow();
+  if(cancel){
+   const th=element('th'),check=element('input');check.type='checkbox';check.setAttribute('aria-label','Select all visible cancellable jobs');
+   check.checked=eligible.length>0&&eligible.every(j=>selected.has(j.key));check.indeterminate=!check.checked&&eligible.some(j=>selected.has(j.key));check.disabled=saving||!eligible.length;
+   check.onchange=()=>{for(const job of eligible)check.checked?selected.add(job.key):selected.delete(job.key);paintJobs();};
+   th.append(check);header.append(th);
+  }
   for(const label of ['Job','Status / progress','Worker','Priority',...(cancel?['Actions']:[])]){const th=element('th',label);th.scope='col';header.append(th);}
   const body=table.createTBody();
   for(const job of visible){
    const row=body.insertRow();row.dataset.jobKey=job.key;
+   if(cancel){const cell=row.insertCell(),check=element('input');check.type='checkbox';check.checked=selected.has(job.key);check.disabled=saving||!canCancel(job);check.setAttribute('aria-label','Select '+(job.title||job.id));check.onchange=()=>{check.checked?selected.add(job.key):selected.delete(job.key);paintJobs();};cell.append(check);row.classList.toggle('is-selected',check.checked);}
    const name=element('th',job.title || 'Untitled');name.scope='row';name.append(element('small',jobLabel(job.kind)));row.append(name);
    const state=row.insertCell();state.textContent=job.status==='prepared'?'Queued':job.status==='waiting'&&job.pickup==='manual'?'Deferred':job.status.replaceAll('_',' ');
    if(job.detail)state.append(element('small',generationStages[job.detail]||job.detail));
@@ -186,13 +221,13 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const assignment=row.insertCell(),priorityCell=row.insertCell(),owner=workers.find(w=>w.key===job.workerKey);
    if(cancel){
     const actions=row.insertCell();
-    if(job.cancellable||(job.source==='generation'&&job.kind==='generation'&&['prepared','running','cancel_requested'].includes(job.status))){
+    if(canCancel(job)){
      const stop=button('Cancel',async()=>{
       if(saving||!confirm('Cancel '+(job.title||jobLabel(job.kind))+'?'))return;
       saving=true;stop.disabled=true;
       try{await cancel(job);await refresh();report('Cancellation requested.');}
       catch(error){report(error.message);toast?.(error.message);stop.disabled=false;}finally{saving=false;}
-     });stop.className='worker-cancel';actions.append(stop);
+     });stop.disabled=saving;stop.className='worker-cancel';actions.append(stop);
     }
    }
    if(!job.editable){
@@ -229,7 +264,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     name.ondragend=resetDrop;
    }
   }
-  if(!visible.length){const cell=body.insertRow().insertCell();cell.colSpan=cancel?5:4;cell.textContent='No matching active or queued jobs.';}
+  if(!visible.length){const cell=body.insertRow().insertCell();cell.colSpan=cancel?6:4;cell.textContent='No matching active or queued jobs.';}
   list.replaceChildren(table);
  }
  filter.onchange=()=>{chosen=filter.value;paintJobs();};search.oninput=stateFilter.onchange=paintJobs;
@@ -242,7 +277,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     workers=[];jobs=[];
     for(const [source,queue] of Object.entries(sources)){
      for(const worker of queue.workers){
-      if(liveOnly&&worker.online!==true&&(source!=='cloud'||/runpod|\bpod\b/i.test(worker.name||'')||worker.generation_seen&&!worker.last_seen&&!worker.source_seen))continue;
+      if(liveOnly&&worker.online!==true&&(!offline.checked||/runpod|\bpod\b/i.test(worker.name||'')||worker.generation_seen&&!worker.last_seen&&!worker.source_seen))continue;
       const capabilities=worker.capabilities|| (worker.compatible===false?[]:['music_generation']);
       workers.push({...worker,source,capabilities,key:workerKey(source,worker.id),active:0,queued:0});
      }
@@ -256,6 +291,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
       jobs.push(job);
      }
     }
+    for(const key of selected)if(!jobs.some(j=>j.key===key&&canCancel(j)))selected.delete(key);
     alerts.textContent=notes.join(' ');paintWorkers();paintJobs();
    }catch(error){alerts.textContent=error.message;report(error.message);}
    finally{inFlight=null;refreshButton.disabled=false;}

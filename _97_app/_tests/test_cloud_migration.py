@@ -382,3 +382,60 @@ def test_desktop_hosted_discovery_never_claims_remote_pod():
     assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True)==local['connection']['address']
     registry.list=lambda:[remote]
     assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True) is None
+
+
+def test_cloud_writing_revisions_and_independent_caption(cloud):
+    core,_=cloud
+    owner,pod,_=make_clients(core,'RunPod QA')
+    with owner,pod:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        authoring=owner.get('/api/writing/authoring')
+        assert authoring.is_success,authoring.text
+        root='Hip-Hop & Rap'
+        assert root in authoring.json()['clusters']
+        palette=owner.get('/api/writing/caption-palette',params={'root':root}).json()
+        assert any(row['kind']=='instrument' for row in palette)
+        text='Global Metadata\nBasic Attributes: Hip-Hop & Rap / UK Drill. 130 BPM.\nGlobal Emotional Progression: Aggressive.'
+        imported=owner.post('/api/writing/caption-import',json={'text':text,'root':root})
+        assert imported.is_success,imported.text
+        design=imported.json()['recipe']
+        preview=owner.post('/api/writing/caption-recipes/preview',json=design)
+        assert preview.is_success,preview.text
+        caption_id=uuid.uuid4().hex
+        created=owner.post('/api/writing/caption-recipes',json={'request_id':caption_id,'recipe':design,'version':'QA caption'})
+        assert created.is_success,created.text
+        original=owner.get('/api/writing/caption-library/'+caption_id).json()
+        revised=owner.post('/api/writing/caption-recipes/'+caption_id,json={'recipe':design,'expected':original['current'],'edited_caption':original['caption']+'\nProduction note: raw.'})
+        assert revised.is_success,revised.text
+        assert owner.get('/api/writing/caption-library/'+caption_id,params={'revision':original['revision']}).json()['caption']==original['caption']
+        listing=owner.get('/api/writing/caption-library').json()['captions']
+        assert next(r for r in listing if r['id']==caption_id)['version_count']==2
+        inp='/api/cloud-generation/inputs'
+        saved=owner.post(inp,json={'title':'Cloud lyrics','lyrics':'First lyrics','caption':'Original song caption','version_name':'First','expected_revision':0}).json()
+        assert owner.post(inp,json={'song_id':saved['song_key'],'title':'Cloud lyrics','lyrics':'New lyrics','caption':'Original song caption','version_name':'Second','expected_revision':1}).is_success
+        assert owner.get(inp+'/'+saved['id']+'/versions/1').json()['metadata']['lyrics']=='First lyrics'
+        assert len(owner.get(inp+'/'+saved['id']+'/versions').json()['versions'])==2
+        batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':2,'caption_selection':{'id':caption_id,'revision':original['revision']}})
+        assert batch.is_success,batch.text
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'QA GPU','workflow_sha256':music_workflow()['sha256']}).json()['job']
+        assert job['metadata']['caption']==original['caption']
+        assert job['metadata']['lyrics']=='New lyrics'
+
+
+def test_dedicated_runpod_credentials_are_scoped(cloud):
+    core,_=cloud
+    owner,_,_=make_clients(core)
+    with owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        token=owner.post('/api/cloud/admin/runpod-token',json={}).json()['token']
+        with TestClient(create_app(core.db,core.bucket,secret='test-secret',password=password_hash(PASSWORD)),base_url=ORIGIN) as pod:
+            enrolled=pod.post('/api/cloud/runpod/enrol',json={'pod_id':'test-pod','token':token})
+            assert enrolled.is_success,enrolled.text
+            credential=enrolled.json()
+            pod.headers['Authorization']='Bearer '+credential['token']
+            assert pod.get('/api/cloud/devices').status_code==403
+            assert pod.post('/api/cloud-generation/claim',json={'gpu':'QA A40','workflow_sha256':music_workflow()['sha256']}).is_success
+            assert pod.post('/api/cloud/admin/runpod-token',json={}).status_code==403
+            assert owner.post('/api/cloud/admin/runpod-token',json={'revoke':True}).is_success
+        with TestClient(create_app(core.db,core.bucket,secret='test-secret',password=password_hash(PASSWORD)),base_url=ORIGIN) as pod:
+            assert pod.post('/api/cloud/runpod/enrol',json={'pod_id':'other','token':token}).status_code==403

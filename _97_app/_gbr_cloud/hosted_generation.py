@@ -77,7 +77,10 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
     name=profile['username']
     # Desktop requests identify their Writing revision by the supplied snapshot.
     revision=value.get('revision') if snapshot is None else None
-    request_hash=sha(canonical([name,value.get('input'),revision,repetitions,controls,worker,snapshot]).encode())
+    caption_selection=value.get('caption_selection')
+    hash_parts=[name,value.get('input'),revision,repetitions,controls,worker,snapshot]
+    if caption_selection:hash_parts.append(caption_selection)
+    request_hash=sha(canonical(hash_parts).encode())
     existing=await studio.one('SELECT request_sha256 FROM gbr_cloud_generation_batches WHERE id=?',(identifier,))
     if existing:
         if existing['request_sha256']!=request_hash:raise Conflict('This generation request ID is already in use')
@@ -85,6 +88,17 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
     current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
     await access_input(studio,profile,current)
     if snapshot is not None:incoming=normalize_genres(snapshot)
+    if caption_selection:
+        if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select independent captions')
+        if not isinstance(caption_selection,dict) or set(caption_selection)!={'id','revision'}:raise ValueError('Choose a caption version')
+        from .hosted_writing import stored,document
+        from .hosted_inputs import recipe
+        state,_=await stored(studio)
+        caption=document(state,caption_selection['id'],caption_selection['revision'])
+        metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster']}
+        incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
+        incoming['caption_selection']=caption_selection
+
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Add a caption to this Writing input before queuing generation')
     key=current['song_key'];variant=current['variant_key']
@@ -166,7 +180,7 @@ async def queue_rows(studio,devices):
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id
         WHERE r.status IN ('queued','running')
-        ORDER BY status<>'running',q.priority DESC,b.created,q.ordinal LIMIT 500""",(stamp,stamp))
+        ORDER BY status<>'running',q.priority DESC,b.created,q.ordinal""",(stamp,stamp))
     # Estimate against finished takes on this specific worker and workflow,
     # scaled by matching requested audio duration and sampling steps.
     timings=await studio.db.all("""SELECT q.worker_id,r.template_sha256,
@@ -394,6 +408,20 @@ def router(studio,body):
         await access_input(s,profile,row)
         return {**row,**value}
 
+    @routes.get('/inputs/{identifier}/versions')
+    async def input_versions(identifier:str,request:Request):
+        profile=generation_user(request);s=studio(request);row,_=await read_input(s,identifier)
+        await access_input(s,profile,row)
+        return {'current':row['revision'],'versions':await s.db.all('SELECT revision,editor,created_at FROM gbr_cloud_writing_revisions WHERE input_id=? ORDER BY revision DESC',(identifier,))}
+
+    @routes.get('/inputs/{identifier}/versions/{revision}')
+    async def input_version(identifier:str,revision:int,request:Request):
+        profile=generation_user(request);s=studio(request);row,_=await read_input(s,identifier)
+        await access_input(s,profile,row)
+        version=await s.one('SELECT * FROM gbr_cloud_writing_revisions WHERE input_id=? AND revision=?',(identifier,revision))
+        if not version:raise KeyError('Writing revision not found')
+        return {**row,**await get_json(s.bucket,json.loads(version['payload_key'])),'viewed_revision':revision}
+
     @routes.post('/inputs')
     async def write_input(request:Request):
         profile=generation_user(request,staff=True)
@@ -421,7 +449,7 @@ def router(studio,body):
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='succeeded') completed,
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='failed') failed
             FROM gbr_cloud_generation_batches b JOIN generation_batches g ON g.id=b.id
-            WHERE (?=1 OR b.username=?) ORDER BY b.created DESC LIMIT 30""",(request.state.staff,profile['username']))
+            WHERE (?=1 OR b.username=?) AND (g.status IN ('queued','running') OR b.id IN (SELECT id FROM gbr_cloud_generation_batches ORDER BY created DESC LIMIT 30)) ORDER BY g.status IN ('queued','running') DESC,b.created DESC""",(request.state.staff,profile['username']))
         online=await workers(s)
         return {'batches':rows,'workers':online if request.state.staff else [],'online':sum(row['online'] for row in online)}
 

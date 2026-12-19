@@ -64,7 +64,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review.close();generation.close();prep?.close();historyEditor?.close();
@@ -96,7 +96,7 @@ function lockSession(){
 }
 function paintAccess(){
  q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
- q('cloudGenerationTab').hidden=!can('generate');
+ q('cloudGenerationTab').hidden=!can('generate');q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
@@ -180,6 +180,7 @@ q('cloudStoryInputs').onclick=async event=>{
  finally{button.disabled=false;}
 };
 q('cloudReviewTab').onclick=()=>showReview().catch(e=>toast(e.message));
+q('cloudWritingTab').onclick=async()=>{try{view('cloudWritingTab');await generation.openWriting();}catch(e){toast(e.message);}};
 q('cloudGenerationTab').onclick=()=>showGeneration().catch(e=>toast(e.message));
 q('cloudRosterTab').onclick=async()=>{
  try {
@@ -273,3 +274,6 @@ try{
  if(!navigator.onLine&&localStorage.getItem('gbr-cloud-offline-access'))await show({username:'Offline Studio',role:'studio',permissions:[],offline:true}).catch(e=>toast(e.message));
  else if(error.status!==401)q('loginMessage').textContent=error.message;
 }
+
+q('cloudRunpodToken').onclick=async()=>{if(!confirm('Generate a new RunPod enrolment token? The previous token will stop enrolling new pods. Running pods are unaffected.'))return;try{const value=await send('/cloud/admin/runpod-token',{});q('cloudRunpodTokenValue').textContent='GBR_STUDIO_URL='+location.origin+'\nGBR_RUNPOD_TOKEN='+value.token;}catch(error){toast(error.message);}};
+q('cloudRunpodRevoke').onclick=async()=>{if(!confirm('Disable enrolment for new pods? Running pods remain paired.'))return;try{await send('/cloud/admin/runpod-token',{revoke:true});q('cloudRunpodTokenValue').textContent='New pod enrolment disabled.';}catch(error){toast(error.message);}};

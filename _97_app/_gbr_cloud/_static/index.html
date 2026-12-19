@@ -3,31 +3,41 @@
 <link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/listening.css"><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/static/mobile.css"><link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/tools/preparation/preparation.css"><link rel="stylesheet" href="/cloud.css">
 <link rel="stylesheet" href="/static/worker-workspace.css">
 <link rel="stylesheet" href="/static/roster-workspace.css">
-</head><body>
-<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="cloudReviewTab" hidden>Review</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="preparationTab" hidden>Preparation</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="desktopTab" hidden>Desktop</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings" hidden>Settings</button></header>
+<link rel="stylesheet" href="/tools/writing/writing.css"><link rel="stylesheet" href="/tools/generation/generation.css"></head><body>
+<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="cloudReviewTab" hidden>Review</button><button id="cloudWritingTab" aria-controls="cloudWriting" hidden>Writing</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="preparationTab" hidden>Preparation</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="desktopTab" hidden>Desktop</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings" hidden>Settings</button></header>
 <main id="preparationView" hidden></main>
 <main id="cloudReview" hidden></main>
 <main id="cloudGeneration" class="cloud-generation" hidden>
   <header><h1>Generation</h1><p id="hostedWorkers" class="subtle"></p></header>
   <form id="hostedQueueForm" class="cloud-generation-panel">
     <div class="desktop-controls">
-      <label>Track and variant<select name="input" required></select></label>
-      <label id="hostedWorkerLabel">Worker<select name="worker_id"></select></label>
+      <label>Track and variant<select name="input"></select></label><button id="hostedSelectTracks" type="button">Browse / multi-select tracks</button><span id="hostedSelectionCount"></span>
+      <label id="hostedCaptionLabel">Independent caption<select id="hostedCaption"><option value="">Use each song’s saved caption</option></select></label><label id="hostedCaptionRevisionLabel">Caption revision<select id="hostedCaptionRevision" disabled></select></label><label id="hostedCaptionAgeLabel">Caption age<select id="hostedCaptionAge"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label><label id="hostedCaptionSortLabel">Caption sort<select id="hostedCaptionSort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title</option></select></label><label id="hostedWorkerLabel">Worker<select name="worker_id"></select></label>
       <label>Repetitions<input name="repetitions" type="number" min="1" max="100" value="1" required></label>
       <button type="submit">Queue in Studio</button>
     </div>
-    <details><summary>Generation settings</summary><div class="desktop-controls">
-      <label>Duration (s)<input name="duration" type="number" min="0.04" max="360" step="any" placeholder="Saved default"></label>
-      <label>Steps<input name="sampler_steps" type="number" min="1" max="1000" placeholder="Saved default"></label>
+    <details id="hostedTrackBrowser" hidden open><summary>Track selection</summary><label>Find tracks<input type="search" id="hostedTrackSearch"></label><label>Age<select id="hostedTrackAge"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label><label>Sort<select id="hostedTrackSort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title</option></select></label><div id="hostedTrackTable"></div><button type="button" id="hostedClearTracks">Clear selection</button></details><details><summary>Generation settings</summary><div class="desktop-controls">
+      <label>Duration (s)<input name="duration" placeholder="360 or 120-360,60"></label>
+      <label>Steps<input name="sampler_steps" placeholder="35 or 30-40,5"></label>
       <label>Sampler<input name="sampler" maxlength="240" placeholder="Saved default"></label>
       <label>Scheduler<input name="scheduler" maxlength="240" placeholder="Saved default"></label>
       <label>DiT<input name="dit" maxlength="240" placeholder="Saved default"></label>
       <label>Text encoder<input name="text_encoder" maxlength="240" placeholder="Saved default"></label>
+      <label>Encoder CFG<input name="encoder_cfg" placeholder="1.7"></label><label>Top K<input name="top_k" placeholder="50"></label>
+      <label>Sampler CFG<input name="sampler_cfg" placeholder="1.7"></label>
+      <label>Encoder seed<input name="encoder_seed" placeholder="auto"></label><label>Sampler seed<input name="sampler_seed" placeholder="auto"></label>
+      <p class="subtle">Lists and numeric ranges create every combination. Blank uses the saved defaults.</p>
     </div></details>
     <p id="hostedQueueStatus" role="status"></p>
   </form>
-  <details id="hostedWriting" class="cloud-generation-panel" hidden><summary>Writing input</summary>
-    <form id="hostedWritingForm">
+  <section class="cloud-generation-panel" aria-label="Hosted batches"><h2>Batches</h2>
+    <div class="desktop-controls"><label><input type="checkbox" id="hostedSelectBatches"> Select all active batches</label><button type="button" id="hostedCancelSelectedBatches" disabled>Cancel selected batches</button><button type="button" id="hostedCancelAllBatches" disabled>Cancel all generations</button></div><ul id="hostedBatches" class="generation-hosted-list"></ul>
+    <div id="hostedBatchDetails" hidden><h3 id="hostedBatchTitle"></h3>
+      <ul id="hostedTakes" class="generation-hosted-list"></ul></div>
+  </section>
+</main>
+<main id="cloudWriting" class="cloud-generation" hidden><header><h1>Writing</h1></header>  <section id="hostedWriting" class="cloud-generation-panel"><h2>Lyrics &amp; song variants</h2>
+    <label>Open a saved song / variant<select id="hostedWritingSource"></select></label><label>Saved revision<select id="hostedWritingRevision" disabled></select></label><form id="hostedWritingForm">
       <div class="desktop-controls">
         <label>Title<input name="title" maxlength="500" required></label>
         <label>Song ID<input name="song_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" placeholder="Assign a new ID"></label>
@@ -35,21 +45,15 @@
         <label>Genre or style<input name="style" maxlength="240"></label>
         <label>Language<input name="language" maxlength="40" value="en"></label>
       </div>
-      <label>Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false"></textarea></label>
+      <label>Version name<input name="version_name" maxlength="120"></label><label>Version note<textarea name="version_note" rows="2" maxlength="2000"></textarea></label><label>Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false"></textarea></label>
       <label>Caption <small>Required to generate</small><textarea name="caption" rows="6" maxlength="20000"></textarea></label>
       <div class="desktop-controls"><button type="submit">Save Writing input</button>
-        <button id="hostedLoadInput" type="button">Edit selected input</button>
-        <button id="hostedNewInput" type="button">New input</button></div>
+        <button id="hostedLoadInput" type="button">Edit selected song</button>
+        <button id="hostedNewVariant" type="button">Save as new lyric variant</button><button id="hostedNewInput" type="button">New song</button></div>
       <p id="hostedWritingStatus" role="status"></p>
     </form>
-  </details>
-  <section class="cloud-generation-panel" aria-label="Hosted batches"><h2>Batches</h2>
-    <ul id="hostedBatches" class="generation-hosted-list"></ul>
-    <div id="hostedBatchDetails" hidden><h3 id="hostedBatchTitle"></h3>
-      <ul id="hostedTakes" class="generation-hosted-list"></ul></div>
   </section>
-</main>
-<template id="cloudReviewTemplate"><!-- shared-review-workspace --></template>
+<section id="cloudCaptionDesigner"></section></main><template id="cloudReviewTemplate"><!-- shared-review-workspace --></template>
 <main id="cloudHistory" hidden></main>
 <main id="cloudRoster" aria-label="Labels and artists" hidden></main>
 <main id="cloudDesktop" hidden>
@@ -124,5 +128,5 @@
 <button type="button" role="tab" aria-selected="false" aria-controls="cloudWorkerSetup">Pairing</button></div>
 <section id="cloudWorkerOverview" role="tabpanel"><button id="cloudWorkersRefresh">Refresh workers</button></section>
 <section id="cloudWorkerJobs" role="tabpanel" hidden></section>
-<section id="cloudWorkerSetup" role="tabpanel" hidden><div id="cloudDevices"></div><button id="cloudWorkerTimings" type="button">Download processing times</button><output id="cloudWorkerTimingsStatus" role="status"></output><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre></section></main>
+<section id="cloudWorkerSetup" role="tabpanel" hidden><div id="cloudDevices"></div><button id="cloudWorkerTimings" type="button">Download processing times</button><output id="cloudWorkerTimingsStatus" role="status"></output><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre><h3>Dedicated RunPod workers</h3><p>Store the enrolment token as a RunPod secret. Each pod receives its own restricted music-worker credential.</p><button id="cloudRunpodToken" type="button">Generate / rotate RunPod token</button><button id="cloudRunpodRevoke" type="button">Disable new pod enrolment</button><pre id="cloudRunpodTokenValue" role="status"></pre></section></main>
 <script type="module" src="/cloud.js"></script></body></html>

@@ -41,7 +41,7 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
       if(!map.has(id))map.set(id,{id,title:row.parent_title||row.title||'Untitled',rows:[]});
       map.get(id).rows.push(row);
     }
-    groups=[...map.values()].sort((a,b)=>direction*String(sort==='title'?a.title:a.rows[0]?.[sort]??'').localeCompare(String(sort==='title'?b.title:b.rows[0]?.[sort]??''),undefined,{numeric:true}));
+    groups=[...map.values()].sort((a,b)=>sort==='updated_at'?direction*(Math.max(...a.rows.map(r=>Number(r.updated_at)||0))-Math.max(...b.rows.map(r=>Number(r.updated_at)||0))):direction*String(sort==='title'?a.title:a.rows[0]?.[sort]??'').localeCompare(String(sort==='title'?b.title:b.rows[0]?.[sort]??''),undefined,{numeric:true}));
     page=Math.min(page,Math.max(0,Math.ceil(groups.length/pageSize)-1));body.replaceChildren();head.replaceChildren();
     const headings=node('tr');headings.append(node('th',selection?'Select':''));
     for(const [key,title] of [['title',itemLabel],...columns]){
@@ -63,7 +63,7 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
       for(const [key] of columns)parent.append(node('td',key==='song_id'?group.rows[0]?.song_id||'':key==='included'&&selection?group.rows.filter(r=>selected().has(r.id)).length+' selected':''));
       if(actions)parent.append(node('td'));body.append(parent);
       if(!opened.has(group.id))continue;
-      for(const row of group.rows.sort((a,b)=>String(a.variant_id||a.title).localeCompare(String(b.variant_id||b.title),undefined,{numeric:true}))){
+      for(const row of group.rows.sort((a,b)=>sort==='updated_at'?direction*(a.updated_at-b.updated_at):String(a.variant_id||a.title).localeCompare(String(b.variant_id||b.title),undefined,{numeric:true}))){
         const tr=node('tr',null,'catalogue-leaf generation-file'+(row.className?' '+row.className:''));tr.dataset.selectionKey=row.id;
         if(row.playKey)tr.dataset.playKey=row.playKey;
         const checkCell=node('td');
@@ -97,6 +97,6 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
   previous.onclick=()=>{page--;paint();};next.onclick=()=>{page++;paint();};
   expand.onclick=()=>{for(const g of groups.slice(page*pageSize,(page+1)*pageSize))opened.add(g.id);paint();};
   collapse.onclick=()=>{opened.clear();paint();};
-  return {render(value,{reveal=false}={}){const reload=[];if(children)for(const row of value){const before=rows.find(r=>r.id===row.id);if(before&&(before.version_key!==row.version_key||before.version_count!==row.version_count)){childCache.delete(row.id);if(openedLeaves.has(row.id))reload.push(row);}}rows=value;page=0;if(reveal)for(const r of rows)opened.add(String(r.parent_id||r.song_id||r.parent_title||r.title||r.id));paint();for(const row of reload)fetchChildren(row);},sync,
+  return {render(value,{reveal=false,sort:sortBy,direction:sortDirection}={}){if(sortBy){sort=sortBy;direction=sortDirection??1;}const reload=[];if(children)for(const row of value){const before=rows.find(r=>r.id===row.id);if(before&&(before.version_key!==row.version_key||before.version_count!==row.version_count)){childCache.delete(row.id);if(openedLeaves.has(row.id))reload.push(row);}}rows=value;page=0;if(reveal)for(const r of rows)opened.add(String(r.parent_id||r.song_id||r.parent_title||r.title||r.id));paint();for(const row of reload)fetchChildren(row);},sync,
     expand(id){opened.add(String(id));paint();}};
 }

@@ -45,8 +45,16 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
+    import base64,zlib
+    writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
+    for name in ('__init__.py','caption_components.py','caption_fields.py','caption_terms.py','caption_recipe.py','caption_context.py','caption_import.py'):
+        shutil.copyfile(ROOT/'_01_writing/_gbr_writing'/name,writer/name)
+    refs=ROOT/'_01_writing/_references'
+    files={p.relative_to(refs).as_posix():p.read_bytes().decode('utf-8') for p in refs.rglob('*')
+           if p.is_file() and (p.suffix=='.txt' or p.name in ('styles.csv','custom-components.json'))}
+    (package/'_caption_seed.py').write_text('DATA='+repr(base64.b64encode(zlib.compress(json.dumps(files,ensure_ascii=False).encode(),9)).decode())+'\n',encoding='utf-8')
     workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
     workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))
               for field,name in [('graph','music-full.json'),('bindings','music-bindings.json')]}
@@ -83,7 +91,9 @@ def build(destination=None):
     shutil.copytree(ROOT/'_04_preparation/_static',public/'tools/preparation',dirs_exist_ok=True)
     (public/'tools/preparation/mobile-lyrics.js').unlink(missing_ok=True)
     (public/'tools/generation').mkdir(exist_ok=True)
-    shutil.copyfile(ROOT/'_02_generation/_static/selection.js',public/'tools/generation/selection.js')
+    for name in ('selection.js','expressions.js','generation.css'):
+        shutil.copyfile(ROOT/'_02_generation/_static'/name,public/'tools/generation'/name)
+    shutil.copytree(ROOT/'_01_writing/_static',public/'tools/writing',dirs_exist_ok=True)
     shared=public/'shared';shared.mkdir(exist_ok=True)
     for name in ['vocal-censor.js','lyric-presentation.js','lyric-view.css','lighting.js']:shutil.copyfile(ROOT/'_96_website'/name,shared/name)
     history_assets=shared/'history';history_assets.mkdir(exist_ok=True)

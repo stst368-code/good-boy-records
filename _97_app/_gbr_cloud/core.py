@@ -357,6 +357,8 @@ class CloudStudio:
                 capabilities.append('music_generation')
             if row['source_seen']:capabilities.append('recording_source')
             row['generation_online']=stamp-(row['generation_seen'] or 0)<60
+            if not row['generation_online']:row['generation_gpu']=None
+            if not row['processing_online']:row.pop('gpu',None)
             row['reported_capabilities']=list(capabilities)
             row['enabled']=row.pop('policy_enabled')!=0
             policy=row.pop('policy_capabilities')

@@ -78,14 +78,25 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             return response
         database,objects,key,encoded=bindings(request)
         if not key or not encoded:return JSONResponse({'detail':'Studio sign-in has not been configured'},status_code=503)
-        public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol','/api/cloud/setup-account'}
+        public=path in {'/api/cloud/health','/api/cloud/login','/api/cloud/enrol','/api/cloud/runpod/enrol','/api/cloud/setup-account'}
         request.state.device=None
         request.state.profile=None
         s=CloudStudio(database,objects)
         token=request.headers.get('authorization','')
         if token.startswith('Bearer '):
             row=await s.one('SELECT id FROM gbr_cloud_devices WHERE token_sha256=? AND revoked=0',(sha(token[7:].encode()),))
-            if row:request.state.device=row['id']
+            if row:
+                request.state.device=row['id']
+                dedicated=await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(row['id'],))
+                if dedicated:
+                    import re
+                    permitted=(path=='/api/cloud-generation/claim' and request.method=='POST'
+                        or re.fullmatch(r'/api/cloud-generation/jobs/[a-f0-9]+/(progress|complete|fail)',path) and request.method=='POST'
+                        or re.fullmatch(r'/api/cloud/objects/[a-f0-9]{64}',path) and request.method in ('GET','PUT')
+                        or path=='/api/cloud/uploads' and request.method=='POST'
+                        or re.fullmatch(r'/api/cloud/uploads/[a-f0-9]+/(?:[0-9]+|complete)',path) and request.method in ('PUT','POST'))
+                    if not permitted:return JSONResponse({'detail':'Dedicated music worker credential'},status_code=403)
+
         cookie=request.cookies.get(COOKIE,'')
         claims=session_claims(cookie,key) if cookie else None
         if claims:
@@ -102,7 +113,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if request.method not in {'GET','HEAD','OPTIONS'} and not request.state.device:
             origin=request.headers.get('origin')
             expected=str(request.url).split('/api/',1)[0]
-            if origin!=expected and not (path=='/api/cloud/enrol' and origin is None):return JSONResponse({'detail':'Same-origin request required'},status_code=403)
+            if origin!=expected and not (path in {'/api/cloud/enrol','/api/cloud/runpod/enrol'} and origin is None):return JSONResponse({'detail':'Same-origin request required'},status_code=403)
         # A processor key cannot change authentication or approve new processors.
         if path.startswith('/api/cloud/admin/') and not request.state.owner:
             return JSONResponse({'detail':'Owner sign-in required'},status_code=403)
@@ -213,6 +224,31 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         except Exception as exc:
             if 'CHECK constraint' in str(exc):raise HTTPException(403,'Invalid or expired pairing code') from exc
             raise
+        return {'id':identifier,'token':token,'name':name}
+
+    @app.post('/api/cloud/admin/runpod-token')
+    async def runpod_token(request:Request):
+        s=studio(request);value=await body(request)
+        if value.get('revoke') is True:
+            await s.db.batch([('DELETE FROM gbr_cloud_runpod_enrolment',())]);return {'revoked':True}
+        token=secrets.token_urlsafe(48)
+        await s.db.batch([('INSERT INTO gbr_cloud_runpod_enrolment VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET token_sha256=excluded.token_sha256',(sha(token.encode()),))])
+        return {'token':token}
+
+    @app.post('/api/cloud/runpod/enrol')
+    async def runpod_enrol(request:Request):
+        import re,hmac
+        s=studio(request);value=await body(request,4096);pod=value.get('pod_id','');key=value.get('token','')
+        if not isinstance(pod,str) or not re.fullmatch('[A-Za-z0-9_-]{1,80}',pod) or not isinstance(key,str) or len(key)>128:
+            raise HTTPException(403,'Invalid pod enrolment')
+        stored=await s.one('SELECT token_sha256 FROM gbr_cloud_runpod_enrolment WHERE singleton=1')
+        if not stored or not hmac.compare_digest(stored['token_sha256'],sha(key.encode())):raise HTTPException(403,'Invalid pod enrolment')
+        identifier=uuid.uuid4().hex;token=secrets.token_urlsafe(32);name='RunPod-'+pod
+        # A restarted pod reuses its saved credentials. A new enrolment revokes
+        # any older identity for that pod only; other running pods are unaffected.
+        await s.db.batch([('UPDATE gbr_cloud_devices SET revoked=1 WHERE id IN (SELECT device_id FROM gbr_cloud_runpod_devices WHERE pod_id=?)',(pod,)),
+                          ('INSERT INTO gbr_cloud_devices(id,name,token_sha256) VALUES(?,?,?)',(identifier,name,sha(token.encode()))),
+                          ('INSERT INTO gbr_cloud_runpod_devices VALUES(?,?)',(identifier,pod))])
         return {'id':identifier,'token':token,'name':name}
 
     @app.get('/api/cloud/devices')
@@ -576,6 +612,15 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     app.include_router(archive_router(studio,body))
     from .hosted_generation import router as generation_router
     app.include_router(generation_router(studio,body))
+    try:
+        from _gbr_writing.caption_recipe import Recipe
+    except ModuleNotFoundError:
+        # The local launcher imports the desktop writing package from its own directory.
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_01_writing'))
+    from .hosted_writing import router as writing_router
+    app.include_router(writing_router(studio,body))
     from .ledger_reconcile import router as ledger_router
     app.include_router(ledger_router(studio,body))
 
