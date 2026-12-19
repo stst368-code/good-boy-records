@@ -143,7 +143,8 @@ def router(studio,body,media):
             query=f'''WITH eligible AS ({take_sql}), ranked AS (
                 SELECT eligible.*,row_number() OVER (
                     PARTITION BY CASE WHEN pcm_sha256 IS NULL OR pcm_sha256='' THEN generation_id ELSE pcm_sha256 END,song_key
-                    ORDER BY (source_availability='offline'),cursor DESC
+                    ORDER BY CASE source_availability WHEN 'cloud' THEN 0 WHEN 'archive' THEN 1
+                        WHEN 'local' THEN 2 ELSE 3 END,cursor DESC
                 ) AS audio_rank FROM eligible
             )
             SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
