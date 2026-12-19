@@ -19,6 +19,7 @@ class Bridge:
         self.stop=threading.Event();self.processor_stop=threading.Event();self.wake=threading.Event();self.thread=None;self.worker=None;self.error='';self.last_sync=None;self.active=''
         self.controller=None
         self.local_media=None
+        self.music_worker=None
         if generation is not None and publisher is not None:
             from .controller import DesktopController
             from .local_media import LocalMedia
@@ -44,6 +45,12 @@ class Bridge:
                 self.wake.wait(10);self.wake.clear()
         if not self.thread or not self.thread.is_alive():
             self.stop.clear();self.thread=threading.Thread(target=loop,daemon=True,name='gbr-cloud-sync');self.thread.start()
+        if self.controller and (not self.music_worker or not self.music_worker.is_alive()):
+            from .generation_worker import discovered_comfy_url,run
+            self.music_worker=threading.Thread(target=run,name='gbr-cloud-generation',daemon=True,
+                args=(self.config,self.config.parent/'cloud-generation'),
+                kwargs={'discover':lambda:discovered_comfy_url(self.controller.generation),'stop':self.stop})
+            self.music_worker.start()
         if self.settings().get('render') and (not self.worker or not self.worker.is_alive()):
             self.processor_stop=threading.Event();worker_stop=self.processor_stop
             def process():
@@ -67,6 +74,7 @@ class Bridge:
         self.stop.set();self.processor_stop.set();self.wake.set()
         if self.thread:self.thread.join(timeout=1)
         if self.worker:self.worker.join(timeout=1)
+        if self.music_worker:self.music_worker.join(timeout=1)
 
     def processing(self,enabled):
         if not self.configured:raise ValueError('Connect Cloud Studio first')

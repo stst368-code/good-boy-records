@@ -196,12 +196,19 @@ class Jobs:
         from .assignments import admission,target_id
         from .planner import ensure_queue_order
         entries=self.g.workers.list(include_stopped=True)
-        workers=[{'id':w['id'],'name':(w.get('runpod') or {}).get('name') or w.get('label') or w['connection'].get('address') or 'Desktop generation',
-                  'backend':w['connection']['backend'],'enabled':w['enabled'],
-                  'online':False if w.get('runpod') and w['runpod'].get('state') not in LIVE_POD_STATES else w['status'].get('online'),
-                  'busy':bool(w['status'].get('busy')),'compatible':w['status'].get('compatible'),
-                  'gpu':(w['status'].get('hardware') or {}).get('gpu_name') or (w.get('runpod') or {}).get('gpu_name')}
-                 for w in entries]
+        workers = []
+        for entry in entries:
+            connection = entry.get('connection') or {}
+            pod = entry.get('runpod') or {}
+            report = entry['status']
+            online = report.get('online')
+            if pod and (not connection or pod.get('state') not in LIVE_POD_STATES):
+                online = False
+            workers.append({'id':entry['id'],'name':pod.get('name') or entry.get('label') or connection.get('address') or 'Desktop generation',
+                            'backend':connection.get('backend') or pod.get('worker_type'),'enabled':entry['enabled'],
+                            'online':online,'busy':bool(report.get('busy')),
+                            'compatible':report.get('compatible') if connection else False,
+                            'gpu':(report.get('hardware') or {}).get('gpu_name') or pod.get('gpu_name')})
         eligible={w['id'] for w in workers if w['enabled'] and w['compatible'] is not False}
         if not self.g.shared_ready():return {'workers':workers,'jobs':[],'next_offset':None}
         live={t['run_id']:t for t in self.g.tasks(include_logs=False,live_only=True) if t.get('run_id') and t.get('attempt_id')}

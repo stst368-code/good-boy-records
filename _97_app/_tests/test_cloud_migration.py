@@ -4,8 +4,8 @@ import gzip
 import json
 from pathlib import Path
 import sys
-import threading
 import time
+from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -174,8 +174,9 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         assert next_take['parameters']['sampler_seed']!=same['parameters']['sampler_seed']
 
 
-def test_pod_worker_publishes_real_flac_through_comfy_http_without_a_desktop(cloud,tmp_path):
-    from _gbr_cloud.generation_worker import execute, worker_modules
+@pytest.mark.parametrize('discover_from_desktop',[False,True])
+def test_generation_worker_claims_and_publishes_real_flac(cloud,tmp_path,monkeypatch,discover_from_desktop):
+    from _gbr_cloud import generation_worker
     sys.path.insert(0,str(ROOT/'_02_generation/_tests'))
     from test_comfy_execution import server
 
@@ -187,13 +188,16 @@ def test_pod_worker_publishes_real_flac_through_comfy_http_without_a_desktop(clo
             'lyrics':'First line','style':'Rock','expected_revision':0}).json()
         batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':value['id'],
                           'revision':1}).json()
-        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test GPU','workflow_sha256':music_workflow()['sha256']}).json()['job']
 
         class WorkerTransport:
+            receipt=None
+
             def request(self,path,value,*,headers=None):
                 response=pod.post(path,json=value,headers=headers)
                 assert response.status_code==200,response.text
-                return response.json()
+                result=response.json()
+                if path.endswith('/complete'):self.receipt=result
+                return result
 
             def upload(self,path):
                 raw=path.read_bytes()
@@ -201,8 +205,23 @@ def test_pod_worker_publishes_real_flac_through_comfy_http_without_a_desktop(clo
                 assert response.status_code==200,response.text
                 return {'sha256':sha(raw),'size':len(raw)}
 
-        comfy,_=worker_modules()
-        result=execute(WorkerTransport(),comfy(address),job,tmp_path,threading.Event())
+        transport=WorkerTransport()
+        monkeypatch.setattr(generation_worker.Client,'load',lambda path:transport)
+        if discover_from_desktop:
+            from _gbr_generation.workers import Workers
+            registry=Workers(SimpleNamespace())
+            enabled={'id':'runpod|enabled','runpod':{'eligible':True,'auto_allocate':True},'enabled':True,
+                     'connection':{'backend':'comfyui','address':address},
+                     'status':{'online':True,'compatible':True,'busy':False}}
+            disabled={**enabled,'id':'runpod|disabled','connection':{'backend':'comfyui','address':'http://127.0.0.1:1'},
+                      'runpod':{'eligible':True,'auto_allocate':False},'status':{**enabled['status'],
+                      'hardware':{'usable_vram_bytes':10**12}}}
+            monkeypatch.setattr(registry,'list',lambda:[disabled,enabled])
+            desktop=SimpleNamespace(workers=registry)
+            generation_worker.run('existing-device',tmp_path,discover=lambda:generation_worker.discovered_comfy_url(desktop),once=True)
+        else:
+            generation_worker.run('existing-device',tmp_path,address,once=True)
+        result=transport.receipt
         assert result['status']=='succeeded' and state['submissions']==1 and state['acked']
         assert not run(core.one('SELECT 1 FROM gbr_desktop_host'))
         recording=owner.get('/api/collaboration/takes/'+result['generation_id']+'/audio')

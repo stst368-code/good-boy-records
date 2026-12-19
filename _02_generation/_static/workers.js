@@ -145,9 +145,9 @@ export function initWorkers({api, toast, onChange, configureWriting, cloudConnec
       encodeURIComponent(id)+(source==='cloud'?'/schedule':''),changes),
   });
   setPane('overview');
-  return {async open() {
+  return {async open(pane='overview') {
     root.showModal();
-    setPane('overview');
+    setPane(pane);
     const controls=[...root.querySelectorAll('input,select,button:not(#workersClose)')];controls.forEach(node=>node.disabled=true);$('workerStatus').textContent='Loading workers…';
     try {
     const prefs = await api('/generation/preferences');

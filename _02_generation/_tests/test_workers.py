@@ -87,6 +87,15 @@ def test_listing_overlays_live_generation_without_requerying_gpu_or_reading_hist
         assert next(w for w in workers.list() if w['id']==entry['id'])['status']['busy'] is False
 
 
+def test_worker_queue_lists_runpod_without_a_generation_endpoint(app):
+    worker=app.generation.workers.discovered({'pod_id':'no-comfy', 'name':'Stopped pod',
+        'state':'EXITED', 'eligible':False},None,None)
+    response=app.client.get('/api/generation/worker-queue',headers=app.headers)
+    assert response.status_code==200,response.text
+    row=next(w for w in response.json()['workers'] if w['id']==worker['id'])
+    assert row['name']=='Stopped pod' and not row['online'] and not row['compatible']
+
+
 def test_desktop_renders_ignore_interrupted_local_generation(app, monkeypatch):
     generation = app.generation
     batch = generation.start(app.preview()['token'])

@@ -128,24 +128,60 @@ def execute(client,comfy,job,cache,stop):
         monitor.join(timeout=1)
 
 
-def run(config,cache,comfy_url,*,once=False,stop=None):
+def discovered_comfy_url(generation):
+    from _gbr_generation.workers import generation_worker_order
+
+    candidates = []
+    for entry in generation.workers.list():
+        if not entry.get('runpod') or not generation.workers.automatic(entry):
+            continue
+        status = entry['status']
+        if (entry['connection']['backend'] == 'comfyui' and status.get('online')
+                and status.get('compatible') and not status.get('busy')):
+            candidates.append((entry, status))
+    if candidates:
+        return min(candidates, key=generation_worker_order)[0]['connection']['address']
+    return None
+
+
+def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
     from .hosted_generation import music_workflow
 
-    comfy_client,gpu_available=worker_modules()
-    client=Client.load(config);comfy=comfy_client(comfy_url)
-    stop=stop or threading.Event()
-    workflow=music_workflow()
+    comfy_client, gpu_available = worker_modules()
+    from _gbr_worker.hardware import gpu_lock
+
+    fixed = comfy_client(comfy_url) if comfy_url else None
+    if fixed is None and discover is None:
+        raise ValueError('Choose a ComfyUI worker or a discovery source')
+    stop = stop or threading.Event()
+    workflow = music_workflow()['sha256']
     while not stop.is_set():
         try:
-            system=comfy.request('/system_stats',timeout=10)
-            if not gpu_available(system):
-                raise ValueError('Hosted music generation requires a GPU on this ComfyUI server')
-            gpu=next((d.get('name','') for d in system.get('devices',[]) if d.get('vram_total')),None) or 'ComfyUI GPU'
-            value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow['sha256'],'gpu':gpu[:240]})
-            if value.get('job'):
-                execute(client,comfy,value['job'],cache,stop)
-            if once:return
-        except (CloudError,OSError,ValueError,RuntimeError,KeyError) as error:
-            if once:raise
-            LOG.warning('Hosted generation worker waiting: %s',error)
+            address = fixed.address if fixed else discover()
+            if address:
+                comfy = fixed or comfy_client(address)
+                with gpu_lock('gbr-controller:comfyui:' + comfy.address):
+                    system = comfy.request('/system_stats', timeout=10)
+                    if not gpu_available(system):
+                        raise ValueError('Hosted music generation requires a GPU on this ComfyUI server')
+                    client = Client.load(config)
+                    gpu = next((d.get('name') for d in system.get('devices', []) if d.get('vram_total')), None) or 'ComfyUI GPU'
+                    value = client.request('/api/cloud-generation/claim', {'workflow_sha256':workflow, 'gpu':gpu[:240]})
+                    if job := value.get('job'):
+                        journal = Path(cache)/job['run_id']/job['attempt_id']/'comfy.json'
+                        previous = comfy.address
+                        if journal.is_file():
+                            previous = json.loads(journal.read_text(encoding='utf-8'))['hardware']['address']
+                        if previous == comfy.address:
+                            execute(client, comfy, job, cache, stop)
+                        else:
+                            # An accepted prompt stays on its original server after rediscovery.
+                            with gpu_lock('gbr-controller:comfyui:' + previous):
+                                execute(client, comfy_client(previous), job, cache, stop)
+        except (CloudError, OSError, ValueError, RuntimeError, KeyError) as error:
+            if once:
+                raise
+            LOG.warning('Hosted generation worker waiting: %s', error)
+        if once:
+            return
         stop.wait(5)

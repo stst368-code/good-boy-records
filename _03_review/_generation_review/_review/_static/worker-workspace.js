@@ -11,6 +11,8 @@ const jobLabels = {
 };
 const sourceLabels = {generation:'Generation',local:'Local processing',cloud:'Cloud processing'};
 const backendLabels = {comfyui:'ComfyUI',local:'Local generation',runpod_dedicated:'RunPod dedicated',runpod_serverless:'RunPod serverless'};
+const generationStages = {comfy_generating:'Generating in ComfyUI',comfy_queued:'Queued in ComfyUI',
+ comfy_waiting:'Waiting for ComfyUI',downloading:'Downloading audio',uploading:'Saving to Review'};
 const workerKey = (source,id) => source+'|'+id;
 const jobLabel = kind => jobLabels[kind] || kind.replaceAll('_',' ');
 const running = status => ['running','checking','publishing','cancel_requested'].includes(status);
@@ -42,6 +44,15 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const jobStatus=element('p');jobStatus.className='worker-workspace-alert';jobStatus.setAttribute('role','status');
  jobsPanel.append(toolbar,targets,list,jobStatus);
  let workers=[],jobs=[],chosen='',dragged=null,inFlight=null,saving=false;
+ const dialog=jobsPanel.closest('dialog');
+ let refreshTimer;
+ dialog?.addEventListener('toggle',()=>{
+  clearInterval(refreshTimer);
+  if(dialog.open)refreshTimer=setInterval(()=>{
+   const focused=document.activeElement;
+   if(!jobsPanel.hidden&&!document.hidden&&!saving&&!dragged&&focused!==filter&&!list.contains(focused))void refresh(true);
+  },6000);
+ });
 
  function status(worker){
   if(worker.enabled===false)return 'Disabled';
@@ -56,6 +67,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   chosen=worker;
   if(showJobs)showJobs();
   paintJobs();
+  void refresh(true);
  }
  function paintWorkers(){
   const table=element('table');table.className='worker-workspace-table';
@@ -132,9 +144,13 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const row=body.insertRow();row.dataset.jobKey=job.key;
    const name=element('th',job.title || 'Untitled');name.scope='row';name.append(element('small',jobLabel(job.kind)));row.append(name);
    const state=row.insertCell();state.textContent=job.status==='prepared'?'Queued':job.status==='waiting'&&job.pickup==='manual'?'Deferred':job.status.replaceAll('_',' ');
-   if(job.detail)state.append(element('small',job.detail));
+   if(job.detail)state.append(element('small',generationStages[job.detail]||job.detail));
    const assignment=row.insertCell(),priorityCell=row.insertCell(),owner=workers.find(w=>w.key===job.workerKey);
-   if(!job.editable){assignment.textContent=owner?.name || '—';priorityCell.textContent=priorities.find(([value])=>value===job.priority)?.[1] || 'Normal';continue;}
+   if(!job.editable){
+    assignment.textContent=owner?.name || '—';
+    if(job.kind==='generation'&&owner?.generation_gpu)assignment.append(element('small',owner.generation_gpu));
+    priorityCell.textContent=priorities.find(([value])=>value===job.priority)?.[1] || 'Normal';continue;
+   }
    const select=element('select');select.setAttribute('aria-label','Assign '+(job.title||jobLabel(job.kind))+' to worker');
    select.append(new Option(job.pickup==='manual'&&!job.target_worker_id?'Deferred':'Automatic pickup',''));
    if(job.target_worker_id&&!job.options.some(option=>option.id===job.target_worker_id))select.append(new Option(owner?.name||'Assigned worker unavailable',job.target_worker_id));
@@ -168,12 +184,12 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   list.replaceChildren(table);
  }
  filter.onchange=()=>{chosen=filter.value;paintJobs();};
- async function refresh(){
+ async function refresh(automatic=false){
   if(inFlight)return inFlight;
   refreshButton.disabled=true;
   inFlight=(async()=>{
    try{
-    const {sources,notes=[]}=await load();
+    const {sources,notes=[]}=await load(automatic);
     workers=[];jobs=[];
     for(const [source,queue] of Object.entries(sources)){
      for(const worker of queue.workers){

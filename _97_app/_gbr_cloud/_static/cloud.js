@@ -126,17 +126,18 @@ function workerTab(id){
  if(id==='cloudWorkerSetup')devices().catch(error=>toast(error.message));
 }
 workerTabs.forEach(tab=>{tab.onclick=()=>workerTab(tab.getAttribute('aria-controls'));});
+let desktopWorkerQueue;
 const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
  showJobs:()=>workerTab('cloudWorkerJobs'),
- async load(){
-  const remote=send('/controller/status').then(async ({online,snapshot})=>{
+ async load(automatic){
+  if(!automatic||!desktopWorkerQueue)desktopWorkerQueue=send('/controller/status').then(async ({online,snapshot})=>{
    if(!online||!snapshot.worker_queue_supported)return {workers:(snapshot.workers||[]).map(w=>({...w,name:w.label,online:online&&w.online})),jobs:[],
     note:online?'Update desktop Studio to assign or list its local jobs.':'Desktop is offline. Hosted jobs can still run on paired workers.'};
    const first=await desktop.command('worker_queue',{offset:0}),jobs=[...first.jobs];let offset=first.next_offset;
    while(offset!=null){const page=await desktop.command('worker_queue',{offset});jobs.push(...page.jobs);offset=page.next_offset;}
    return {...first,jobs};
   });
-  const result=await loadWorkerSources({generation:remote,cloud:cloudWorkerQueue(send)});
+  const result=await loadWorkerSources({generation:desktopWorkerQueue,cloud:cloudWorkerQueue(send)});
   if(result.sources.generation?.local_processing)result.sources.local=result.sources.generation.local_processing;
   return result;
  },

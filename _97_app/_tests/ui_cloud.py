@@ -19,6 +19,7 @@ from test_cloud import cloud,run,save,device,Bucket
 from _gbr_cloud.api import create_app
 from _gbr_cloud.auth import password_hash
 from _gbr_cloud.client import Client
+from _gbr_cloud.hosted_generation import music_workflow
 from cloud_commands import build
 
 
@@ -376,13 +377,24 @@ AudioContext.prototype.createBufferSource=function(...args){
                 writing=page.locator('#hostedWritingForm')
                 writing.get_by_label('Title',exact=True).fill('Hosted browser fixture')
                 writing.get_by_label('Lyrics',exact=True).fill('A test verse')
-                writing.get_by_label('Caption',exact=True).fill('Clean guitar over a steady drum beat')
+                writing.get_by_label('Caption').fill('Clean guitar over a steady drum beat')
                 writing.get_by_role('button',name='Save Writing input').click()
                 expect(page.locator('#hostedWritingStatus')).to_have_text('Saved revision 1.')
                 page.locator('#hostedQueueForm').get_by_role('button',name='Queue in Studio').click()
                 expect(page.locator('#hostedQueueStatus')).to_have_text('1 take queued in Studio.')
                 expect(page.locator('#hostedBatchTitle')).to_have_text('Hosted browser fixture')
                 guest.close()
+                page.bring_to_front()
+                page.locator('#workersButton').click()
+                page.get_by_role('tab',name='Jobs',exact=True).click()
+                hosted=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Hosted browser fixture')
+                expect(hosted).to_contain_text('waiting')
+                job=transport.request('/api/cloud-generation/claim',{'gpu':'NVIDIA A40',
+                    'workflow_sha256':music_workflow()['sha256']})['job']
+                transport.request('/api/cloud-generation/jobs/'+job['run_id']+'/progress',
+                    {'progress':{'phase':'comfy_generating'}},headers={'X-GBR-Lease':job['lease']})
+                expect(hosted).to_contain_text('Generating in ComfyUI',timeout=14000)
+                expect(hosted).to_contain_text('NVIDIA A40')
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()

@@ -492,7 +492,7 @@ const definition = {
   })],
   generation: ['/tools/generation/generation.js', generationCss, m=>m.initGeneration({
     api, toast, browse:openDirectory,
-    configureWorkers: async ()=>(await loadTool('workers')).open(),
+    configureWorkers: async pane=>(await loadTool('workers')).open(pane),
   })],
 };
 const preparationAnchor = document.createComment('Preparation home');

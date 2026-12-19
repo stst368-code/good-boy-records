@@ -58,7 +58,10 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     <div id="genQueueWorkspace">
       <header class="generation-queue-heading">
         <h2 id="genQueueTitle">Production runs</h2>
-        <button id="genRefreshJobs" type="button">Refresh</button>
+        <div class="generation-inline">
+          <button id="genWorkerJobs" type="button">Worker jobs</button>
+          <button id="genRefreshJobs" type="button">Refresh</button>
+        </div>
       </header>
       <div id="genJobs"></div>
     </div>
@@ -86,6 +89,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
       const experiment = name === 'experiments';
       (experiment ? $('genExperimentsPanel') : $('genQueuePanel')).append($('genQueueWorkspace'));
       $('genQueueTitle').textContent = experiment ? 'Experiment runs' : 'Production runs';
+      $('genWorkerJobs').hidden=experiment;
       dashboard.setPurpose(experiment ? 'experiment' : 'production');
       // Set the filter before refreshing. Both paths share the same pending
       // request, avoiding a fetch of the previous tab before the requested one.
@@ -442,7 +446,8 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
   const dashboard=initJobs({root:$('genJobs'),api,toast});
   async function jobs(options){return dashboard.refresh(options);}
   $('genWorker').onchange = guarded(chooseWorker);
-  $('genWorkerSettings').onclick = guarded(configureWorkers);
+  $('genWorkerSettings').onclick = guarded(()=>configureWorkers());
+  $('genWorkerJobs').onclick = guarded(()=>configureWorkers('jobs'));
   $('genRefreshWorkers').onclick = guarded(async () => {await reloadWorkers(true); await chooseWorker();});
   $("genBrowse").onclick = guarded(() =>
     browse((path) => {
