@@ -75,8 +75,23 @@ class Authoring:
         row=next((r for r in self.w.catalogue()['inputs'] if r['file']==file),None)
         if not row or not row['song_id']:raise ValueError('Choose a registered track or variant')
         values=YamlDocument(raw).values
-        return {'values':values,'metadata':row['metadata'],'credits':self.w.credits.assignment(row['song_id'],row['variant_id']),
+        version=self.w.review.db.one('SELECT value_json FROM platform_settings WHERE key=?',
+                                     (self.version_key(row['song_id'],row['variant_id']),))
+        return {'values':values,'metadata':row['metadata'],'version':json.loads(version['value_json']) if version else {},'credits':self.w.credits.assignment(row['song_id'],row['variant_id']),
                 'file':file,'sha256':sha(raw)}
+
+    @staticmethod
+    def version_key(song,variant):
+        return f'writing_lyric_version:{song}:{variant}'
+
+    def save_version(self,file,version_name,version_note):
+        source=self.source(file)
+        values=source['values']
+        key=self.version_key(identifier(values['song_id']),identifier(values['variant_id']))
+        version={'version_name':version_name.strip(),'version_note':version_note.strip()}
+        self.w.review.db.execute('INSERT INTO platform_settings(key,value_json) VALUES(?,?) '
+                                 'ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json',(key,packed(version)))
+        return version
 
     def save_credits(self,file,label,artists):
         with self.w.lock,gpu_lock('gbr-writing-catalogue:'+str(self.w.built.resolve())):
@@ -136,7 +151,14 @@ class Authoring:
                 if languages is None:languages=YamlDocument(raw).values.get('language') or 'en'
                 self.draft(request,raw,{'title':title,'lyrics':lyrics,'language':language_value(languages,lyrics)},reviewer,source,metadata)
         # publish owns the same cross-process lock. Do not acquire it recursively.
-        return self.w.publish(request['request_id'],'keep',0)
+        result=self.w.publish(request['request_id'],'keep',0)
+        publication=result['publication']
+        version={field:(request.get(field) or '').strip() for field in ('version_name','version_note')}
+        if any(version.values()):
+            key=self.version_key(publication['song_id'],publication['variant_id'])
+            self.w.review.db.execute('INSERT OR IGNORE INTO platform_settings(key,value_json) VALUES(?,?)',
+                                     (key,packed(version)))
+        return result
 
     def examples(self,field,query='',cluster=''):
         if field not in LABELS:raise ValueError('Choose a caption subsection')

@@ -46,7 +46,14 @@ class Template(Body):
 class Action(Body):
     action: Literal['retry','cancel']
 
-class BaseSave(Body):
+class VersionDetails(Body):
+    version_name: str = Field(default='',max_length=120)
+    version_note: str = Field(default='',max_length=2000)
+
+class VersionEdit(VersionDetails):
+    file: str = Field(min_length=1,max_length=2000)
+
+class BaseSave(VersionDetails):
     request_id: str = Field(pattern=r'^[a-f0-9]{32}$')
     file: str = Field(default='',max_length=2000)
     source_sha256: str = Field(default='',max_length=64)
@@ -97,7 +104,14 @@ def router(root, review, local, reviewer_id):
     @routes.get('/base')
     def source(file: str):return authoring.source(file)
     @routes.post('/base')
-    def save_base(body: BaseSave,request: Request):return authoring.save_base(body.model_dump(),reviewer_id(request))
+    def save_base(body: BaseSave,request: Request):
+        data=body.model_dump()
+        for field in ('version_name','version_note'):
+            if not data[field]:data.pop(field)
+        return authoring.save_base(data,reviewer_id(request))
+    @routes.post('/base/version')
+    def save_version(body:VersionEdit):return authoring.save_version(**body.model_dump())
+
     @routes.post('/base/credits')
     def save_credits(body:TrackCredits):return authoring.save_credits(**body.model_dump())
     @routes.get('/roster')
