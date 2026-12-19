@@ -1,5 +1,5 @@
 import {catalogueTable} from '/static/catalogue-table.js';
-export function initCaptions({root,onChange,api}){
+export function initCaptions({root,onChange,openCaption}){
   let templates=[],selected=new Set(),saved=null,initialized=false,filters={sets:'any',groups:'any'};
   const tools=document.createElement('div');tools.className='caption-table-tools';
   const search=document.createElement('input');search.type='search';search.placeholder='Find caption roots, styles or sets';search.setAttribute('aria-label','Find captions');
@@ -13,15 +13,13 @@ export function initCaptions({root,onChange,api}){
     for(const [value,title] of [['any','All'],['unused','Unused'],['low','Low rated'],['average','Average'],['high','High rated']])input.add(new Option(title,value));
     input.onchange=()=>{filters[key]=input.value;paint();onChange();};field.append(input);filterBar.append(field);
   }
-  const container=document.createElement('div'),preview=document.createElement('details'),pre=document.createElement('pre'),summary=document.createElement('summary');
-  summary.textContent='Caption preview';preview.append(summary,pre);root.replaceChildren(tools,filterBar,container,preview);
+  const container=document.createElement('div');
+  root.replaceChildren(tools,filterBar,container);
   const eligible=t=>history(t.stats,filters.sets)&&history(t.group_stats,filters.groups);
   const shown=()=>templates.filter(t=>eligible(t)&&[t.cluster,t.style,t.version,t.id,t.note].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
   const table=catalogueTable({root:container,label:'Caption roots and sets',itemLabel:'Root / caption set',groupNoun:'roots',leafNoun:'sets',selection:()=>selected,
     columns:[['style','Style'],['version','Version'],['note','Version note'],['history','Generation history']],onChange:()=>{statusText();onChange();},
-    onOpen:async row=>{pre.textContent='Loading caption…';preview.open=true;pre.dataset.caption=row.id;
-      try{const data=await api('/generation/templates/'+encodeURIComponent(row.id));if(pre.dataset.caption===row.id)pre.textContent=data.caption;}
-      catch(error){if(pre.dataset.caption===row.id)pre.textContent=error.message;}}});
+    onOpen:row=>openCaption(row.id)});
   function ids(){return templates.filter(t=>selected.has(t.id)&&eligible(t)).map(t=>t.id);}
   function statusText(){const included=new Set(ids());status.textContent=included.size+' caption sets included · '+new Set(templates.filter(t=>included.has(t.id)).map(t=>t.cluster)).size+' roots';}
   function paint(){table.render(shown().map(t=>({...t,id:t.id,parent_id:t.cluster,parent_title:t.cluster,title:t.style||t.id,subtitle:t.id,version:t.version||'',history:t.stats?.generations?`${t.stats.generations} generated · ${t.stats.reviewed||0} reviewed`:'Unused'})),{reveal:Boolean(search.value)});statusText();}

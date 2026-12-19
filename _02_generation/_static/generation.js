@@ -7,7 +7,7 @@ import {initJobs} from "/tools/generation/jobs.js";
 import {workerLabel} from "/tools/generation/workers.js";
 import {bindMultiSelect} from './selection.js';
 import {initLab} from './lab.js';
-export function initGeneration({api,toast,browse,configureWorkers}) {
+export function initGeneration({api,toast,browse,configureWorkers,openCaption}) {
   const root=document.getElementById('generationView');
   root.innerHTML=`
   <header class="section-heading generation-heading"><h1>Generation</h1><button id="genExperimentsTab" type="button">Experiment results</button></header>
@@ -156,7 +156,7 @@ export function initGeneration({api,toast,browse,configureWorkers}) {
     selectChoices($('genRatingStyle'),options.genres,{empty:'Any style',disabledMissing:true});
   }
   for(const id of ['genRatingCluster','genRatingStyle'])$(id).addEventListener('change',guarded(ratingOptions));
-  const captionPicker=initCaptions({root:$('genCaptionClusters'),api,onChange:()=>{
+  const captionPicker=initCaptions({root:$('genCaptionClusters'),api,openCaption,onChange:()=>{
     const ids=new Set(captionPicker.ids()),sizes=new Map();for(const t of captionPicker.rows())if(ids.has(t.id))sizes.set(t.cluster,(sizes.get(t.cluster)||0)+1);
     if(sizes.size){$('genCaptionGroups').value=sizes.size;$('genCaptionCount').value=Math.max(...sizes.values());}invalidate();
   }});

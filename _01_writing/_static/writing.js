@@ -117,7 +117,7 @@ export function initWriting({api,toast,onPublished,openRoster}) {
     }).finally(()=>assistantLoading=null);
   }
   root.addEventListener('workspace-section-change',()=>{if(authoring.section()==='assistant')loadAssistant();});
-  return {openSettings,showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),open(){
+  return {openSettings,openCaption:async id=>{await starting;return authoring.openCaption(id);},showSection:authoring.showSection,section:authoring.section,close:()=>clearInterval(state.timer),open(){
     if(!starting)starting=authoring.open().catch(error=>{$('baseStatus').textContent=error.message;}).finally(()=>starting=null);
     mode();if(authoring.section()==='assistant')loadAssistant();
     clearInterval(state.timer);state.timer=setInterval(()=>{

@@ -322,7 +322,6 @@ class GenerationService:
                 caption_pool = [key for key, row in styles.by_id.items()
                         if (allowed_templates is None or key in allowed_templates)
                         and (statistics is None or eligible(key,statistics,styles.by_id,set_band,group_band))
-                        and (not row.get('song_id') or str(row['song_id'])==str(item.song_id))
                         and (not caption_cluster or row['cluster'].casefold() == caption_cluster.strip().casefold())
                         and (not caption_style or row['style_primary'].casefold() == caption_style.strip().casefold())]
                 if caption_mode == 'mix':

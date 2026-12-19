@@ -49,7 +49,7 @@ export function initCaptions({root,onChange}){
       const options=items.map(t=>{
         const label=document.createElement('label');label.className='generation-check';
         const input=document.createElement('input');input.type='checkbox';input.value=t.id;
-        const name=`${t.style} · ${t.version||t.id}${t.song_id?' · song #'+t.song_id:''}`;input.setAttribute('aria-label',name);
+        const name=`${t.style} · ${t.version||t.id}`;input.setAttribute('aria-label',name);
         const description=document.createElement('span');description.className='caption-set-detail';description.append(name);
         const stats=document.createElement('small');stats.textContent=evidence(t.stats);description.append(stats);label.append(input,description);versions.append(label);
 

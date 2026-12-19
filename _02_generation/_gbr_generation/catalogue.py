@@ -170,6 +170,7 @@ class Styles:
         self.rows = read_csv(path, {"ID", "cluster", "style_primary", "template"}, encoding)
         self.by_id = {}
         for row in self.rows:
+            row.pop("song_id", None)  # Legacy caption catalogues are reusable too.
             row["cluster"] = canonical_root(row["cluster"])
             if not row["ID"] or row["ID"] in self.by_id:
                 raise ValueError("styles.csv contains a missing or duplicate template ID")

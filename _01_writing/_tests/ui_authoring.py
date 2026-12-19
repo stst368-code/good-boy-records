@@ -18,7 +18,7 @@ from _gbr_writing.authoring import compose
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);args=parser.parse_args()
     fixture=test_writing.app.__wrapped__();f,w=next(fixture);test_authoring.setup(f)
-    (f.root/'_01_writing/_references/_minimax_templates/base.txt').write_text(compose({'vocal_style':'A gentle reference delivery','basic':'Driving guitars'}))
+    (f.root/'_01_writing/_references/_minimax_templates/base.txt').write_text(compose({'vocal_style':'A gentle reference delivery','primary':'Acoustic guitar and piano.','basic':'BPM is 115. Driving guitars'}))
     server=uvicorn.Server(uvicorn.Config(f.app,host='127.0.0.1',port=18773,log_level='error',loop='_review.server_loop:create_loop'))
     thread=threading.Thread(target=server.run,daemon=True);thread.start()
     try:
@@ -51,54 +51,70 @@ def main():
             written=test_authoring.YamlDocument((f.built/'_yaml/my-écho-song__v2.yaml').read_bytes()).values
             assert written['language']=='en, ro' and '{ro} BUNĂ ZIUA' in written['lyrics']
             page.locator('#writingMode1').click();page.locator('#captionCluster').select_option('Rock');page.locator('#captionVersion').fill('Punk')
-            pick=page.get_by_label('Vocal Style reference',exact=True);pick.focus()
-            page.wait_for_function("()=>document.querySelector('[aria-label=\"Vocal Style reference\"]').options.length>1")
-            pick.select_option('0');assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery'
-            page.locator('#caption-vocal_style').fill('A gentle reference delivery, edited');page.locator('#captionSong').select_option('900000002');page.locator('#captionSave').click()
-            page.wait_for_function("()=>document.getElementById('captionStatus').textContent.startsWith('Saved custom caption:')")
-            assert 'rock-punk-2' in page.locator('#captionStatus').text_content()
-            custom=f.root/'_01_writing/_references/_custom_templates/rock-punk-2.txt'
-            assert 'edited' in custom.read_text() and f.source.read_bytes()==f.original
-            original_caption=custom.read_text()
-            page.get_by_text('Caption library and versions',exact=True).click()
-            page.locator('#captionLibraryTree .catalogue-parent[data-parent="Rock"] button').click()
-            row=page.locator('#captionLibraryTree [data-selection-key="rock-punk-2"]')
-            row.locator('td:nth-child(2) button').click()
-            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery, edited')")
-            assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery, edited'
-            page.locator('#workersButton').click();page.locator('#workerSettingsDialog').wait_for(state='visible')
-            page.get_by_role('tab',name='All workers',exact=True).click()
-            assert page.locator('#workerOverview').is_visible()
-            page.get_by_role('tab',name='RunPod',exact=True).click()
-            assert page.locator('#runpodAccount').is_visible()
-            page.locator('#workersClose').click()
-            assert page.locator('#captionSong').input_value()=='900000002'
-            page.locator('#caption-vocal_style').fill('Revised using the section box')
-            assert 'Vocal Style: Revised using the section box' in page.locator('#captionLibraryText').input_value()
+            assert page.locator('#captionCluster').is_disabled() and page.locator('#captionSong').count()==0
             full=page.locator('#captionLibraryText')
-            full.fill(full.input_value().replace('Revised using the section box','Revised in the full text'))
-            assert page.locator('#caption-vocal_style').input_value()=='Revised in the full text'
+            page.locator('#cdTempo').select_option('range')
+            page.get_by_label('Minimum BPM',exact=True).fill('105')
+            page.get_by_label('Maximum BPM',exact=True).fill('125')
+            page.get_by_label('Key',exact=True).select_option('D')
+            page.get_by_label('Scale',exact=True).select_option('minor')
+            page.get_by_label('Add primary instrument',exact=True).select_option(index=1)
+            page.get_by_label('Add secondary instrument',exact=True).select_option(index=2)
+            page.get_by_role('button',name='Move Instrument 2 up').click()
+            page.get_by_role('button',name='+ Add voice').click()
+            page.get_by_label('Vocal direction',exact=True).fill('A gentle reference delivery')
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery')")
+            assert '105–125 BPM' in full.input_value() and 'D minor' in full.input_value()
+            full.fill(full.input_value().replace('A gentle reference delivery','A gentle reference delivery, edited'))
+            page.locator('#captionSave').click()
+            page.wait_for_function("()=>document.getElementById('captionStatus').textContent.includes('rock-punk-2')")
+            custom=f.root/'_01_writing/_references/_custom_templates/rock-punk-2.txt'
+            original_caption=custom.read_text()
+            assert 'delivery, edited' in original_caption
+            page.locator('#captionClear').click()
+            page.locator('#captionOrigin').select_option('custom')
+            page.locator('#cdBrowse').click()
+            page.locator('#captionLibrarySearch').fill('rock-punk-2')
+            page.locator('#captionLibraryTree [data-selection-key="rock-punk-2"] button').last.click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('delivery, edited')")
+            assert page.get_by_label('Minimum BPM',exact=True).input_value()=='105'
+            assert page.get_by_label('Layer',exact=True).first.input_value()=='secondary'
+            page.get_by_label('Maximum BPM',exact=True).fill('127')
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('105–127 BPM')")
+            assert 'delivery, edited' in full.input_value()
             page.locator('#captionSaveRevision').click()
             page.wait_for_function("()=>document.getElementById('captionStatus').textContent==='Saved revision.'")
-            assert 'Revised in the full text' in custom.read_text()
-            row.get_by_role('button',name='Versions of ',exact=False).click()
-            versions=page.locator('#captionLibraryTree [data-version-of="rock-punk-2"]')
-            page.wait_for_function('()=>document.querySelectorAll(\'#captionLibraryTree [data-version-of="rock-punk-2"]\').length===2')
-            assert versions.count()==2
-            versions.get_by_role('button',name='Saved ',exact=False).click()
-            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('A gentle reference delivery, edited')")
-            assert page.locator('#captionLibraryText').input_value()==original_caption
-            assert page.locator('#caption-vocal_style').input_value()=='A gentle reference delivery, edited'
+            page.locator('#captionLibraryRevision').select_option(index=1)
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('105–125 BPM')")
+            assert full.input_value()==original_caption
             for width,height in [(1440,900),(3840,2160),(390,844)]:
                 page.set_viewport_size({'width':width,'height':height})
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
-                for index in (0,1,2):
-                    page.locator('#writingMode'+str(index)).click()
-                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,index)
-                page.locator('#writeLanguage').fill('en, ro')
-                assert page.locator('#writeLanguage').input_value()=='en, ro'
+            page.get_by_role('button',name='Preview & save').click()
+            assert full.is_visible()
+            page.set_viewport_size({'width':1440,'height':900})
+            page.locator('#captionClear').click()
+            page.locator('#captionOrigin').select_option('official')
+            page.locator('#cdBrowse').click()
+            page.locator('#captionLibrarySearch').fill('base')
+            page.locator('#captionLibraryTree [data-selection-key="base"] button').last.click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('Driving guitars')")
+            assert page.locator('#captionSaveRevision').is_hidden()
+            assert page.get_by_label('BPM',exact=True).input_value()=='115'
+            page.locator('#generationTab').click()
+            page.get_by_role('searchbox',name='Find captions',exact=True).fill('rock-punk-2')
+            page.locator('#genCaptionClusters [data-selection-key="rock-punk-2"] button').last.click()
+            page.wait_for_function("()=>document.getElementById('captionLibraryText').value.includes('105–127 BPM')")
+            assert page.locator('#writingCaptions').is_visible()
+            full.fill(full.input_value().replace('105–127 BPM','A restless pulse'))
+            page.get_by_label('Maximum BPM',exact=True).fill('132')
+            page.wait_for_selector('#cdConflict')
+            assert page.locator('#captionSaveRevision').is_disabled()
+            assert 'A restless pulse' in full.input_value()
+            page.locator('#cdKeep').click()
+            assert page.locator('#captionSaveRevision').is_enabled()
             assert not errors,errors
-            browser.close();print(json.dumps({'base_and_variant':'passed','editable_caption_reference_and_link':'passed','1440_3840_390_layout':'passed','js_errors':errors}))
+            browser.close();print(json.dumps({'base_and_variant':'passed','reusable_caption_designer':'passed','1440_3840_390_layout':'passed','js_errors':errors}))
     finally:
         server.should_exit=True;thread.join(timeout=10)
         try:next(fixture)

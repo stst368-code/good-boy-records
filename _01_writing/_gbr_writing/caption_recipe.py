@@ -1,10 +1,11 @@
 """Validated, ordered designer input and a deterministic MiniMax text preview."""
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .caption_components import evidence, library
-from .caption_fields import LABELS, compose
+from .caption_fields import LABELS, SECTIONS, compose, split_caption
 
 
 class Model(BaseModel):
@@ -59,6 +60,9 @@ class Passage(Model):
 
 
 class Recipe(Model):
+    # Preserve whitespace in imported documents, including the final newline.
+    model_config = ConfigDict(str_strip_whitespace=False)
+    source_text: str = Field(default='', max_length=200000)
     schema_version: Literal[1] = 1
     root: str = Field(min_length=1, max_length=500)
     tempo: Tempo | None = None
@@ -78,10 +82,17 @@ class Recipe(Model):
     phrases: dict[str, Ids] = Field(default_factory=dict, max_length=11)
     notes: dict[str, Note] = Field(default_factory=dict, max_length=11)
 
+    @model_validator(mode='before')
+    @classmethod
+    def seed_settings(cls, data):
+        if isinstance(data, dict) and isinstance(data.get('source_text'), str) and data['source_text']:
+            return {**imported_settings(data['source_text']), **data}
+        return data
+
     @model_validator(mode='after')
     def check_structure(self):
-        fields = set(self.phrases) | set(self.notes)
-        if fields - (set(LABELS) - {'basic'}):
+        fields = {k for k,v in (*self.phrases.items(), *self.notes.items()) if v}
+        if (set(self.phrases) | set(self.notes)) - (set(LABELS) - {'basic'}):
             raise ValueError('Basic attributes are derived from the root and musical settings')
         if self.instrumental and (self.singers or self.backing or fields & {'timbre','harmony','vocal_style','vocal_fx'}):
             raise ValueError('Instrumental captions cannot contain vocal parts')
@@ -91,7 +102,77 @@ class Recipe(Model):
         return self
 
 
-def render(folder, recipe):
+# Only lift unambiguous controls out of existing prose. Keep the rest verbatim.
+BASIC = re.compile(r'(?im)^[ \t#]*(?:\d+[.)]?\s+)?Basic Attributes[ \t]*:[^\r\n]*')
+TEMPO = re.compile(r'\bbpm is (\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\b|\b(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))? bpm\b', re.I)
+TONALITY = re.compile(r'\b(?:key is )?([A-G][b#]?)(?:, and scale is)? (major|minor)\b', re.I)
+METER = re.compile(r'\b(?:[2-9]|1[012])/(?:2|4|8|16)\b')
+
+
+def imported_settings(text):
+    match = BASIC.search(text)
+    line = match[0] if match else ''
+    settings = {}
+    tempo = TEMPO.search(line)
+    if tempo:
+        bpm = int(tempo[1] or tempo[3])
+        upper = int(tempo[2] or tempo[4] or 0)
+        if bpm and (not upper or upper > bpm):
+            settings['tempo'] = dict(mode='range' if upper else 'fixed', bpm=bpm, upper=upper or None)
+    key = TONALITY.search(line)
+    if key:
+        settings.update(key=key[1].capitalize(), scale=key[2].lower())
+    meter = METER.search(line)
+    if meter:
+        settings['meter'] = meter[0]
+    return settings
+
+
+def extend_source(recipe, fields):
+    text = recipe.source_text
+    original = imported_settings(text)
+    if recipe.instrumental:
+        # Switching back to vocals restores the original block from source_text.
+        text = re.sub(r'(?ims)(^[ \t#]*Vocal Details:?[ \t]*\r?\n).*?(?=^[ \t#]*Arrangement:?[ \t]*\r?$)',
+                      r'\1', text, count=1)
+    additions = dict(fields)
+    basic = [fields['basic']] if recipe.styles else []
+    tempo = recipe.tempo
+    settings = recipe.model_dump()
+    for keys, pattern, value in [
+        (('tempo',), TEMPO, (f'{tempo.bpm}–{tempo.upper} BPM' if tempo.upper else f'{tempo.bpm} BPM') if tempo else ''),
+        (('key', 'scale'), TONALITY, ' '.join(filter(None, [recipe.key, recipe.scale]))),
+        (('meter',), METER, recipe.meter or ''),
+    ]:
+        if all(original.get(k) == settings[k] for k in keys):
+            continue
+        if keys[0] in original:
+            text = BASIC.sub(lambda line: pattern.sub(value, line[0], count=1), text, count=1)
+        elif value:
+            basic.append(value + '.')
+    additions['basic'] = ' '.join(basic)
+    newline = '\r\n' if '\r\n' in text else '\n'
+    for heading, items in SECTIONS:
+        for key, label in items:
+            extra = additions[key]
+            if not extra:
+                continue
+            # Append at the recognised label, without rebuilding unknown paragraphs.
+            line = re.search(r'(?im)^[ \t#]*(?:(?:\d+|[AB])[.)]?[ \t]+)?' +
+                             re.escape(label) + r'[ \t]*:[^\r\n]*', text)
+            if line:
+                at = line.end()
+                text = text[:at] + ' ' + extra + text[at:]
+            else:
+                marker = re.search(r'(?im)^[ \t#]*' + re.escape(heading) + r':?[ \t]*(?=\r?$)', text)
+                if not marker:
+                    raise ValueError('Missing caption heading ' + heading)
+                at = marker.end()
+                text = text[:at] + newline + label + ': ' + extra + text[at:]
+    return text
+
+
+def render(folder, recipe, edited_caption=None):
     # The source filter affects discovery only. Existing selections can mix both.
     data = library(folder, recipe.root)
     selected = {}
@@ -116,12 +197,12 @@ def render(folder, recipe):
             parts[key].append(text if text.endswith(('.', '!', '?')) else text + '.')
 
     put('basic', ' / '.join(filter(None, [recipe.root, labels(recipe.styles, 'style')])))
-    if recipe.tempo:
+    if recipe.tempo and not recipe.source_text:
         tempo = recipe.tempo
         put('basic', f'{tempo.bpm}–{tempo.upper} BPM' if tempo.upper else f'{tempo.bpm} BPM')
-    if recipe.key or recipe.scale:
+    if not recipe.source_text and (recipe.key or recipe.scale):
         put('basic', ' '.join(filter(None, [recipe.key, recipe.scale])))
-    if recipe.meter:
+    if recipe.meter and not recipe.source_text:
         put('basic', recipe.meter + ' time')
     if recipe.moods:
         arc = [label(i, 'mood') for i in recipe.moods]
@@ -165,7 +246,13 @@ def render(folder, recipe):
     for key, text in recipe.notes.items():
         put(key, text)
     fields = {k: ' '.join(values) for k, values in parts.items()}
-    caption = compose(fields)
+    caption = extend_source(recipe, fields) if recipe.source_text else compose(fields)
+    if edited_caption is not None:
+        if not edited_caption.strip():
+            raise ValueError('Caption cannot be empty')
+        caption = edited_caption
+    if recipe.source_text or edited_caption is not None:
+        fields = split_caption(caption)
     if len(caption) > 200000:
         raise ValueError('Caption exceeds 200,000 characters')
     return {'recipe': recipe.model_dump(mode='json'), 'selected': selected, 'caption': caption,

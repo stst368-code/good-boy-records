@@ -105,27 +105,41 @@ def test_caption_reference_sections_remain_editable_and_custom_pool_has_unique_n
     second=post(f,'captions',caption());third=post(f,'captions',caption())
     assert second['id']=='rock-punk-3' and third['id']=='rock-punk-4'
     styles=Styles(f.root/'_01_writing/_references/styles.csv');row=styles.by_id[first['id']]
-    assert row['template_source']=='custom' and row['version']=='Punk-2' and not row['song_id']
+    assert row['template_source']=='custom' and row['version']=='Punk-2' and 'song_id' not in row
     assert Path(first['path']).parent.name=='_custom_templates'
     saved=split_caption(Path(first['path']).read_text());assert saved['vocal_style'].endswith('edited') and saved['primary']=='Bright guitars'
     assert path.read_bytes()==before and f.source.read_bytes()==f.original
     assert not list(f.root.rglob('*.tmp'))
 
 
-def test_caption_optional_version_and_song_link_are_persisted_and_enforced(app):
+def test_caption_links_are_retired_without_renaming_templates(app):
+    from _gbr_writing.service import unlink_caption_catalogue
+    from _gbr_generation.planner import preflight
     f,w=app
-    first=post(f,'captions',caption(version='',song_id='900000001'))
+    first=post(f,'captions',caption(version=''))
     second=post(f,'captions',caption(version=''))
     assert first['id']=='rock' and second['id']=='rock-2'
-    styles=Styles(f.root/'_01_writing/_references/styles.csv')
-    assert styles.by_id[first['id']]['song_id']=='900000001'
-    templates=f.client.get('/api/generation/templates').json()['templates']
-    assert next(row for row in templates if row['id']==first['id'])['song_id']=='900000001'
-    from _gbr_generation.planner import preflight
+    folder=f.root/'_01_writing/_references'
+    path=folder/'styles.csv'
+    rows=path.read_text().splitlines()
+    path.write_text('\n'.join([rows[0]+',song_id',*(r+',900000001' for r in rows[1:])])+'\n')
+    old=path.read_bytes()
+    styles=Styles(path)
+    assert 'song_id' not in styles.by_id[first['id']]
     selected=Catalogue(f.built).select(all_inputs=True)[0]
     selected.song_id='999'
-    checked=preflight([selected],{'template_id':first['id'],'batch':{'cluster':'Rock','style':'Rock'}},styles,f.root/'_01_writing/_references',require_parameters=False)
-    assert any('linked to another song' in issue.message for issue in checked[0].issues)
+    checked=preflight([selected],{'template_id':first['id'],'field_precedence':{'caption':['yaml','template']},'batch':{'cluster':'Rock','style':'Rock'}},styles,folder,require_parameters=False)
+    assert checked[0].template['id']==first['id']
+    route='/api/writing/caption-library/'+first['id']
+    before=f.client.get(route).json()
+    unlink_caption_catalogue(folder)
+    unlink_caption_catalogue(folder)
+    assert f.client.get(route).json()==before
+    assert next((folder/'.caption-history').glob('before-unlink-*.csv')).read_bytes()==old
+    assert 'song_id' not in path.read_text().splitlines()[0]
+    templates=f.client.get('/api/generation/templates').json()['templates']
+    assert all('song_id' not in row for row in templates)
+    assert f.client.post('/api/writing/captions',headers=f.headers,json=caption(song_id='1')).status_code==422
 
 
 @pytest.mark.parametrize('changes',[{'title':'   '},{'lyrics':'\n\n'},{'album_name':'','album_position':2},{'album_position':0},{'title':'../oops'}])
@@ -292,3 +306,61 @@ def test_roster_archive_preserves_track_credits_and_blocks_new_assignments(app):
     response = f.client.post('/api/releases/roster/archive', json={**artist, 'archived': False}, headers=f.headers)
     assert response.is_success, response.text
     assert writing.credits.checked('gbr', ['doja']) == ('gbr', ['doja'])
+
+def test_designer_mixed_sources_preserves_text_and_history(app):
+    f,w=app
+    folder=f.root/'_01_writing/_references'
+    path=folder/'_minimax_templates/base.txt'
+    original=compose({'basic':'BPM is 118. key is D, and scale is minor. Swing.',
+                      'primary':'Acoustic guitar.\nAn unusual, unclassified sound.',
+                      'timbre':'Warm female voice.'})
+    path.write_text(original)
+    custom=post(f,'captions',caption(version='Band',fields={'primary':'Piano and drums.'}))
+    def get(url,**kwargs):
+        response=f.client.get('/api/writing/'+url,params=kwargs)
+        assert response.status_code==200,response.text
+        return response.json()
+    official=get('caption-library/base')
+    assert official['metadata']['source']=='official'
+    assert get('caption-library/'+custom['id'])['metadata']['source']=='custom'
+    assert official['settings']['tempo']['bpm']==118
+    assert get('caption-roots')['roots']==[{'root':'Rock','custom':1,'official':1}]
+    def palette(source):
+        return {item['id']:item for item in get('caption-palette',root='Rock',source=source)}
+    a,b=palette('official'),palette('custom')
+    assert set(palette('both'))==set(a)|set(b)
+    assert all(v['sources']==['official'] for v in a.values())
+    assert all(v['sources']==['custom'] for v in b.values())
+    guitar=next(i for i,v in a.items() if v['kind']=='instrument')
+    piano=next(i for i,v in b.items() if v['kind']=='instrument')
+    recipe={'root':'Rock','source_text':original,**official['settings']}
+    assert post(f,'caption-recipes/preview',recipe)['caption']==original
+    raw={'root':'Rock','source_text':original}
+    assert post(f,'caption-recipes/preview',raw)['caption']==original
+    instrumental=post(f,'caption-recipes/preview',{**raw,'instrumental':True})
+    assert 'Warm female voice' not in instrumental['caption'] and 'Instrumental throughout' in instrumental['caption']
+    assert instrumental['recipe']['source_text']==original
+    assert post(f,'caption-recipes/preview',{**instrumental['recipe'],'instrumental':False})['caption']==original
+    recipe.update(tempo={'mode':'range','bpm':120,'upper':128},
+                  instruments=[{'role':'primary','instrument':guitar},{'role':'secondary','instrument':piano}])
+    preview=post(f,'caption-recipes/preview',recipe)
+    assert '120–128 BPM' in preview['caption'] and '118' not in preview['caption']
+    assert 'An unusual, unclassified sound.' in preview['caption']
+    assert set(preview['selected'])=={guitar,piano}
+    edited=preview['caption'].replace('Warm female voice.', 'Warm, clear female voice.')
+    body={'request_id':uuid.uuid4().hex,'version':'Mixed','recipe':recipe,'edited_caption':edited}
+    saved=post(f,'caption-recipes',body)
+    assert post(f,'caption-recipes',body)['id']==saved['id']
+    url='caption-library/'+saved['id']
+    current=get(url)
+    assert current['caption']==edited and current['designer']['recipe']['tempo']['upper']==128
+    assert path.read_text()==original
+    updated=post(f,'caption-recipes/'+saved['id'],{'expected':current['current'],'recipe':recipe,
+                                                 'edited_caption':edited+'Extra direction.\n'})
+    assert updated['current']!=current['current']
+    assert get(url,revision=current['current'])['designer']==current['designer']
+    assert get(url,revision=current['current'])['caption']==edited
+    for url,edits in [('caption-recipes/base',{'recipe':recipe}),('caption-library/base',{'caption':edited})]:
+        response=f.client.post('/api/writing/'+url,headers=f.headers,json={'expected':official['current'],**edits})
+        assert response.status_code==400
+    assert path.read_text()==original

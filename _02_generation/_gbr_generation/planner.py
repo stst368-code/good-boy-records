@@ -132,14 +132,15 @@ def preflight(inputs, specification, styles=None, template_root=None, require_pa
                         issues.append(Issue("unknown_style_pair", "cluster/style is absent from styles.csv"))
                 if specification.get("template_id") or not values.get("caption") and cluster and style and styles is not None:
                     row = styles.choose(cluster, style, specification.get("template_id"))
-                    if row.get('song_id') and str(row['song_id'])!=str(item.song_id):
-                        raise ValueError('This caption is linked to another song; choose an unlinked caption or one linked to this song')
                     if template_root is None:
                         raise ValueError("Template selection requires --template-root")
                     caption, template = read_caption(row, template_root)
                     mix_id = specification.get("caption_mix_partner")
                     if mix_id:
-                        partner_caption, partner = read_caption(styles.by_id[mix_id], template_root)
+                        partner_row = styles.by_id.get(mix_id)
+                        if not partner_row or partner_row['cluster'] != row['cluster']:
+                            raise ValueError('Choose a mix partner from the same caption root')
+                        partner_caption, partner = read_caption(partner_row, template_root)
                         caption = mix_caption(caption, partner_caption)
                         template["mixed_with"] = partner
                     values, provenance = resolve(document, specification, {

@@ -51,7 +51,7 @@ def execution_options(specification):
 
 
 def resolve(document, specification, template=None, freeze=False):
-    allowed = set(SOURCES) | {"precedence", "field_precedence", "template_id", "parent_review_generation_id", "request_id",
+    allowed = set(SOURCES) | {"precedence", "field_precedence", "template_id", "caption_mix_partner", "parent_review_generation_id", "request_id",
                               "execution", "model_revision", "experiments", "purpose", "experiment_label", "cloud_review_origin"}
     unknown = set(specification) - allowed
     if unknown or "yaml" in specification or "template" in specification:

@@ -68,7 +68,7 @@ def test_caption_history_uses_exact_legacy_ids_recording_ranks_and_group_aggrega
     assert not db.all('PRAGMA foreign_key_check')
 
 
-def test_track_without_eligible_song_linked_captions_does_not_block_other_tracks(studio):
+def test_legacy_song_link_does_not_restrict_the_random_pool(studio):
     import csv
     refs=setup_templates(studio,groups=1,sets=1)
     (refs/'styles.csv').write_text('ID,cluster,style_primary,template,song_id\ng0s0,Group 0,Punk,g0s0.txt,900000001\n')
@@ -79,10 +79,21 @@ def test_track_without_eligible_song_linked_captions_does_not_block_other_tracks
     with catalogue.open('a',newline='') as handle:
         csv.DictWriter(handle,fieldnames=fields).writerow({**row,'song_id':'900000002','filename':'_yaml/other.yaml'})
     result=studio.preview(caption_mode='random',caption_groups=5,caption_count=5)
-    assert result['ready']==1 and result['invalid']==0 and result['generation_count']==1
-    assert result['caption_skipped']==[str(other)]
+    assert result['ready']==2 and result['invalid']==0 and result['generation_count']==2
+    assert result['caption_skipped']==[]
     response=studio.client.post('/api/generation/start',headers=studio.headers,json={'token':result['token']});response.raise_for_status()
     assert len(studio.launched)==1
+
+
+def test_mixed_captions_use_both_templates_even_with_retired_links(studio):
+    refs=setup_templates(studio,groups=1,sets=2)
+    (refs/'styles.csv').write_text('ID,cluster,style_primary,template,song_id\ng0s0,Rock,Punk,g0s0.txt,88\ng0s1,Rock,Punk,g0s1.txt,99\n')
+    for key in ('g0s0','g0s1'):
+        (refs/(key+'.txt')).write_text(f'Global Metadata\n{key}\nVocal Details\n{key}\nArrangement\n{key}\n')
+    result=studio.preview(caption_mode='mix',caption_groups=1,caption_count=1)
+    assert result['ready']==1 and result['invalid']==0
+    run=planned(studio,result)[0]
+    assert all(key in run['effective']['caption'] for key in ('g0s0','g0s1'))
 
 
 def test_review_only_database_without_native_provenance_can_still_show_captions(studio):

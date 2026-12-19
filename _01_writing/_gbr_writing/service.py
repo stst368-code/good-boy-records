@@ -109,6 +109,42 @@ def csv_bytes(original, row, replace_filename=None):
     return bom + handle.getvalue().encode('utf8')
 
 
+def unlink_caption_catalogue(folder):
+    """Remove the obsolete template constraint, keeping every ID and revision path."""
+    path = folder / 'styles.csv'
+    if not path.exists():
+        return
+    original = path.read_bytes()
+    reader = csv.DictReader(io.StringIO(original.decode('utf-8-sig'), newline=''))
+    if 'song_id' not in (reader.fieldnames or []):
+        return
+    names = [name for name in reader.fieldnames if name != 'song_id']
+    if len(set(reader.fieldnames)) != len(names) + 1 or 'ID' not in names:
+        raise ValueError('Check the styles.csv header before migrating captions')
+    out = io.StringIO(newline='')
+    writer = csv.DictWriter(out, names, lineterminator='\r\n' if b'\r\n' in original else '\n')
+    writer.writeheader()
+    for row in reader:
+        row.pop('song_id')
+        if None in row or None in row.values():
+            raise ValueError('Incomplete styles.csv row. The catalogue was left intact.')
+        writer.writerow(row)
+    history = folder / '.caption-history'
+    history.mkdir(exist_ok=True)
+    backup = history / ('before-unlink-' + sha(original) + '.csv')
+    if not backup.exists():
+        backup.write_bytes(original)
+    if backup.read_bytes() != original or path.read_bytes() != original:
+        raise Conflict('Caption catalogue changed during migration')
+    temp = path.with_name('.styles.' + uuid.uuid4().hex + '.tmp')
+    try:
+        bom = b'\xef\xbb\xbf' if original.startswith(b'\xef\xbb\xbf') else b''
+        temp.write_bytes(bom + out.getvalue().encode('utf8'))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 class WritingService:
     def __init__(self, root, review):
         self.root, self.review = Path(root), review
@@ -118,6 +154,14 @@ class WritingService:
         if self.ready:
             with review.db.transaction() as connection:
                 connection.executescript((Path(__file__).resolve().parents[2]/'_98_database/_gbr_database/writing.sql').read_text(encoding="utf-8"))
+            folder = self.root / '_01_writing/_references'
+            with gpu_lock('gbr-caption-catalogue:' + str(folder.resolve())):
+                # An interrupted publication still needs the old catalogue checksum.
+                path = folder / 'styles.csv'
+                if path.exists() and b'song_id' in path.read_bytes().split(b'\n', 1)[0] and not review.db.one("""SELECT 1
+                    FROM writing_tasks, json_each(result_json, '$.caption_templates') t
+                    WHERE json_extract(t.value,'$.complete')=0 LIMIT 1"""):
+                    unlink_caption_catalogue(folder)
             with gpu_lock('gbr-writing-catalogue:'+str(self.built.resolve())):
                 # Pending writes still refer to the old CSV bytes and can finish first.
                 if not review.db.one("SELECT 1 FROM writing_tasks WHERE status='publishing' LIMIT 1"):
@@ -391,6 +435,7 @@ class WritingService:
                 path=(folder/row['template'].replace(chr(92),'/')).resolve()
                 if path.is_relative_to(folder.resolve()) and path.is_file():current=sha(path.read_bytes())
             captions.append(dict(id=row['ID'],cluster=row['cluster'],style=row['style_primary'],
+                                 source='official' if row.get('template_source')=='minimax' else 'custom',
                                  version=row.get('version') or row.get('template_version'),
                                  version_count=1+sum(item.stem!=current for item in versions),version_key=current))
         return {'captions':captions}
@@ -409,13 +454,13 @@ class WritingService:
             current = sha(raw)
             if replacement is not None and expected != current:
                 raise Conflict('Caption changed. Reload it before saving.')
+            if replacement is not None and row.get('template_source') == 'minimax':
+                raise ValueError('Save a custom copy of an official template')
             if designer is not None:
                 if designer['recipe']['root'] != row['cluster']:
                     raise ValueError('A caption revision must keep its original root')
-                if not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                if not designer['recipe'].get('source_text') and not any(v for k, v in designer['fields'].items() if k != 'basic'):
                     raise ValueError('Add musical detail before saving the recipe')
-                if row.get('template_source') == 'minimax':
-                    raise ValueError('Save a custom copy of an official template')
                 if replacement.encode('utf-8') == raw:
                     raise ValueError('Caption text is unchanged')
             if replacement is not None and replacement.encode('utf-8') != raw:
@@ -443,12 +488,14 @@ class WritingService:
                 raw = snapshot.read_bytes()
             from _gbr_database.caption_notes import notes
             design = history / ((revision or current) + '.json')
-            return {'designer': read_design(design),
+            from .caption_recipe import imported_settings
+            caption = raw.decode('utf-8-sig')
+            return {'designer': read_design(design), 'settings': imported_settings(caption),
                     'id':identifier,'current':current,'revision':revision or current,
-                    'caption':raw.decode('utf-8-sig'),'note':notes(self.review.db).get((identifier,revision or current),''),
+                    'caption':caption,'note':notes(self.review.db).get((identifier,revision or current),''),
                     'metadata':{'cluster':row['cluster'],'version':row.get('version') or row.get('template_version') or
                                 ('' if row.get('template_source')=='custom' and row['style_primary']==row['cluster'] else row['style_primary']),
-                                'song_id':row.get('song_id') or ''},
+                                'source':'official' if row.get('template_source')=='minimax' else 'custom'},
                     'versions':[{'id':item.stem,'saved_at':item.stat().st_mtime}
                                 for item in versions if item.stem != current]}
 
@@ -468,6 +515,12 @@ class WritingService:
             values = YamlDocument(task['result_yaml']).values;caption = values.get('caption') or ''
             validate_template_format(caption,source)
             if not values.get('cluster') or not values.get('style'):raise ValueError('Set cluster and style on this draft before saving a template')
+            extra = {k:v for k,v in (extra or {}).items() if k != 'song_id'}
+            designer = json.loads(task['request_json']).get('designer')
+            if designer:
+                # The YAML draft can normalise newlines. Publish the exact preview.
+                caption = designer['caption']
+                validate_template_format(caption, source)
             details = json.loads(task['result_json']);plans = details.setdefault('caption_templates',{})
             plan = plans.get(template_id)
             if plan and plan.get('complete'):
@@ -500,7 +553,6 @@ class WritingService:
             raw = plan['caption'].encode();after = plan['after_csv'].encode()
             if sha(catalogue.read_bytes()) not in {plan['before_sha'],sha(after)}:raise Conflict('Style catalogue changed during publication; retained for inspection')
             if target.exists() and target.read_bytes() != raw:raise Conflict('Caption template file changed; it was not overwritten')
-            designer = json.loads(task['request_json']).get('designer')
             save_design(folder, template_id, plan['caption_sha256'], designer)
             temporary = target.with_name('.'+target.name+'.'+identifier+'.tmp')
             try:

@@ -185,19 +185,15 @@ class Authoring:
             designer = None
             if 'recipe' in request:
                 recipe = Recipe.model_validate(request['recipe'])
-                designer = render(folder, recipe)
+                designer = render(folder, recipe, request.get('edited_caption'))
                 cluster, caption = recipe.root, designer['caption']
-                if not any(v for k, v in designer['fields'].items() if k != 'basic'):
+                if not recipe.source_text and not any(v for k, v in designer['fields'].items() if k != 'basic'):
                     raise ValueError('Add musical detail before saving the recipe')
             else:
                 cluster = request['cluster'].strip()
                 caption = compose(request['fields'])
             version=request.get('version','').strip()
             if not cluster or not title_key(cluster):raise ValueError('A cluster is required')
-            song=str(identifier(request['song_id'])) if request.get('song_id') else ''
-            if song:
-                masters=[r for r in self.w.catalogue()['inputs'] if r['variant_id']=='1' and r['song_id']==song]
-                if len(masters)!=1:raise ValueError('Choose one registered song for the caption link')
             with gpu_lock('gbr-caption-catalogue:'+str(folder.resolve())):
                 rows=Styles(folder/'styles.csv').rows
                 if cluster not in {r['cluster'] for r in rows}:
@@ -218,7 +214,7 @@ class Authoring:
                 used={r['ID'] for r in rows}
                 while candidate in used or (folder/'_custom_templates'/(candidate+'.txt')).exists():
                     candidate=template_id+'-'+str(suffix);suffix+=1
-                extra={'version':chosen,'song_id':song}
+                extra={'version':chosen}
                 saved={'id':candidate,'extra':extra,'row':{'ID':candidate,'cluster':cluster,'style_primary':chosen or cluster,'template_source':'custom',**extra}}
                 self.draft(request,self.w.template,{'caption':caption,'cluster':cluster,'style':chosen or cluster},reviewer,extra={'caption_save':saved, 'designer':designer})
             return self.w.save_caption_template(request['request_id'],candidate,'custom',extra)

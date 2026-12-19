@@ -1,5 +1,4 @@
-// A read-only view of the same index used to resolve designer recipes.
-export function componentBrowser(panel,api,genre,origin){
+export function componentBrowser(panel,api,genre,origin,add){
   const filters=document.createElement('div');
   filters.className='caption-meta';
   filters.innerHTML=`<label>Browse<select><option value="">All components</option><option value="review">Needs review</option></select></label>
@@ -34,7 +33,7 @@ export function componentBrowser(panel,api,genre,origin){
   function entry(row){
     const details=document.createElement('details');
     const title=row.reason ? [row.reason,row.template,row.field] :
-      [row.label,human(row.kind),row.sources.join(' + '),row.occurrences+' examples'];
+      [row.label,human(row.kind),row.sources.join(' + '),row.occurrences+(row.occurrences===1?' example':' examples')];
     line(details,title.filter(Boolean).join(' · '),'summary');
     if(row.reason){
       if(row.terms)line(details,row.terms.join(', '),'strong');
@@ -51,6 +50,21 @@ export function componentBrowser(panel,api,genre,origin){
           for(const ref of result.items){
             line(details,[ref.template,ref.source,human(ref.field)].join(' · '),'small');
             line(details,ref.text);
+            if(ref.field!=='catalogue'){
+              const listen=button('Find rated takes',async()=>{
+                listen.disabled=true;
+                try{
+                  const data=await api('/writing/caption-auditions?'+new URLSearchParams({field:ref.field,template_id:ref.template}));
+                  listen.textContent=data.recordings.length?'Rated takes':'No rated takes available';
+                  for(const take of data.recordings){
+                    line(details,take.title+' · '+take.score+'/5','small');
+                    const audio=document.createElement('audio');audio.controls=true;audio.preload='none';
+                    audio.src=take.playback_url;details.append(audio);
+                  }
+                }catch(e){listen.textContent=e.message;listen.disabled=false;}
+              });
+              details.append(listen);
+            }
           }
           count+=result.items.length;
           if(count<result.total)details.append(more);
@@ -59,7 +73,13 @@ export function componentBrowser(panel,api,genre,origin){
       }
       details.ontoggle=()=>{if(details.open&&!count)show();};
     }
-    list.append(details);
+    const rowEl=document.createElement('div');rowEl.className='cd-result';
+    rowEl.append(details);
+    if(!row.reason){
+      const insert=button('+',()=>add(row));
+      insert.setAttribute('aria-label','Add '+row.label);rowEl.append(insert);
+    }
+    list.append(rowEl);
   }
   async function load(){
     const current=++serial;
@@ -87,5 +107,5 @@ export function componentBrowser(panel,api,genre,origin){
   }
   panel.ontoggle=refresh;kind.onchange=refresh;
   search.oninput=()=>{serial++;clearTimeout(timer);timer=setTimeout(refresh,200);};
-  return {refresh};
+  return {refresh,reset(){kind.value='';search.value='';refresh();}};
 }

@@ -492,6 +492,10 @@ const definition = {
   })],
   generation: ['/tools/generation/generation.js', generationCss, m=>m.initGeneration({
     api, toast, browse:openDirectory,
+    openCaption:async id=>{
+      await navigate('writing',state.source,{section:'captions'});
+      if(state.view==='writing')await tools.writing?.openCaption(id);
+    },
     configureWorkers: async pane=>(await loadTool('workers')).open(pane),
   })],
 };

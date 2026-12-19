@@ -213,7 +213,6 @@ def router(root, review_service, local):
             except (OSError,UnicodeError):continue
             rows.append({'id':row['ID'],'cluster':row['cluster'],'style':row['style_primary'],
                          'source':row.get('template_source'),'version':row.get('version') or row.get('template_version'),
-                         'song_id':row.get('song_id') or None,
                          'note':version_notes.get((row['ID'],hashlib.sha256(raw).hexdigest()),'')})
         from .caption_selection import caption_statistics
         stats=caption_statistics(review_service.db,catalogue,root)

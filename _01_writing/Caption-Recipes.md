@@ -1,12 +1,20 @@
 # Caption recipes and component library
 
-In Writing → Captions, choose a genre root. The root stays fixed until you clear the caption or open another one. The reference selectors and Component library follow that root and the Official, Custom or Both filter. Expand an entry to see its original context. Choose Needs review to inspect uncertain terms, additional layers or empty fields.
+In **Writing → Captions**, choose a genre root to start. The root locks for that caption. **New caption** lets you choose another. **Open caption** loads a catalogue entry or a past version in the same designer. Clicking a caption name in Generation also opens the designer. Existing generation jobs retain their frozen input.
 
-The current page still edits text. The recipe API is available for the visual editor. Saving through the existing text editor does not infer a recipe from the prose.
+1. Choose **Official**, **Custom** or **Both**. The filter changes the available choices and keeps your selections. Expand a component for examples and rated recordings. Choose **Needs review** to inspect uncertain matches.
+2. Set a fixed BPM or range, key, scale and metre. Add primary or secondary instruments, voices and arrangement sections. Use the arrows or drag a card heading to reorder cards within a group. Each passage can refer to instruments already selected.
+3. Use the library’s plus button to add a component. Voice attributes, playing techniques and grooves go to the last corresponding card. Use the selectors on a specific card for finer control. Original phrases go to the appropriate caption field.
+4. Review the full caption as you work. Direct edits survive changes to other lines. When changes overlap, compare the new render with your text and choose which to keep before saving. On phones, use **Preview & save** to jump to the text.
+5. Save a reusable custom caption or a revision. Official templates are read-only. Saving a copy keeps their source intact. To restore an older custom version, open it and save a revision. Version notes belong to the selected revision.
+
+When a caption has no saved recipe, Studio keeps the original wording and recognises explicit tempo, key, scale and metre settings. The cards show original wording and add new detail. Edit existing prose in the full caption. **Instrumental** replaces the vocal section with an instrumental direction after confirmation. Source text remains in the recipe.
+
+On first launch with a legacy caption catalogue, Studio copies the old index into the ignored `.caption-history` directory before removing the `song_id` column. Template IDs, paths, revision notes, text and recording history stay in place. An unfinished catalogue write defers the file migration. Generation ignores former restrictions immediately.
 
 ## Catalogue
 
-[Inventory by root](Caption-Inventory.md) records the initial extraction. Studio builds its live index on demand from `_references/styles.csv` and the complete source texts. It caches results by catalogue rows and file metadata. No migration or separate service is required. Only MiniMax rows count as official. Custom and locally generated templates share the Custom filter. A term can appear in both.
+[Inventory by root](Caption-Inventory.md) records the initial extraction. Studio builds its live index on demand from `_references/styles.csv` and the complete source texts. It caches results by catalogue rows and file metadata. Only MiniMax rows count as official. Custom and locally generated templates share the Custom filter. A term can appear in both.
 
 The extractor keeps the field and sentence, template ID, path, origin and revision for each occurrence. Matching is based on a vocabulary and rules for context. Unknown wording stays in the source text. Review flags are suggestions for editorial work, not corrections to the originals. To correct general recognition, edit `_gbr_writing/caption_terms.py` or the context rules in `caption_components.py`. Source edits refresh on the next lookup. Restart Studio after vocabulary changes.
 
@@ -25,6 +33,7 @@ All routes use the existing Studio writing access controls and the `/api/writing
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/caption-roots` | Current roots and template counts by source |
+| GET | `/caption-palette` | Return non-phrase choices for one root and source filter. |
 | GET | `/caption-components` | Require `root`. Accept `source=official\|custom\|both`, `q`, `kind`, `offset` and `limit`. The response includes available kinds and counts. |
 | GET | `/caption-components` | Add `component=<id>` for source examples or `review=true` for the review queue. |
 | POST | `/caption-recipes/preview` | Submit a recipe to get the three sections, field values, word count, empty fields and selected components. |
@@ -61,6 +70,8 @@ Example preview body using the folk catalogue
   }]
 }
 ```
+
+For existing prose supply `source_text` in the recipe. A save or revision can include `edited_caption` alongside `recipe` to store direct edits with the design.
 
 Use `phrases` to add original sentences under their own field names, for example IDs from `phrase.imagery` under `imagery`. Use `notes` for additional wording. Basic Attributes is generated from the structured settings. Preview leaves unspecified fields empty. It does not invent a complete arrangement.
 

@@ -75,18 +75,19 @@ class CaptionSave(Body):
     request_id: str = Field(pattern=r'^[a-f0-9]{32}$')
     cluster: str = Field(min_length=1,max_length=500)
     version: str = Field(default='',max_length=500)
-    song_id: str = Field(default='',max_length=30)
     fields: dict[str,str] = Field(max_length=12)
 
 class RecipeSave(Body):
     request_id: str = Field(pattern=r'^[a-f0-9]{32}$')
     version: str = Field(default='', max_length=500)
     recipe: Recipe
+    edited_caption: str | None = Field(default=None, min_length=1, max_length=200000)
 
 
 class RecipeRevision(Body):
     expected: str = Field(pattern=r'^[a-f0-9]{64}$')
     recipe: Recipe
+    edited_caption: str | None = Field(default=None, min_length=1, max_length=200000)
 
 
 class TrackCredits(Body):
@@ -137,22 +138,28 @@ def router(root, review, local, reviewer_id):
         file=service.credits.images/name
         if not file.is_file():raise HTTPException(404,'Profile image unavailable')
         return FileResponse(file)
-    references = service.root / '_01_writing/_references'
+    def references():
+        return service.root / '_01_writing/_references'
 
     @routes.get('/caption-roots')
     def caption_roots():
-        return {'roots': roots(references)}
+        return {'roots': roots(references())}
 
     @routes.get('/caption-components')
     def caption_components(root: str, source: Literal['official', 'custom', 'both'] = 'both',
                            kind: str = '', q: str = Query('', max_length=300),
                            offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200),
                            review: bool = False, component: str = ''):
-        return page(library(references, root, source), kind, q, offset, limit, review, component)
+        return page(library(references(), root, source), kind, q, offset, limit, review, component)
+
+    @routes.get('/caption-palette')
+    def palette(root: str, source: Literal['official', 'custom', 'both'] = 'both'):
+        data = library(references(), root, source)
+        return page(data, limit=len(data['components']))['items']
 
     @routes.post('/caption-recipes/preview')
     def preview_recipe(body: Recipe):
-        return render(references, body)
+        return render(references(), body)
 
     @routes.post('/caption-recipes')
     def save_recipe(body: RecipeSave, request: Request):
@@ -160,7 +167,7 @@ def router(root, review, local, reviewer_id):
 
     @routes.post('/caption-recipes/{identifier}')
     def revise_recipe(identifier: str, body: RecipeRevision):
-        preview = render(references, body.recipe)
+        preview = render(references(), body.recipe, body.edited_caption)
         return service.caption_revision(identifier, replacement=preview['caption'],
                                         expected=body.expected, designer=preview)
 

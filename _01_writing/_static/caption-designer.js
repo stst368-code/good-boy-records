@@ -1,0 +1,269 @@
+import {catalogueTable} from '/static/catalogue-table.js';
+import {componentBrowser} from './caption-components.js';
+import {paintCards,insertComponent} from './caption-cards.js';
+
+const blank=root=>({root,styles:[],moods:[],production:[],effects:[],backing:[],instruments:[],
+  singers:[],arrangement:[],phrases:{},notes:{},instrumental:false});
+const lf=text=>text.replace(/\r\n?/g,'\n');
+
+// Keep direct edits on untouched lines. Ask before replacing overlapping edits.
+export function mergePreview(previous,edited,next){
+  if(previous===edited||edited===next)return next;
+  if(previous===next)return edited;
+  const before=previous.split('\n'),after=next.split('\n'),lines=edited.split('\n');
+  if(before.length!==after.length)return null;
+  let pos=0;
+  for(let i=0;i<before.length;i++){
+    if(before[i]===after[i])continue;
+    const at=lines.indexOf(before[i],pos);
+    if(at<0||lines.lastIndexOf(before[i])!==at)return null;
+    lines[at]=after[i];pos=at+1;
+  }
+  return lines.join('\n');
+}
+
+export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
+  panel.innerHTML=`
+    <div class="generation-panel cd-head">
+      <div class="writing-heading"><h2>Caption designer</h2>
+        <div class="cd-actions"><button id="cdBrowse">Open caption</button><button id="captionClear">New caption</button></div></div>
+      <div class="cd-grid cd-setup">
+        <label>Genre root<select id="captionCluster" required><option value="">Choose a genre root…</option></select></label>
+        <label>Library<select id="captionOrigin"><option value="both">Both</option><option value="official">Official</option><option value="custom">Custom</option></select></label>
+        <label>Version name<input id="captionVersion" placeholder="Optional" maxlength="500" disabled></label>
+      </div>
+      <p id="cdHint" class="subtle">Choose a root to lock the genre and load its components, or open an existing caption.</p>
+      <div id="cdLibrary" hidden><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><div id="captionLibraryTree"></div></div>
+    </div>
+    <nav class="cd-jump" aria-label="Caption workspace" hidden>
+      <button data-jump="captionComponents">Components</button>
+      <button data-jump="captionSections">Cards</button>
+      <button data-jump="cdPreview">Preview &amp; save</button>
+    </nav>
+    <div class="cd-work" hidden>
+      <details id="captionComponents" class="generation-panel" open><summary>Component library</summary></details>
+      <div id="captionSections" class="cd-flow"></div>
+      <aside id="cdPreview" class="generation-panel cd-preview">
+        <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output></div>
+        <div id="cdRevision" hidden>
+          <label>Version<select id="captionLibraryRevision"></select></label>
+          <details><summary>Version note</summary><textarea aria-label="Version note" id="captionLibraryNote" rows="3" maxlength="2000"></textarea><button id="captionNoteSave">Save note</button></details>
+        </div>
+        <p id="cdState" class="subtle" role="status"></p>
+        <textarea id="captionLibraryText" aria-label="Full caption" rows="19" maxlength="200000" spellcheck="true"></textarea>
+        <div id="cdConflict" hidden><p>These changes overlap your text edits. Compare the new render before saving.</p>
+          <textarea readonly rows="8" aria-label="New render"></textarea>
+          <button id="cdKeep">Keep my text</button>
+        </div>
+        <div class="cd-actions"><button id="cdRecover" hidden>Use text without cards</button><button id="cdResetText" hidden>Use rendered text</button><button id="cdCopy">Copy caption</button></div>
+        <div class="cd-actions"><button class="primary" id="captionSave">Save custom caption</button>
+          <button id="captionSaveRevision" hidden>Save revision</button></div>
+      </aside>
+    </div>
+    <p role="status" id="captionStatus"></p>`;
+  const $=id=>panel.querySelector('#'+id);
+  const root=$('captionCluster'),origin=$('captionOrigin'),version=$('captionVersion'),work=panel.querySelector('.cd-work');
+  const full=$('captionLibraryText'),status=$('captionStatus'),state=$('cdState'),history=$('captionLibraryRevision');
+  const library=$('cdLibrary'),search=$('captionLibrarySearch'),note=$('captionLibraryNote'),save=$('captionSave'),revise=$('captionSaveRevision');
+  const conflict=$('cdConflict'),useRender=$('cdResetText');
+  for(const button of panel.querySelectorAll('button'))button.type='button';
+  let recipe=blank(''),opened=null,options,rows=null,choices=[],known={},requestId,dirty=false,busy=false;
+  let previewId=0,paletteId=0,libraryId=0,timer,rendered=null,valid=false,pending=false;
+  const endpoint=id=>'/writing/caption-library/'+encodeURIComponent(id);
+  function readable(message){
+    if(!message?.startsWith('['))return message;
+    try{return JSON.parse(message).map(e=>e.loc.slice(1).join(' · ')+' — '+e.msg).join(' ');}
+    catch{return message;}
+  }
+  function report(message){status.textContent=readable(message);toast(status.textContent);}
+  function mark(){dirty=true;requestId=null;status.textContent='';}
+  function permit(){
+    return !busy&&(!(dirty||note.value!==(opened?.note||''))||confirm('Discard unsaved caption or note changes?'));
+  }
+  function update(){
+    const official=opened?.metadata.source==='official';
+    const text=full.value;
+    $('cdRecover').hidden=valid||pending||!opened||!text.trim();
+    $('cdCount').textContent=(text.match(/\S+/g)||[]).length+' words';
+    const manual=rendered!==null&&text!==rendered;
+    useRender.hidden=!manual&&conflict.hidden;
+    save.disabled=revise.disabled=busy||!valid||pending||!conflict.hidden||!text.trim();
+    revise.hidden=!opened||official;
+    save.textContent=opened?'Save as new custom caption':'Save custom caption';
+    if(valid&&!pending)state.textContent=!conflict.hidden?'Review overlapping changes below.':
+      manual?'Direct edits included.':dirty?'Unsaved changes':'Ready to edit';
+  }
+  function lock(value){
+    busy=value;panel.inert=value;update();
+  }
+  function configure(data){
+    options=data;
+    const previous=recipe.root;
+    root.replaceChildren(new Option('Choose a genre root…',''),...data.clusters.map(v=>new Option(v,v)));
+    root.value=previous;root.disabled=!!previous;
+  }
+  function draw(){
+    paintCards($('captionSections'),recipe,choices,known,options.sections,changed);
+  }
+  function changed(repaint=true){
+    mark();if(repaint)draw();preview();
+  }
+  const browser=componentBrowser($('captionComponents'),api,root,origin,row=>{
+    known[row.id]=row;
+    try{insertComponent(recipe,row);changed();status.textContent='Added '+row.label;}
+    catch(e){report(e.message);}
+  });
+  async function palette(reset=false){
+    const id=++paletteId;
+    choices=[];
+    if(reset)browser.reset();else browser.refresh();
+    if(!recipe.root)return;
+    draw();
+    $('captionSections').inert=true;
+    try{
+      const data=await api('/writing/caption-palette?'+new URLSearchParams({root:recipe.root,source:origin.value}));
+      if(id!==paletteId)return;
+      choices=data;
+      for(const item of data)known[item.id]=item;
+      draw();
+    }catch(e){if(id===paletteId)report(e.message);}
+    finally{if(id===paletteId)$('captionSections').inert=false;}
+  }
+  function preview(immediate=false){
+    clearTimeout(timer);
+    const id=++previewId;
+    pending=true;state.textContent='Rendering…';update();
+    timer=setTimeout(async()=>{
+      try{
+        const data=await api('/writing/caption-recipes/preview',structuredClone(recipe));
+        if(id!==previewId)return;
+        Object.assign(known,data.selected);
+        if(recipe.source_text&&!('tempo' in recipe)){
+          recipe=data.recipe;draw();
+        }
+        const next=lf(data.caption);
+        const merged=rendered===null?(opened?full.value:next):mergePreview(rendered,full.value,next);
+        if(merged===null||!conflict.hidden){
+          conflict.hidden=false;conflict.querySelector('textarea').value=next;
+        }else if(merged!==full.value)full.value=merged;
+        rendered=next;valid=true;
+      }catch(e){
+        if(id!==previewId)return;
+        valid=false;state.textContent=readable(e.message);
+      }finally{if(id===previewId){pending=false;full.disabled=false;update();}}
+    },immediate?0:180);
+  }
+  function start(name,data=null){
+    ++previewId;clearTimeout(timer);
+    opened=data;dirty=false;requestId=null;rendered=null;valid=false;pending=false;
+    conflict.hidden=true;status.textContent='';state.textContent='';library.hidden=true;
+    known={...data?.designer?.selected};
+    recipe=data?.designer?.recipe??{...blank(name),...(data?{source_text:data.caption,...data.settings}:{})};
+    root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;
+    panel.querySelector('.cd-jump').hidden=!name;
+    version.value=data?.metadata.version||'';
+    full.value=data?.caption||'';full.disabled=true;
+    $('cdRevision').hidden=!data;
+    note.value=data?.note||'';
+    if(data){
+      history.replaceChildren(new Option('Current',data.current),...data.versions.map(v=>
+        new Option(new Date(v.saved_at*1000).toLocaleString()+' · '+v.id.slice(0,8),v.id)));
+      history.value=data.revision;
+    }
+    $('cdHint').textContent=!name?'Choose a root to lock the genre and load its components, or open an existing caption.':
+      [data?.id,data?.metadata.source==='official'?'Official · save edits as a custom copy':data?'Custom':'New custom caption',
+       data&&!data.designer?'Original wording preserved. Cards add detail to the source.':'',data&&data.current!==data.revision?'Viewing a previous version':'',
+       'Genre locked'].filter(Boolean).join(' · ');
+    update();palette(true);if(name)preview(true);
+  }
+  async function open(id,revision=''){
+    if(!permit()){if(opened)history.value=opened.revision;return;}
+    lock(true);
+    try{
+      const data=await api(endpoint(id)+(revision?'?revision='+encodeURIComponent(revision):''));
+      if(!options||!options.clusters.includes(data.metadata.cluster))configure(await api('/writing/authoring'));
+      start(data.metadata.cluster,data);
+      panel.scrollIntoView({block:'start'});
+    }catch(e){if(opened)history.value=opened.revision;report(e.message);}
+    finally{lock(false);}
+  }
+  const tree=catalogueTable({root:$('captionLibraryTree'),label:'Caption library and versions',itemLabel:'Caption / version',
+    groupNoun:'caption roots',leafNoun:'captions',columns:[['source','Source'],['history','Versions']],
+    onOpen:row=>open(row.caption_id||row.id,row.revision),hasChildren:row=>row.version_count>1,
+    children:async row=>{
+      const data=await api(endpoint(row.id));
+      return [{id:data.current,title:'Current version',current:true},...data.versions.map(v=>({id:v.id,title:new Date(v.saved_at*1000).toLocaleString()}))]
+        .map(v=>({...v,caption_id:row.id,revision:v.id,subtitle:v.id.slice(0,12)}));
+    }});
+  function showRows(){
+    const q=search.value.trim().toLowerCase();
+    tree.render((rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&
+      [r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))
+      .map(r=>({...r,parent_id:r.cluster,parent_title:r.cluster,title:r.style||r.id,subtitle:r.id,history:String(r.version_count)})),{reveal:!!q});
+  }
+  $('cdBrowse').onclick=async()=>{
+    library.hidden=!library.hidden;if(library.hidden)return;
+    const id=++libraryId;search.focus();
+    try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;showRows();}}
+    catch(e){report(e.message);}
+  };
+  search.oninput=showRows;
+  history.onchange=()=>open(opened.id,history.value);
+  root.onchange=()=>{if(!recipe.root&&root.value)start(root.value);};
+  origin.onchange=()=>{palette(true);if(!library.hidden)showRows();};
+  version.oninput=mark;
+  $('captionClear').onclick=()=>{if(permit()){start('');root.focus();}};
+  full.oninput=()=>{mark();update();};
+  $('cdKeep').onclick=()=>{conflict.hidden=true;mark();update();};
+  useRender.onclick=()=>{
+    if(rendered===null||!confirm('Replace your direct edits with the latest card render?'))return;
+    full.value=rendered;conflict.hidden=true;mark();update();
+  };
+  for(const button of panel.querySelectorAll('[data-jump]'))button.onclick=()=>{
+    const target=$(button.dataset.jump);
+    if(target.tagName==='DETAILS')target.open=true;
+    target.scrollIntoView({block:'start'});
+  };
+  $('cdRecover').onclick=()=>{
+    if(!confirm('Keep the visible text and clear the unavailable cards in this draft?'))return;
+    recipe={...blank(root.value),source_text:full.value};
+    rendered=full.value;conflict.hidden=true;changed();
+  };
+  window.addEventListener('beforeunload',event=>{
+    if(dirty){event.preventDefault();event.returnValue='';}
+  });
+  $('cdCopy').onclick=async()=>{
+    try{await navigator.clipboard.writeText(full.value);toast('Caption copied.');}
+    catch{full.select();report('Copy the selected caption.');}
+  };
+  $('captionNoteSave').onclick=async()=>{
+    lock(true);
+    try{
+      const result=await api(endpoint(opened.id)+'/note',{revision:opened.revision,note:note.value,expected:opened.note||''});
+      opened.note=note.value=result.note;report('Version note saved.');onPublished?.('template');
+    }catch(e){report(e.message);}finally{lock(false);}
+  };
+  async function persist(revision){
+    if(busy||save.disabled)return;
+    if(note.value!==(opened?.note||'')){report('Save the version note first, or undo its changes.');return;}
+    lock(true);
+    try{
+      const body={recipe};
+      if(full.value!==rendered)body.edited_caption=full.value;
+      let result;
+      if(revision){
+        result=await api('/writing/caption-recipes/'+encodeURIComponent(opened.id),{...body,expected:opened.current});
+      }else{
+        requestId??=crypto.randomUUID().replaceAll('-','');
+        const created=await api('/writing/caption-recipes',{...body,request_id:requestId,version:version.value});
+        result=await api(endpoint(created.id));
+      }
+      ++libraryId;rows=null;start(result.metadata.cluster,result);
+      report(revision?'Saved revision.':'Saved custom caption · '+result.id);
+      onPublished?.('template');
+      refreshDrafts?.().catch(e=>toast(e.message));
+    }catch(e){report(e.message);}finally{lock(false);}
+  }
+  save.onclick=()=>persist(false);revise.onclick=()=>persist(true);
+  return {configure,open};
+}
