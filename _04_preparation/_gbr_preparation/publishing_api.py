@@ -202,6 +202,7 @@ def router(root,review,preparation,local):
     def reset(gid:str):return service.showcase.reset(gid)
     @routes.post('/{identifier}/publish')
     def publish(identifier:str,body:Publish|None=None):
+        service.prep.require()
         task=service.db.one("SELECT generation_id,recipe_json FROM processing_tasks WHERE id=? AND kind='release_prepare' AND status='done'",(identifier,))
         if task:
             service.require_poi(task['generation_id'])

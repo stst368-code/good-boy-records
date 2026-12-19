@@ -119,6 +119,7 @@ def desktop_routes(prep,authorise,publisher):
         if raw is not None:
             async def open_yaml():return raw_blocks(raw)
             items.append(asset('yaml',title,'generation-config','application/yaml',len(raw),open_yaml))
+        if not prep.enabled:return items
         for linked in prep.db.all("""SELECT a.id,a.kind,a.uri,a.size_bytes FROM generation_artifacts a
               LEFT JOIN processing_tasks t ON t.id=json_extract(a.metadata_json,'$.processing_task_id')
               WHERE t.generation_id=? OR json_extract(a.metadata_json,'$.source_generation_id')=?

@@ -88,6 +88,7 @@ def main():
             settings[0].fulfill(response=settings[0].fetch())
             page.unroute(settings_pattern)
             loaded('Recording 13')
+            page.locator('#songSetPoi').click()
             page.locator('#songPreview').click()
             page.wait_for_function("()=>!document.getElementById('songListen').options[1].disabled",timeout=30000)
             page.locator('#songMaster').click()

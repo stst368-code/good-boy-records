@@ -87,3 +87,45 @@ for (const zoom of [.14, .35, .65, 1.6, 2.5, 5]) {
 }
 """
         subprocess.run(['node', '-e', source, str(ROOT / 'gallery.js'), str(ROOT / '_data/catalogue.json')], check=True)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js required for the gallery checks')
+    def test_cover_playback_keeps_independent_audio_and_seeks_to_poi(self):
+        source = """
+const assert = require('node:assert/strict');
+global.window = {};
+global.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 5);
+global.cancelAnimationFrame = clearTimeout;
+const voices = [];
+global.Audio = class {
+  constructor(){ this.duration=20; this.paused=true; this.currentTime=0; voices.push(this); }
+  set src(value){ this.url=value; queueMicrotask(()=>this.onloadedmetadata()); }
+  play(){ this.paused=false; return Promise.resolve(); }
+  pause(){ this.paused=true; }
+  removeAttribute(){}
+  load(){}
+};
+require(process.argv[1]);
+const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+(async()=>{
+  let enabled=true;
+  const player=window.GBRGallery.coverPlayback({enabled:()=>enabled,sources:t=>[t.url],level:()=>.6});
+  player.hover({url:'first.mp3',poi:7});
+  await sleep(60);
+  assert.equal(voices.length,0);
+  await sleep(180);
+  const first=voices[0];
+  assert.equal(first.currentTime,7);
+  assert.equal(first.paused,false);
+  player.hover({url:'legacy.mp3'});
+  await sleep(220);
+  assert.equal(first.paused,true);
+  assert.equal(voices[1].currentTime,0);
+  assert.equal(voices[1].volume,.6);
+  enabled=false;
+  player.hover({url:'disabled.mp3',poi:3});
+  await sleep(180);
+  assert.equal(voices.length,2);
+  assert.ok(voices.every(audio=>audio.paused));
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        subprocess.run(['node','-e',source,str(ROOT/'gallery.js')],check=True)
