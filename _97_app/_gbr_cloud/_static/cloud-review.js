@@ -13,6 +13,9 @@ export function initCloudReview({send,api,openPreparation}){
  root.append(workspace);
  const q=id=>document.getElementById(id);
  q('reviewDownload').onclick=()=>showDownloads(selected?.generation_id);
+ const archiveButton=document.createElement('button');
+ archiveButton.type='button';archiveButton.textContent='Archive in R2';archiveButton.hidden=true;
+ q('reviewShare').parentElement.append(archiveButton);
  const audio=document.createElement('audio');
  audio.hidden=true;audio.preload='metadata';q('reviewCard').append(audio);
 
@@ -100,7 +103,7 @@ export function initCloudReview({send,api,openPreparation}){
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
    const stamp=document.createElement('p');
    stamp.textContent=[take.style,audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
-     take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
+     take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);return row;
   }));
@@ -114,6 +117,8 @@ export function initCloudReview({send,api,openPreparation}){
   q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),location(take),visible(take)].filter(Boolean).join(' · ');
   q('reviewShare').textContent=take.shared?'Hide from team':'Share with assigned team';
   q('reviewShare').hidden=q('viewReviews').hidden=!staff();
+  archiveButton.hidden=profile?.role!=='owner'||take.shared||take.publication_status!=='not_selected'||
+    take.source_availability!=='cloud'||Boolean(take.archived)||!(take.review||take.rejected)||Boolean(take.bookmarked);
   const flag=q('distributionFlag'),recommend=recommends();
   flag.hidden=recommend?['published','withdrawn'].includes(take.publication_status):
     take.publication_status!=='not_selected'||!can('flag')||!can('publish');
@@ -261,6 +266,12 @@ export function initCloudReview({send,api,openPreparation}){
  q('reviewShare').onclick=action(async()=>{
   const take=selected;const value=await send(takePath(take,'share'),{shared:!take.shared});
   take.shared=value.shared;list();actions();status.textContent=value.shared?'Available to the assigned team.':'Take is private.';
+ });
+ archiveButton.onclick=action(async()=>{
+  const take=selected;
+  if(!take)return;
+  await send('/cloud/admin/sync-repair/'+encodeURIComponent(take.generation_id)+'/archive',{});
+  take.archived=true;list();actions();status.textContent='Archived in private R2. The original recording is retained.';
  });
  q('viewReviews').onclick=action(async()=>{
   const data=await send(takePath(selected,'feedback')),feedback=q('reviewFeedbackList');

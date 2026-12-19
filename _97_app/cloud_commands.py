@@ -45,7 +45,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py','track_downloads.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
     workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))

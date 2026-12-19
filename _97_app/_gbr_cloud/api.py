@@ -7,6 +7,7 @@ import mimetypes
 import secrets
 import time
 import uuid
+import zlib
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI,HTTPException,Request
@@ -43,6 +44,26 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             if len(raw)+len(block)>limit:raise HTTPException(413,'Request exceeds its size limit')
             raw.extend(block)
         return json.loads(raw or b'{}')
+
+    async def sync_body(request):
+        content_type=request.headers.get('content-type','').split(';',1)[0].strip().lower()
+        if content_type!='application/vnd.gbr.sync+gzip':
+            return await body(request)
+        compressed=bytearray()
+        async for block in request.stream():
+            if len(compressed)+len(block)>MAX_JSON:
+                raise HTTPException(413,'Compressed recording history exceeds the sync upload limit')
+            compressed.extend(block)
+        decoder=zlib.decompressobj(31)
+        try:
+            raw=decoder.decompress(compressed,3*MAX_JSON+1)
+        except zlib.error as error:
+            raise ValueError('Invalid compressed recording history') from error
+        if len(raw)>3*MAX_JSON:
+            raise HTTPException(413,'Recording history exceeds the bounded sync payload limit')
+        if not decoder.eof or decoder.unused_data:
+            raise ValueError('Invalid compressed recording history')
+        return json.loads(raw)
 
     @app.middleware('http')
     async def authenticate(request,call_next):
@@ -115,6 +136,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         from .publication import backfill_story_inputs
         return await backfill_story_inputs(studio(request))
 
+    from .sync_repair import router as sync_repair_router
+    app.include_router(sync_repair_router(studio,body))
     from .controller_api import router as controller_router
     app.include_router(controller_router(studio,body))
     from .members import issue_invite,router as member_router,setup
@@ -230,14 +253,14 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.post('/api/cloud/sync')
     async def sync(request:Request):
         if not request.state.device:raise HTTPException(403,'Sync from a paired machine')
-        return await studio(request).ingest(await body(request))
+        return await studio(request).ingest(await sync_body(request))
     @app.post('/api/cloud/bookmarks/sync')
     async def sync_bookmark(request:Request):
         if not request.state.device:raise HTTPException(403,'Sync from a paired machine')
-        return await studio(request).ingest(await body(request),bookmark=True)
+        return await studio(request).ingest(await sync_body(request),bookmark=True)
     @app.get('/api/cloud/sync-state')
     async def sync_state(request:Request):
-        return {'bookmark_sync':True,'projects':await studio(request).db.all(
+        return {'bookmark_sync':True,'packed_sync':True,'projects':await studio(request).db.all(
             '''SELECT c.generation_id,c.head_id,c.updated_at,p.status,p.updated_at selection_updated_at,p.selected_at,p.published_at
                FROM gbr_cloud_projects c LEFT JOIN publishing_selection p ON p.generation_id=c.generation_id
                WHERE c.manifest_key<>'' OR p.status IN ('selected','published')''')}

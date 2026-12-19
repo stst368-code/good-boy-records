@@ -102,6 +102,7 @@ function paintAccess(){
  for(const id of ['desktopTab','cloudHistoryTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
  q('cloudStoryInputs').hidden=session.role!=='owner';
+ q('cloudSyncRepair').hidden=session.role!=='owner';
  q('cloudWorkerTabs').querySelector('[aria-controls=cloudWorkerSetup]').hidden=session.role!=='owner';
  workerStatus.enable(staff());activity.enable(can('prepare')||can('edit_published')||can('publish'));
  network();

@@ -53,12 +53,18 @@ class Submissions:
         request = dict(request)
         identifier = request.pop('submission_key', None) or uuid.uuid4().hex
         if request.get('cloud_review') is False:request.pop('cloud_review')
+        received = json_text(request)
+        production = request.get('purpose','production') == 'production'
+        if production:
+            request['cloud_review'] = True
         raw = json_text(request)
         with closing(self.database()) as db, db:
             previous = db.execute('SELECT request_json FROM generation_submissions WHERE id=?', (identifier,)).fetchone()
-            if previous and previous[0] != raw:
+            if previous and previous[0] not in (raw, received):
                 raise ValueError('This submission key belongs to a different configuration')
             if not previous:
+                if production and not self.g.cloud_device.is_file():
+                    raise ValueError('Pair this desktop with Cloud Studio before starting production')
                 db.execute('INSERT INTO generation_submissions(id,request_json,status,created_at,updated_at) VALUES(?,?,?,?,?)',
                            (identifier,raw,'queued',now(),now()))
         self.start()

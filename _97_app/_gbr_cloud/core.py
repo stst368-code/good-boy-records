@@ -632,14 +632,25 @@ class CloudStudio:
         manifest['song']=song
         recording=dict(manifest['recording'])
         if bookmark:recording['bookmarked']=True
-        if existing and json.loads(existing['source_json']).get('recording',{}).get('released_audio'):
+        previous_summary=json.loads(existing['source_json']).get('recording',{}) if existing else {}
+        if previous_summary.get('released_audio'):
             recording['released_audio']=True
+        if previous_summary.get('song_key') and await self.one("""SELECT 1 FROM review_history h
+            JOIN gbr_cloud_review_takes t ON t.generation_id=h.generation_id
+            WHERE h.generation_id=? AND h.action IN ('cloud_review_identity_corrected','cloud_review_alias_grouped')
+              AND json_extract(h.details_json,'$.new_song_key')=t.song_key AND t.song_key=? LIMIT 1""",
+            (gid,previous_summary['song_key'])):
+            for field in ('song_key','title','cluster','style'):
+                if field in previous_summary:recording[field]=previous_summary[field]
         if existing and existing['manifest_key']:
             previous=await get_json(self.bucket,json.loads(existing['manifest_key']))
             if previous['recording'].get('bookmarked'):recording['bookmarked']=True
             overrides=previous.get('cloud_overrides',{})
             for field in ('yaml','identity'):
                 if overrides.get(field) and field in previous:manifest[field]=previous[field]
+            for field in ('title','style','cluster'):
+                if field in overrides.get('recording_fields',[]) and field in previous_summary:
+                    recording[field]=previous_summary[field]
             if overrides:manifest['cloud_overrides']=overrides
             supplied={task['id'] for task in manifest.get('task_summaries',[])}
             manifest['task_summaries']=[*manifest.get('task_summaries',[]),*[task for task in previous.get('task_summaries',[]) if task['id'] not in supplied]]

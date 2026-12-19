@@ -102,6 +102,7 @@ def router(studio,body,media):
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
         take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,a.pcm_sha256,
             c.manifest_key<>'' AS source_ready,
+            EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) THEN 'archive'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_sources r JOIN gbr_source_workers w USING(device_id)

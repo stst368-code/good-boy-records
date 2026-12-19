@@ -111,6 +111,11 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_uploads (
 CREATE TABLE IF NOT EXISTS gbr_source_workers (
  device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id), last_seen REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gbr_cloud_source_sync_issues (
+ device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
+ phase TEXT NOT NULL, issues_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(device_id,phase)
+);
 CREATE TABLE IF NOT EXISTS gbr_recording_sources (
  generation_id TEXT NOT NULL REFERENCES generations(id),
  device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),

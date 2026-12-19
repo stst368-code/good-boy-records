@@ -131,7 +131,10 @@ class LocalMedia:
         if self.signature!=(client.url,client.token):
             self.signature=(client.url,client.token)
             self.sent={}
-        entries=[];present=set();conflicts=[]
+            self.catalogue_issues={}
+            self.last_catalogue_issue_report=None
+        entries=[];present=set()
+        catalogue_issues=getattr(self,'catalogue_issues',{}).copy()
         files=managed_files(self.prep)
 
         def send():
@@ -140,7 +143,10 @@ class LocalMedia:
             for signature,value in entries:
                 gid=value['generation_id']
                 self.sent[gid]=signature
-                if gid in errors:conflicts.append(gid[:12]+': '+errors[gid])
+                if gid in errors:
+                    catalogue_issues[gid]=errors[gid]
+                else:
+                    catalogue_issues.pop(gid,None)
             entries.clear()
 
         for row,location in inventory(self.db):
@@ -167,6 +173,15 @@ class LocalMedia:
             batch=missing[start:start+100]
             client.request('/api/local-media/unavailable',{'takes':batch})
             for gid in batch:self.sent.pop(gid,None)
+        self.catalogue_issues={gid:error for gid,error in catalogue_issues.items() if gid in present}
+        conflicts=[gid[:12]+': '+error for gid,error in self.catalogue_issues.items()]
+        report=[{'generation_id':gid,'error':error} for gid,error in list(self.catalogue_issues.items())[:200]]
+        if report!=getattr(self,'last_catalogue_issue_report',None):
+            try:
+                client.request('/api/local-media/sync-issues',{'phase':'catalogue','issues':report})
+            except CloudError as error:
+                if error.status!=404:conflicts.append(str(error))
+            else:self.last_catalogue_issue_report=report
         self.status={'indexed':len(present),'catalogue_conflicts':conflicts[:8]}
 
     def stream(self,client,row):

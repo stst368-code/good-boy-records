@@ -99,6 +99,7 @@ class Bridge:
         errors.extend(upload_pending(self.prep.db,client,self.root/'_02_generation'/'_runtime'/'cloud-review',self.stop))
         state=client.request('/api/cloud/sync-state')
         cloud={r['generation_id']:r for r in state['projects']}
+        sync_issues=[]
         rows=self.prep.db.all("""WITH saved_bookmarks AS (
             SELECT generation_id,MAX(updated_at) updated_at FROM bookmarks GROUP BY generation_id
             )
@@ -176,13 +177,29 @@ class Bridge:
                     self.last_sync=now();self.error=''
                     continue
                 if remote and previous.get('marker')==marker and previous.get('status')==sync_status:continue
-                result=sync_recording(self.prep,client,gid,expected_head=remote['revision_id'] if remote else None,bookmark=bookmark)
+                result=sync_recording(self.prep,client,gid,expected_head=remote['revision_id'] if remote else None,
+                                      bookmark=bookmark,packed=state.get('packed_sync') is True)
                 self.state[gid]={'head':result['revision_id'],'marker':marker,'status':sync_status}
                 self.save_state()
                 self.last_sync=now();self.error=''
-            except (OSError,ValueError,RuntimeError,KeyError) as error:errors.append(gid[:12]+': '+str(error))
+            except (OSError,ValueError,RuntimeError,KeyError) as error:
+                errors.append(gid[:12]+': '+str(error))
+                sync_issues.append({'generation_id':gid,'error':str(error) or type(error).__name__})
             finally:self.active=''
+        try:
+            self.report_sync_issues(client,sync_issues)
+        except CloudError as error:
+            if error.status!=404:errors.append('Could not send the sync issue report: '+str(error))
+        except OSError as error:
+            errors.append('Could not send the sync issue report: '+str(error))
         self.error='; '.join(errors[:3])+(f'; {len(errors)-3} more recordings need attention' if len(errors)>3 else '')
+
+    def report_sync_issues(self,client,issues):
+        report={'phase':'preparation','issues':issues[:200]}
+        marker=(client.url,report)
+        if marker!=getattr(self,'last_sync_issue_report',None):
+            client.request('/api/local-media/sync-issues',report)
+            self.last_sync_issue_report=marker
 
     def handles(self,path):
         # These scripts and styles belong to the local UI bundle. Proxy only

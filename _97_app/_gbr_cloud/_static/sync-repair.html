@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GBR Studio Sync repair</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/cloud.css">
+<link rel="stylesheet" href="/sync-repair.css">
+</head><body>
+<main class="sync-repair">
+  <a href="/">GBR Studio</a>
+  <h1>Sync repair</h1>
+  <div class="cloud-actions">
+    <button id="refresh">Refresh issues</button>
+    <button id="next" hidden>Next page</button>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <label for="recordings">Recordings with issues</label>
+  <select id="recordings" size="8"></select>
+  <details id="unregistered" hidden><summary>Worker errors without a Cloud Review record</summary>
+    <ul id="unregisteredList"></ul>
+  </details>
+  <section id="detail" hidden>
+    <h2 id="title"></h2>
+    <p id="filename"></p>
+    <ul id="problems"></ul>
+    <audio id="audio" controls preload="none" aria-label="Recording playback"></audio>
+    <div class="cloud-actions"><button id="stage">Stage or retry private upload</button></div>
+    <p id="restriction"></p>
+    <form id="assignment" hidden>
+      <label>Existing assignments for this exact audio <select id="assignTo"></select></label>
+      <button type="submit">Set Review assignment</button>
+    </form>
+    <form id="yamlFields" hidden>
+      <h3>YAML metadata</h3>
+      <label>Title <input id="editTitle" maxlength="500"></label>
+      <label>Genre cluster <input id="editCluster" maxlength="500"></label>
+      <label>Style <input id="editStyle" maxlength="500"></label>
+      <button type="submit">Save metadata fields</button>
+    </form>
+    <details id="yamlView" hidden><summary>View preparation YAML</summary>
+      <textarea id="yaml" aria-label="Saved preparation YAML" readonly rows="15"></textarea>
+    </details>
+  </section>
+</main>
+<script type="module" src="/sync-repair.js"></script>
+</body></html>

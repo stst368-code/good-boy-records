@@ -209,6 +209,26 @@ def router(studio,body):
                 conflicts.append({'id':row['generation_id'],'error':str(error)})
         return {'indexed':indexed,'conflicts':conflicts}
 
+    @routes.post('/sync-issues')
+    async def sync_issues(request:Request):
+        host=paired(request)
+        value=await body(request,256*1024)
+        phase=value.get('phase')
+        rows=value.get('issues')
+        if not isinstance(phase,str) or phase not in {'preparation','catalogue'} or not isinstance(rows,list) or len(rows)>200:
+            raise ValueError('Invalid source sync issue report')
+        issues=[]
+        for row in rows:
+            if not isinstance(row,dict) or not isinstance(row.get('generation_id'),str) or not HEX256.fullmatch(row['generation_id']):
+                raise ValueError('Invalid source sync issue reference')
+            if not isinstance(row.get('error'),str) or not row['error']:
+                raise ValueError('Invalid source sync issue description')
+            issues.append({'generation_id':row['generation_id'],'error':row['error'][:500]})
+        await studio(request).db.batch([("""INSERT INTO gbr_cloud_source_sync_issues VALUES(?,?,?,?)
+            ON CONFLICT(device_id,phase) DO UPDATE SET issues_json=excluded.issues_json,
+                updated_at=excluded.updated_at""",(host,phase,canonical(issues),now()))])
+        return {'reported':len(issues)}
+
     @routes.post('/poll')
     async def poll(request:Request):
         host=paired(request);s=studio(request);stamp=time.time()

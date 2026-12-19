@@ -1,12 +1,14 @@
 """Upload reviewed Preparation bundles without moving or deleting local files."""
 import base64
 from contextlib import closing
+import gzip
 import json
 import mimetypes
 from pathlib import Path
 import sqlite3
 
 from .client import digest,CloudError
+from .codec import canonical, MAX_JSON
 
 
 def related_records(database,gid,*,bookmark=False):
@@ -93,8 +95,18 @@ def bundle(prep,gid,*,bookmark=False,include_library=True):
     return payload,paths
 
 
-def sync_recording(prep,client,gid,*,expected_head=None,bookmark=False):
+def sync_recording(prep,client,gid,*,expected_head=None,bookmark=False,packed=False):
     payload,paths=bundle(prep,gid,bookmark=bookmark)
     for path in paths.values():client.upload(path)
     payload['expected_head_id']=expected_head
-    return client.request('/api/cloud/bookmarks/sync' if bookmark else '/api/cloud/sync',payload)
+    route='/api/cloud/bookmarks/sync' if bookmark else '/api/cloud/sync'
+    if packed:
+        raw=canonical(payload).encode()
+        if len(raw)>MAX_JSON:
+            if len(raw)>3*MAX_JSON:
+                raise ValueError('Recording history exceeds the bounded sync payload limit')
+            compressed=gzip.compress(raw,mtime=0)
+            if len(compressed)>MAX_JSON:
+                raise ValueError('Compressed recording history exceeds the sync upload limit')
+            return client.request(route,compressed,headers={'Content-Type':'application/vnd.gbr.sync+gzip'})
+    return client.request(route,payload)

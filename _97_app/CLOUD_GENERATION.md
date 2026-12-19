@@ -180,6 +180,33 @@ object references. Private R2 holds hosted generation outputs, archives and
 staged Preparation bundles. A take with only local copies streams from an
 available paired file holder. Public release remains an explicit Publish action.
 
+## Production cutover and sync repair
+
+Generation in desktop Studio sends production batches to Cloud Studio. The
+hosted queue retains the Writing snapshot and sends completed takes to private
+R2 with a waveform, even if the submitting desktop disconnects. Older desktop
+submission routes retain their local job tracking and deliver completed
+production output to private R2. Local experiments stay out of Review.
+
+The owner can open **Settings → Sync repair** in Cloud Studio. Each issue
+explains the storage or identity evidence, offers playback and available
+exact-audio assignments, and lets the owner retry private staging. On a
+staged private take, the editor can repair the title, genre cluster and style
+in the saved YAML without replacing the original. Other YAML fields, timed
+lyrics and published records retain their normal editors.
+
+For an already-reviewed or rejected private take with an uploaded original,
+**Archive in R2** records the original losslessly by reference. It keeps the
+verified audio and immutable Preparation snapshot, without copying or deleting
+the audio. Bookmarked, selected, published and shared takes are protected.
+
+Keep Dorne's local catalogue and source files until the remaining local-only
+recordings, Writing inputs and unmatched history have been reconciled and
+verified. D1 remains the operational catalogue and ledger. R2 holds media and
+metadata objects. After deployment, restart the paired desktop so that it
+reports local sync errors and can send larger Preparation transfers using the
+bounded compressed format.
+
 ## Hosted generation rollout
 
 Pair a running ComfyUI worker, close the desktop controller and submit a single
