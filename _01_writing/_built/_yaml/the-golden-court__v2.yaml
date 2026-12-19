@@ -1,0 +1,119 @@
+song_id: 114
+variant_id: 2
+title: the-golden-court
+cluster:
+version:
+explicit:
+language: en
+duration:
+model:
+dit:
+text_encoder:
+encoder_cfg:
+encoder_seed:
+top_k:
+sampler:
+scheduler:
+sampler_cfg:
+sampler_seed:
+sampler_steps:
+caption: |
+lyrics: |-
+  [intro]
+  Golden...
+  Golden...
+  [verse]
+  Within these halls of crimson and gold
+  A tale of two companions shall be told
+  One walks in splendour, sovereign and serene
+  Doja the Golden, magnificent queen
+  She raises her head
+  The whole court stands
+  No crown is required
+  She already commands
+  Her eyes survey the kingdom
+  Her judgment swift and true
+  And should you cease the scratching...
+  God have mercy upon you
+  [verse]
+  But hark!
+  What thunder shakes the palace floor?
+  What golden beast comes charging through the door?
+  Bam Bam!
+  Great champion!
+  Defender of the ball!
+  A heart as vast as England
+  And scarcely thoughts at all!
+  BAM BAM!
+  BAM BAM!
+  Cast forth the sacred tennis ball
+  Across the royal green
+  No knight has ever travelled
+  With such velocity!
+  [chorus]
+  GLORY TO THE GOLDEN COURT!
+  LET EVERY VOICE PROCLAIM!
+  DOJA HOLDS THE GOLDEN CROWN!
+  AND BAM BAM CHASES AGAIN!
+  One rules with grace!
+  One runs with joy!
+  Golden lady!
+  Golden boy!
+  Let trumpets sound from wall to wall
+  For Doja and for Bam Bam
+  Beloved above them all!
+  [instrumental]
+  [verse]
+  I ask for little from this world
+  A comfortable throne
+  A human hand to scratch my ears
+  And time to sleep alone
+  Yet everywhere I wander
+  That creature follows me
+  BALL!
+  Precisely.
+  Could somebody remove him, please?
+  [verse]
+  I love the rain!
+  I love the snow!
+  I heard somebody shout, "Let's go!"
+  I love my Mama!
+  I love my friends!
+  I bring the ball
+  And then...
+  AGAIN!
+  AGAIN!
+  AGAIN!
+  AGAIN!
+  There is but one upon this Earth
+  Whose friendship I decline...
+  Teddy.
+  Teddy...
+  Fluff Teddy.
+  [bridge]
+  Two golden hearts
+  Two different souls
+  Together they make one home whole
+  One quiet flame
+  One blazing sun
+  Two lives entwined
+  Forever one
+  Through every year
+  Through every day
+  May golden paws still lead the way
+  [chorus]
+  GLORY TO THE GOLDEN COURT!
+  LET BELLS AND TRUMPETS RING!
+  DOJA, QUEEN OF EVERYTHING!
+  BAM BAM, FETCHING FOR THE KING!
+  One rules with grace!
+  One runs with joy!
+  Golden lady!
+  Golden boy!
+  From New Mills unto Albert Hall
+  Let every voice proclaim them:
+  THE GREATEST GOLDENS OF THEM ALL!
+  [outro]
+  DO-JA!
+  BAM-BAM!
+  Woof.
