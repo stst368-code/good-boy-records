@@ -89,8 +89,8 @@ export function initHostedGeneration({send}){
   editing={...editing,...saved};
   writing.elements.song_id.value=saved.song_key;writing.elements.variant_id.value=saved.variant_key;
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
-  writingStatus.textContent='Saved revision '+saved.revision+'.';
   await recipes();queue.elements.input.value=saved.id;
+  writingStatus.textContent='Saved revision '+saved.revision+'.';
  });
  return {
   async open(profile){
