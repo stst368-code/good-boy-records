@@ -160,8 +160,10 @@ def cloud_routes(studio):
     async def inventory(gid,request):
         s=studio(request);profile=request.state.profile
         if not profile or not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
-        take=await shared_take(s,profile,gid)
-        full=may_prepare(profile,take) or allowed(profile,'publish')
+        full=profile['role'] in ('owner','studio')
+        if not full:
+            take=await shared_take(s,profile,gid)
+            full=may_prepare(profile,take) or allowed(profile,'publish')
         head=await s.one("""SELECT c.*,g.original_filename,s.title FROM gbr_cloud_projects c
             JOIN generations g ON g.id=c.generation_id JOIN songs s ON s.id=g.song_id WHERE c.generation_id=?""",(gid,))
         if not head:raise KeyError('Take is unavailable')

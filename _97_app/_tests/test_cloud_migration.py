@@ -282,3 +282,17 @@ def test_published_local_alias_stays_out_of_unreviewed_and_linked_files_download
         assert reply.status_code==200
         with ZipFile(BytesIO(reply.content)) as zipped:
             assert set(zipped.read(name) for name in zipped.namelist())=={RAW,raw_json}
+
+
+def test_owner_downloads_previously_synced_preparation_without_a_review_listing(cloud):
+    core,payload=cloud
+    owner,worker,_=make_clients(core)
+    with owner,worker:
+        path='/api/collaboration/takes/generation/downloads'
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        assert not run(core.one("SELECT 1 FROM gbr_cloud_review_takes WHERE generation_id='generation'"))
+        items=owner.get(path)
+        assert items.status_code==200,items.text
+        assert {row['kind'] for row in items.json()['assets']}=={'original','generation-config','song-project'}
+        assert owner.get(path+'/file/yaml').content==payload['yaml']['yaml'].encode()
+        assert worker.get(path).status_code==403
