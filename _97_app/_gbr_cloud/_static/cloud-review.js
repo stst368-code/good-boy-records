@@ -74,7 +74,7 @@ export function initCloudReview({send,api,openPreparation}){
  const can=permission=>Boolean(profile?.permissions.includes(permission));
  const recommends=()=>!can('publish')&&(can('review')||can('flag'));
  const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':staff()?(take.shared?'Shared':'Private'):'';
- const location=take=>({local:'On paired worker',archive:'Archived',offline:'Source offline'}[take.source_availability]||'');
+ const location=take=>({local:'On paired worker',cloud_copy:'In R2',archive:'Archived',offline:'Source offline'}[take.source_availability]||'');
  const canEdit=take=>can(take.publication_status==='published'?'edit_published':'prepare');
  function paintQueuePlayback(){
   for(const row of q('queueList').querySelectorAll('[data-review-id]')){

@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_projects (
  source_sha256 TEXT NOT NULL,source_asset TEXT NOT NULL,source_json TEXT NOT NULL,
  head_id TEXT,manifest_key TEXT NOT NULL,updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_cloud_projects_r2_source ON gbr_cloud_projects(source_sha256,generation_id)
+    WHERE source_asset<>'' AND manifest_key<>'';
 CREATE TABLE IF NOT EXISTS gbr_cloud_objects (
  sha256 TEXT PRIMARY KEY,key TEXT NOT NULL,size_bytes INTEGER NOT NULL,mime TEXT NOT NULL,
  verified_at TEXT NOT NULL

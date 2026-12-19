@@ -17,6 +17,11 @@ from .review_ledger import SCORES, bookmark_statements, reviewer_key, save_ratin
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
 LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
+R2_SOURCE_COPY = """gbr_cloud_projects copy
+    JOIN gbr_cloud_assets asset ON asset.id=copy.source_asset AND asset.sha256=copy.source_sha256
+    JOIN gbr_cloud_objects object ON object.sha256=asset.sha256
+    WHERE copy.source_sha256=c.source_sha256 AND copy.source_sha256<>''
+      AND copy.source_asset<>'' AND copy.manifest_key<>'' AND copy.generation_id<>c.generation_id"""
 
 
 
@@ -31,6 +36,14 @@ def curator(request):
     profile=member(request)
     if profile['role'] not in ('owner','studio'):raise HTTPException(403,'A Studio curator is required')
     return profile
+
+
+async def review_source_copies(studio, gid, limit):
+    # Review has already authorized this recording. A matching file digest
+    # allows reusing its bytes and waveform without reusing its catalogue data.
+    return await studio.db.all(f'''SELECT copy.generation_id,copy.source_asset
+        FROM gbr_cloud_projects c CROSS JOIN {R2_SOURCE_COPY}
+        AND c.generation_id=? ORDER BY copy.generation_id LIMIT ?''', (gid,limit))
 
 
 async def generation_options(studio,profile):
@@ -105,6 +118,7 @@ def router(studio,body,media):
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) THEN 'archive'
+            WHEN EXISTS(SELECT 1 FROM {R2_SOURCE_COPY}) THEN 'cloud_copy'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_sources r JOIN gbr_source_workers w USING(device_id)
                 JOIN gbr_cloud_devices d ON d.id=r.device_id
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
@@ -144,7 +158,7 @@ def router(studio,body,media):
                 SELECT eligible.*,row_number() OVER (
                     PARTITION BY CASE WHEN pcm_sha256 IS NULL OR pcm_sha256='' THEN generation_id ELSE pcm_sha256 END,song_key
                     ORDER BY CASE source_availability WHEN 'cloud' THEN 0 WHEN 'archive' THEN 1
-                        WHEN 'local' THEN 2 ELSE 3 END,cursor DESC
+                        WHEN 'cloud_copy' THEN 2 WHEN 'local' THEN 3 ELSE 4 END,cursor DESC
                 ) AS audio_rank FROM eligible
             )
             SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
@@ -176,7 +190,12 @@ def router(studio,body,media):
             return await media(request,head['source_asset'])
         from .recording_archive import archived_audio
         response=await archived_audio(s,gid,request)
-        return response if response is not None else await local_audio(s,gid,request)
+        if response is not None:
+            return response
+        copies=await review_source_copies(s,gid,1)
+        if copies:
+            return await media(request,copies[0]['source_asset'])
+        return await local_audio(s,gid,request)
 
     @routes.get('/takes/{gid}/waveform')
     async def waveform(gid:str,request:Request):
@@ -185,10 +204,17 @@ def router(studio,body,media):
         await shared_take(s,profile,gid)
         if (await stage_status(s,gid))['state']=='ready':
             _,manifest=await s.manifest(gid)
-            return manifest['waveform']
-        from .recording_archive import archived_manifest
-        manifest=await archived_manifest(s,gid)
-        return manifest['waveform'] if manifest else {'peaks':[],'snap_points':[]}
+        else:
+            from .recording_archive import archived_manifest
+            manifest=await archived_manifest(s,gid)
+        waveform=manifest['waveform'] if manifest else {'peaks':[],'snap_points':[]}
+        if waveform.get('peaks'):
+            return waveform
+        for copy in await review_source_copies(s,gid,5):
+            _,matched=await s.manifest(copy['generation_id'])
+            if matched['waveform'].get('peaks'):
+                return matched['waveform']
+        return waveform
 
     @routes.api_route('/takes/{gid}/stage',methods=['GET','POST'])
     async def stage(gid:str,request:Request):
