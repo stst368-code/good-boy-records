@@ -17,7 +17,7 @@ export function initCloudReview({send,api,openPreparation}){
  audio.hidden=true;audio.preload='metadata';q('reviewCard').append(audio);
 
  const filters=document.createElement('div');
- filters.id='cloudQueueFilters';filters.className='selection-filters';filters.hidden=true;
+ filters.id='cloudQueueFilters';filters.className='selection-filters';filters.hidden=false;
  filters.innerHTML=`<label>Track<select id="reviewTrack"><option value="">All tracks</option></select></label>
   <label>Show<select id="reviewQueueFilter"><option value="unreviewed">Unreviewed</option><option value="all">All takes</option>
    <option value="reviewed">Reviewed</option><option value="bookmarked">Bookmarked</option>
@@ -28,7 +28,8 @@ export function initCloudReview({send,api,openPreparation}){
  q('jumpQueue').after(labelQueue);
  q('queueButton').onclick=()=>{filters.hidden=!filters.hidden;q('queueButton').setAttribute('aria-expanded',String(!filters.hidden));};
  q('queueButton').setAttribute('aria-controls',filters.id);
- q('queueButton').setAttribute('aria-expanded','false');
+ q('queueButton').setAttribute('aria-expanded','true');
+ q('queueButton').hidden=true;
 
  const cloudActions=document.createElement('div');cloudActions.className='actions';
  cloudActions.innerHTML=`<button id="reviewShare" type="button" hidden></button>
@@ -87,7 +88,9 @@ export function initCloudReview({send,api,openPreparation}){
  }
  for(const event of ['play','pause','ended'])audio.addEventListener(event,paintQueuePlayback);
  function list(){
-  q('queueList').replaceChildren(...takes.map(take=>{
+  const groups=new Map();
+  for(const take of takes){const key=take.song_key+'|'+take.variant_key;if(!groups.has(key)){const group=document.createElement('section');group.className='review-take-group';const heading=document.createElement('h3');heading.textContent=take.title+' · Variant '+(take.variant_key||'1');group.append(heading);const grid=document.createElement('div');grid.className='review-take-grid';group.append(grid);groups.set(key,group);}}
+  takes.forEach((take,index)=>{
    const row=document.createElement('article');row.className='listen-row';row.dataset.reviewId=take.generation_id;
    const play=document.createElement('button');play.type='button';play.className='listen-play';
    const icon=document.createElement('span');icon.className='play-symbol';icon.setAttribute('aria-hidden','true');play.append(icon);
@@ -99,15 +102,16 @@ export function initCloudReview({send,api,openPreparation}){
     void playback.startFull();
    };
    const detail=document.createElement('div');
-   const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title;
+   const title=document.createElement('h3');title.className='listen-track-title';title.textContent='Take '+(groups.get(take.song_key+'|'+take.variant_key).lastChild.children.length+1);
    const stamp=document.createElement('p');
    stamp.textContent=[take.style,audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
-   row.append(play,detail);return row;
-  }));
+   row.append(play,detail);groups.get(take.song_key+'|'+take.variant_key).lastChild.append(row);
+  });
+  q('queueList').replaceChildren(...groups.values());
   paintQueuePlayback();
-  q('moreQueue').hidden=next===null;
+  q('moreQueue').hidden=true;
   q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
  }
  function actions(){
@@ -186,6 +190,7 @@ export function initCloudReview({send,api,openPreparation}){
    list();
   }else{takes.push(...data.takes);next=data.next_before;list();}
   if(!takes.length)status.textContent='No takes in this queue.';
+  if(before===null){while(next!==null&&ticket===sequence){const page=await send('/collaboration/takes?'+new URLSearchParams({queue:queue.value,...(track.value?{track:track.value}:{}),before:next}));if(ticket!==sequence)return;takes.push(...page.takes);next=page.next_before;}if(ticket===sequence)list();}
  }
  function action(fn){
   return async event=>{

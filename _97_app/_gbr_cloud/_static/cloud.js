@@ -7,6 +7,8 @@ import {initDesktop} from '/desktop.js';
 import {initTeam} from '/team.js';
 import {initCloudReview} from '/cloud-review.js';
 import {initResearch} from '/research.js';
+import {initLibrary} from '/cloud-library.js';
+import {initBench} from '/cloud-bench.js';
 import {initHostedGeneration} from '/cloud-generation.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let toastTimer,prep,session,historyEditor,rosterEditor;
@@ -65,10 +67,10 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
- desktop.close();review.close();generation.close();prep?.close();historyEditor?.close();
+ desktop.close();review.close();generation.close();library.close();bench.close();prep?.close();historyEditor?.close();
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
@@ -86,7 +88,7 @@ async function showReview(){
 }
 async function showGeneration(){
  if(!can('generate'))throw Error('This account cannot queue generation.');
- view('cloudGenerationTab');await generation.open(session);
+ view('cloudGenerationTab');await generationPanel('studio');
 }
 async function clearOffline(){
  localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');
@@ -97,7 +99,7 @@ function lockSession(){
 }
 function paintAccess(){
  q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
- q('cloudGenerationTab').hidden=!can('generate');q('cloudWritingTab').hidden=!staff();
+ q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
@@ -121,6 +123,18 @@ const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const review=initCloudReview({send,api,openPreparation:showPreparation});
 const generation=initHostedGeneration({send,toast});
+const library=initLibrary({send,toast,openPreparation:showPreparation});
+const bench=initBench({send,toast,push:async(kind,meta,trial)=>{view('cloudWritingTab');await generation.openWriting();await generation.benchDraft(kind,meta,trial);}});
+async function generationPanel(panel){
+ const test=panel==='bench';if(test&&!staff())return;
+ q('cloudGenerationStudio').hidden=test;q('cloudBench').hidden=!test;
+ q('generationStudio').setAttribute('aria-pressed',String(!test));q('generationBench').setAttribute('aria-pressed',String(test));
+ if(test){generation.close();await bench.open();}else{bench.close();generation.close();await generation.open(session);}
+}
+q('generationStudio').onclick=()=>generationPanel('studio').catch(e=>toast(e.message));
+q('generationBench').onclick=()=>generationPanel('bench').catch(e=>toast(e.message));
+q('cloudLibraryTab').onclick=async()=>{try{view('cloudLibraryTab');await library.open(session);}catch(e){toast(e.message);}};
+
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
  for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active&&!(id==='cloudWorkerJobs'&&panel==='cloudWorkerOverview');}
@@ -202,7 +216,7 @@ q('cloudHistoryTab').onclick=async()=>{
   if(!q('cloudHistory').hidden)await historyEditor.open();
  } catch(error) { toast(error.message); }
 };
-q('desktopTab').onclick=()=>{try{view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
+q('desktopTab').onclick=()=>{try{q('cloudDeviceDialog').close();view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
 q('preparationTab').onclick=()=>showPreparation().catch(e=>toast(e.message));
 q('publishedTab').onclick=()=>showPreparation({library:true}).catch(e=>toast(e.message));
 async function devices(){

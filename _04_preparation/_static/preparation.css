@@ -179,3 +179,16 @@
   padding-top: .45rem;
   margin-top: .45rem;
 }
+.prep-project-bar{align-items:center;gap:10px;flex-wrap:nowrap}
+.prep-project-bar>.prep-search-recording{flex:0 1 210px;min-width:105px}
+.prep-project-cards{flex:1;min-width:0;display:flex;gap:7px;overflow-x:auto;scrollbar-width:thin;padding:3px 0;align-items:stretch}
+.prep-project-cards button{flex:0 0 clamp(160px,16vw,245px);min-width:0;min-height:48px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:3px;padding:7px 10px;white-space:normal}
+.prep-project-cards button strong,.prep-project-cards button small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.prep-project-cards button small{font-size:12px;color:var(--muted)}
+.prep-project-cards button[aria-pressed=true]{border-color:#e0b86e;background:#45391f;color:#ffe0a2}
+@media(max-width:650px){.prep-project-bar{flex-wrap:wrap;gap:6px}.prep-project-cards{order:3;flex:1 0 100%}.prep-project-bar>.prep-search-recording{flex:1}}
+#preparationView.timeline-workbench .prep-project-bar>.prep-search-recording{flex:0 1 180px;min-width:100px}
+#preparationView.timeline-workbench .prep-project-cards{flex:1;min-width:0}
+#preparationView.timeline-workbench .prep-project-cards button{min-height:40px;padding:4px 9px}
+#preparationView.timeline-workbench .prep-project-cards button small{font-size:11px}
+@media(max-width:650px){#preparationView.timeline-workbench .prep-project-bar>.prep-search-recording{flex:0 1 115px;min-width:86px}#preparationView.timeline-workbench .prep-project-cards{order:0;flex:1 1 0}}

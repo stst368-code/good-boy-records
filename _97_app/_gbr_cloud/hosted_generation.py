@@ -62,7 +62,7 @@ def refresh_batch(identifier):
         ELSE 'cancelled' END WHERE id=?""",(identifier,)*5)
 
 
-async def submit_batch(studio,profile,value,*,snapshot=None):
+async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     identifier=value.get('id')
     if not isinstance(identifier,str) or not KEY.fullmatch(identifier):
         raise ValueError('Generation batch needs a stable request ID')
@@ -80,6 +80,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
     caption_selection=value.get('caption_selection')
     hash_parts=[name,value.get('input'),revision,repetitions,controls,worker,snapshot]
     if caption_selection:hash_parts.append(caption_selection)
+    if bench is not None:hash_parts.append(bench)
     request_hash=sha(canonical(hash_parts).encode())
     existing=await studio.one('SELECT request_sha256 FROM gbr_cloud_generation_batches WHERE id=?',(identifier,))
     if existing:
@@ -88,6 +89,10 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
     current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
     await access_input(studio,profile,current)
     if snapshot is not None:incoming=normalize_genres(snapshot)
+    if bench is not None:
+        from .hosted_inputs import recipe
+        incoming=recipe({'metadata':{**incoming['metadata'],**bench['edited']},'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
+        if not 30<=controls.get('duration',0)<=60:raise ValueError('Test Bench duration must be 30–60 seconds')
     if caption_selection:
         if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select independent captions')
         if not isinstance(caption_selection,dict) or set(caption_selection)!={'id','revision'}:raise ValueError('Choose a caption version')
@@ -136,6 +141,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
             ('INSERT INTO gbr_cloud_generation_batches VALUES(?,?,?,?,?,?,?,?,?,?)',
              (identifier,name,profile['revision'],key,current['id'],current['revision'],request_hash,canonical(ref),
               worker,time.time())),
+            *([('INSERT INTO gbr_cloud_bench VALUES(?,?)',(identifier,canonical(bench['baseline'])))] if bench is not None else []),
             ("""INSERT INTO generation_batch_inputs VALUES(?,?,?,'Cloud Studio','validated','[]')""",
              (identifier,current['id'],source_id)),
             ("""INSERT INTO generation_runs(id,batch_id,source_sha256,song_id,variant_id,title,cluster,style,
@@ -332,6 +338,18 @@ async def complete(studio,gid,device,token,value):
     hardware=value.get('hardware') or {};models=value.get('models') or {}
     if not isinstance(hardware,dict) or not isinstance(models,dict) or len(canonical([hardware,models]).encode())>12000:
         raise ValueError('Invalid worker provenance')
+    if await studio.one('SELECT 1 FROM gbr_cloud_bench WHERE id=?',(row['batch_id'],)):
+        if duration>90:raise ValueError('Test Bench output exceeded the short trial limit')
+        artifact=sha((gid+'/audio.flac').encode())
+        await studio.db.batch([
+            ("INSERT INTO gbr_cloud_guards SELECT CASE WHEN "+ACTIVE+" THEN 1 ELSE 0 END",args),
+            ("""INSERT OR IGNORE INTO generation_artifacts(id,run_id,kind,sha256,uri,size_bytes,metadata_json)
+                VALUES(?,?,'audio',?,?,?,?)""",(artifact,gid,digest,'r2://gbr-studio-data/'+obj['key'],size,canonical({'bench':True,'duration':duration,'attempt_id':row['attempt_id']}))),
+            ("UPDATE generation_attempts SET status='succeeded',completed_at=?,actual_models_json=? WHERE id=?",(stamp,canonical(models),row['attempt_id'])),
+            ("UPDATE generation_runs SET status='succeeded',completed_at=? WHERE id=?",(stamp,gid)),
+            ("UPDATE gbr_cloud_generation_queue SET lease_until=NULL,error=NULL WHERE run_id=?",(gid,)),
+            refresh_batch(row['batch_id']),('DELETE FROM gbr_cloud_guards',())])
+        return {'run_id':gid,'generation_id':None,'status':'succeeded'}
     metadata={**frozen['metadata'],**expected,'song_id':row['song_id'],'variant_id':row['variant_id'],
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
@@ -445,6 +463,61 @@ def router(studio,body):
                 issues.append({'index':index,'error':str(error)[:300]})
         return {'inputs':saved,'issues':issues}
 
+    @routes.post('/bench')
+    async def bench_submit(request:Request):
+        profile=generation_user(request,staff=True);s=studio(request);value=await body(request,180*1024)
+        edited=value.get('edited');baseline=value.get('baseline')
+        fields={'title','lyrics','caption','cluster','style'}
+        if not isinstance(edited,dict) or set(edited)!=fields or not isinstance(baseline,dict) or set(baseline)!=fields:
+            raise ValueError('Provide the original and edited trial text')
+        for doc in (edited,baseline):
+            if any(not isinstance(doc[k],str) or len(doc[k])>{'title':500,'lyrics':40000,'caption':20000,'cluster':240,'style':240}[k] for k in fields):
+                raise ValueError('Invalid trial text')
+        return await submit_batch(s,profile,{'id':value.get('id'),'input':value.get('input'),'revision':value.get('revision'),
+            'parameters':value.get('parameters',{}),'repetitions':1},bench={'edited':edited,'baseline':baseline})
+
+    @routes.get('/bench')
+    async def bench_list(request:Request):
+        profile=generation_user(request,staff=True);s=studio(request)
+        rows=await s.db.all("""SELECT b.id,b.input_id,b.input_revision,r.id run_id,r.title,r.status,r.effective_json,q.error,
+            d.name worker,trial.baseline_json FROM gbr_cloud_bench trial JOIN gbr_cloud_generation_batches b ON b.id=trial.id
+            JOIN generation_runs r ON r.batch_id=b.id JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
+            LEFT JOIN gbr_cloud_devices d ON d.id=q.worker_id WHERE b.username=? ORDER BY b.created DESC""",(profile['username'],))
+        for row in rows:
+            row['baseline']=json.loads(row.pop('baseline_json'));row['parameters']=json.loads(row.pop('effective_json'))
+        return {'trials':rows}
+
+    @routes.get('/bench/{identifier}')
+    async def bench_document(identifier:str,request:Request):
+        profile=generation_user(request,staff=True);s=studio(request)
+        row=await s.one("""SELECT b.payload_key,trial.baseline_json FROM gbr_cloud_bench trial JOIN gbr_cloud_generation_batches b ON b.id=trial.id
+            WHERE b.id=? AND b.username=?""",(identifier,profile['username']))
+        if not row:raise HTTPException(404,'Trial unavailable')
+        frozen=await get_json(s.bucket,json.loads(row['payload_key']))
+        return {'metadata':frozen['metadata'],'baseline':json.loads(row['baseline_json'])}
+
+    @routes.api_route('/bench/{identifier}/audio',methods=['GET','HEAD'])
+    async def bench_audio(identifier:str,request:Request):
+        profile=generation_user(request,staff=True);s=studio(request)
+        row=await s.one("""SELECT o.key,o.size_bytes,o.mime,o.sha256 FROM gbr_cloud_bench trial JOIN gbr_cloud_generation_batches b ON b.id=trial.id
+            JOIN generation_runs r ON r.batch_id=b.id JOIN generation_artifacts a ON a.run_id=r.id AND a.kind='audio'
+            JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE b.id=? AND b.username=? AND r.status='succeeded'""",(identifier,profile['username']))
+        if not row:raise HTTPException(404,'Trial audio is not ready')
+        from starlette.responses import Response,StreamingResponse
+        start=0;end=row['size_bytes']-1;status=200
+        if header:=request.headers.get('range'):
+            match=re.fullmatch(r'bytes=(\d*)-(\d*)',header)
+            if not match or not any(match.groups()):raise HTTPException(416,'Invalid range')
+            left,right=match.groups()
+            if left:start=int(left);end=min(end,int(right)) if right else end
+            elif right:start=max(0,row['size_bytes']-int(right))
+            if start>end:raise HTTPException(416,'Invalid range')
+            status=206
+        headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1)}
+        if status==206:headers['Content-Range']=f"bytes {start}-{end}/{row['size_bytes']}"
+        if request.method=='HEAD':return Response(status_code=status,media_type=row['mime'],headers=headers)
+        return StreamingResponse(s.bucket.chunks(row['key'],start,end-start+1),status_code=status,media_type=row['mime'],headers=headers)
+
     @routes.get('/batches')
     async def list_batches(request:Request):
         profile=generation_user(request);s=studio(request)
@@ -454,7 +527,7 @@ def router(studio,body):
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='succeeded') completed,
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='failed') failed
             FROM gbr_cloud_generation_batches b JOIN generation_batches g ON g.id=b.id
-            WHERE (?=1 OR b.username=?) AND (g.status IN ('queued','running') OR b.id IN (SELECT id FROM gbr_cloud_generation_batches ORDER BY created DESC LIMIT 30)) ORDER BY g.status IN ('queued','running') DESC,b.created DESC""",(request.state.staff,profile['username']))
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_bench trial WHERE trial.id=b.id) AND (?=1 OR b.username=?) AND (g.status IN ('queued','running') OR b.id IN (SELECT id FROM gbr_cloud_generation_batches ORDER BY created DESC LIMIT 30)) ORDER BY g.status IN ('queued','running') DESC,b.created DESC""",(request.state.staff,profile['username']))
         online=await workers(s)
         return {'batches':rows,'workers':online if request.state.staff else [],'online':sum(row['online'] for row in online)}
 

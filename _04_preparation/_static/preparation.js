@@ -11,7 +11,7 @@ export function initPreparation({api,toast,access=null}){
   <h1>Preparation</h1>
   <div class="prep-header-actions"><button id="prepBackLibrary" hidden>Back to Library</button><button id="prepDownload" type="button" class="secondary">Download</button><button id="prepRefresh" class="secondary">Refresh tracks</button></div>
  </header>
- <div class="prep-project-bar"><label>Recording<select id="prepProject"></select></label><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label></div>
+ <div class="prep-project-bar"><label class="prep-search-recording">Find recording<input id="prepProjectSearch" type="search" placeholder="Track / style"></label><select id="prepProject" hidden aria-label="Recording"></select><div id="prepProjectCards" class="prep-project-cards" role="group" aria-label="Recordings"></div><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label></div>
  <p id="prepNotice" role="status"></p>
  <section id="prepPublishedLibrary" hidden><div class="published-library-tools"><h1>Published</h1><label>Search<input id="prepPublishedSearch" type="search" placeholder="Track, genre or style"></label><label>Genre<select id="prepPublishedGenre"><option value="">All genres</option></select></label><button id="prepPublishedRefresh" type="button">Refresh</button></div><p id="prepPublishedCount"></p><div id="prepPublishedGrid" class="published-grid"></div></section>
  <details id="prepQueue" class="prep-processing prep-disclosure">
@@ -454,6 +454,15 @@ export function initPreparation({api,toast,access=null}){
   }
   for(const option of existing.values())option.remove();
  }
+ function projectCards(){
+  const query=q('prepProjectSearch').value.trim().toLowerCase().replaceAll('-',' ');
+  const cards=q('prepProjectCards'),scroll=cards.scrollLeft;
+  const matches=projects.filter(p=>[p.title,p.cluster,p.style,p.variant_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query));
+  const signature=JSON.stringify([selected,configured,matches.map(p=>[p.generation_id,p.title,p.style,p.variant_id,p.ready])]);
+  if(cards.dataset.signature===signature)return;cards.dataset.signature=signature;
+  cards.replaceChildren(...matches.map(p=>{const button=document.createElement('button');button.type='button';button.dataset.id=p.generation_id;button.setAttribute('aria-pressed',String(p.generation_id===selected));button.disabled=!configured;const title=document.createElement('strong');title.textContent=p.title;const detail=document.createElement('small');detail.textContent=[p.variant_id?'Variant '+p.variant_id:'',p.style||p.cluster,p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');button.append(title,detail);button.onclick=()=>{q('prepProject').value=p.generation_id;q('prepProject').dispatchEvent(new Event('change'));};return button;}));cards.scrollLeft=scroll;
+ }
+ q('prepProjectSearch').oninput=projectCards;
  async function yamlDetails(p){
   const id=p.generation_id,key=id+':'+(p.yaml_sha256||'')+':'+libraryMode;
   if(yamlFor===key)return;
@@ -492,7 +501,7 @@ export function initPreparation({api,toast,access=null}){
    const art=document.createElement('span');art.className='published-cover-art';art.textContent='GBR';
    const url=p.published_artwork_url||(p.cover_asset_id?'/api/preparation/artifacts/'+encodeURIComponent(p.cover_asset_id):'');
    if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url;img.onerror=()=>img.remove();art.append(img);}
-   const copy=document.createElement('span');copy.className='published-cover-copy';const title=document.createElement('strong');title.textContent=p.title;const meta=document.createElement('small');meta.textContent=[p.preview_genre?.parent_genre||p.cluster,p.style,p.published_visibility,p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');copy.append(title,meta);card.append(art,copy);
+   const copy=document.createElement('span');copy.className='published-cover-copy';const title=document.createElement('strong');title.textContent=p.title;const meta=document.createElement('small');meta.textContent=[p.preview_genre?.parent_genre||p.cluster,p.style,p.variant_id?'Variant '+p.variant_id:'',p.published_visibility,p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');copy.append(title,meta);card.append(art,copy);
    card.onclick=handle(async()=>{if(!p.ready)throw Error('This recording is awaiting its source upload');gallery=false;root.dataset.publishedGallery='false';q('prepPublishedLibrary').hidden=true;selected=p.generation_id;await refresh();});return card;
   }));
  }
@@ -513,7 +522,7 @@ export function initPreparation({api,toast,access=null}){
   if(signature!==projectSignature){projectChoices(options);projectSignature=signature;}
   if(!projects.some(p=>p.generation_id===selected))selected=options[0]?.[0]||'';
   q('prepProject').value=selected;
-  q('prepProject').disabled=!configured||!projects.length;
+  q('prepProject').disabled=!configured||!projects.length;projectCards();
   const changedRecording=editing!==selected;
   if(changedRecording){
    timeline.pause();editing=selected;
@@ -751,7 +760,7 @@ export function initPreparation({api,toast,access=null}){
    releaseDestinationFor=options.room?options.published||'':'';
    q('prepIncludeFlac').checked=config.include_flac;
    q('prepReleaseLyrics').checked=config.timed_lyrics;
-   configured=true;
+   configured=true;projectCards();
    await Promise.all([refresh(),processingQueue()]);
    if(sequence!==openSequence)return;
    if(options.recording&&selected!==recording)throw Error('This recording is no longer in Preparation.');

@@ -349,6 +349,21 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(result[0].status==='rejected')writingStatus.textContent='Lyric library unavailable: '+result[0].reason.message;
    if(result[2].status==='rejected')toast('Credits unavailable: '+result[2].reason.message);
   },
+  async benchDraft(kind,meta,trial){
+   if(kind==='captions'){selectWritingPanel('captions');if(!authoringReady)await loadAuthoring();if(authoringReady)designer.importText(meta.caption);return;}
+   if(!mayReplace())return;
+   const update=confirm('Use the original lyric set as the basis for a new revision? Cancel creates a new song draft instead.');
+   if(update){
+    const current=await send(url+'/inputs/'+encodeURIComponent(trial.input_id));
+    if(current.revision!==trial.input_revision)throw Error('The original lyrics have changed since this trial. Send as a new song instead.');
+    loadFields(current);editing=current;installVersions(await send(url+'/inputs/'+encodeURIComponent(trial.input_id)+'/versions'),current.revision);writingBaseline=snapshot();
+   }else{
+    editing=null;writing.reset();writing.elements.caption.value='';writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;paintCredits();revisionSelect.replaceChildren(new Option('Not saved yet',''));revisionSelect.disabled=true;writingBaseline=snapshot();
+   }
+   for(const key of ['title','lyrics','cluster','style'])writing.elements[key].value=meta[key]||'';
+   writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));selectWritingPanel('lyrics');updateWritingState();paintWritingLibrary();
+   writingStatus.textContent='Trial loaded as a draft. Save to keep these lyrics.';
+  },
   async open(profile){
    account=profile;
    const staff=['owner','studio'].includes(account.role);

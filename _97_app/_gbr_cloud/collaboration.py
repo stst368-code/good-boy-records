@@ -2,6 +2,7 @@
 import json
 import re
 import time
+import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from _gbr_review_defects import Assessment, validated_markers
@@ -92,16 +93,30 @@ def router(studio,body,media):
             (gid,key,now()))])
         return {'generation_id':gid,'source_sha256':head['source_sha256']}
 
+    @routes.post('/library/index')
+    async def library_index(request:Request):
+        curator(request);s=studio(request)
+        # Previously prepared/published recordings can predate the review inbox.
+        # Index their existing cloud project, without uploading or exposing media.
+        await s.db.batch([("""INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at)
+            SELECT c.generation_id,coalesce(nullif(json_extract(c.source_json,'$.recording.song_key'),''),
+                nullif(CAST(json_extract(c.source_json,'$.recording.song_id') AS TEXT),''),
+                nullif(CAST(json_extract(m.parsed_json,'$.song_id') AS TEXT),''),'local-'||g.song_id),
+                coalesce(g.generation_timestamp,g.created_at,c.updated_at)
+            FROM gbr_cloud_projects c JOIN generations g ON g.id=c.generation_id
+            LEFT JOIN generation_metadata m ON m.generation_id=g.id""",())])
+        return {'indexed':True}
+
     @routes.get('/takes')
-    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all'):
+    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
-        if queue=='label':curator(request)
+        if queue=='label' or library:curator(request)
         if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None,'label_queue_count':0}
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
             'all':'1=1',
             'unreviewed':"""r.revision IS NULL AND legacy.id IS NULL
-                AND coalesce(q.skipped,0)=0 AND coalesce(q.rejected,0)=0
+                AND coalesce(q.skipped,0)=0 AND coalesce(disposition.rejected,q.rejected,0)=0
                 AND coalesce(json_extract(c.source_json,'$.recording.released_audio'),0)=0
                 AND NOT EXISTS(SELECT 1 FROM generations published
                     JOIN publishing_selection public ON public.generation_id=published.id
@@ -110,12 +125,13 @@ def router(studio,body,media):
             'reviewed':'r.revision IS NOT NULL OR legacy.id IS NOT NULL',
             'bookmarked':'coalesce(q.bookmarked,bm.generation_id IS NOT NULL)=1',
             'skipped':'q.skipped=1',
-            'rejected':'q.rejected=1',
+            'rejected':'coalesce(q.rejected,0)=1 OR coalesce(disposition.rejected,0)=1',
             'label':LABEL_QUEUE,
         }
         if queue not in filters_sql:raise ValueError('Choose a review queue')
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
-        take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,t.created_at,a.duration,a.pcm_sha256,
+        take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
+            coalesce(json_extract(c.source_json,'$.recording.variant_id'),json_extract(m.parsed_json,'$.variant_id'),(SELECT run.variant_id FROM generation_output_links link JOIN generation_runs run ON run.id=link.run_id WHERE link.review_generation_id=g.id LIMIT 1),'1') variant_key,p.updated_at publication_revision,
             c.manifest_key<>'' AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
@@ -129,7 +145,7 @@ def router(studio,body,media):
             json_extract(c.source_json,'$.recording.style') style,
             CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null')
                 THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END AS cluster,
-            coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,coalesce(q.rejected,0) rejected,
+            coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
                 json_object('audio_quality',legacy.audio_quality,'composition',legacy.composition,
@@ -145,7 +161,9 @@ def router(studio,body,media):
                   AND job.status='done' AND dispatch.revision_id=c.head_id ORDER BY job.rowid DESC LIMIT 1) END master_id
             FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
-            LEFT JOIN publishing_selection p USING(generation_id)
+            LEFT JOIN generation_metadata m ON m.generation_id=g.id
+            LEFT JOIN gbr_cloud_library_dispositions disposition ON disposition.generation_id=t.generation_id
+            LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
             LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
             LEFT JOIN reviewers v ON v.name_key=?
@@ -166,7 +184,7 @@ def router(studio,body,media):
             SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
             ORDER BY cursor DESC LIMIT 31'''
         else:
-            query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT 31'''
+            query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT {151 if library else 31}'''
         rows=await s.db.all(query,args)
         filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
@@ -181,7 +199,8 @@ def router(studio,body,media):
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)
             WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full else None
-        return {'takes':rows[:30],'tracks':filters,'next_before':rows[29]['cursor'] if len(rows)>30 else None,
+        limit=150 if library else 30
+        return {'takes':rows[:limit],'tracks':filters,'next_before':rows[limit-1]['cursor'] if len(rows)>limit else None,
                 'label_queue_count':count['total'] if count else 0}
 
     @routes.api_route('/takes/{gid}/audio',methods=['GET','HEAD'])
@@ -237,6 +256,75 @@ def router(studio,body,media):
             VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET {field}=excluded.{field}""",
             (gid,profile['username'],int(enabled))),*extra])
         return {field:enabled}
+
+    async def library_state(s,gid,name):
+        return await s.one("""SELECT coalesce(p.status,'not_selected') publication_status,p.updated_at publication_revision,
+            coalesce(disposition.rejected,q.rejected,0) rejected FROM gbr_cloud_review_takes t LEFT JOIN publishing_selection p USING(generation_id)
+            LEFT JOIN gbr_cloud_library_dispositions disposition ON disposition.generation_id=t.generation_id
+            LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
+            WHERE t.generation_id=?""",(name,gid))
+
+    async def change_library(s,gid,name,expected,target,rejected,action=None,undo=None):
+        current=await library_state(s,gid,name)
+        if current!=expected:raise Conflict('Recording status changed elsewhere. Refresh Library.')
+        if await s.one("""SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish')
+            AND status IN ('waiting','queued','running')""",(gid,)):
+            raise Conflict('Wait for active publication before changing this recording')
+        previous=dict(current)
+        if current['publication_status']=='published' and target!='published':
+            from .publication import withdraw_recording
+            removed=await withdraw_recording(s,gid)
+            previous['release']=removed.get('release')
+            current=await library_state(s,gid,name)
+        if target=='published' and current['publication_status']!='published':
+            from .publication import restore_withdrawn
+            await restore_withdrawn(s,undo['release'])
+        stamp=now()
+        result={'publication_status':target,'publication_revision':stamp,'rejected':int(rejected)}
+        statements=[
+            ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN
+                coalesce((SELECT status FROM publishing_selection WHERE generation_id=?),'not_selected')=?
+                AND (SELECT updated_at FROM publishing_selection WHERE generation_id=?) IS ?
+                AND coalesce((SELECT rejected FROM gbr_cloud_library_dispositions WHERE generation_id=?),(SELECT rejected FROM gbr_cloud_review_queue WHERE generation_id=? AND username=?),0)=?
+                THEN 1 ELSE 0 END""",(gid,current['publication_status'],gid,current['publication_revision'],gid,gid,name,current['rejected'])),
+            ("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
+                VALUES(?,?,CASE WHEN ?='selected' THEN ? END,?) ON CONFLICT(generation_id) DO UPDATE SET
+                status=excluded.status,updated_at=excluded.updated_at,selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)""",
+                (gid,target,target,stamp,stamp)),
+            ('INSERT INTO gbr_cloud_library_dispositions VALUES(?,?) ON CONFLICT(generation_id) DO UPDATE SET rejected=excluded.rejected',(gid,int(rejected))),
+            ("""INSERT INTO gbr_cloud_review_queue(generation_id,username,rejected) VALUES(?,?,?)
+                ON CONFLICT(generation_id,username) DO UPDATE SET rejected=excluded.rejected""",(gid,name,int(rejected))),
+            ('DELETE FROM gbr_cloud_guards',())]
+        if action:
+            statements.append(('INSERT INTO gbr_cloud_library_actions VALUES(?,?,?,?,?,?,NULL)',
+                (action,gid,name,canonical(previous),canonical(result),stamp)))
+        else:
+            statements.append(('UPDATE gbr_cloud_library_actions SET undone_at=? WHERE id=? AND undone_at IS NULL',(stamp,undo['action'])))
+            statements.append(('''UPDATE gbr_cloud_library_actions SET resulting_json=? WHERE generation_id=? AND username=?
+                AND undone_at IS NULL AND json_extract(resulting_json,'$.publication_revision') IS ?
+                AND json_extract(resulting_json,'$.publication_status')=? AND json_extract(resulting_json,'$.rejected')=?''',
+                (canonical(result),gid,name,undo['publication_revision'],undo['publication_status'],undo['rejected'])))
+        await s.db.batch(statements)
+        return {**result,'action':action}
+
+    @routes.post('/takes/{gid}/library-status')
+    async def library_status(gid:str,request:Request):
+        profile=curator(request);s=studio(request);await shared_take(s,profile,gid)
+        value=await body(request,4096);choice=value.get('status')
+        if choice not in ('reject','approved','published'):raise ValueError('Choose Reject, Approved or Published')
+        expected=value.get('expected')
+        if not isinstance(expected,dict):raise ValueError('Supply the displayed recording status')
+        target='not_selected' if choice=='reject' else 'published' if choice=='published' and expected.get('publication_status')=='published' else 'selected'
+        return await change_library(s,gid,profile['username'],expected,target,choice=='reject',action=uuid.uuid4().hex)
+
+    @routes.post('/library/undo/{identifier}')
+    async def undo_library(identifier:str,request:Request):
+        profile=curator(request);s=studio(request)
+        row=await s.one('SELECT * FROM gbr_cloud_library_actions WHERE id=? AND username=? AND undone_at IS NULL',(identifier,profile['username']))
+        if not row:raise Conflict('This change has already been undone or is unavailable')
+        previous=json.loads(row['previous_json']);result=json.loads(row['resulting_json'])
+        return {**await change_library(s,row['generation_id'],profile['username'],result,previous['publication_status'],previous['rejected'],
+            undo={**previous,'action':identifier}),'generation_id':row['generation_id']}
 
     @routes.get('/takes/{gid}/defects')
     async def defects(gid:str,request:Request):

@@ -262,6 +262,7 @@ async def withdraw_recording(studio,gid):
     room=track.get('visibility') or recipe.get('release_options',{}).get('visibility') or recipe.get('published_visibility')
     if not identifier or not room:raise Conflict('Publication identity or room is missing; repair the release receipt before retiring')
     pointer,format_name=destination(room)
+    removed=None
     for _ in range(5):
         raw,etag=await studio.public.read_version(pointer,MAX_JSON)
         if not raw:raise Conflict('Website catalogue is unavailable')
@@ -274,6 +275,7 @@ async def withdraw_recording(studio,gid):
         if not matches:
             if identifier not in catalogue.get('withdrawn',[]):raise Conflict('Recording not found in the recorded website room')
             break
+        removed=matches[0]
         catalogue['tracks']=[t for t in catalogue['tracks'] if t.get('id')!=identifier]
         catalogue['withdrawn']=sorted(set(catalogue.get('withdrawn',[]))|{identifier})
         catalogue['generated_at']=now()
@@ -283,4 +285,28 @@ async def withdraw_recording(studio,gid):
     else:raise Conflict('Website catalogue changed during retirement; retry')
     await studio.db.batch([("UPDATE publishing_selection SET status='withdrawn',updated_at=? WHERE generation_id=? AND status='published'",(now(),gid)),
                            ("INSERT INTO review_history(generation_id,action,details_json,created_at) VALUES(?,'published_withdrawn',?,?)",(gid,canonical({'track':identifier,'visibility':room}),now()))])
-    return {'withdrawn':True,'media_retained':True}
+    return {'withdrawn':True,'media_retained':True,'release':{'room':room,'track':removed} if removed else None}
+
+
+async def restore_withdrawn(studio,release):
+    """Restore exactly the previously withdrawn release, never a replacement."""
+    if not studio.public or not release or not release.get('track'):
+        raise Conflict('Original website release snapshot is unavailable; republish through Preparation')
+    track=release['track'];identifier=track['id'];path,fmt=destination(release['room'])
+    for _ in range(5):
+        raw,etag=await studio.public.read_version(path,MAX_JSON)
+        if not raw:raise Conflict('Website catalogue is unavailable')
+        catalogue=json.loads(raw)
+        if catalogue.get('format')!=fmt or not isinstance(catalogue.get('tracks'),list):raise ValueError('Unknown website catalogue format')
+        matches=[t for t in catalogue['tracks'] if t.get('id')==identifier]
+        if matches:
+            if len(matches)==1 and matches[0]==track:return
+            raise Conflict('A newer release occupies this identity; cannot undo')
+        if identifier not in catalogue.get('withdrawn',[]):raise Conflict('This release is no longer marked withdrawn')
+        catalogue['tracks'].append(track)
+        catalogue['withdrawn']=[v for v in catalogue['withdrawn'] if v!=identifier]
+        catalogue['generated_at']=now()
+        encoded=(canonical(catalogue)+'\n').encode()
+        await studio.public.put(path.rsplit('/',1)[0]+'/catalogues/'+sha(encoded)+'.json',encoded,'application/json')
+        if await studio.public.compare_put(path,encoded,etag):return
+    raise Conflict('Website catalogue changed during undo; retry')

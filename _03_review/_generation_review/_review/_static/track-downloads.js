@@ -22,10 +22,11 @@ export async function showDownloads(generationId){
   status.textContent=assets.length?'':'This recording has no linked files.';
   all.closest('label').hidden=!assets.some(asset=>asset.available);
   entries.hidden=!assets.length;
+  assets.sort((a,b)=>Number(!a.mime.startsWith('audio/'))-Number(!b.mime.startsWith('audio/'))||Number(a.kind!=='original')-Number(b.kind!=='original'));
   for(const asset of assets){
    const label=document.createElement('label'),choice=document.createElement('input'),text=document.createElement('span');
    choice.type='checkbox';choice.value=asset.id;choice.disabled=!asset.available;
-   const name=document.createElement(asset.available?'a':'span');name.textContent=asset.name;
+   const name=document.createElement(asset.available?'a':'span');name.textContent=(asset.kind==='original'?'Original audio · ':'')+asset.name;
    if(asset.available)name.href=url+'/file/'+encodeURIComponent(asset.id);
    text.textContent=' · '+sizeLabel(asset.size)+(asset.available?'':' · Temporarily unavailable');
    label.style.display='block';label.append(choice,' ',name,text);entries.append(label);

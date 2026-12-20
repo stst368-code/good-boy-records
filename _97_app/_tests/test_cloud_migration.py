@@ -494,3 +494,54 @@ def test_worker_inventory_reports_missing_models(cloud):
         row=next(r for r in owner.get('/api/cloud/devices').json()['devices'] if r['name']=='Dorne')
         assert row['inventory']['status']=='incompatible' and row['online']
         assert 'music_generation' not in row['capabilities']
+
+
+def test_test_bench_uses_same_queue_without_polluting_review(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        owner.post('/api/cloud/login',json={'password':PASSWORD})
+        base={'title':'Bench fixture','lyrics':'Original words','caption':'Dry guitar','cluster':'Rock','style':'Rock'}
+        saved=owner.post('/api/cloud-generation/inputs',json={**base,'expected_revision':0}).json()
+        trial=uuid.uuid4().hex
+        edited={**base,'lyrics':'Changed words'}
+        response=owner.post('/api/cloud-generation/bench',json={'id':trial,'input':saved['id'],'revision':1,'baseline':base,'edited':edited,
+            'parameters':{'duration':45,'encoder_seed':'1234','sampler_seed':'1234'}})
+        assert response.is_success,response.text
+        assert owner.get('/api/cloud-generation/batches').json()['batches']==[]
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}).json()['job']
+        assert job['metadata']['lyrics']=='Changed words' and job['parameters']['duration']==45
+        digest=sha(RAW);assert pod.put('/api/cloud/objects/'+digest,content=RAW).is_success
+        output={'source':{'sha256':digest,'size':len(RAW),'sample_rate':44100,'channels':2,'duration':45},
+                'pcm_sha256':sha(b'bench PCM'),'models':{},'hardware':{}}
+        result=pod.post('/api/cloud-generation/jobs/'+job['run_id']+'/complete',json=output,headers={'X-GBR-Lease':job['lease']})
+        assert result.is_success,result.text
+        assert result.json()['generation_id'] is None
+        assert owner.get('/api/cloud-generation/bench/'+trial+'/audio',headers={'Range':'bytes=0-9'}).content==RAW[:10]
+        assert owner.get('/api/cloud-generation/bench/'+trial).json()['baseline']==base
+        assert owner.get('/api/cloud-generation/inputs/'+saved['id']).json()['metadata']['lyrics']=='Original words'
+        assert owner.get('/api/collaboration/takes?queue=all').json()['takes']==[]
+
+
+def test_library_status_and_undo(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        owner.post('/api/cloud/login',json={'password':PASSWORD})
+        run(core.db.batch([("INSERT INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','1','2026-12-20')",())]))
+        row=owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]
+        expected={k:row[k] for k in ('publication_status','publication_revision','rejected')}
+        url='/api/collaboration/takes/generation/library-status'
+        rejected=owner.post(url,json={'status':'reject','expected':expected})
+        assert rejected.is_success,rejected.text
+        assert rejected.json()['rejected']==1
+        assert run(core.projects())['projects']==[]
+        assert owner.post(url,json={'status':'approved','expected':expected}).status_code==409
+        restored=owner.post('/api/collaboration/library/undo/'+rejected.json()['action'],json={})
+        assert restored.is_success,restored.text
+        assert restored.json()['publication_status']=='selected' and restored.json()['rejected']==0
+        assert len(run(core.projects())['projects'])==1
+        assets=owner.get('/api/collaboration/takes/generation/downloads').json()['assets']
+        original=next(a for a in assets if a['kind']=='original')
+        assert original['available'] and original['mime']=='audio/flac'
+        assert owner.get('/api/collaboration/takes/generation/downloads/file/'+original['id']).content==b'example audio bytes'

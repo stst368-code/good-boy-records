@@ -268,10 +268,10 @@ AudioContext.prototype.createBufferSource=function(...args){
                 if mobile:
                     # Selecting a recording not uploaded yet must not leave the
                     # previous recording's floating play/save controls active.
-                    page.locator('#prepProject').select_option('waiting-upload')
+                    page.locator('#prepProjectCards [data-id=waiting-upload]').click()
                     page.locator('#prepWorkspace').wait_for(state='hidden')
                     assert page.locator('#songPlay').is_hidden() and page.locator('#songSave').is_hidden()
-                    page.locator('#prepProject').select_option('generation')
+                    page.locator('#prepProjectCards [data-id=generation]').click()
                     page.locator('#prepWorkspace').wait_for(state='visible')
                     page.wait_for_function("()=>!document.getElementById('prepWorkspace').inert")
                     assert page.locator('#songPlay').is_visible()

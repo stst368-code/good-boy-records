@@ -178,7 +178,16 @@ def cloud_routes(studio):
             async def open_r2(item=row):return s.bucket.chunks(item['key'],0,item['size_bytes'])
             is_original=row['id']==head['source_asset']
             items.append(asset(row['id'],title,'original' if is_original else row['kind'],row['mime'],row['size_bytes'],open_r2))
-        if not head['source_asset']:
+        if not any(item['kind']=='original' for item in items):
+            # The review player may be using an identical R2 source linked to
+            # another take. Downloads must resolve the same verified bytes.
+            from .collaboration import review_source_copies
+            copies=await review_source_copies(s,gid,1)
+            copy=await s.one('SELECT o.key,o.mime,o.size_bytes FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE a.id=?',(copies[0]['source_asset'],)) if copies else None
+            if copy:
+                async def open_copy():return s.bucket.chunks(copy['key'],0,copy['size_bytes'])
+                items.append(asset('original',title,'original',copy['mime'],copy['size_bytes'],open_copy))
+        if not any(item['kind']=='original' for item in items):
             archived=await s.one('SELECT 1 FROM gbr_recording_archives WHERE generation_id=?',(gid,))
             available=archived or await s.one("""SELECT 1 FROM gbr_recording_sources r JOIN gbr_source_workers w USING(device_id)
                  JOIN gbr_cloud_devices d ON d.id=r.device_id WHERE r.generation_id=? AND w.last_seen>? AND d.revoked=0""",
@@ -188,7 +197,7 @@ def cloud_routes(studio):
                 full_request=Request(scope)
                 response=await (archived_audio(s,gid,full_request) if archived else local_audio(s,gid,full_request))
                 return response.body_iterator
-            items.append(asset('original',title,'original',mime,original.get('size'),open_original if available else None,head['original_filename']))
+            items.append(asset('original',title,'original',mime,(original.get('source') or {}).get('size') or original.get('size'),open_original if available else None,head['original_filename']))
         if full:
             files=await s.db.all("""SELECT f.device_id, f.files_json, w.last_seen>? AND d.revoked=0 AS online
                 FROM gbr_recording_files f JOIN gbr_cloud_devices d ON d.id=f.device_id
@@ -207,6 +216,21 @@ def cloud_routes(studio):
                         return response.body_iterator
                     items.append(asset(item['id'],title,item['kind'],item['mime'],item['size'],
                                        open_link if replica['online'] else None,item['name']))
+        if full:
+            receipt=await s.one("SELECT rowid __rid,* FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY completed_at DESC,rowid DESC LIMIT 1",(gid,))
+            if receipt:
+                receipt=await s.hydrate('processing_tasks',receipt)
+                track=json.loads(receipt['recipe_json']).get('track') or {}
+                sources=(track.get('audio') or {}).get('sources') or {}
+                for ext,kind in [('mp3','audio/mpeg'),('flac','audio/flac')]:
+                    # Only serve verified content-addressed release objects, never arbitrary URLs.
+                    url=sources.get(ext) or ''
+                    match=re.search(r'/gbr/v2/objects/[0-9a-f]{2}/([0-9a-f]{64})\.'+ext+r'$',url)
+                    if not match:continue
+                    obj=await s.one('SELECT key,size_bytes,mime FROM gbr_cloud_objects WHERE sha256=?',(match.group(1),))
+                    if obj:
+                        async def open_release(item=obj):return s.bucket.chunks(item['key'],0,item['size_bytes'])
+                        items.append(asset('release-'+ext,title,'published-'+ext,kind,obj['size_bytes'],open_release))
         if full and head['manifest_key']:
             _,manifest=await s.manifest(gid)
             if yaml:=manifest.get('yaml',{}).get('original_yaml') or manifest.get('yaml',{}).get('yaml'):

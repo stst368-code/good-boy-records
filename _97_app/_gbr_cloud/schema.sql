@@ -202,3 +202,17 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_agent_settings (
  device_id TEXT PRIMARY KEY REFERENCES gbr_cloud_devices(id),
  settings_json TEXT NOT NULL, revision INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS gbr_cloud_library_actions (
+ id TEXT PRIMARY KEY, generation_id TEXT NOT NULL REFERENCES generations(id),
+ username TEXT NOT NULL, previous_json TEXT NOT NULL, resulting_json TEXT NOT NULL,
+ created_at TEXT NOT NULL, undone_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_bench (
+ id TEXT PRIMARY KEY REFERENCES gbr_cloud_generation_batches(id),
+ baseline_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_library_dispositions (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id),
+ rejected INTEGER NOT NULL CHECK(rejected IN (0,1))
+);

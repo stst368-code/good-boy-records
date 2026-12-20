@@ -603,6 +603,19 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         published=run(core.projects(published=True))['projects'][0]
         assert published['generation_id']=='generation' and published['published_visibility']=='public'
         assert any(t['completed'] and t['mean_compute_seconds'] is not None for t in run(core.worker_timings()))
+        run(core.db.batch([("INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','98','2026-12-20')",())]))
+        row=web.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]
+        # A Library downgrade removes the public entry, but retains its exact receipt for undo.
+        changed=web.post('/api/collaboration/takes/generation/library-status',headers=origin,json={'status':'approved',
+            'expected':{k:row[k] for k in ('publication_status','publication_revision','rejected')}})
+        assert changed.is_success,changed.text
+        assert not json.loads(public.files['gbr/v2/catalogue.json'])['tracks']
+        assert run(core.one("SELECT status FROM publishing_selection WHERE generation_id='generation'"))['status']=='selected'
+        undone=web.post('/api/collaboration/library/undo/'+changed.json()['action'],headers=origin,json={})
+        assert undone.is_success,undone.text
+        assert json.loads(public.files['gbr/v2/catalogue.json'])['tracks']==[track]
+        downloads=web.get('/api/collaboration/takes/generation/downloads').json()['assets']
+        assert {a['id'] for a in downloads}>={'release-mp3','release-flac'}
         retired=web.post('/api/releases/library/recordings/generation/withdraw',headers=origin,json={})
         assert retired.is_success,retired.text
         assert retired.json()['media_retained']
