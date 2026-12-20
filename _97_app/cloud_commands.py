@@ -1,5 +1,6 @@
 """Build/deploy Studio and connect user-owned machines through the normal launcher."""
 import argparse
+import ast
 import getpass
 import hashlib
 import json
@@ -40,12 +41,43 @@ def deployment_environment(folder):
     return environment
 
 
+def validate_cloud_modules(package):
+    """Fail the build on missing local imports, including lazy endpoint imports.
+
+    Wrangler's package check does not necessarily execute functions containing
+    imports, so a successful deployment alone cannot catch a missing module.
+    """
+    missing=set()
+    for file in package.glob('*.py'):
+        for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'),filename=str(file))):
+            if isinstance(node,ast.ImportFrom):
+                if node.level==1 and node.module:
+                    names=[node.module]
+                elif node.level==1:
+                    names=[alias.name for alias in node.names if (SOURCE/(alias.name+'.py')).is_file()]
+                elif node.level==0 and node.module and node.module.startswith('_gbr_cloud.'):
+                    names=[node.module.removeprefix('_gbr_cloud.')]
+                else:
+                    names=[]
+            elif isinstance(node,ast.Import):
+                names=[alias.name.removeprefix('_gbr_cloud.') for alias in node.names
+                       if alias.name.startswith('_gbr_cloud.')]
+            else:
+                continue
+            for name in names:
+                module=package.joinpath(*name.split('.'))
+                if not module.with_suffix('.py').is_file() and not (module/'__init__.py').is_file():
+                    missing.add(f'{file.name}:{node.lineno} → {name}')
+    if missing:
+        raise ValueError('Cloud deployment is missing imported modules: '+', '.join(sorted(missing)))
+
+
 def build(destination=None):
     destination=Path(destination or build_directory()).resolve()
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','agent_settings.py','research.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','identity_sql.py','agent_settings.py','research.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -94,6 +126,7 @@ def build(destination=None):
     (package/'_roster_seed.py').write_text('ROSTER='+repr(roster)+'\n',encoding='utf-8')
     from _gbr_history import initial
     (package/'_history_seed.py').write_text('BOARD='+repr(initial(ROOT/'_96_website/_data/history.json'))+'\n',encoding='utf-8')
+    validate_cloud_modules(package)
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_tempo.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:
         shutil.copyfile(ROOT/'_04_preparation/_gbr_preparation'/name,prep/name)

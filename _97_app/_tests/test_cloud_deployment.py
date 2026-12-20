@@ -24,6 +24,18 @@ def test_cloud_build_with_standard_library_only(tmp_path):
     seed = runpy.run_path(str(source / '_gbr_cloud/_roster_seed.py'))['ROSTER']
     assert seed == json.loads((ROOT / '_96_website/_data/roster.json').read_bytes())
     assert (source / '_gbr_roster_document.py').is_file()
+    assert (source / '_gbr_cloud/identity_sql.py').is_file()
+    subprocess.run([sys.executable,'-I','-c',(
+        'import sys;sys.path.insert(0,sys.argv[1]);'
+        'from _gbr_cloud.identity_sql import joins;'
+        'from _gbr_cloud.core import CloudStudio;'
+        'from _gbr_cloud.collaboration import router;'
+        'assert joins()[0]'
+    ),str(source)],cwd=tmp_path,check=True)
+    (source / '_gbr_cloud/identity_sql.py').unlink()
+    with pytest.raises(ValueError,match='identity_sql'):
+        commands.validate_cloud_modules(source / '_gbr_cloud')
+
 
 
 def test_archive_inventory_and_reconciliation_use_standard_library_only(tmp_path):
