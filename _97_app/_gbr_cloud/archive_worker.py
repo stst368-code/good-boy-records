@@ -27,9 +27,10 @@ class ReadOnlyCatalogue:
         return dict(row) if row is not None else None
 
 
-def eligible(row,cutoff):
-    if row['publication_status'] in ('selected','published') or row['bookmarked']:
+def eligible(row,cutoff,*,rejected_only=False):
+    if row['publication_status'] in ('selected','published') or row['bookmarked'] or row.get('released_audio'):
         return False
+    if rejected_only:return row['publication_status']=='rejected'
     if row['rejected']:
         return True
     try:
@@ -48,11 +49,11 @@ def encode_original(path,destination,size):
     return (destination,'gzip') if destination.stat().st_size<size else (path,'original')
 
 
-def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None):
+def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None,rejected_only=False):
     cutoff=datetime.now(timezone.utc)-timedelta(days=older_days)
     path=Path(database).resolve(strict=True)
-    result={'dry_run':client is None,'older_than_days':older_days,'eligible_takes':0,'unavailable_takes':0,
-            'protected_in_cloud':0,'original_bytes':0,'unique_original_bytes':0,'archived':0,
+    result={'dry_run':client is None,'older_than_days':older_days,'rejected_only':rejected_only,'eligible_takes':0,'unavailable_takes':0,
+            'protected_in_cloud':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
             'archive_bytes':0,'sample_original_bytes':0,'sample_archive_bytes':0,'sample_restore_seconds':0.,
             'sample_count':0,'errors':[]}
     originals=set();stored=set();samples_remaining=samples
@@ -61,7 +62,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
         conn.execute('PRAGMA query_only=ON')
         db=ReadOnlyCatalogue(conn);temporary=Path(temporary)
         for row,location in inventory(db):
-            if not eligible(row,cutoff):
+            if not eligible(row,cutoff,rejected_only=rejected_only):
                 continue
             if limit is not None and result['eligible_takes']>=limit:
                 break
@@ -76,7 +77,9 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                 raw_size,checksum=source['size'],source['sha256']
                 unique=checksum not in originals
                 originals.add(checksum);result['original_bytes']+=raw_size
-                if unique:result['unique_original_bytes']+=raw_size
+                if unique:
+                    result['unique_original_bytes']+=raw_size
+                    if file.suffix.casefold() in UNCOMPRESSED and raw_size<=MAX_GZIP_SOURCE:result['unique_compressible_bytes']+=raw_size
                 if client is not None:
                     indexed=client.request('/api/local-media/catalogue',{'takes':[source]})
                     if indexed['conflicts']:raise ValueError(indexed['conflicts'][0]['error'])
@@ -112,4 +115,6 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
             except (OSError,ValueError,KeyError,CloudError) as error:
                 result['errors'].append({'generation_id':gid,'error':str(error)})
     result['sample_restore_seconds']=round(result['sample_restore_seconds'],3)
+    ratio=result['sample_archive_bytes']/result['sample_original_bytes'] if result['sample_original_bytes'] else 1
+    result['estimated_archive_bytes']=round(result['unique_original_bytes']-result['unique_compressible_bytes']*(1-ratio))
     return result

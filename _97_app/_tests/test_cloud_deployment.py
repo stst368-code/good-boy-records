@@ -40,6 +40,7 @@ from _gbr_database.initialize import initialize
 database = Path(sys.argv[1])
 initialize(database)
 assert archive_recordings(database)['eligible_takes'] == 0
+assert archive_recordings(database,rejected_only=True)['estimated_archive_bytes'] == 0
 
 def compare(endpoint, payload):
     assert payload['probe'] and endpoint == '/api/cloud/ledger/reconcile'
@@ -121,3 +122,14 @@ def test_update_dry_run_still_never_touches_remote_resources(deployment):
     _,calls=deployment
     assert commands.main('cloud-deploy',['--update','--dry-run'])==0
     assert len(calls)==1 and '--dry-run' in calls[0][0]
+
+
+def test_rejected_archive_only_selects_current_rejections():
+    from datetime import datetime, timezone
+    from _gbr_cloud.archive_worker import eligible
+    row={'publication_status':'rejected','bookmarked':False,'released_audio':False,'rejected':True}
+    cutoff=datetime.now(timezone.utc)
+    assert eligible(row,cutoff,rejected_only=True)
+    assert not eligible({**row,'publication_status':'not_selected'},cutoff,rejected_only=True)
+    assert not eligible({**row,'released_audio':True},cutoff,rejected_only=True)
+    assert not eligible({**row,'bookmarked':True},cutoff,rejected_only=True)

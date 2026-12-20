@@ -101,6 +101,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     const current=age!=null&&age<90;
     const generation=worker.generation_online;
     inventory.append(element('strong',info.status?(current?'ComfyUI: '+(info.reachable?'reachable':info.status==='unchecked'?'not discovered':'unreachable'):'ComfyUI: last report (stale)'):'ComfyUI: '+(generation?'claiming jobs, inventory not reported':'not verified')));
+    if(info.endpoint)inventory.append(element('small','Endpoint '+info.endpoint));
     if(info.version)inventory.append(element('small','Version '+info.version));
     if(info.reason)inventory.append(element('small',info.reason));
     inventory.append(element('small','Music dispatch: '+(generation&&worker.capabilities.includes('music_generation')?'registered and live':'not currently eligible')+(age!=null?' · inventory '+age+'s ago':'')));

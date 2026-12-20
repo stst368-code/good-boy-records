@@ -355,9 +355,9 @@ class CloudStudio:
             row['inventory_age']=round(stamp-row['inventory_seen']) if row['inventory_seen'] else None
             row['processing_online']=stamp-row['last_seen']<30
             row['online']=row['processing_online'] or stamp-(row['generation_seen'] or 0)<60 or stamp-(row['source_seen'] or 0)<30 or stamp-(row['inventory_seen'] or 0)<90
-            row['busy']=bool(row.get('busy') and row['processing_online'] or row['generation_busy'])
+            row['busy']=bool(row.get('busy') and row['processing_online'] or row['generation_busy'] or (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status')=='busy'))
             capabilities=row.setdefault('capabilities',[])
-            if row['music_workflow'] and stamp-(row['generation_seen'] or 0)<60 and not (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status') in ('unavailable','incompatible')):
+            if row['music_workflow'] and stamp-(row['generation_seen'] or 0)<60 and not (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status') in ('unavailable','incompatible','unchecked')):
                 capabilities.append('music_generation')
             if row['source_seen']:capabilities.append('recording_source')
             row['generation_online']=stamp-(row['generation_seen'] or 0)<60

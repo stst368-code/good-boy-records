@@ -107,7 +107,11 @@
         <button type="submit">Save review</button><button id="desktopSkip" type="button">Skip</button></div>
     </form>
   </section>
-  <section><h2>Local ComfyUI</h2><div class="desktop-controls">
+  <section><h2>Local ComfyUI</h2>
+    <div class="desktop-controls"><label>Cloud generation endpoint<input id="desktopHostedComfy" type="text" placeholder="Automatic: 127.0.0.1:8188 / 8000"></label>
+    <button id="desktopSaveComfy" type="button">Save endpoint</button></div>
+    <p>Enter the URL as seen by this desktop, not a RunPod URL. Clear it to discover enabled local ComfyUI servers automatically.</p>
+    <div class="desktop-controls">
     <label>Launcher<select id="desktopComfy"></select></label><button id="desktopStart" type="button">Start</button>
     <button id="desktopRestart" type="button">Restart</button>
   </div></section>

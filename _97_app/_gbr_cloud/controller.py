@@ -73,7 +73,7 @@ class DesktopController:
         # Older hosted builds still read this snapshot. Put every master ahead
         # of variants so new tracks remain assignable while the Worker updates.
         legacy_inputs=[{key:row[key] for key in ('file','title','version','song_key')} for row in self._catalogue]
-        snapshot={'workers':workers,'inputs':legacy_inputs,'jobs':jobs,'recent':latest,'worker_queue_supported':True}
+        snapshot={'workers':workers,'inputs':legacy_inputs,'jobs':jobs,'recent':latest,'worker_queue_supported':True,'hosted_comfy_url':self.bridge.settings().get('comfy_url') or ''}
         # Cap the catalogue per D1 row. The local app retains the full list.
         while len(canonical(snapshot).encode())>85*1024 and snapshot['inputs']:
             snapshot['inputs']=snapshot['inputs'][:max(0,len(snapshot['inputs'])-50)]
@@ -342,6 +342,17 @@ class DesktopController:
 
     def apply(self, user, action, value, identifier, *, recovered=False):
         from _gbr_generation.workers import is_local, restart_comfy
+        if action=='configure_comfy':
+            from .generation_worker import local_comfy_url
+            from _review.util import atomic_text
+            address=local_comfy_url(value.get('url',''))
+            config=self.bridge.settings()
+            if not config:raise ValueError('Connect Cloud Studio first')
+            config['comfy_url']=address
+            atomic_text(self.bridge.config,json.dumps(config))
+            try:self.bridge.config.chmod(0o600)
+            except OSError:pass
+            return {'url':address}
         if action in {'worker_queue','generation_schedule','local_processing_schedule','generation_cancel'}:
             from _gbr_generation.jobs import Jobs
             jobs=Jobs(self.generation)

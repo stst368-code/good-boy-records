@@ -51,6 +51,9 @@ export function initDesktop({send, toast}) {
     const snapshot=reply.snapshot;
     choices('desktopSong',(snapshot.inputs||[]).map(row=>[row.file,`${row.title} · ${row.version}`]),'Choose a track');
     choices('desktopWorker',[['auto','Any available'],...(snapshot.workers||[]).map(row=>[row.id,`${row.label}${row.busy?' · Busy':row.online===false?' · Offline':''}`])],'Choose a worker');
+    const endpoint=q('desktopHostedComfy');
+    if(endpoint.value===(endpoint.dataset.saved||'') && document.activeElement!==endpoint) endpoint.value=snapshot.hosted_comfy_url||'';
+    endpoint.dataset.saved=snapshot.hosted_comfy_url||'';
     choices('desktopComfy',(snapshot.workers||[]).filter(row=>row.local_comfy).map(row=>[row.id,row.label]),'Choose a local launcher');
     choices('desktopRecent',(snapshot.recent||[]).map(row=>[row.id,row.title]),'Choose a recent take');
     const runs=q('desktopRuns');
@@ -123,6 +126,13 @@ export function initDesktop({send, toast}) {
     await command('review_save',{generation_id:track.id,review});
     clearReview();
     q('desktopMessage').textContent=review.distribution?'Review saved. The desktop will prepare the flagged recording.':'Review saved.';
+  });
+  q('desktopSaveComfy').onclick=action(async()=>{
+    const endpoint=q('desktopHostedComfy');
+    const result=await command('configure_comfy',{url:endpoint.value});
+    endpoint.value=endpoint.dataset.saved=result.url;
+    q('desktopMessage').textContent='Local ComfyUI endpoint saved. The worker will probe it automatically.';
+    await refresh();
   });
   for (const [id,name] of [['desktopStart','start_comfy'],['desktopRestart','restart_comfy']]) {
     q(id).onclick=action(async ()=>{

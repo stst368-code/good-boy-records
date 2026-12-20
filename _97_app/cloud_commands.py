@@ -245,6 +245,7 @@ def main(command,arguments):
         parser=argparse.ArgumentParser(description='Inventory lossless archives or copy them to private R2. Local originals remain on the worker.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
         parser.add_argument('--older-than-days',type=int,default=30,help='Archive rejected takes and other unused takes this old')
+        parser.add_argument('--rejected-only',action='store_true',help='Only takes currently explicitly rejected in the catalogue')
         parser.add_argument('--samples',type=int,default=12,help='How many uncompressed recordings to benchmark in a dry run')
         parser.add_argument('--limit',type=int,help='Limit the number of eligible takes in this run')
         parser.add_argument('--upload',action='store_true',help='Copy eligible originals to the paired Studio archive')
@@ -255,7 +256,7 @@ def main(command,arguments):
         from _gbr_cloud.archive_worker import archive_recordings
         from _gbr_cloud.client import Client
         result=archive_recordings(args.database,older_days=args.older_than_days,samples=args.samples,
-                                  limit=args.limit,client=Client.load(DEVICE) if args.upload else None)
+                                  limit=args.limit,client=Client.load(DEVICE) if args.upload else None,rejected_only=args.rejected_only)
         print(json.dumps(result,indent=2))
         return int(bool(result['errors']))
     if command=='cloud-reconcile':

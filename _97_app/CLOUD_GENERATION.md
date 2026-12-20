@@ -20,6 +20,8 @@ Run these on the machine with the SQLite database and the original media.
 
 ```powershell
 py -3 _97_app/run_gbr.py cloud-archive
+# Read-only estimate for explicitly rejected takes only:
+py -3 _97_app/run_gbr.py cloud-archive --rejected-only --samples 20
 py -3 _97_app/run_gbr.py cloud-archive --upload
 py -3 _97_app/run_gbr.py cloud-reconcile
 py -3 _97_app/run_gbr.py cloud-reconcile --apply

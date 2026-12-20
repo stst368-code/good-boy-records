@@ -368,20 +368,27 @@ def test_hosted_cancel_and_worker_dedication(cloud):
         assert details['status']=='cancelled' and all(r['status']=='cancelled' for r in details['jobs'])
 
 
-def test_desktop_hosted_discovery_never_claims_remote_pod():
+def test_desktop_hosted_discovery_never_claims_remote_pod(monkeypatch):
     sys.path.insert(0,str(ROOT/"_99_tools/_workers_infdit"))
     sys.path.insert(0,str(ROOT/"_02_generation"))
-    from _gbr_cloud.generation_worker import discovered_comfy_url
+    from _gbr_cloud import generation_worker
+    from _gbr_cloud.generation_worker import discovered_comfy_url,local_comfy_url
     from _gbr_generation.workers import Workers
     registry=Workers(SimpleNamespace())
     local={'id':'local','enabled':True,'connection':{'backend':'comfyui','address':'http://127.0.0.1:8188'},
            'status':{'online':True,'compatible':True,'busy':False}}
     remote={**local,'id':'runpod|remote','runpod':{'eligible':True,'auto_allocate':True},
             'connection':{'backend':'comfyui','address':'https://remote.example'}}
+    monkeypatch.setattr(generation_worker,'reachable_local_comfy',lambda address:address==local['connection']['address'])
+    local['status']={} # fresh discovery must not depend on any cached status
     registry.list=lambda:[remote,local]
     assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True)==local['connection']['address']
     registry.list=lambda:[remote]
+    assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True)==local['connection']['address']
+    registry.list=lambda:[remote,{**local,'enabled':False}]
     assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True) is None
+    assert discovered_comfy_url(SimpleNamespace(workers=registry),local_only=True,configured='http://localhost:9000')=='http://localhost:9000'
+    with pytest.raises(ValueError):local_comfy_url('https://remote.example')
 
 
 def test_cloud_writing_revisions_and_independent_caption(cloud):

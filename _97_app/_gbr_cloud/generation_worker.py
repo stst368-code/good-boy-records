@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 
 from _gbr_lyrics import model_lyrics
 
@@ -128,8 +129,40 @@ def execute(client,comfy,job,cache,stop):
         monitor.join(timeout=1)
 
 
-def discovered_comfy_url(generation, *, local_only=False):
+def local_comfy_url(value):
+    """A desktop endpoint must stay on that machine; blank enables discovery."""
+    if not isinstance(value,str):raise ValueError('Enter a local ComfyUI URL')
+    address=value.strip().rstrip('/')
+    if not address:return ''
+    parts=urlsplit(address)
+    if (parts.scheme not in ('http','https') or parts.hostname not in ('localhost','127.0.0.1','::1')
+            or parts.username or parts.password or parts.path or parts.query or parts.fragment):
+        raise ValueError('Use a local ComfyUI address, for example http://127.0.0.1:8188')
+    if parts.port is not None and not 1<=parts.port<=65535:raise ValueError('Invalid ComfyUI port')
+    return address
+
+
+def reachable_local_comfy(address):
+    comfy_client,_=worker_modules()
+    try:
+        stats=comfy_client(address).request('/system_stats',timeout=2)
+        return isinstance(stats,dict) and 'system' in stats
+    except (OSError,ValueError,RuntimeError):return False
+
+
+def discovered_comfy_url(generation, *, local_only=False, configured=''):
     from _gbr_generation.workers import generation_worker_order,is_local
+
+    if local_only:
+        if configured:return local_comfy_url(configured)
+        registered=[entry for entry in generation.workers.list()
+                    if not entry.get('runpod') and (entry.get('connection') or {}).get('backend')=='comfyui'
+                    and is_local(entry['connection']['address'])]
+        addresses=[entry['connection']['address'] for entry in registered if generation.workers.automatic(entry)]
+        if not registered or addresses:
+            disabled={entry['connection']['address'].rstrip('/') for entry in registered if not generation.workers.automatic(entry)}
+            addresses.extend(address for address in ('http://127.0.0.1:8188','http://127.0.0.1:8000') if address not in disabled and address not in addresses)
+        return next((address for address in addresses if reachable_local_comfy(address)),None)
 
     candidates = []
     for entry in generation.workers.list():
@@ -144,7 +177,7 @@ def discovered_comfy_url(generation, *, local_only=False):
     return None
 
 
-def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
+def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, respect_local_queue=False, externally_busy=None):
     from .hosted_generation import music_workflow
 
     comfy_client, gpu_available = worker_modules()
@@ -155,7 +188,7 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
         raise ValueError('Choose a ComfyUI worker or a discovery source')
     stop = stop or threading.Event()
     frozen=music_workflow();workflow=frozen['sha256']
-    inventory_due=0;last_address=None;report={}
+    inventory_due=0;last_address=None;report={};last_status=None
     while not stop.is_set():
         client=None
         try:
@@ -163,18 +196,29 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
             address = fixed.address if fixed else discover()
             if not address:
                 if time.monotonic()>=inventory_due or last_address:
-                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'No eligible idle ComfyUI endpoint discovered. It may be stopped, busy, disabled, or incompatible.'})
-                    inventory_due=time.monotonic()+30;last_address=None
+                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'No reachable enabled local ComfyUI endpoint. Check Desktop → Local ComfyUI.' if respect_local_queue else 'No eligible idle ComfyUI endpoint discovered.'})
+                    inventory_due=time.monotonic()+30;last_address=None;last_status=None
             else:
                 comfy = fixed or comfy_client(address)
                 with gpu_lock('gbr-controller:comfyui:' + comfy.address):
-                    if time.monotonic()>=inventory_due or address!=last_address:
+                    probe_due=time.monotonic()>=inventory_due or address!=last_address
+                    if probe_due:
                         system=comfy.request('/system_stats',timeout=10)
                         nodes=comfy.request('/object_info',timeout=10)
                         report=describe_inventory(system,nodes,frozen,gpu_available)
-                        client.request('/api/cloud-generation/inventory',report)
+                        if respect_local_queue:
+                            try:report['endpoint']=local_comfy_url(address)
+                            except ValueError:pass
                         inventory_due=time.monotonic()+30;last_address=address
-                    if report['status']=='ready':
+                    current=report
+                    if respect_local_queue and report['status']=='ready':
+                        queue=comfy.prompt_queue(timeout=3)
+                        if queue['queue_running'] or queue['queue_pending'] or (externally_busy and externally_busy()):
+                            current={**report,'status':'busy','reason':'Local ComfyUI or desktop generation queue is occupied'}
+                    if probe_due or current['status']!=last_status:
+                        client.request('/api/cloud-generation/inventory',current)
+                        last_status=current['status']
+                    if current['status']=='ready':
                         value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow,'gpu':report['gpu'][:240]})
                         if job := value.get('job'):
                             journal=Path(cache)/job['run_id']/job['attempt_id']/'comfy.json'
@@ -187,10 +231,10 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None):
             if once:raise
             LOG.warning('Hosted generation worker waiting: %s',error)
             last_address=None;report={}
-            if client and time.monotonic()>=inventory_due:
+            if client and (last_status!='unavailable' or time.monotonic()>=inventory_due):
                 try:client.request('/api/cloud-generation/inventory',{'status':'unavailable','reachable':False,'reason':'ComfyUI or inventory probe failed: '+type(error).__name__})
                 except (CloudError,OSError):pass
-                inventory_due=time.monotonic()+15
+                inventory_due=time.monotonic()+15;last_status='unavailable'
         if once:return
         stop.wait(5)
 
