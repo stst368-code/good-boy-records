@@ -177,7 +177,7 @@ def discovered_comfy_url(generation, *, local_only=False, configured=''):
     return None
 
 
-def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, respect_local_queue=False, externally_busy=None):
+def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, respect_local_queue=False, externally_busy=None, enabled=None):
     from .hosted_generation import music_workflow
 
     comfy_client, gpu_available = worker_modules()
@@ -193,10 +193,11 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
         client=None
         try:
             client=Client.load(config)
-            address = fixed.address if fixed else discover()
+            active=enabled is None or enabled()
+            address = (fixed.address if fixed else discover()) if active else None
             if not address:
                 if time.monotonic()>=inventory_due or last_address:
-                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'No reachable enabled local ComfyUI endpoint. Check Desktop → Local ComfyUI.' if respect_local_queue else 'No eligible idle ComfyUI endpoint discovered.'})
+                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'Music generation disabled in worker settings' if not active else 'No reachable enabled local ComfyUI endpoint. Check Workers → Configure agent or Desktop → Local ComfyUI.' if respect_local_queue else 'No eligible idle ComfyUI endpoint discovered.'})
                     inventory_due=time.monotonic()+30;last_address=None;last_status=None
             else:
                 comfy = fixed or comfy_client(address)
@@ -228,13 +229,13 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
                             else:
                                 with gpu_lock('gbr-controller:comfyui:'+previous):execute(client,comfy_client(previous),job,cache,stop)
         except (CloudError,OSError,ValueError,RuntimeError,KeyError) as error:
-            if once:raise
             LOG.warning('Hosted generation worker waiting: %s',error)
             last_address=None;report={}
             if client and (last_status!='unavailable' or time.monotonic()>=inventory_due):
                 try:client.request('/api/cloud-generation/inventory',{'status':'unavailable','reachable':False,'reason':'ComfyUI or inventory probe failed: '+type(error).__name__})
                 except (CloudError,OSError):pass
                 inventory_due=time.monotonic()+15;last_status='unavailable'
+            if once:raise
         if once:return
         stop.wait(5)
 

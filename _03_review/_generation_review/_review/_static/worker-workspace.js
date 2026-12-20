@@ -31,13 +31,23 @@ export async function loadWorkerSources(requests){
  return {sources,notes};
 }
 
-export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,editWorker,toast,policy,cancel,liveOnly=false,autoRefresh}){
+export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,editWorker,toast,policy,agentConfig,cancel,liveOnly=false,autoRefresh}){
  const matrix=element('div');matrix.className='worker-workspace-scroll';matrix.tabIndex=0;
  const summary=element('p');summary.className='subtle';summary.setAttribute('role','status');
  const alerts=element('p');alerts.className='worker-workspace-alert';alerts.setAttribute('role','status');
  const offline=element('input');offline.type='checkbox';offline.checked=!liveOnly;
  const offlineLabel=element('label');offlineLabel.append(offline,' Show offline workers');
  overview.append(summary,...(liveOnly?[offlineLabel]:[]),matrix,alerts);
+ const configuration=element('section');configuration.hidden=true;configuration.className='worker-agent-config';overview.append(configuration);
+ function configure(worker){
+  const defaults={music:true,processing:true,alignment:true,fallback_only:false,comfy_url:''};
+  const values={...defaults,...worker.agent_settings};configuration.hidden=false;configuration.replaceChildren(element('h2',worker.name+' · Standalone worker settings'));
+  const fields=element('div');fields.className='worker-workspace-toolbar';
+  const endpoint=element('input');endpoint.type='text';endpoint.value=values.comfy_url;endpoint.placeholder='Automatic: 8188 / 8000';const label=element('label','Local ComfyUI endpoint ');label.append(endpoint);fields.append(label);
+  const switches={};for(const [key,name] of Object.entries({music:'Music generation',processing:'Processing tasks',alignment:'Lyric alignment',fallback_only:'Fallback only'})){const input=element('input');input.type='checkbox';input.checked=values[key];switches[key]=input;const label=element('label');label.append(input,' '+name);fields.append(label);}
+  const save=button('Save settings',async()=>{save.disabled=true;try{await agentConfig(worker,{comfy_url:endpoint.value,...Object.fromEntries(Object.entries(switches).map(([key,input])=>[key,input.checked]))});toast?.('Worker settings saved. The agent will apply them before its next job.');configuration.hidden=true;await refresh();}catch(error){toast?.(error.message);}finally{save.disabled=false;}});
+  fields.append(save,button('Close',()=>configuration.hidden=true));configuration.append(fields,element('p','Applies to the standalone agent on the paired computer. No remote URL, model download or RunPod creation.'));
+ }
  offline.onchange=()=>{void refresh();};
  const toolbar=element('div');toolbar.className='worker-workspace-toolbar';
  const filter=element('select');filter.setAttribute('aria-label','Jobs for worker');
@@ -108,6 +118,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     for(const [label,models] of Object.entries(info.models||{})){
      inventory.append(element('small',label+': '+(models.length?models.join(', '):'none reported')));
     }
+    if(worker.agent_mode==='standalone'&&worker.processing_online)inventory.append(element('small','Standalone background agent'));
     if(worker.running_apps)inventory.append(element('small','Detected running apps: '+(worker.running_apps.join(', ')||'none of the monitored apps')+(worker.processing_online?'':' (last report)')));
     if(worker.tools&&Object.keys(worker.tools).length)inventory.append(element('small','Processing tools: '+Object.entries(worker.tools).map(([label,available])=>label+' '+(available?'✓':'—')).join(' · ')+(worker.processing_online?'':' (last report)')));
     if(!info.status&&!worker.tools)inventory.append(element('small','Update this worker to report detected software and models.'));
@@ -121,6 +132,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const actions=row.insertCell();actions.className='worker-row-actions';
    actions.append(button('Jobs',()=>choose(worker.key)));
    if(editWorker&&worker.source==='generation')actions.append(button('Edit',()=>editWorker(worker.id)));
+   if(agentConfig&&worker.source==='cloud'&&!worker.dedicated_runpod)actions.append(button('Configure agent',()=>configure(worker)));
    if(policy&&worker.source==='cloud'){
     const enabled=element('input');enabled.type='checkbox';enabled.checked=worker.enabled!==false;
     enabled.setAttribute('aria-label','Enable '+worker.name);

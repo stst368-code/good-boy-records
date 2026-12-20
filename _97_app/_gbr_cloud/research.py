@@ -1,0 +1,297 @@
+"""D1-native research projection. Only explicitly allowlisted fields leave Studio."""
+from collections import defaultdict
+import json
+import math
+from pathlib import PureWindowsPath
+
+from fastapi import APIRouter,HTTPException,Request
+from .codec import canonical,sha,MAX_JSON,unpack
+from .core import Conflict,now
+from .publication import PUBLIC_BASE
+from _gbr_generation_lineage import rank_history,public_lineage
+from _gbr_preparation.release_catalogue import destination
+from _gbr_writing.caption_fields import split_caption
+from _gbr_writing.caption_components import terms,SENTENCE
+
+METRICS=('audio_quality','composition','consistency','realism')
+PARAMETERS=('model','dit','text_encoder','encoder_cfg','encoder_seed','top_k','sampler','scheduler','sampler_cfg','sampler_seed','sampler_steps')
+ANALYSIS_FIELDS=('sample_peak_dbfs','true_peak_dbtp_4x','clipped_samples','rms_dbfs','integrated_lufs','loudness_range_lu','spectral_centroid_hz','spectral_flatness','spectral_flux','stereo_correlation','event_count')
+RESOURCE_FIELDS=('stage','baseline_used_bytes','peak_allocated_bytes','peak_reserved_bytes','peak_observed_device_bytes','sampling_interval_ms','coverage')
+POINTER='gbr/v2/research.json'
+PAGE=200
+try:
+    from ._research_seed import STYLE_SOURCES,LEGACY_LINKS
+except ImportError:
+    STYLE_SOURCES={};LEGACY_LINKS=[]
+
+
+def obj(value):
+    if isinstance(value,dict):return value
+    try:
+        result=json.loads(value or '{}')
+        return result if isinstance(result,dict) else {}
+    except (ValueError,TypeError):return {}
+
+
+def number(v):return type(v) in (int,float) and math.isfinite(v)
+
+
+def mean(values):
+    selected=[v for v in values if number(v)]
+    return sum(selected)/len(selected) if selected else None
+
+
+def maximum(values):return max((v for v in values if number(v)),default=None)
+
+
+def pricing(spans):
+    """Never count inclusive parent prices as well as their children."""
+    by_id={s['id']:s for s in spans}
+    priced={s['id']:s for s in spans if number(s['estimated_cost']) and s['currency']=='USD'}
+    counted=[]
+    for span in priced.values():
+        parent=span['parent_id'];seen=set()
+        while parent in by_id and parent not in seen:
+            seen.add(parent)
+            if parent in priced and by_id[parent]['includes_children']:break
+            parent=by_id[parent]['parent_id']
+        else:
+            counted.append(span)
+    complete=any(s['stage']=='total' and not s['parent_id'] and s['includes_children'] for s in counted)
+    known=sum(s['estimated_cost'] for s in counted) if counted else None
+    return {'estimated_cost_usd':known if complete else None,'known_cost_usd':known,'pricing_complete':complete,
+            'cost_basis':sorted({s['cost_basis'] for s in counted if s['cost_basis']})}
+
+
+def bucket(rows,key):
+    groups=defaultdict(list)
+    for row in rows:groups[row[key]].append(row)
+    return groups
+
+
+async def hydrate_fields(studio,table,rows,fields):
+    """Only hydrate selected externalized columns, never original paths/YAML blobs."""
+    rows_by_id={row['rid']:row for row in rows if row.get('rid') is not None}
+    if rows_by_id:
+        refs=await studio.db.all("""SELECT row_id,column_name,reference_json FROM _gbr_payload_refs
+            WHERE table_name=? AND row_id IN (SELECT value FROM json_each(?))
+              AND column_name IN (SELECT value FROM json_each(?))""",(table,canonical(list(rows_by_id)),canonical(list(fields))))
+        for ref in refs:
+            value=json.loads(ref['reference_json'])
+            rows_by_id[ref['row_id']][ref['column_name']]=unpack(await studio.bucket.read(value['key'],MAX_JSON),value)
+
+
+def safe_checkpoint(value):
+    if not isinstance(value,str):return value
+    return PureWindowsPath(value).name if '/' in value or '\\' in value else value
+
+
+def components(caption):
+    if not isinstance(caption,str):return []
+    found=set()
+    for field,value in split_caption(caption).items():
+        for sentence in SENTENCE.split(value):
+            for kind,label,uncertain in terms(field,sentence):
+                if not uncertain:found.add((kind,label))
+    return [kind+': '+label for kind,label in sorted(found)]
+
+
+async def project(studio,*,private=False):
+    """One recording per PCM identity; bulk queries per cursor page, no local SQLite."""
+    db=studio.db;output=[];cursor='';hidden_count=0;lineage_rows=[];receipts=[]
+    hidden_prefixes=set();hidden_releases=set()
+    if studio.public:
+        hidden_path,_=destination('hidden')
+        hidden_raw,_=await studio.public.read_version(hidden_path,MAX_JSON)
+        for track in obj(hidden_raw.decode() if hidden_raw else None).get('tracks',[]):
+            identifier=track.get('id','')
+            if identifier.startswith('gbr-') and len(identifier.rsplit('-',1)[-1])==16:hidden_prefixes.add(identifier.rsplit('-',1)[-1])
+            if track.get('release_id'):hidden_releases.add(track['release_id'])
+    tables={r['name'] for r in await db.all("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+    while True:
+        audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,PAGE))
+        if not audios:break
+        cursor=audios[-1]['id'];ids=canonical([a['id'] for a in audios])
+        generations=await db.all("""SELECT g.id,g.audio_id,g.song_id,g.generation_timestamp,g.original_filename,g.created_at,
+            s.title,s.genre,s.cluster,m.rowid rid,m.parsed_json,m.embedded_json,m.yaml_sha256,m.hardware,
+            m.model,m.dit,m.text_encoder,m.encoder_cfg,m.encoder_seed,m.top_k,m.sampler,m.scheduler,m.sampler_cfg,m.sampler_seed,m.sampler_steps,
+            p.status publishing_status FROM generations g JOIN songs s ON s.id=g.song_id
+            LEFT JOIN generation_metadata m ON m.generation_id=g.id LEFT JOIN publishing_selection p ON p.generation_id=g.id
+            WHERE g.audio_id IN (SELECT value FROM json_each(?)) ORDER BY g.created_at,g.id""",(ids,))
+        if not generations:continue
+        await hydrate_fields(studio,'generation_metadata',generations,('parsed_json','embedded_json'))
+        by_audio=bucket(generations,'audio_id');gids=canonical([g['id'] for g in generations])
+        reviews=await db.all("""SELECT id,generation_id,audio_id,reviewer_id,created_at,assessment_revision,tags_recorded,
+            audio_quality,composition,consistency,realism,revision FROM latest_reviewer_reviews
+            WHERE audio_id IN (SELECT value FROM json_each(?)) ORDER BY revision,id""",(ids,))
+        by_review=bucket(reviews,'audio_id')
+        tags=bucket(await db.all("""SELECT t.review_id,t.tag_id,t.polarity FROM review_tags t JOIN latest_reviewer_reviews r ON r.id=t.review_id
+            WHERE r.audio_id IN (SELECT value FROM json_each(?))""",(ids,)),'review_id')
+        release_rows=await db.all("""SELECT t.rowid rid,t.id,t.generation_id,t.kind,t.recipe_json FROM processing_tasks t
+            WHERE t.generation_id IN (SELECT value FROM json_each(?)) AND t.kind IN ('release_prepare','release_publish','showcase_move')
+              AND t.status='done' ORDER BY t.rowid""",(gids,))
+        await hydrate_fields(studio,'processing_tasks',release_rows,('recipe_json',))
+        placements={}
+        for release in release_rows:
+            recipe=obj(release['recipe_json']);gid=release['generation_id']
+            track=obj(recipe.get('track'));legacy=obj(recipe.get('legacy_track'))
+            room=track.get('visibility') or recipe.get('published_visibility') or recipe.get('visibility') or obj(recipe.get('release_options')).get('visibility') or obj(recipe.get('options')).get('visibility')
+            if release['id'] in hidden_releases:room='hidden'
+            if room!='public':placements[gid]=room or 'unknown'
+            elif release['kind']=='release_publish' or track.get('id') or release['kind']=='showcase_move':placements[gid]='public'
+            if (rid:=track.get('id') or legacy.get('id')) and room=='public':receipts.append({'generation_id':gid,'release_id':rid})
+        links=await db.all("""SELECT l.review_generation_id,l.run_id FROM generation_output_links l
+            WHERE l.review_generation_id IN (SELECT value FROM json_each(?))""",(gids,))
+        by_generation=defaultdict(set)
+        for link in links:by_generation[link['review_generation_id']].add(link['run_id'])
+        file_links=await db.all("""SELECT DISTINCT f.audio_id,a.run_id FROM generation_artifacts a
+            JOIN generation_runs r ON r.id=a.run_id JOIN media_files f ON f.sha256=a.sha256 AND f.size=a.size_bytes
+            WHERE f.audio_id IN (SELECT value FROM json_each(?)) AND a.kind='audio' AND r.status='succeeded'
+              AND length(a.sha256)=64 AND a.sha256 NOT GLOB '*[^0-9a-f]*'""",(ids,))
+        by_file=defaultdict(set)
+        for link in file_links:by_file[link['audio_id']].add(link['run_id'])
+        run_ids=canonical(sorted({l['run_id'] for l in links+file_links}))
+        runs=await db.all("""SELECT rowid rid,id,song_id,variant_id,title,cluster,style,template_id,effective_json,requested_json,completed_at
+            FROM generation_runs WHERE id IN (SELECT value FROM json_each(?))""",(run_ids,))
+        await hydrate_fields(studio,'generation_runs',runs,('effective_json','requested_json'))
+        by_run={r['id']:r for r in runs}
+        artifacts=bucket(await db.all("SELECT run_id,metadata_json FROM generation_artifacts WHERE kind='audio' AND run_id IN (SELECT value FROM json_each(?))",(run_ids,)),'run_id')
+        attempts=await db.all("""SELECT a.id,a.run_id,a.status,a.execution_mode,a.actual_models_json,a.started_at,a.completed_at,
+            w.gpu_name,w.usable_vram_bytes,w.hardware_json,w.environment_json FROM generation_attempts a
+            LEFT JOIN worker_sessions w ON w.id=a.worker_session_id WHERE a.run_id IN (SELECT value FROM json_each(?))
+            ORDER BY a.started_at,a.id""",(run_ids,))
+        attempt_ids=canonical([a['id'] for a in attempts])
+        spans=bucket(await db.all('SELECT * FROM generation_timing_spans WHERE attempt_id IN (SELECT value FROM json_each(?))',(attempt_ids,)),'attempt_id')
+        resources=bucket(await db.all('SELECT attempt_id,'+','.join(RESOURCE_FIELDS)+' FROM generation_resource_measurements WHERE attempt_id IN (SELECT value FROM json_each(?))',(attempt_ids,)),'attempt_id')
+        by_attempt=bucket(attempts,'run_id')
+        analysis=await db.all("""SELECT a.audio_id,a.metrics_json,a.rowid rid FROM analyses a WHERE a.audio_id IN (SELECT value FROM json_each(?))
+            AND a.rowid=(SELECT b.rowid FROM analyses b WHERE b.audio_id=a.audio_id ORDER BY b.created_at DESC,b.rowid DESC LIMIT 1)""",(ids,))
+        await hydrate_fields(studio,'analyses',analysis,('metrics_json',));by_analysis={a['audio_id']:obj(a['metrics_json']) for a in analysis}
+        defect_rows=[]
+        for table in ('review_defects','gbr_cloud_review_defects'):
+            if table in tables:
+                defect_rows.extend(await db.all(f"SELECT generation_id,markers_json FROM {table} WHERE completed=1 AND generation_id IN (SELECT value FROM json_each(?))",(gids,)))
+        defects=bucket(defect_rows,'generation_id')
+        for audio in audios:
+            aid=audio['id'];choices=by_audio[aid]
+            if not choices:continue
+            hidden=aid[:16] in hidden_prefixes or any(g['id'] in placements and placements[g['id']]!='public' for g in choices)
+            hidden_count+=int(hidden)
+            if hidden and not private:continue
+            current=by_review[aid]
+            preferred=current[-1]['generation_id'] if current else choices[-1]['id']
+            g=next((item for item in choices if item['id']==preferred),choices[-1])
+            meta=obj(g['parsed_json']);embedded=obj(g['embedded_json'])
+            linked=by_generation[g['id']]
+            if not linked:linked=set(by_file[aid]).union(*(by_generation[item['id']] for item in choices))
+            run=by_run.get(next(iter(linked))) if len(linked)==1 else None
+            effective=obj(run['effective_json']) if run else {};requested=obj(run['requested_json']) if run else {}
+            execution=obj(requested.get('execution'))
+            values={k:effective.get(k,g[k] if g[k] is not None else meta.get(k)) for k in PARAMETERS}
+            for k in ('encoder_seed','sampler_seed'):values[k]=str(values[k]) if values[k] is not None else None
+            for k in ('model','dit','text_encoder'):values[k]=safe_checkpoint(values[k])
+            metrics={k:mean(r[k] for r in current) for k in METRICS}
+            history=[]
+            for attempt in by_attempt[run['id']] if run else []:
+                timing=spans[attempt['id']];resource=resources[attempt['id']]
+                hardware=obj(attempt['hardware_json']);software=obj(attempt['environment_json']);models=obj(attempt['actual_models_json'])
+                total=next((s['duration_seconds'] for s in timing if s['stage']=='total' and not s['parent_id']),None)
+                compute=next((s['duration_seconds'] for s in timing if s['stage']=='comfy_execution'),None)
+                history.append({'attempt_id':attempt['id'],'status':attempt['status'],'execution_mode':attempt['execution_mode'],
+                    'gpu_name':attempt['gpu_name'] or (obj(meta.get('hardware')).get('gpu_name') if attempt['execution_mode']=='hosted_comfyui' else None),
+                    'usable_vram_bytes':attempt['usable_vram_bytes'] or (obj(meta.get('hardware')).get('usable_vram_bytes') if attempt['execution_mode']=='hosted_comfyui' else None),
+                    'wall_seconds':total,'compute_seconds':compute,'cpu':hardware.get('cpu'),'ram_total_bytes':hardware.get('ram_total_bytes'),
+                    'model_revision':models.get('revision'),'software':{k:software.get(k) for k in ('torch','diffusers','transformers')},
+                    'stages':[{k:s[k] for k in ('stage','duration_seconds','includes_children')} for s in timing],
+                    'resources':[{k:r[k] for k in RESOURCE_FIELDS} for r in resource],
+                    **{k:maximum(r[k] for r in resource) for k in ('peak_allocated_bytes','peak_reserved_bytes','peak_observed_device_bytes')},**pricing(timing)})
+            actual=next((a for a in reversed(history) if a['status']=='succeeded'),{})
+            cache_status=None
+            for artifact in artifacts[(run or {}).get('id')]:
+                details=obj(artifact['metadata_json']);encoding=obj(details.get('encoding'))
+                if details.get('attempt_id')==actual.get('attempt_id') and encoding.get('status') in ('hit','miss','disabled'):cache_status=encoding['status']
+            source=STYLE_SOURCES.get((run or {}).get('template_id')) or meta.get('caption_source');source='sample' if source in ('sample','official','minimax') else 'custom' if source in ('custom','llm') else None
+            row={'id':aid,'audio_hash':audio['pcm_sha256'],'generation_id':g['id'],'generation_ids':[item['id'] for item in choices],
+                 'run_id':run['id'] if run else None,'ambiguous_run_link':len(linked)>1,'song_id':(run or {}).get('song_id') or meta.get('song_id') or g['song_id'],
+                 'variant_id':(run or {}).get('variant_id') or meta.get('variant_id'),'title':(run or {}).get('title') or meta.get('title') or g['title'],
+                 'cluster':(run or {}).get('cluster') or meta.get('cluster') or g['cluster'],
+                 'version':(run or {}).get('style') or meta.get('style') or meta.get('style_primary') or g['genre'],
+                 'generation_timestamp':g['generation_timestamp'] or (run or {}).get('completed_at') or g['created_at'],
+                 'generation_datetime':meta.get('generation_datetime'),'duration':audio['duration'],'audio_file':PureWindowsPath(g['original_filename']).name,
+                 'missing_yaml':not bool(g['yaml_sha256']),'published':any(item['publishing_status']=='published' for item in choices),
+                 'publishing_status':g['publishing_status'] or 'not_selected','review_model':'four-metric-0-5','review_metrics':metrics,
+                 'quality_score':mean(metrics.values()),'review_count':len(current),'current_reviews':[{'review_id':r['id'],
+                   'reviewer_key':sha(r['reviewer_id'].encode())[:16],'reviewed_at':r['created_at'],'revision':r['assessment_revision'],
+                   'metrics':{k:r[k] for k in METRICS},'tags_recorded':bool(r['tags_recorded']),
+                   'tags':[{k:t[k] for k in ('tag_id','polarity')} for t in tags[r['id']]]} for r in current],
+                 'caption_source':source,'template_id':(run or {}).get('template_id'),'encoding_cache':execution.get('encoding_cache'),
+                 'cache_status':cache_status,'memory_profile':execution.get('memory_profile'),
+                 'gpu_name':actual.get('gpu_name') or (g['hardware'] if private else None),'usable_vram_bytes':actual.get('usable_vram_bytes'),
+                 'execution_mode':actual.get('execution_mode'),'wall_seconds':actual.get('wall_seconds'),'compute_seconds':actual.get('compute_seconds'),
+                 'peak_allocated_bytes':actual.get('peak_allocated_bytes'),'peak_observed_device_bytes':actual.get('peak_observed_device_bytes'),
+                 'attempts':history,'audio_analysis':{k:by_analysis.get(aid,{}).get(k) for k in ANALYSIS_FIELDS},**values}
+            for field in ('caption','lyrics'):
+                value=effective.get(field) or meta.get(field) or embedded.get(field)
+                if isinstance(value,str):row[field+'_words']=len(value.split());row[field+'_chars']=len(value)
+            assessed=[json.loads(d['markers_json']) for d in defects[g['id']]]
+            if assessed:
+                row['defect_review']={'passes':len(assessed),'clean_passes':sum(not marks for marks in assessed),
+                    'counts':{c:sum(m['category']==c for marks in assessed for m in marks) for c in ('glitch','inconsistency','invented_lyrics','breakdown')}}
+            if private:
+                row['components']=components(effective.get('caption') or meta.get('caption') or embedded.get('caption'))
+                row['hidden']=hidden
+            lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
+                                 'recording_id':aid,'song_key':g['song_id'],'style':row['version'],'indexed_at':g['created_at']})
+            output.append(row)
+    stamp=now()
+    ranks=rank_history(lineage_rows,scope='synced',through=stamp[:10])
+    if private:
+        for row in output:row['lineage']=ranks.get(row['id'])
+    result={'format':'gbr-platform-analytics-v1','generated_at':stamp,'review_model':'four-metric-0-5',
+            'recording_scope':'one row per PCM recording; D1 synced ledger','review_scope':'latest reviewer revisions',
+            'count':len(output),'review_count':sum(r['review_count'] for r in output),'generations':output,
+            'tag_definitions':await db.all('SELECT id,category,label,active FROM review_tag_definitions ORDER BY category_order,sort_order,id')}
+    if private:result['hidden_count']=hidden_count
+    return result,lineage_rows,ranks,receipts
+
+
+async def publish(studio,*,allow_smaller=False):
+    if not studio.public:raise ValueError('Public research storage is unavailable')
+    old,etag=await studio.public.read_version(POINTER,MAX_JSON)
+    previous=obj(old.decode() if old else None)
+    payload,rows,ranks,receipts=await project(studio)
+    if not payload['count']:raise ValueError('No eligible D1 recordings to publish')
+    if not allow_smaller and payload['count']<previous.get('recordings',0):
+        raise Conflict('D1 research has fewer recordings than the published snapshot. Finish historical reconciliation or explicitly confirm the smaller snapshot.')
+    raw=(canonical(payload)+'\n').encode();digest=sha(raw);key='gbr/v2/research/'+digest+'.json'
+    # Map only actual public catalogue entries. A hidden alias never enters rows.
+    path,_=destination('public');catalogue,_=await studio.public.read_version(path,MAX_JSON)
+    tracks=obj(catalogue.decode() if catalogue else None).get('tracks',[])
+    by_gen={gid:r['id'] for r in payload['generations'] for gid in r['generation_ids']}
+    resolved=[{'recording_id':by_gen[r['generation_id']],'release_id':r['release_id']} for r in receipts if r['generation_id'] in by_gen]
+    manifest={'format':'gbr-public-research-v1','url':PUBLIC_BASE+'/'+key,'sha256':digest,'recordings':payload['count'],
+              'generated_at':payload['generated_at'],'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
+    await studio.public.put(key,raw,'application/json')
+    if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):
+        raise Conflict('Another research snapshot was published. Refresh and retry.')
+    await studio.db.batch([("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))])
+    return manifest
+
+
+def router(studio,body):
+    routes=APIRouter(prefix='/api/research')
+    @routes.get('')
+    async def research(request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        s=studio(request);payload,_,_,_=await project(s,private=True)
+        payload['runs']=await s.db.all('SELECT status,count(*) count FROM generation_runs GROUP BY status')
+        raw,_=await s.public.read_version(POINTER,MAX_JSON) if s.public else (None,None)
+        snapshot=obj(raw.decode() if raw else None)
+        payload['published_snapshot']={k:snapshot.get(k) for k in ('recordings','generated_at','url')} if snapshot else None
+        return payload
+    @routes.post('/publish')
+    async def publish_snapshot(request:Request):
+        if not request.state.owner:raise HTTPException(403,'Owner sign-in required')
+        value=await body(request,1024)
+        return await publish(studio(request),allow_smaller=value.get('allow_smaller') is True)
+    return routes

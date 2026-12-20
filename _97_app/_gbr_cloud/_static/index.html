@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="/static/worker-workspace.css">
 <link rel="stylesheet" href="/static/roster-workspace.css">
 <link rel="stylesheet" href="/tools/writing/writing.css"><link rel="stylesheet" href="/tools/generation/generation.css"></head><body>
-<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="cloudReviewTab" hidden>Review</button><button id="cloudWritingTab" aria-controls="cloudWriting" hidden>Writing</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="preparationTab" hidden>Preparation</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="desktopTab" hidden>Desktop</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings" hidden>Settings</button></header>
+<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><nav aria-label="Studio"><button id="cloudReviewTab" hidden>Review</button><button id="cloudWritingTab" aria-controls="cloudWriting" hidden>Writing</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="preparationTab" hidden>Preparation</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="cloudResearchTab" hidden>Research</button><button id="desktopTab" hidden>Desktop</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button><button id="cloudSettings" aria-label="Settings" hidden>Settings</button></header>
 <main id="preparationView" hidden></main>
 <main id="cloudReview" hidden></main>
 <main id="cloudGeneration" class="cloud-generation" hidden>
@@ -74,6 +74,7 @@
   </section>
 <section id="cloudCaptionDesigner"></section></main><template id="cloudReviewTemplate"><!-- shared-review-workspace --></template>
 <main id="cloudHistory" hidden></main>
+<main id="cloudResearch" hidden></main>
 <main id="cloudRoster" aria-label="Labels and artists" hidden></main>
 <main id="cloudDesktop" hidden>
   <header><h1>Desktop Studio</h1><span id="desktopOnline" role="status">Connecting…</span></header>

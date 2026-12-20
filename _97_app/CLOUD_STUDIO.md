@@ -231,3 +231,51 @@ Cloudflare account before treating it as the only working copy. The original
 SQLite database, payload store, source media and repair backup are retained.
 Cloud project edits and registered media are immutable. No cleanup or history
 rewrite is part of connection, sync or deployment.
+
+## Standalone paired worker (Windows)
+
+Close the desktop Studio UI before starting the standalone agent on a machine
+already paired to Cloud Studio. It reuses that pairing and does not need a local
+catalogue database, browser, or RunPod API key. It detects ComfyUI on loopback
+ports 8188/8000 unless a different local endpoint is configured. Keep ComfyUI
+running separately; the agent does not launch or install models for it.
+
+From the repository:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-agent install
+py -3 _97_app/run_gbr.py cloud-agent start
+py -3 _97_app/run_gbr.py cloud-agent status
+```
+
+The installation registers a current-user Windows Scheduled Task at logon,
+with automatic restart on failure; it is not an elevated Windows system
+service and does not require storing a password. It logs to
+`_97_app/_runtime/cloud-agent.log`. Use `cloud-agent stop` to stop it,
+`cloud-agent uninstall` to remove the task and restore desktop-worker mode,
+or `cloud-agent run` to run in a foreground terminal (Ctrl+C to stop).
+On Linux, run the foreground command under the existing service manager.
+Dedicated RunPod credentials continue to use the existing music-only startup
+template, not this general-purpose agent.
+
+Under Workers → Configure agent, set music, processing, alignment, fallback
+only, and the local ComfyUI URL. The agent polls these settings before accepting
+new jobs. Existing jobs are not cancelled when a switch changes. Existing
+per-worker dispatch policies continue to apply. Only use one agent per paired
+installation; close the old desktop worker first.
+
+## Research
+
+The Research workspace reads the D1 ledger directly. It includes recording-level
+deduplication, latest reviewer metrics, date/root/status filtering, sampler and
+scheduler comparisons, hardware, timed/priced coverage, caption vocabulary
+associations and song lineage. Prices are based on complete recorded USD timing
+spans; unpriced jobs are unknown rather than free. Comfy execution timings are
+distinguished from measured end-to-end execution times.
+
+An owner can explicitly publish the full public research snapshot. The
+projection does not include raw lyrics/captions, private paths, worker addresses
+or hidden releases; publishing uses an immutable content hash and conditional
+pointer update. It will refuse to replace a larger previous snapshot without
+explicit confirmation. Legacy history must be reconciled to D1 for complete
+coverage; the new research workspace does not migrate missing records or audio.

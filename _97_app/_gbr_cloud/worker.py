@@ -201,13 +201,14 @@ def upload_result(client,task,result,folder,started):
     return client.request('/api/cloud/tasks/'+task['id']+'/complete',payload)
 
 
-def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None):
+def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None,agent_mode=None):
     stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
     client=Client.load(config)
     comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
     while not stop.is_set():
         values=capabilities(cache,alignment,comfy,fallback_only)
         values['busy']=bool(externally_busy and externally_busy())
+        if agent_mode:values['agent_mode']=agent_mode
         client.request('/api/cloud/heartbeat',values)
         task=client.request('/api/cloud/claim',{}).get('task') if not values['busy'] else None
         if not task:
@@ -217,7 +218,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
         def heartbeat():
             while not heartbeat_stop.wait(8):
                 try:
-                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy,fallback_only),'busy':True})
+                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy,fallback_only),'busy':True,**({'agent_mode':agent_mode} if agent_mode else {})})
                     client.request('/api/cloud/tasks/'+task['id']+'/progress',{'lease':task['lease'],'progress':{}})
                 except (OSError,CloudError):pass
         reporter=threading.Thread(target=heartbeat,daemon=True);reporter.start()

@@ -6,6 +6,7 @@ import {renderChoice,processingKind} from '/static/cloud-controls.js';
 import {initDesktop} from '/desktop.js';
 import {initTeam} from '/team.js';
 import {initCloudReview} from '/cloud-review.js';
+import {initResearch} from '/research.js';
 import {initHostedGeneration} from '/cloud-generation.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let toastTimer,prep,session,historyEditor,rosterEditor;
@@ -64,7 +65,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review.close();generation.close();prep?.close();historyEditor?.close();
@@ -99,7 +100,7 @@ function paintAccess(){
  q('cloudGenerationTab').hidden=!can('generate');q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
- for(const id of ['desktopTab','cloudHistoryTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
+ for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
  q('cloudStoryInputs').hidden=session.role!=='owner';
  const syncRepair=q('cloudSyncRepair');
@@ -142,6 +143,7 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
   return result;
  },
  liveOnly:true, autoRefresh:()=>!q('cloudWorkersDialog').hidden,
+ agentConfig:(worker,changes)=>send('/cloud/devices/'+encodeURIComponent(worker.id)+'/agent-settings',changes),
  policy:(worker,changes)=>send('/cloud/devices/'+encodeURIComponent(worker.id)+'/policy',changes),
  cancel:(job)=>job.source==='cloud'?send('/cloud/tasks/'+encodeURIComponent(job.id)+'/cancel',{}):
    desktop.command('generation_cancel',{job_id:job.id}),
@@ -190,6 +192,8 @@ q('cloudRosterTab').onclick=async()=>{
   if(!q('cloudRoster').hidden)await rosterEditor.open();
  } catch(error) { toast(error.message); }
 };
+const research=initResearch({root:q('cloudResearch'),send,toast});
+q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');await research.open(session);}catch(error){toast(error.message);}};
 q('cloudHistoryTab').onclick=async()=>{
  try {
   view('cloudHistoryTab');

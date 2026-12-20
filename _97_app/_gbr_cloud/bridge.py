@@ -45,13 +45,13 @@ class Bridge:
                 self.wake.wait(10);self.wake.clear()
         if not self.thread or not self.thread.is_alive():
             self.stop.clear();self.thread=threading.Thread(target=loop,daemon=True,name='gbr-cloud-sync');self.thread.start()
-        if self.controller and (not self.music_worker or not self.music_worker.is_alive()):
+        if not self.settings().get('standalone_worker') and self.controller and (not self.music_worker or not self.music_worker.is_alive()):
             from .generation_worker import discovered_comfy_url,run
             self.music_worker=threading.Thread(target=run,name='gbr-cloud-generation',daemon=True,
                 args=(self.config,self.config.parent/'cloud-generation'),
                 kwargs={'discover':lambda:discovered_comfy_url(self.controller.generation,local_only=True,configured=self.settings().get('comfy_url') or ''),'stop':self.stop,'respect_local_queue':True,'externally_busy':self.local_generation_busy})
             self.music_worker.start()
-        if self.settings().get('render') and (not self.worker or not self.worker.is_alive()):
+        if not self.settings().get('standalone_worker') and self.settings().get('render') and (not self.worker or not self.worker.is_alive()):
             self.processor_stop=threading.Event();worker_stop=self.processor_stop
             def process():
                 from .worker import run

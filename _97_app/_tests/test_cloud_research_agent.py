@@ -1,0 +1,71 @@
+"""Native D1 research publication and paired standalone settings."""
+import json
+from fastapi.testclient import TestClient
+import pytest
+from test_cloud import cloud,device,run,Bucket
+from _gbr_cloud.api import create_app
+from _gbr_cloud.auth import password_hash
+from _gbr_cloud.codec import canonical,sha
+from _gbr_cloud.agent_settings import DEFAULTS,validate
+
+PASSWORD='fixture-studio-password'
+ORIGIN='https://studio.test'
+
+
+def test_research_reads_d1_and_hides_private_aliases(cloud):
+    core,_=cloud;public=Bucket()
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD),public=public)
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        assert owner.get('/api/research').status_code==401
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        response=owner.get('/api/research');assert response.is_success,response.text
+        first=response.json()
+        assert first['count']==1
+        result=owner.post('/api/research/publish',json={});assert result.is_success,result.text
+        manifest=result.json()
+        assert manifest['recordings']==1
+        raw=public.files['gbr/v2/research/'+manifest['sha256']+'.json']
+        data=json.loads(raw)
+        assert sha(raw)==manifest['sha256'] and data['count']==1
+        assert b'hello world' not in raw and b'components' not in raw
+        from _gbr_cloud.research import project
+        run(core.db.batch([("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
+           SELECT 'hidden-alias',audio_id,song_id,'alias','secret.flac','PRIVATE_PATH',created_at FROM generations WHERE id='generation'""",()),
+            ("""INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at)
+            VALUES('hidden-release','hidden-alias','release_prepare','done','hidden',?,'a','2026-12-10')""",(canonical({'release_options':{'visibility':'hidden'}}),))]))
+        private=owner.get('/api/research').json()
+        assert private['count']==1 and private['hidden_count']==1
+        projected,_,_,_=run(project(type(core)(core.db,core.bucket,public)))
+        assert projected['count']==0
+        assert owner.post('/api/research/publish',json={}).status_code==400
+        assert json.loads(public.files['gbr/v2/research.json'])['sha256']==manifest['sha256']
+
+
+def test_worker_configuration_is_machine_scoped(cloud):
+    core,_=cloud
+    identifier,token=device(core,'Dorne')
+    other_id,other_token=device(core,'Office')
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner,TestClient(app,base_url=ORIGIN,headers={'Authorization':'Bearer '+token}) as agent,TestClient(app,base_url=ORIGIN,headers={'Authorization':'Bearer '+other_token}) as other:
+        assert agent.get('/api/cloud/agent-settings').json()['revision']==0
+        assert agent.post('/api/cloud/devices/'+identifier+'/agent-settings',json=DEFAULTS).status_code==403
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        params={**DEFAULTS,'music':False,'comfy_url':'http://localhost:8000'}
+        assert owner.post('/api/cloud/devices/'+identifier+'/agent-settings',json=params).is_success
+        assert agent.get('/api/cloud/agent-settings').json()=={'settings':params,'revision':1}
+        assert other.get('/api/cloud/agent-settings').json()['revision']==0
+        assert owner.post('/api/cloud/devices/'+identifier+'/agent-settings',json={**params,'comfy_url':'https://outside.example'}).status_code==400
+        assert agent.get('/api/research').status_code==403
+        assert agent.post('/api/cloud/heartbeat',json={'capabilities':[],'agent_mode':'standalone'}).is_success
+        row=next(r for r in owner.get('/api/cloud/devices').json()['devices'] if r['id']==identifier)
+        assert row['agent_mode']=='standalone' and row['agent_settings']==params
+
+
+def test_research_pricing_inclusive_parents_and_incomplete_cost():
+    from _gbr_cloud.research import pricing
+    def span(id,parent,cost,stage,includes):
+        return {'id':id,'parent_id':parent,'estimated_cost':cost,'currency':'USD','stage':stage,'includes_children':includes,'cost_basis':'test'}
+    total=span('total',None,0.10,'total',True);child=span('child','total',0.08,'diffusion',False)
+    assert pricing([total,child])['estimated_cost_usd']==.10
+    assert pricing([child])['estimated_cost_usd'] is None
+    assert pricing([child])['known_cost_usd']==.08

@@ -262,6 +262,24 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await studio(request).worker_policy(identifier,await body(request))
 
+    @app.get('/api/cloud/agent-settings')
+    async def agent_settings(request:Request):
+        from .agent_settings import settings
+        if not request.state.device:raise HTTPException(403,'Paired worker required')
+        return await settings(studio(request),request.state.device)
+
+    @app.post('/api/cloud/devices/{identifier}/agent-settings')
+    async def update_agent_settings(identifier:str,request:Request):
+        from .agent_settings import validate,settings
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        s=studio(request)
+        if not await s.one('SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0',(identifier,)):raise KeyError('Worker not found')
+        if await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(identifier,)):raise ValueError('Dedicated RunPod settings belong to the pod template')
+        value=await body(request,4096)
+        clean=validate(value)
+        await s.db.batch([('INSERT INTO gbr_cloud_agent_settings VALUES(?,?,1) ON CONFLICT(device_id) DO UPDATE SET settings_json=excluded.settings_json,revision=revision+1',(identifier,canonical(clean)))])
+        return await settings(s,identifier)
+
     @app.get('/api/cloud/worker-timings')
     async def worker_timings(request:Request):
         s=studio(request)
@@ -627,6 +645,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_01_writing'))
     from .hosted_writing import router as writing_router,import_desktop
     app.include_router(writing_router(studio,body))
+    from .research import router as research_router
+    app.include_router(research_router(studio,body))
     @app.post('/api/writing/desktop-seed')
     async def seed_desktop_captions(request:Request):
         s=studio(request)

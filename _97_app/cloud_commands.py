@@ -45,7 +45,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_archive.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','agent_settings.py','research.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -67,6 +67,18 @@ def build(destination=None):
     except (OSError,subprocess.SubprocessError,ValueError):
         pass
     (package/'_caption_seed.py').write_text('DATES='+repr(dates)+'\n'+'DATA='+repr(base64.b64encode(zlib.compress(json.dumps(files,ensure_ascii=False).encode(),9)).decode())+'\n',encoding='utf-8')
+    import csv
+    style_sources={}
+    with (refs/'styles.csv').open(encoding='utf-8-sig',newline='') as stream:
+        style_sources={r['ID']:r.get('template_source') for r in csv.DictReader(stream)}
+    legacy_research=ROOT/'_96_website/_data/_analytics/generations.json'
+    legacy_links=[]
+    if legacy_research.is_file():
+        for row in json.loads(legacy_research.read_text(encoding='utf-8')).get('generations',[]):
+            if row.get('catalogue_id'):
+                legacy_links.append({k:row.get(k) for k in ('catalogue_id','audio_file','encoder_seed','sampler_seed')})
+    (package/'_research_seed.py').write_text('STYLE_SOURCES='+repr(style_sources)+'\nLEGACY_LINKS='+repr(legacy_links)+'\n',encoding='utf-8')
+
     workflow_dir=ROOT/'_99_tools/_workers_comfyui/_workflows'
     workflow={field:json.loads((workflow_dir/name).read_text(encoding='utf-8'))
               for field,name in [('graph','music-full.json'),('bindings','music-bindings.json')]}
@@ -202,6 +214,14 @@ def main(command,arguments):
         try:DEVICE.chmod(0o600)
         except OSError:pass
         print(json.dumps(result));return 0
+    if command=='cloud-agent':
+        parser=argparse.ArgumentParser(description='Standalone Studio worker; no desktop UI or local database needed.')
+        parser.add_argument('action',choices=['run','install','start','stop','status','uninstall'])
+        args=parser.parse_args(arguments)
+        from _gbr_cloud.agent import foreground,windows_task
+        if args.action=='run':foreground(DEVICE,RUNTIME)
+        else:windows_task(args.action,ROOT,DEVICE)
+        return 0
     if command=='cloud-worker':
         parser=argparse.ArgumentParser(description='Run only the paired-machine processor. Does not require a local copy of the database or model weights for audio renders.')
         parser.add_argument('--once',action='store_true');parser.add_argument('--alignment',action='store_true',help='Also accept alignment when its model environment is installed.')

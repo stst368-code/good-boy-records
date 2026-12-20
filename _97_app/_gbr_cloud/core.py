@@ -345,12 +345,14 @@ class CloudStudio:
         stamp=time.time()
         rows=await self.db.all("""SELECT d.id,d.name,d.capabilities_json,d.last_seen,
             g.last_seen generation_seen,g.workflow_sha256 music_workflow,g.gpu generation_gpu,
-            s.last_seen source_seen,inv.reported_at inventory_seen,inv.inventory_json,p.enabled policy_enabled,p.capabilities_json policy_capabilities,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+            s.last_seen source_seen,inv.reported_at inventory_seen,inv.inventory_json,EXISTS(SELECT 1 FROM gbr_cloud_runpod_devices rp WHERE rp.device_id=d.id) dedicated_runpod,agent.settings_json agent_settings_json,p.enabled policy_enabled,p.capabilities_json policy_capabilities,EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
                 WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') generation_busy
             FROM gbr_cloud_devices d LEFT JOIN gbr_cloud_generation_workers g ON d.id=g.device_id
-            LEFT JOIN gbr_source_workers s ON d.id=s.device_id LEFT JOIN gbr_cloud_worker_inventory inv ON inv.device_id=d.id LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id WHERE d.revoked=0""",(stamp,))
+            LEFT JOIN gbr_source_workers s ON d.id=s.device_id LEFT JOIN gbr_cloud_worker_inventory inv ON inv.device_id=d.id LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id LEFT JOIN gbr_cloud_agent_settings agent ON agent.device_id=d.id WHERE d.revoked=0""",(stamp,))
         for row in rows:
             row.update(json.loads(row.pop('capabilities_json')))
+            row['agent_settings']=json.loads(row.pop('agent_settings_json')) if row.get('agent_settings_json') else None
+            row.pop('agent_settings_json',None)
             row['inventory']=json.loads(row.pop('inventory_json') or '{}')
             row['inventory_age']=round(stamp-row['inventory_seen']) if row['inventory_seen'] else None
             row['processing_online']=stamp-row['last_seen']<30
@@ -389,7 +391,7 @@ class CloudStudio:
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
-                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version','tools','running_apps'}
+                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version','tools','running_apps','agent_mode'}
         values={k:v for k,v in body.items() if k in allowed}
         if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
         for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
@@ -404,6 +406,7 @@ class CloudStudio:
         if speed is not None and (type(speed) not in (int,float) or not 0<speed<=10000):raise ValueError('Invalid audio benchmark')
         for key in ('on_battery','busy','fallback_only'):
             if key in values and type(values[key]) is not bool:raise ValueError('Invalid worker status')
+        if 'agent_mode' in values and values['agent_mode']!='standalone':raise ValueError('Invalid agent mode')
         gpu=values.get('gpu')
         if gpu is not None:
             if not isinstance(gpu,dict) or not isinstance(gpu.get('name'),str) or not gpu['name'].strip():raise ValueError('Invalid GPU report')

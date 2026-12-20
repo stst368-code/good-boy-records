@@ -41,7 +41,7 @@ def main(argv=None):
             migrate(ROOT)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             raise SystemExit(str(exc)) from exc
-    if (not argv or argv[0] not in COMMANDS or argv[0] in {'test-generation', 'cleanup-generations','cloud-sync','cloud-worker','cloud-generation-worker'}) and '--help' not in argv and '-h' not in argv:
+    if (not argv or argv[0] not in COMMANDS or argv[0] in {'test-generation', 'cleanup-generations','cloud-sync','cloud-worker','cloud-generation-worker'} or argv[:2]==['cloud-agent','run']) and '--help' not in argv and '-h' not in argv:
         from dependencies import bootstrap
         delegated = bootstrap(ROOT, argv)
         if delegated is not None:
@@ -53,7 +53,7 @@ def main(argv=None):
             raise SystemExit(str(exc)) from exc
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Device commands: setup-generation, doctor-generation, setup-runpod, doctor-runpod, test-generation, init-db, migrate, check-references, plan-r2, check-comfy, doctor-processing, setup-processing, processing-worker, cleanup-generations, inspect-database, repair-database, prepare-d1, verify-d1, audit-legacy-import. "
-        "Cloud commands: cloud-deploy, cloud-connect, cloud-sync, cloud-worker, cloud-generation-worker, cloud-archive, cloud-reconcile, cloud-build. "
+        "Cloud commands: cloud-deploy, cloud-connect, cloud-sync, cloud-worker, cloud-generation-worker, cloud-agent, cloud-archive, cloud-reconcile, cloud-build. "
         "Use COMMAND --help for options. init-db creates an empty DB; migrate imports existing history."))
     parser.add_argument("--config", type=Path, default=REVIEW_ROOT / "config.json")
     parser.add_argument("--database", type=Path, default=ROOT / "_98_database" / "gbr.sqlite3")
