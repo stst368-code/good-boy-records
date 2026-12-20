@@ -32,7 +32,7 @@ def prepare(folder):
             run(save_rating(core,'generation',{'username':'fixture-curator','display_name':'Fixture curator'},
                 {'audio_quality':4,'composition':4,'consistency':4,'realism':4,'note':''},None))
             with core.db.connection:
-                for table in ['gbr_cloud_projects','gbr_cloud_assets','gbr_cloud_objects']:core.db.connection.execute('DELETE FROM '+table)
+                for table in ['gbr_cloud_take_reviews','gbr_cloud_review_queue','gbr_cloud_review_takes','gbr_cloud_projects','gbr_cloud_assets','gbr_cloud_objects']:core.db.connection.execute('DELETE FROM '+table)
             export_sql(core.db.connection,folder/'local-fixture.sql')
         finally:fixture.close()
     (folder/'.dev.vars').write_text('SESSION_SECRET="local-runtime-fixture-only"\nOWNER_PASSWORD_HASH='+json.dumps(password_hash('local-runtime-password-only'))+'\n',encoding='utf-8')

@@ -21,7 +21,7 @@ async function send(path,body){
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
  if(!response.ok){
-  const error=Error(value.detail||'Studio request failed ('+response.status+')');error.status=response.status;
+  const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;
   if(error.status===401&&session&&navigator.onLine&&path!=='/cloud/login')lockSession();
   throw error;
  }

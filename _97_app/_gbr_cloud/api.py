@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager
 import hashlib
 import json
+import logging
 import mimetypes
 import secrets
 import time
@@ -132,6 +133,12 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def invalid(request,error):return JSONResponse({'detail':str(error)},status_code=400)
     @app.exception_handler(KeyError)
     async def missing(request,error):return JSONResponse({'detail':str(error).strip("'")},status_code=404)
+
+    @app.exception_handler(Exception)
+    async def unexpected(request,error):
+        reference=uuid.uuid4().hex[:12]
+        logging.getLogger(__name__).error("Studio error %s %s %s",reference,request.method,request.url.path,exc_info=error)
+        return JSONResponse({'detail':f'Studio request failed (500): {request.url.path} [{reference}]'},status_code=500)
 
     @app.get('/api/cloud/health')
     async def health(request:Request):
