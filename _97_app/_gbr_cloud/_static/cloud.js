@@ -121,7 +121,7 @@ async function show(account){
 const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
-const review=initCloudReview({send,api,openPreparation:showPreparation});
+const review=initCloudReview({send,api});
 const generation=initHostedGeneration({send,toast});
 const library=initLibrary({send,toast,openPreparation:showPreparation,remix:async data=>{
  if(!generation.canLoadRecording())return;

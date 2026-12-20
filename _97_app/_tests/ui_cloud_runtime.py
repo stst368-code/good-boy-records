@@ -13,7 +13,7 @@ from urllib.request import Request,urlopen
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'_97_app'),str(Path(__file__).parent)]
-from test_cloud import cloud,device
+from test_cloud import cloud,device,run
 from cloud_commands import build
 from _gbr_cloud.auth import password_hash
 from _gbr_cloud.client import Client,CloudError
@@ -27,6 +27,10 @@ def prepare(folder):
         try:
             _,token=device(core)
             source=core.bucket.files['source']
+            from _gbr_cloud.review_ledger import save_rating
+            run(core.db.batch([("INSERT INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','1','2026-12-20')",())]))
+            run(save_rating(core,'generation',{'username':'fixture-curator','display_name':'Fixture curator'},
+                {'audio_quality':4,'composition':4,'consistency':4,'realism':4,'note':''},None))
             with core.db.connection:
                 for table in ['gbr_cloud_projects','gbr_cloud_assets','gbr_cloud_objects']:core.db.connection.execute('DELETE FROM '+table)
             export_sql(core.db.connection,folder/'local-fixture.sql')

@@ -83,6 +83,7 @@ def main():
         run(core.db.batch([("INSERT INTO gbr_cloud_review_takes VALUES('ready-bookmark','11',0,'2026-12-17T00:00:00Z')",())]))
         other=deepcopy(payload)
         other['recording'].update(generation_id='another-take',title='Another take')
+        other['yaml']['metadata']['caption']='Original caption for Another take'
         core.db.connection.execute("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
             SELECT 'another-take',audio_id,song_id,'another-take-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'""")
         core.db.connection.commit()
@@ -126,7 +127,7 @@ AudioContext.prototype.createBufferSource=function(...args){
 };
 ''')
                 page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
-                page.on('response',lambda response:failed.append((response.status,response.url)) if response.status>=400 and not response.url.endswith('/api/cloud/session') else None)
+                page.on('response',lambda response:failed.append((response.status,response.url)) if response.status>=400 and not response.url.endswith(('/api/cloud/session','/api/cloud/selection/ready-bookmark')) else None)
                 page.goto(f'http://127.0.0.1:{port}')
                 page.locator('#loginPassword').fill('ui-test-password-only');page.locator('#loginForm button').click()
                 try:page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
@@ -290,8 +291,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert page.locator('#songMasterChoice').input_value()==master['id']+'-0'
                 assert page.locator('#prepComplete').is_hidden()
                 page.locator('#prepFlagForPublishing').click()
-                page.locator('#prepComplete').wait_for(state='visible')
-                assert page.locator('#prepComplete').is_enabled()
+                expect(page.locator('#toast')).to_contain_text('Save all four ratings')
+                assert page.locator('#prepComplete').is_hidden()
                 assert not transport.request('/api/preparation/projects?published=true')['projects']
                 page.locator('#cloudSettings').click()
                 page.locator('#cloudTeamButton').click()
@@ -319,6 +320,11 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#trackTitle')).to_have_text('Ready bookmark')
                 another.get_by_role('button',name='Play Another take').click()
                 expect(page.locator('#trackTitle')).to_have_text('Another take')
+                expect(page.locator('#cloudReview [data-mode]')).to_have_count(0)
+                expect(page.locator('#reviewPrep')).to_have_count(0)
+                expect(page.locator('#reviewCaption')).to_be_visible()
+                expect(page.locator('#reviewCaptionText')).to_have_text('Original caption for Another take')
+                expect(page.locator('#distributionFlag')).to_be_disabled()
                 expect(another.get_by_role('button',name='Pause Another take')).to_be_visible()
                 end_full_take="audio => {audio.currentTime = audio.duration - .15;}"
                 review_audio=page.locator('#reviewCard audio')

@@ -5,7 +5,7 @@ import {initReviewPlayback,reviewTime as audioTime} from './review-playback.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const takePath=(take,action)=>'/collaboration/takes/'+encodeURIComponent(take.generation_id)+'/'+action;
 
-export function initCloudReview({send,api,openPreparation}){
+export function initCloudReview({send,api}){
  const root=document.getElementById('cloudReview');
  const workspace=document.createElement('div');
  workspace.id='workspaceMain';
@@ -33,18 +33,22 @@ export function initCloudReview({send,api,openPreparation}){
 
  const cloudActions=document.createElement('div');cloudActions.className='actions';
  cloudActions.innerHTML=`<button id="reviewShare" type="button" hidden></button>
-   <button id="reviewPrep" type="button" hidden>Open in Preparation</button>
    <button id="reviewFinish" type="button" hidden>Publish rendered master</button>
    <button id="reviewHandle" type="button" hidden>Mark handled</button>
    <button id="reviewArchive" type="button" hidden>Archive in R2</button>`;
  q('reviewTools').append(cloudActions);
  const archiveButton=q('reviewArchive');
+ const captionPanel=document.createElement('section');captionPanel.id='reviewCaption';captionPanel.hidden=true;
+ captionPanel.setAttribute('aria-labelledby','reviewCaptionHeading');
+ captionPanel.innerHTML='<h2 id="reviewCaptionHeading">Caption</h2><div id="reviewCaptionText" aria-live="polite"></div>';
+ q('reviewView').append(captionPanel);
  const feedback=document.createElement('section');feedback.id='reviewFeedbackList';
  feedback.setAttribute('aria-label','Team feedback');feedback.hidden=true;q('reviewView').append(feedback);
  q('captureButton').hidden=true;q('rescanEmpty').hidden=true;q('spectralToggle').hidden=true;
  q('changeUser').onclick=()=>q('cloudSettings').click();
  const time=document.createElement('output');time.id='reviewTime';time.className='subtle';
- q('modeDescription').after(time);
+ q('modeDescription').replaceWith(time);
+ root.querySelector('.mode-tabs').remove();q('snippets').remove();
  const track=q('reviewTrack'),reason=q('reason'),status=q('reviewMessage');
  const queue=q('reviewQueueFilter'),playback=initReviewPlayback(root,audio);
  function expandQueue(expanded) {
@@ -69,6 +73,8 @@ export function initCloudReview({send,api,openPreparation}){
   ratings.paint(scores,pending);
   root.querySelectorAll('.rating').forEach((row,index)=>row.classList.toggle('keyboard-active',index===ratingIndex));
   q('submitReview').disabled=!complete()||pending;
+  q('distributionFlag').disabled=pending||!selected||(!recommends()&&!selected.fully_rated);
+  q('distributionFlag').title=!recommends()&&selected&&!selected.fully_rated?'Save all four ratings before flagging for publish.':'';
  }
 
  const staff=()=>['owner','studio'].includes(profile?.role);
@@ -127,10 +133,8 @@ export function initCloudReview({send,api,openPreparation}){
     take.publication_status!=='not_selected'||!can('flag')||!can('publish');
   flag.textContent=recommend?'Flag for label':'Flag for publish';
   flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publication_status==='selected'));
-  q('flagSummary').textContent=staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'';
+  q('flagSummary').textContent=[staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&!take.fully_rated?'Save all four ratings before flagging for publish.':''].filter(Boolean).join(' · ');
   q('reviewHandle').hidden=!staff()||queue.value!=='label';
-  q('reviewPrep').hidden=!canEdit(take);q('reviewPrep').textContent=take.publication_status==='published'?'Edit published release':
-    take.source_ready===false||take.source_ready===0?'Stage for Preparation':'Open in Preparation';
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
   q('skip').hidden=q('bookmarkFlag').hidden=q('rejectFlag').hidden=!can('review');
@@ -140,10 +144,10 @@ export function initCloudReview({send,api,openPreparation}){
   root.querySelector('#compositionGenre').textContent=take.cluster||take.style||'';
  }
  function select(take){
-  clearTimeout(sourcePoll);
   const ticket=++waveRequest;
   selected=take;audio.pause();q('reviewFeedbackList').hidden=true;q('reviewFeedbackList').replaceChildren();
-  q('reviewCard').hidden=q('trackHeading').hidden=!take;
+  captionPanel.hidden=q('reviewCard').hidden=q('trackHeading').hidden=!take;
+  q('reviewCaptionText').textContent=take?'Loading caption…':'';
   q('empty').hidden=!!take;
   q('emptyText').textContent='No takes in this queue.';
   q('submitReview').hidden=q('autoSubmitLabel').hidden=!take||!can('review');
@@ -156,6 +160,8 @@ export function initCloudReview({send,api,openPreparation}){
   if(!take){audio.removeAttribute('src');audio.load();playback.select(null);defectReview.select(null);return;}
   q('trackTitle').textContent=take.title;audio.src='/api'+takePath(take,'audio');
   playback.select(take);
+  void send(takePath(take,'caption')).then(data=>{if(ticket===waveRequest)q('reviewCaptionText').textContent=data.caption||'Original caption not recorded.';})
+    .catch(()=>{if(ticket===waveRequest)q('reviewCaptionText').textContent='Caption unavailable. Reload the recording to retry.';});
   void send(takePath(take,'waveform')).then(wave=>{if(ticket===waveRequest)playback.waveform(wave);})
     .catch(()=>{if(ticket===waveRequest)playback.waveform(null);});
   q('ratings').hidden=q('reasonWrap').hidden=!can('review');
@@ -185,7 +191,7 @@ export function initCloudReview({send,api,openPreparation}){
    track.value=data.tracks.some(t=>t.id===filter)?filter:'';
    takes=data.takes;next=data.next_before;
    const current=takes.find(t=>t.generation_id===gid);
-   if(current){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();}
+   if(current){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
    else select(takes[0]||null);
    list();
   }else{takes.push(...data.takes);next=data.next_before;list();}
@@ -237,7 +243,7 @@ export function initCloudReview({send,api,openPreparation}){
   const take=selected;
   const saved=await send(takePath(take,'review'),{...Object.fromEntries(SCORES.map(([key])=>[key,scores[key]])),
    note:reason.value,revision:take.review_revision});
-  take.review=saved.review;take.review_revision=saved.revision;lastSaved=take;
+  take.review=saved.review;take.review_revision=saved.revision;take.fully_rated=true;lastSaved=take;
   list();actions();
   if(auto)await advance();
   status.textContent='Review saved.';
@@ -300,35 +306,6 @@ export function initCloudReview({send,api,openPreparation}){
   await send(takePath(selected,'label-handled'),{});
   select(null);await load();
   status.textContent='Marked handled.';
- });
- let sourcePoll;
- function watchSource(take){
-  clearTimeout(sourcePoll);
-  sourcePoll=setTimeout(async()=>{
-   if(selected!==take||root.hidden)return;
-   try{
-    const value=await send(takePath(take,'stage'));
-    if(selected!==take||root.hidden)return;
-    if(value.state==='ready'){
-     take.source_ready=true;take.source_availability='cloud';actions();list();
-     status.textContent='Source ready. Open it in Preparation.';
-    }else if(value.state==='failed'){
-     status.textContent=value.error||'Source staging failed. Select Stage for Preparation to retry.';
-    }else watchSource(take);
-   }catch(error){if(selected===take)status.textContent=error.message;}
-  },3000);
- }
- q('reviewPrep').onclick=action(async()=>{
-  const take=selected;
-  if(take.source_ready===false||take.source_ready===0){
-   const value=await send(takePath(take,'stage'),{});
-   if(value.state!=='ready'){
-    status.textContent='Source transfer queued. Any paired worker with a copy can stage it.';
-    watchSource(take);return;
-   }
-   take.source_ready=true;
-  }
-  await openPreparation(take.publication_status==='published'?{published:take.generation_id,onBack:()=>q('cloudReviewTab').click()}:{recording:take.generation_id});
  });
  q('reviewFinish').onclick=action(async()=>{
   const take=selected,gid=encodeURIComponent(take.generation_id);

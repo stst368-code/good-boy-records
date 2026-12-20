@@ -1,4 +1,3 @@
-const MODES={fast:10,quick:20,standard:50};
 export const reviewTime=seconds=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 
 export function initReviewPlayback(root,audio){
@@ -6,19 +5,8 @@ export function initReviewPlayback(root,audio){
  const play=root.querySelector('#reviewPlay'),timing=root.querySelector('#reviewTime');
  const setRange=root.querySelector('#selectRange'),rangePlay=root.querySelector('#playRange');
  const status=root.querySelector('#waveStatus'),points=root.querySelector('#nextPoint');
- const modes=[...root.querySelectorAll('[data-mode]')];
- let duration=0,wave=null,mode='quick',windowIndex=0,range=null,selecting=false,dragStart=null,frame=0;
- let windows=[],playlist=[],playingFull=false;
- function samples(){
-  const seconds=Math.min(duration,MODES[mode]||duration);
-  if(seconds>=duration)return [[0,duration]];
-  const centers=mode==='fast'?[.5]:mode==='quick'?[.30,.70]:[.17,.5,.83];
-  const half=seconds/centers.length/2;
-  return centers.map(center=>{
-   const start=Math.max(0,Math.min(duration-2*half,duration*center-half));
-   return [start,start+2*half];
-  });
- }
+ let duration=0,wave=null,range=null,selecting=false,dragStart=null,frame=0;
+ let rangeEnd=null,playingFull=false;
  function paint(){
   if(!canvas.clientWidth||!canvas.clientHeight)return;
   const ratio=Math.min(2,devicePixelRatio||1),width=canvas.clientWidth,height=canvas.clientHeight,mid=height/2;
@@ -27,8 +15,6 @@ export function initReviewPlayback(root,audio){
   context.setTransform(ratio,0,0,ratio,0,0);context.clearRect(0,0,width,height);
   if(!duration)return;
   const x=time=>time/duration*width;
-  context.fillStyle='#d4a96222';
-  for(const [start,end] of windows)context.fillRect(x(start),0,x(end-start),height);
   if(range){context.fillStyle='#89bcc84c';context.fillRect(x(range[0]),0,x(range[1]-range[0]),height);}
   context.fillStyle='#78bcc8';
   const peaks=wave?.peaks||[];
@@ -40,21 +26,12 @@ export function initReviewPlayback(root,audio){
   context.fillStyle='#f3cb7d';context.fillRect(Math.min(width-1,x(audio.currentTime||0)),0,1,height);
   timing.value=`${reviewTime(audio.currentTime||0)} / ${reviewTime(duration)}`;
  }
- function refreshMode(){
-  windows=samples();
-  for(const button of modes){
-   button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
-   button.classList.toggle('active',button.dataset.mode===mode);
-  }
-  root.querySelector('#modeDescription').textContent=mode==='full'?'Full take':MODES[mode]+'-second overview';
-  paint();
- }
  function position(event){
   const box=canvas.getBoundingClientRect();
   return Math.max(0,Math.min(duration,(event.clientX-box.left)/box.width*duration));
  }
  function seek(seconds){
-  playlist=[];playingFull=!audio.paused;mode='full';audio.currentTime=Math.max(0,Math.min(duration,seconds));refreshMode();
+  rangeEnd=null;playingFull=true;audio.currentTime=Math.max(0,Math.min(duration,seconds));paint();
  }
  function setSelecting(value){
   selecting=value;setRange.setAttribute('aria-pressed',String(value));canvas.dataset.selecting=String(value);
@@ -64,24 +41,18 @@ export function initReviewPlayback(root,audio){
  }
  async function startFull(){
   if(!duration)return;
-  playlist=[];playingFull=true;mode='full';refreshMode();
+  rangeEnd=null;playingFull=true;paint();
   if(audio.ended)audio.currentTime=0;
   await playAudio();
  }
- async function start(segments,followPosition=true){
-  if(!segments&&mode==='full')return startFull();
-  segments??=windows;
-  if(!duration||!segments.length)return;
-  playingFull=false;playlist=segments;
-  const index=followPosition?playlist.findIndex(([a,b])=>a<=audio.currentTime&&audio.currentTime<b-.03):-1;
-  windowIndex=Math.max(0,index);
-  if(index<0)audio.currentTime=playlist[0][0];
+ async function startRange(){
+  if(!duration||!range)return;
+  playingFull=false;rangeEnd=range[1];audio.currentTime=range[0];
   await playAudio();
  }
  function tick(){
-  if(!audio.paused&&!audio.seeking&&playlist.length&&audio.currentTime>=playlist[windowIndex][1]-.012){
-   if(++windowIndex<playlist.length)audio.currentTime=playlist[windowIndex][0];
-   else{playlist=[];audio.pause();}
+  if(!audio.paused&&!audio.seeking&&rangeEnd!==null&&audio.currentTime>=rangeEnd-.012){
+   rangeEnd=null;audio.pause();
   }
   paint();
  }
@@ -109,22 +80,21 @@ export function initReviewPlayback(root,audio){
   event.preventDefault();seek(audio.currentTime+(event.key==='ArrowLeft'?-2:2));
  };
  setRange.onclick=()=>setSelecting(!selecting);
- rangePlay.onclick=()=>start([range],false);
+ rangePlay.onclick=startRange;
  points.onclick=()=>{
   const next=wave?.snap_points?.map(item=>Number(item.time??item.t??item)).find(time=>time>audio.currentTime+.08);
   if(Number.isFinite(next))seek(next);
  };
- play.onclick=()=>audio.paused?start(playlist.length?playlist:undefined):audio.pause();
- for(const button of modes)button.onclick=()=>{audio.pause();playlist=[];playingFull=false;mode=button.dataset.mode;refreshMode();};
+ play.onclick=()=>audio.paused?startFull():audio.pause();
  new ResizeObserver(paint).observe(canvas);
  return {
-  seek,start,startFull,
+  seek,start:startFull,startFull,
   get playingFull(){return playingFull;},
   select(take){
-   duration=take?.duration||0;playlist=[];playingFull=false;wave=range=null;dragStart=null;setSelecting(false);
+   duration=take?.duration||0;rangeEnd=null;playingFull=false;wave=range=null;dragStart=null;setSelecting(false);
    points.hidden=rangePlay.hidden=true;
    status.textContent=take?'Loading waveform…':'';
-   refreshMode();
+   paint();
   },
   waveform(value){
    wave=value;points.hidden=!value?.snap_points?.length;

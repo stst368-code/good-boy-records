@@ -14,7 +14,7 @@ def obj(value):
     except (TypeError,ValueError):return {}
 
 
-async def recording_settings(studio,gid):
+async def recording_settings(studio,gid,*,caption_only=False):
     row=await studio.one("""SELECT g.id,coalesce(g.generation_timestamp,g.created_at,t.created_at) generated_at,
         t.song_key,s.title,s.cluster,s.genre,m.rowid AS __rid,m.parsed_json,m.embedded_json,
         m.model,m.dit,m.text_encoder,m.encoder_cfg,m.encoder_seed,m.top_k,m.sampler,m.scheduler,
@@ -40,10 +40,17 @@ async def recording_settings(studio,gid):
     original={**metadata,**obj(frozen.get('metadata'))}
     # Some imported projects have their only authoring metadata in the source
     # manifest. Never take edited Preparation lyrics as generation provenance.
-    if not original and await studio.one("SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND manifest_key<>''",(gid,)):
+    if (not original or not original.get('caption')) and await studio.one("SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND manifest_key<>''",(gid,)):
         _,manifest=await studio.manifest(gid)
         source_yaml=obj(manifest.get('yaml'))
-        if not source_yaml.get('editable'):original=obj(source_yaml.get('metadata'))
+        if not source_yaml.get('editable'):
+            source_metadata=obj(source_yaml.get('metadata'))
+            original={**source_metadata,**original}
+            if not original.get('caption') and isinstance(source_metadata.get('caption'),str):
+                original['caption']=source_metadata['caption']
+    if caption_only:
+        caption=original.get('caption')
+        return {'caption':caption if isinstance(caption,str) else ''}
 
     normalize_genres(original)
     effective=obj(run.get('effective_json'))

@@ -219,7 +219,8 @@ class CloudStudio:
         return None
 
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None):
-        rows=await self.db.all('''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
+        from .review_ledger import FULL_RATING_SQL
+        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
             ,(SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) published_artwork_url
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
@@ -229,7 +230,9 @@ class CloudStudio:
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
             WHERE (p.status IN ('selected','published') OR (?=0 AND
-                (json_extract(c.source_json,'$.recording.bookmarked')=1 OR (g.id=? AND c.manifest_key<>''))))
+                (json_extract(c.source_json,'$.recording.bookmarked')=1 OR (g.id=? AND c.manifest_key<>''))
+                AND (c.head_id IS NOT NULL OR {FULL_RATING_SQL} OR NOT EXISTS(
+                    SELECT 1 FROM gbr_cloud_review_takes take WHERE take.generation_id=g.id))))
               AND (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks m ON m.song_key=t.song_key
                     WHERE t.generation_id=g.id AND t.shared=1 AND m.username=?))
             ORDER BY c.updated_at DESC,g.id''',(flagged_only,focused,member,member))
@@ -273,6 +276,11 @@ class CloudStudio:
         if status not in ('selected','not_selected'):raise ValueError('Choose selected or not selected')
         expected=value.get('expected_status')
         if expected is not None and expected not in ('selected','not_selected'):raise ValueError('Invalid expected publishing status')
+        if status=='selected':
+            current=await self.one('SELECT status FROM publishing_selection WHERE generation_id=?',(gid,))
+            if not current or current['status'] not in ('selected','published'):
+                from .review_ledger import require_full_rating
+                await require_full_rating(self,gid)
         compare_stamp='expected_updated_at' in value;stamp=now()
         result=await self.one("""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
             SELECT ?,?,CASE WHEN ?='selected' THEN ? END,?

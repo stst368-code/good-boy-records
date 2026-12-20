@@ -303,6 +303,7 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
             take=deepcopy(payload)
             take['recording'].update(generation_id=gid,song_key=key,title='Track '+key)
             take['yaml']['metadata']['song_id']=key
+            take['yaml']['metadata']['caption']='Original caption for '+gid
             take['records']=[{'table':'generations','values':{'id':gid,'audio_id':'audio','song_id':'song',
                 'metadata_key':gid,'original_filename':'source.flac','original_directory':'Cloud Review',
                 'created_at':'2026-12-17T00:00:00Z'}}]
@@ -321,6 +322,10 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
         assert member.get(prefix+hidden+'/audio').status_code==member.get(prefix+other+'/audio').status_code==404
         assert member.get(prefix+shared+'/waveform').json()['peaks']==payload['waveform']['peaks']
         assert member.get(prefix+other+'/waveform').status_code==404
+        assert member.get(prefix+shared+'/caption').json()=={'caption':'Original caption for '+shared}
+        assert member.get(prefix+other+'/caption').status_code==404
+        assert member.get(prefix+hidden+'/caption').status_code==404
+        assert owner.post(prefix+shared+'/flag',json={}).status_code==400
         state={'field':'bookmarked','enabled':True}
         assert member.post(prefix+other+'/queue',json=state).status_code==404
         assert member.post(prefix+shared+'/queue',json=state).json()=={'bookmarked':True}
@@ -335,10 +340,11 @@ def test_collaborator_only_sees_shared_takes_for_assigned_tracks(cloud):
         assert owner.get(prefix+shared+'/defects').json()['markers']==[]
         assert member.get('/api/preparation/audio/'+shared,params={'artifact':'cloud-source-'+other}).status_code==404
         assert member.get('/api/preparation/artifacts/cloud-source-'+other).status_code==404
-        assert member.get('/api/preparation/projects?flagged_only=false').json()['projects'][0]['generation_id']==shared
+        assert member.get('/api/preparation/projects?flagged_only=false').json()['projects']==[]
         assert member.get('/api/preparation/projects/'+shared+'/identity').status_code==403
         assert member.post(prefix+shared+'/share',json={'shared':False}).status_code==403
         assert owner.post(prefix+shared+'/review',json={**score,'note':'Curator notes'}).status_code==200
+        assert member.get('/api/preparation/projects?flagged_only=false').json()['projects'][0]['generation_id']==shared
         assert member.get('/api/collaboration/takes').json()['takes'][0]['review'] is None
         review=member.post(prefix+shared+'/review',json={**score,'note':'Keep this one'})
         assert review.json()['revision']==1
@@ -543,6 +549,10 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         assert run(core.projects())['projects']==[]
         origin={'Origin':'https://studio.test'}
         assert web.post('/api/cloud/login',headers=origin,json={'username':'Simon','password':'test-password-only'}).is_success
+        assert web.post('/api/cloud/selection/generation',headers=origin,json={'status':'selected','expected_status':'not_selected'}).status_code==400
+        run(core.db.batch([("INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','98','2026-12-20')",())]))
+        score={'audio_quality':0,'composition':2,'consistency':3,'realism':4}
+        assert web.post('/api/collaboration/takes/generation/review',headers=origin,json=score).is_success
         assert web.post('/api/cloud/selection/generation',headers=origin,json={'status':'selected','expected_status':'not_selected'}).is_success
         assert run(core.projects())['projects'][0]['status']=='selected' and not public.files
         stale=web.post('/api/cloud/selection/generation',headers={'Authorization':'Bearer '+token},

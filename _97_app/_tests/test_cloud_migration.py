@@ -176,6 +176,7 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         assert details.is_success,details.text
         settings=details.json()
         assert settings['caption']=='Dry guitars' and settings['lyrics']=='Old verse'
+        assert owner.get('/api/collaboration/takes/'+gid+'/caption').json()=={'caption':'Dry guitars'}
         assert settings['parameters']['sampler_seed']==same['parameters']['sampler_seed']
         assert settings['parameters']['encoder_seed']==same['parameters']['encoder_seed']
         assert settings['hardware']['gpu_name']=='Test A40'
@@ -572,6 +573,15 @@ def test_library_status_and_undo(cloud):
         assert restored.is_success,restored.text
         assert restored.json()['publication_status']=='selected' and restored.json()['rejected']==0
         assert len(run(core.projects())['projects'])==1
+        expected={k:restored.json()[k] for k in ('publication_status','publication_revision','rejected')}
+        rejected=owner.post(url,json={'status':'reject','expected':expected}).json()
+        expected={k:rejected[k] for k in ('publication_status','publication_revision','rejected')}
+        for choice in ('approved','published'):
+            assert owner.post(url,json={'status':choice,'expected':expected}).status_code==400
+        assert owner.post('/api/collaboration/takes/generation/review',json={'audio_quality':0,'composition':2,'consistency':3}).status_code==400
+        assert owner.post('/api/collaboration/takes/generation/review',json={'audio_quality':0,'composition':2,'consistency':3,'realism':4}).is_success
+        assert owner.post(url,json={'status':'approved','expected':expected}).is_success
+        assert owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]['fully_rated']
         assets=owner.get('/api/collaboration/takes/generation/downloads').json()['assets']
         original=next(a for a in assets if a['kind']=='original')
         assert original['available'] and original['mime']=='audio/flac'

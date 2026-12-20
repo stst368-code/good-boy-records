@@ -13,7 +13,7 @@ from .controller_api import command_response, queue_command
 from .core import Conflict, now
 from .members import desktop_inputs
 from .recording_sources import SOURCE_ONLINE, local_audio, stage_source, stage_status
-from .review_ledger import SCORES, bookmark_statements, reviewer_key, save_rating
+from .review_ledger import FULL_RATING_SQL, SCORES, bookmark_statements, require_full_rating, reviewer_key, save_rating
 
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
@@ -147,6 +147,7 @@ def router(studio,body,media):
                 THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END AS cluster,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
+            {FULL_RATING_SQL} AS fully_rated,
             coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
                 json_object('audio_quality',legacy.audio_quality,'composition',legacy.composition,
                     'consistency',legacy.consistency,'realism',legacy.realism,'note',legacy.reason) END) review_json,
@@ -194,6 +195,7 @@ def router(studio,body,media):
             row.pop('audio_rank',None)
             row['review']=json.loads(row.pop('review_json') or 'null')
             row['label_flagged']=bool(row['label_flagged'])
+            row['fully_rated']=bool(row['fully_rated'])
             row['label_reviewers']=json.loads(row['label_reviewers'])
             if not allowed(profile,'publish'):row['master_id']=None
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
@@ -208,6 +210,14 @@ def router(studio,body,media):
         curator(request)
         from .recording_settings import recording_settings
         return await recording_settings(studio(request),gid)
+
+    @routes.get('/takes/{gid}/caption')
+    async def caption(gid:str,request:Request):
+        s=studio(request);profile=member(request)
+        if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
+        await shared_take(s,profile,gid)
+        from .recording_settings import recording_settings
+        return await recording_settings(s,gid,caption_only=True)
 
     @routes.api_route('/takes/{gid}/audio',methods=['GET','HEAD'])
     async def audio(gid:str,request:Request):
@@ -276,6 +286,8 @@ def router(studio,body,media):
         if await s.one("""SELECT 1 FROM processing_tasks WHERE generation_id=? AND kind IN ('release_prepare','release_publish')
             AND status IN ('waiting','queued','running')""",(gid,)):
             raise Conflict('Wait for active publication before changing this recording')
+        if action and target=='selected' and current['publication_status'] not in ('selected','published'):
+            await require_full_rating(s,gid)
         previous=dict(current)
         if current['publication_status']=='published' and target!='published':
             from .publication import withdraw_recording
