@@ -19,7 +19,7 @@ self.addEventListener('fetch',event=>{
  }
  if(request.method!=='GET')return;
  const api=url.pathname.startsWith('/api/')&&!PUBLIC_ASSETS.has(url.pathname);
- const never=/^\/api\/(?:controller|collaboration)\//.test(url.pathname)||/^\/api\/cloud\/(session|login|setup-account|enrol|admin|devices|claim|objects|uploads)/.test(url.pathname)||/\/processing$/.test(url.pathname)||url.pathname==='/api/releases/activity';
+ const never=/^\/api\/(?:controller|collaboration)\//.test(url.pathname)||/^\/api\/cloud\/(session|login|setup-account|enrol|admin|devices|worker-queue|claim|objects|uploads)/.test(url.pathname)||/\/processing$/.test(url.pathname)||url.pathname==='/api/releases/activity';
  if(never)return;
  event.respondWith((async()=>{
   try{

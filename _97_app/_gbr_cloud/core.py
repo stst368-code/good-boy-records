@@ -544,8 +544,9 @@ class CloudStudio:
                         row['detail']='; '.join(dict.fromkeys(reasons)) or 'No live enabled worker reports '+required['capability'].replace('_',' ')+'.'
                     elif all(o['warnings'] for o in row['options']) and not row['allow_low_power']:
                         row['detail']='Eligible workers require low-power override or more resources.'
-        from .hosted_generation import queue_rows
-        return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)]}
+        from .hosted_generation import queue_rows,recent_queue_outcomes,RECENT_GENERATION_OUTCOMES
+        return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)],
+                'history':await recent_queue_outcomes(self),'history_limit':RECENT_GENERATION_OUTCOMES}
 
     async def schedule(self,identifier,body):
         if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority','allow_low_power'}:

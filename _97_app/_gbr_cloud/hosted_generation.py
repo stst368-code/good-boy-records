@@ -208,7 +208,7 @@ async def workers(studio):
 
 async def queue_rows(studio,devices):
     stamp=time.time()
-    rows=await studio.db.all("""SELECT r.id,r.title,'generation' kind,r.created_at,r.started_at,
+    rows=await studio.db.all("""SELECT r.id,r.title,'generation' kind,r.created_at,r.started_at,q.batch_id,q.ordinal,r.cluster,r.style,q.error,
         CASE WHEN r.status='running' AND q.lease_until>? THEN 'running' ELSE 'waiting' END status,
         CASE WHEN q.lease_until>? THEN q.worker_id END worker_id,q.priority,
         CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END target_worker_id,
@@ -250,6 +250,27 @@ async def queue_rows(studio,devices):
             row['detail']='No live enabled worker with this music workflow.'
         else:
             row['detail']='Waiting for a compatible worker to become available.'
+    return rows
+
+
+# Keep recent outcomes separate from the active queue. Use the existing
+# (status, created_at) index and bound each search before merging the results.
+# No per-job requests or writes are needed to inspect terminal states.
+RECENT_GENERATION_OUTCOMES=500
+
+
+async def recent_queue_outcomes(studio):
+    select="""SELECT r.id,r.title,'generation' kind,r.status,r.created_at,r.completed_at,
+        r.cluster,r.style,q.batch_id,q.ordinal,q.worker_id,q.priority,q.error,
+        q.generation_id FROM generation_runs r
+        JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
+        WHERE r.status=? ORDER BY r.created_at DESC LIMIT ?"""
+    rows=await studio.db.all("SELECT * FROM ("+ ") UNION ALL SELECT * FROM (".join(
+        [select]*3)+") ORDER BY created_at DESC LIMIT ?",
+        ('failed',RECENT_GENERATION_OUTCOMES,'cancelled',RECENT_GENERATION_OUTCOMES,
+         'succeeded',RECENT_GENERATION_OUTCOMES,RECENT_GENERATION_OUTCOMES))
+    for row in rows:
+        row.update(editable=False,cancellable=False,options=[],detail=row['error'])
     return rows
 
 

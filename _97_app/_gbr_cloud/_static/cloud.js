@@ -167,6 +167,7 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
   });
   const result=await loadWorkerSources({generation:desktopWorkerQueue,cloud:cloudWorkerQueue(send)});
   if(result.sources.generation?.local_processing)result.sources.local=result.sources.generation.local_processing;
+  else if(result.failed.includes('generation'))result.failed.push('local');
   return result;
  },
  liveOnly:true, autoRefresh:()=>!q('cloudWorkersDialog').hidden,

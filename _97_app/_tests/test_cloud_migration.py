@@ -169,6 +169,8 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         gid=receipt.json()['generation_id']
         assert owner.get('/api/collaboration/takes/'+gid+'/audio').content==RAW
         assert owner.get('/api/cloud-generation/batches/'+request['id']).json()['completed']==1
+        outcome=owner.get('/api/cloud/worker-queue').json()['history'][0]
+        assert outcome['status']=='succeeded' and outcome['generation_id']==gid
         next_take=standby.post('/api/cloud-generation/claim',json=work).json()['job']
         assert next_take['run_id']!=same['run_id']
         assert next_take['parameters']['sampler_seed']!=same['parameters']['sampler_seed']
@@ -398,6 +400,40 @@ def test_hosted_cancel_and_worker_dedication(cloud):
         assert owner.post('/api/cloud-generation/batches/'+batch+'/cancel',json={}).is_success
         details=owner.get('/api/cloud-generation/batches/'+batch).json()
         assert details['status']=='cancelled' and all(r['status']=='cancelled' for r in details['jobs'])
+
+
+def test_worker_queue_preserves_job_outcomes_across_submissions(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core,'RunPod A40','Dorne')
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        def enqueue(title,count):
+            source=owner.post('/api/cloud-generation/inputs',json={
+                'title':title,'lyrics':'Verse','caption':'Guitar','style':'Rock','expected_revision':0}).json()
+            batch=uuid.uuid4().hex
+            assert owner.post('/api/cloud-generation/batches',json={
+                'id':batch,'input':source['id'],'revision':1,'repetitions':count}).is_success
+            return batch
+        moses=enqueue('Moses test',81)
+        supply=enqueue('SheSupply test',5)
+        path='/api/cloud/worker-queue'
+        queue=owner.get(path).json()
+        assert len(queue['jobs'])==86 and not queue['history']
+        expected={job['id'] for job in queue['jobs']}
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert pod.post('/api/cloud-generation/jobs/'+first['run_id']+'/fail',
+            json={'error':'Missing model','retryable':False},
+            headers={'X-GBR-Lease':first['lease']}).json()['status']=='failed'
+        assert owner.post('/api/cloud-generation/batches/'+supply+'/cancel',json={}).is_success
+        queue=owner.get(path).json()
+        outcomes={job['id']:job for job in queue['history']}
+        assert outcomes[first['run_id']]['error']=='Missing model'
+        assert outcomes[first['run_id']]['status']=='failed'
+        assert len(queue['jobs'])==80 and len(outcomes)==6
+        assert {job['id'] for job in queue['jobs']}|set(outcomes)==expected
+        assert all(not row['editable'] and not row['cancellable'] for row in outcomes.values())
+        assert sum(row['batch_id']==moses for row in queue['jobs'])==80
 
 
 def test_desktop_hosted_discovery_never_claims_remote_pod(monkeypatch):
