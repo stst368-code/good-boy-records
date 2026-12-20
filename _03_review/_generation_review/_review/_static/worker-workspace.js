@@ -1,3 +1,5 @@
+import './generation-labels.js';
+const names=globalThis.GBRGenerationLabels;
 const capabilityColumns = [
  ['music_generation', 'Music'], ['audio_render', 'Audio render'], ['lyric_alignment', 'Align / stems'],
  ['video_render', 'Video render'], ['video_generate', 'Video generation'], ['recording_source', 'Recordings'],
@@ -107,7 +109,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const row=body.insertRow();row.dataset.workerKey=worker.key;
    const name=element('th',worker.name);name.scope='row';
    const gpu=worker.generation_gpu||(typeof worker.gpu==='object'?worker.gpu?.name:worker.gpu);
-   const detail=[backendLabels[worker.backend]||sourceLabels[worker.source],gpu,worker.fallback_only?'Fallback only':''].filter(Boolean);
+   const detail=[backendLabels[worker.backend]||sourceLabels[worker.source],names.gpu(gpu),worker.fallback_only?'Fallback only':''].filter(Boolean);
    name.append(element('small',detail.join(' · ')));row.append(name);
    row.insertCell().textContent=status(worker);
    const inventory=row.insertCell();inventory.className='worker-inventory';
@@ -121,7 +123,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     if(info.reason)inventory.append(element('small',info.reason));
     inventory.append(element('small','Music dispatch: '+(generation&&worker.capabilities.includes('music_generation')?'registered and live':'not currently eligible')+(age!=null?' · inventory '+age+'s ago':'')));
     for(const [label,models] of Object.entries(info.models||{})){
-     inventory.append(element('small',label+': '+(models.length?models.join(', '):'none reported')));
+     inventory.append(element('small',label+': '+(models.length?models.map(names.checkpoint).join(', '):'none reported')));
     }
     if(worker.agent_mode==='standalone'&&worker.processing_online)inventory.append(element('small','Standalone background agent'));
     if(worker.running_apps)inventory.append(element('small','Detected running apps: '+(worker.running_apps.join(', ')||'none of the monitored apps')+(worker.processing_online?'':' (last report)')));
@@ -272,7 +274,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    }
    if(!job.editable){
     assignment.textContent=owner?.name || '—';
-    if(job.kind==='generation'&&owner?.generation_gpu)assignment.append(element('small',owner.generation_gpu));
+    if(job.kind==='generation'&&owner?.generation_gpu)assignment.append(element('small',names.gpu(owner.generation_gpu)));
     priorityCell.textContent=priorities.find(([value])=>value===job.priority)?.[1] || 'Normal';continue;
    }
    const select=element('select');select.setAttribute('aria-label','Assign '+(job.title||jobLabel(job.kind))+' to worker');

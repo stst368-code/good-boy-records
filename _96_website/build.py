@@ -96,12 +96,17 @@ def stage(root, target):
         (root/'censor-words.js').write_text('globalThis.GBRCensorDictionary='+canonical(runtime(baseline(dictionary)))+';\n',encoding='utf-8')
     for name in ('display.css', 'display.js', 'lyric-presentation.js', 'lyric-view.css', 'lighting.js', 'vocal-censor.js', 'censor-words.js', 'censor-loader.js', 'dj-kristoff.js', 'play-queue.js', 'playback-panels.css'):
         shutil.copyfile(root / name, target / name)
+    label_source=Path(__file__).resolve().parents[1]/'_03_review/_generation_review/_review/_static/generation-labels.js'
+    shutil.copyfile(label_source,target/'generation-labels.js')
+    label_version=hashlib.sha256(label_source.read_bytes()).hexdigest()[:16]
+    def with_labels(html,prefix=''):
+        return html.replace('</head>',f'<script src="{prefix}generation-labels.js?v={label_version}"></script></head>',1)
     for name in ('index.html', 'landscape.html'):
         html=(root/'_templates/landscape.html').read_text(encoding='utf-8')
         for asset in ('release-dates.js','release-lineage.js','lighting.js','censor-words.js','vocal-censor.js','censor-loader.js','lyric-presentation.js','lyric-view.css','display.js','display.css','dj-kristoff.js','play-queue.js','playback-panels.css','roster.js','gallery.js'):
             digest=hashlib.sha256((target/asset).read_bytes()).hexdigest()[:16]
             html=re.sub(r'((?:src|href)=")'+re.escape(asset)+r'(?:\?[^\"]*)?',lambda m:m[1]+asset+'?v='+digest,html)
-        (target/name).write_text(html,encoding='utf-8')
+        (target/name).write_text(with_labels(html),encoding='utf-8')
     (target / 'analytics').mkdir()
     analytics_assets = ('analytics.js', 'analytics.css', 'platform.js', 'timeline.js')
     for name in analytics_assets:
@@ -129,7 +134,7 @@ def stage(root, target):
     for asset in ('../releases.js', *(f'./{name}' for name in analytics_assets)):
         digest = hashlib.sha256((page.parent / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
-    page.write_text(html.replace('<body>', f'<body data-platform-export="{platform_available}">', 1), encoding='utf-8')
+    page.write_text(with_labels(html.replace('<body>', f'<body data-platform-export="{platform_available}">', 1),'../'), encoding='utf-8')
     source = root / '_content/_folders'
     for document in sorted(source.rglob('*.md')):
         if document.is_symlink():
@@ -140,6 +145,8 @@ def stage(root, target):
     subprocess.run([sys.executable, str(root / '_tools/build_knowledge_manifest.py'),
                     str(target / 'knowledge-manifest.json')], cwd=root, check=True)
     making = stage_making(root, target)
+    making_page=target/'how-its-made/index.html'
+    making_page.write_text(with_labels(making_page.read_text(encoding='utf-8'),'../'),encoding='utf-8')
     history = target / 'history'
     history.mkdir()
     seed = root / '_data/history.json'

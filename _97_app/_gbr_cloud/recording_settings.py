@@ -69,7 +69,7 @@ async def recording_settings(studio,gid,*,caption_only=False):
     if attempt.get('usable_vram_bytes'):hardware['usable_vram_bytes']=attempt['usable_vram_bytes']
     # Only measured/resolved values, never defaults or output audio duration.
     controls={}
-    for key in (*DEFAULTS,'vae'):
+    for key in DEFAULTS:
         column='generation_duration' if key=='duration' and metadata.get('generation_source')=='gbr_hosted_comfyui' else key
         order=[effective.get(key),metadata.get(key),original.get(key),row.get(column)]
         if key in ('dit','text_encoder','vae'):
@@ -78,7 +78,7 @@ async def recording_settings(studio,gid,*,caption_only=False):
         if value is None:continue
         try:controls.update(parameters({key:value}))
         except ValueError:warnings.append('Recorded '+key.replace('_',' ')+' is not supported by the current generation controls.')
-    missing=[k for k in (*DEFAULTS,'vae') if k not in controls]
+    missing=[k for k in DEFAULTS if k not in controls]
     # A recorded seed is serialized as text, preserving every bit in the browser.
     if missing:warnings.append('Not recorded or unsupported: '+', '.join(k.replace('_',' ') for k in missing)+'. Review these fields before queuing.')
     cluster=original.get('cluster') or run.get('cluster') or source_record.get('cluster') or row['cluster'] or ''

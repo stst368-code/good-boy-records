@@ -47,13 +47,15 @@ def may_listen(profile):
     return any(allowed(profile,permission) for permission in ('review','flag','prepare','publish','edit_published'))
 
 
-async def shared_take(studio,profile,gid):
+async def shared_take(studio,profile,gid,*,allow_unindexed=False):
     name=profile['username']
     scope='' if profile['role'] in ('owner','studio') else '''AND t.shared=1 AND EXISTS(
         SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key)'''
     row=await studio.one('''SELECT t.*,coalesce(p.status,'not_selected') AS status FROM gbr_cloud_review_takes t
         LEFT JOIN publishing_selection p USING(generation_id) WHERE t.generation_id=? '''+scope,
         (gid,name) if scope else (gid,))
+    if not row and allow_unindexed and not scope:
+        row=await studio.one('SELECT id generation_id FROM generations WHERE id=?',(gid,))
     if not row:raise HTTPException(404,'Take is unavailable')
     return row
 

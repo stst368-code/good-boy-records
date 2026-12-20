@@ -132,6 +132,34 @@ def test_playground_scope_and_seed_precision(cloud):
         assert owner.get('/api/research/playground/analysis/generation').json()=={'metrics':{},'events':[]}
 
 
+def test_playground_reads_unindexed_legacy_records_and_reports_missing_media(cloud):
+    core,_=cloud
+    run(core.db.batch([
+        ("INSERT INTO catalogue_songs VALUES('legacy-song','Legacy song','{}')",()),
+        ("INSERT INTO catalogue_variants VALUES('legacy-song','2','two.yaml','{}')",()),
+        ("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status,generation_duration,hardware) VALUES('generation',?,'{}','ok',187.5,?)",
+         (canonical({'song_id':'legacy-song','variant_id':'2'}),'cuda:0 NVIDIA GeForce RTX 4070 Ti : cudaMallocAsync')),
+        ("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
+        SELECT 'ledger-only',audio_id,song_id,'other','other.flac','Dorne',created_at FROM generations WHERE id='generation'""",()),
+        ("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status) VALUES('ledger-only',?,'{}','ok')",
+         (canonical({'song_id':'legacy-song','variant_id':'2'}),)),
+    ]))
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        groups=owner.get('/api/research/playground/catalogue').json()['variants']
+        assert next(r for r in groups if r['song_id']=='legacy-song')['recording_count']==2
+        rows=owner.get('/api/research/playground/recordings',params={'song':'legacy-song','variant':'2'}).json()['recordings']
+        by_id={r['id']:r for r in rows}
+        assert by_id['generation']['generation_seconds']==187.5
+        assert by_id['generation']['media_state']=='cloud'
+        assert by_id['ledger-only']['media_state']=='unavailable'
+        assert by_id['ledger-only']['generation_seconds'] is None
+        assert owner.get('/api/collaboration/takes/generation/audio').is_success
+        assert owner.get('/api/collaboration/takes/generation/waveform').json()['peaks']
+        assert not run(core.one("SELECT 1 FROM gbr_cloud_review_takes WHERE generation_id='generation'"))
+
+
 def test_pending_publish_flag_promoted_only_after_complete_review(cloud):
     core,_=cloud
     run(core.db.batch([

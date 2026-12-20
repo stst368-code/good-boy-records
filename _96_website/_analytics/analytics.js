@@ -114,8 +114,8 @@ function experimentsView() {
   const pairs=groupBy(measured,row=>JSON.stringify([String(row[vertical]),String(row[horizontal])]));
   const peak=Math.max(...[...pairs.values()].map(takes=>takes.length));
   const matrix=`<div class="plot" tabindex="0"><table class="matrix"><thead><tr><th scope="col">${safe(Object.fromEntries(EXPERIMENT_FIELDS)[vertical])}</th>${
-    cols.map(col=>`<th scope="col">${safe(col)}</th>`).join('')
-  }</tr></thead><tbody>${lines.map(line=>`<tr><th scope="row">${safe(line)}</th>${cols.map(col=>{
+    cols.map(col=>`<th scope="col">${safe(globalThis.GBRGenerationLabels?.field(horizontal,col)??col)}</th>`).join('')
+  }</tr></thead><tbody>${lines.map(line=>`<tr><th scope="row">${safe(globalThis.GBRGenerationLabels?.field(vertical,line)??line)}</th>${cols.map(col=>{
     const takes=pairs.get(JSON.stringify([line,col]))||[];
     const rated=takes.map(reviewScore).filter(Number.isFinite);
     if(isDefect){
@@ -153,7 +153,7 @@ function detail(id) {
     ...(Number.isFinite(row.overall_score)?[['Overall rating',fixed(row.overall_score)+' / 5']]:[]),
     ...REVIEW_METRICS.slice(1).map(([key,label])=>[label,row.review_metrics?.[key]]),
     ['Genre',row.cluster],['Style',row.version],['Length',duration(row.duration)],
-    ...settings.map(([key,label])=>[label,row[key]]),
+    ...settings.map(([key,label])=>[label,globalThis.GBRGenerationLabels?.field(key,row[key])??row[key]]),
     ...(Number.isFinite(row.porto_grade)?[['Porto single grade',fixed(row.porto_grade)+' / 5']]:[]),
     ...(comfyGPU(row)?[['GPU',comfyHardware(row.gpu_name)],['VRAM available',vramRange([row])]]:[]),
     ...(comfyTimed(row)?[['ComfyUI time',duration(row.wall_seconds)]]:[]),

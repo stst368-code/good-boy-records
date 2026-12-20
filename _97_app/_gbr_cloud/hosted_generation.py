@@ -141,6 +141,10 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     title=incoming['metadata']['title'];stamp=now()
     workflow=music_workflow()
     effective={**DEFAULTS,**incoming['parameters'],**controls}
+    # Blank checkpoint selections mean per-worker discovery, not the frozen
+    # checkpoint from an unrelated historical lyric set. Remix sends explicit values.
+    for role in ('dit','text_encoder','vae'):
+        effective[role]=controls.get(role) or 'auto'
     source=incoming['yaml'].encode();source_id=sha(source)
     ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow})
     raw_params=canonical(effective)

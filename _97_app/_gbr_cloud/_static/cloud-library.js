@@ -1,3 +1,5 @@
+import '/static/generation-labels.js';
+const names=globalThis.GBRGenerationLabels;
 import {showDownloads} from '/static/track-downloads.js';
 import {REVIEW_SCORES as SCORES} from '/static/review-ratings.js';
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
@@ -27,7 +29,7 @@ export function initLibrary({send,toast,openPreparation,remix}){
  const display=v=>v==null||v===''?'Not recorded':typeof v==='object'?JSON.stringify(v):String(v);
  function detailTable(title,values){
   const section=el('section','library-detail-section'),list=el('dl','library-detail-values');section.append(el('h3','',title),list);
-  for(const [key,value] of Object.entries(values)){list.append(el('dt','',labels[key]||key.replaceAll('_',' ')),el('dd','',key.endsWith('_bytes')&&typeof value==='number'?(value/1024**3).toFixed(1)+' GiB':display(value)));}
+  for(const [key,value] of Object.entries(values)){list.append(el('dt','',labels[key]||key.replaceAll('_',' ')),el('dd','',key.endsWith('_bytes')&&typeof value==='number'?(value/1024**3).toFixed(1)+' GiB':display(names.field(key,value))));}
   return section;
  }
  async function details(r){

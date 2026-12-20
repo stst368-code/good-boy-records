@@ -371,3 +371,9 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #cloudReview .cloud-review-transport #submitReview{min-width:90px}
 #cloudReview #trackGenre{user-select:text;overflow-wrap:anywhere}
 #cloudReview #queueList{max-height:calc(100vh - 190px);overflow:auto}
+
+/* Use the entire available waveform width; comparison measures live together. */
+.pg-wave-head,.pg-ruler{grid-template-columns:minmax(140px,210px) minmax(0,1fr)}
+.pg-section-heading{background:#243640;color:#f1d08a;text-align:left}
+.pg-good{background:#214d3b;color:#b6f0ce}.pg-mid{background:#514528;color:#f4d385}.pg-bad{background:#592d33;color:#ffc0c2}
+@media(max-width:700px){.pg-wave-head,.pg-ruler{grid-template-columns:minmax(0,1fr)}}

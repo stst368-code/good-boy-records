@@ -7,7 +7,7 @@ import folder_paths
 from server import PromptServer
 
 @PromptServer.instance.routes.get('/gbr/capabilities')
-async def capabilities(request):return web.json_response({'version':2,'verified_output_cleanup':True,'checkpoint_sha256':True})
+async def capabilities(request):return web.json_response({'version':2,'verified_output_cleanup':True,'checkpoint_sha256':True,'checkpoint_sizes':True})
 
 @PromptServer.instance.routes.post('/gbr/ack')
 async def acknowledge(request):
@@ -30,6 +30,29 @@ NODE_CLASS_MAPPINGS={}
 NODE_DISPLAY_NAME_MAPPINGS={}
 
 _MODEL_HASH_CACHE={}
+
+@PromptServer.instance.routes.post('/gbr/model-sizes')
+async def model_sizes(request):
+    # Stat only; never hash every model or load it into memory to rank sizes.
+    data=await request.json()
+    categories={'text_encoder':['text_encoders','clip'],'dit':['diffusion_models','unet'],'vae':['vae']}
+    if not isinstance(data,dict) or set(data)-set(categories):raise web.HTTPBadRequest()
+    result={}
+    for role,names in data.items():
+        if not isinstance(names,list) or len(names)>100:raise web.HTTPBadRequest()
+        result[role]={}
+        for name in names:
+            if not isinstance(name,str) or '..' in name.replace('\\','/').split('/') or name.startswith(('/','\\')):raise web.HTTPBadRequest()
+            for category in categories[role]:
+                try:
+                    candidate=folder_paths.get_full_path(category,name)
+                    if candidate:
+                        path=Path(candidate).resolve()
+                        if path.is_file() and any(path.is_relative_to(Path(root).resolve()) for root in folder_paths.get_folder_paths(category)):
+                            result[role][name]=path.stat().st_size;break
+                except (KeyError,OSError):continue
+    return web.json_response(result)
+
 
 @PromptServer.instance.routes.post('/gbr/model-info')
 async def model_info(request):

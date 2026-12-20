@@ -237,7 +237,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   let payloads=pending?.signature===signature?pending.payloads:chosen.flatMap(input=>luckyChoices(values,captionChoices,true).flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
   if(order==='caption'&&pending?.signature!==signature)payloads.sort((a,b)=>titleCompare(a.caption_selection?.id||'',b.caption_selection?.id||''));
   const total=payloads.reduce((n,p)=>n+p.repetitions,0);
-  if(recorded){const blanks=(recorded.missing||[]).filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use the selected lyrics / worker defaults for these fields?'))return;}
+  if(recorded){const blanks=(recorded.missing||[]).filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use automatic worker checkpoint selection or saved defaults for these fields?'))return;}
   if(total>500)throw Error('Choose no more than 500 takes per submission');
 
   if(pending?.signature!==signature){

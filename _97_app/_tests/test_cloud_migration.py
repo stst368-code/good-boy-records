@@ -402,6 +402,24 @@ def test_hosted_cancel_and_worker_dedication(cloud):
         assert details['status']=='cancelled' and all(r['status']=='cancelled' for r in details['jobs'])
 
 
+def test_blank_checkpoint_controls_do_not_inherit_old_lyric_models(cloud):
+    core,_=cloud
+    owner,pod,_=make_clients(core)
+    with owner,pod:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        source=owner.post('/api/cloud-generation/inputs',json={'title':'Old model fixture','lyrics':'Verse','caption':'Guitar',
+            'expected_revision':0,'parameters':{'dit':'unavailable.safetensors','text_encoder':'old.safetensors','vae':'old-vae.safetensors'}}).json()
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        for controls,expected in [({},'auto'),({'dit':'minimax_music3_dit_fp32.safetensors'},'minimax_music3_dit_fp32.safetensors')]:
+            batch=uuid.uuid4().hex
+            response=owner.post('/api/cloud-generation/batches',json={'id':batch,'input':source['id'],'revision':1,'parameters':controls})
+            assert response.is_success,response.text
+            job=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+            assert job['parameters']['dit']==expected
+            assert job['parameters']['text_encoder']==job['parameters']['vae']=='auto'
+            assert owner.post('/api/cloud-generation/batches/'+batch+'/cancel',json={}).is_success
+
+
 def test_worker_queue_preserves_job_outcomes_across_submissions(cloud):
     core,_=cloud
     owner,pod,spare=make_clients(core,'RunPod A40','Dorne')

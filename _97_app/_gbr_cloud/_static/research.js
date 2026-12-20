@@ -1,3 +1,5 @@
+import '/static/generation-labels.js';
+const labels=globalThis.GBRGenerationLabels;
 import {initPlayground} from './research-playground.js';
 const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
@@ -75,9 +77,9 @@ export function initResearch({root,send,toast}){
    body.append(section('Generation timeline · colour by mean rating',dailyChart(rows)),by('Genre roots',r=>[r.cluster]),by('Caption source',r=>[r.caption_source]));
    if(data.runs?.length)body.append(section('Generation ledger · all dates',table(data.runs,[{label:'Status',value:r=>r.status},{label:'Runs',value:r=>r.count}])));
   }else if(active==='Hardware & cost'){
-   body.append(el('p','Time uses recorded end-to-end wall time when available, otherwise Comfy execution time. USD/min uses the GPU hourly rate and measured wall time; unknown rates or durations are not zero.','subtle'),by('Hardware',r=>[r.gpu_name],[...cols,{label:'USD / hour',value:r=>r.hourly,format:money},{label:'VRAM (GiB)',value:r=>r.vram,format:fmt}]));
+   body.append(el('p','Time uses recorded end-to-end wall time when available, otherwise Comfy execution time. USD/min uses the GPU hourly rate and measured wall time; unknown rates or durations are not zero.','subtle'),by('Hardware',r=>[labels.gpu(r.gpu_name)],[...cols,{label:'USD / hour',value:r=>r.hourly,format:money},{label:'VRAM (GiB)',value:r=>r.vram,format:fmt}]));
   }else if(active==='Models & parameters'){
-   for(const [name,key] of [['Model','model'],['Diffusion checkpoint','dit'],['Text encoder','text_encoder'],['Steps','sampler_steps'],['Sampler CFG','sampler_cfg'],['Encoder CFG','encoder_cfg'],['Top K','top_k']])body.append(by(name,r=>[String(r[key]??'Unknown')]));
+   for(const [name,key] of [['Model','model'],['Diffusion checkpoint','dit'],['Text encoder','text_encoder'],['Steps','sampler_steps'],['Sampler CFG','sampler_cfg'],['Encoder CFG','encoder_cfg'],['Top K','top_k']])body.append(by(name,r=>[String(labels.field(key,r[key])??'Unknown')]));
   }else if(active==='Sampler & scheduler'){
    body.append(by('Sampler × scheduler',r=>[(r.sampler||'Unknown')+' / '+(r.scheduler||'Unknown')]),by('Sampler',r=>[r.sampler]),by('Scheduler',r=>[r.scheduler]));
   }else if(active==='Ratings'){
@@ -89,7 +91,7 @@ export function initResearch({root,send,toast}){
    body.append(by('Song / variant',r=>[(r.title||'Untitled')+' · variant '+(r.variant_id||'unknown')]),section('Generation chronology',table([...rows].sort((a,b)=>(b.lineage?.overall||0)-(a.lineage?.overall||0)),[
     {label:'Track',value:r=>r.title},{label:'Style',value:r=>r.version},{label:'Date',value:date},...['overall','song','variant','cluster','style'].map(k=>({label:k,value:r=>r.lineage?.[k]})),{label:'Rating',value:r=>r.quality_score,format:fmt}])));
   }else{
-   body.append(section('Recordings',table(rows,[{label:'Track',value:r=>r.title},{label:'Root',value:r=>r.cluster},{label:'Style',value:r=>r.version},{label:'Date',value:date},{label:'GPU',value:r=>r.gpu_name},{label:'Rating',value:r=>r.quality_score,format:fmt},{label:'Status',value:r=>r.hidden?'Private / hidden':r.publishing_status},{label:'Duration',value:r=>r.duration,format:seconds},{label:'Compute',value:wall,format:seconds}])));
+   body.append(section('Recordings',table(rows,[{label:'Track',value:r=>r.title},{label:'Root',value:r=>r.cluster},{label:'Style',value:r=>r.version},{label:'Date',value:date},{label:'GPU',value:r=>labels.gpu(r.gpu_name)},{label:'Rating',value:r=>r.quality_score,format:fmt},{label:'Status',value:r=>r.hidden?'Private / hidden':r.publishing_status},{label:'Duration',value:r=>r.duration,format:seconds},{label:'Compute',value:wall,format:seconds}])));
   }
  }
  async function load(){

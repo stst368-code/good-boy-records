@@ -12,7 +12,7 @@ from _gbr_roster import key as roster_key
 from .codec import canonical, get_json, put_json, sha
 from .core import Conflict, now
 
-DEFAULTS={'model':'MiniMaxAI/MiniMax-Music3','dit':'auto','text_encoder':'auto','duration':360,
+DEFAULTS={'model':'MiniMaxAI/MiniMax-Music3','dit':'auto','text_encoder':'auto','vae':'auto','duration':360,
           'encoder_cfg':1.7,'top_k':50,'sampler':'euler','scheduler':'ddim_uniform',
           'sampler_cfg':1.7,'sampler_steps':35,'encoder_seed':'auto','sampler_seed':'auto'}
 SUPPORTED=set(DEFAULTS)|{'vae'}

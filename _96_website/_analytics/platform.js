@@ -178,9 +178,9 @@ function comfyHardware(name) {
   const sampling=String(name||'').split(/\s*(?:→|->)\s*/).at(-1);
   const model=sampling.replace(/^cuda:\d+\s+/i,'').replace(/\s*:\s*cudaMalloc(?:Async)?$/i,'')
     .replace(/\s+MIG(?:\s+.*)?$/i,'').trim();
-  if(/^local\s+12\s*gb\s+gpu$/i.test(model))return 'NVIDIA GeForce RTX 4070 Ti';
-  if(/^(?:NVIDIA\s+)?B300(?:\s+SXM6(?:\s+AC)?)?$/i.test(model))return 'NVIDIA B300';
-  return model;
+  if(/^local\s+12\s*gb\s+gpu$/i.test(model))return 'RTX4070 Ti';
+  if(/^(?:NVIDIA\s+)?B300(?:\s+SXM6(?:\s+AC)?)?$/i.test(model))return 'B300';
+  return globalThis.GBRGenerationLabels?.gpu(model)??model;
 }
 
 function vramRange(takes) {

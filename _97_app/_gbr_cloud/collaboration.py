@@ -289,9 +289,9 @@ def router(studio,body,media):
     async def audio(gid:str,request:Request):
         s=studio(request);profile=member(request)
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
-        await shared_take(s,profile,gid)
+        await shared_take(s,profile,gid,allow_unindexed=True)
         head=await s.one('SELECT source_asset FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        if head['source_asset']:
+        if head and head['source_asset']:
             return await media(request,head['source_asset'])
         from .recording_archive import archived_audio
         response=await archived_audio(s,gid,request)
@@ -306,8 +306,9 @@ def router(studio,body,media):
     async def waveform(gid:str,request:Request):
         s=studio(request);profile=member(request)
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
-        await shared_take(s,profile,gid)
-        if (await stage_status(s,gid))['state']=='ready':
+        await shared_take(s,profile,gid,allow_unindexed=True)
+        head=await s.one('SELECT manifest_key FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
+        if head and (await stage_status(s,gid))['state']=='ready':
             _,manifest=await s.manifest(gid)
         else:
             from .recording_archive import archived_manifest
