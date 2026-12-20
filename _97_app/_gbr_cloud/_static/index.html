@@ -15,6 +15,12 @@
   <div id="cloudGenerationStudio" class="writing-pane-content" hidden>
   <header class="writing-workspace-header"><h1>Studio</h1><span id="hostedWorkers" class="subtle"></span><div class="writing-workspace-actions"><button id="generationManageJobs" type="button">Manage jobs</button><button data-generation-overview type="button">Overview</button></div></header>
   <form id="hostedQueueForm" class="cloud-generation-panel">
+    <div id="hostedRecordedSource" class="generation-recorded-source" hidden>
+      <div><strong id="hostedRecordedTitle"></strong><p id="hostedRecordedWarnings" role="status"></p></div>
+      <label><input type="checkbox" id="hostedRecordedLyrics"> Use recorded lyrics for the original variant</label>
+      <label><input type="checkbox" id="hostedRecordedCaption"> Use recorded caption</label>
+      <button type="button" id="hostedClearRecorded">Clear recording source</button>
+    </div>
     <div class="generation-selectors">
       <section id="hostedTrackBrowser" class="generation-selector" aria-label="Lyrics selection">
         <div class="generation-selector-heading"><h2>Lyrics sets</h2><span id="hostedSelectionCount"></span></div>
@@ -39,6 +45,7 @@
       <label>Steps<input name="sampler_steps" placeholder="35 or 30-40,5"></label>
       <label>Sampler<input name="sampler" maxlength="240" placeholder="Saved default"></label>
       <label>Scheduler<input name="scheduler" maxlength="240" placeholder="Saved default"></label>
+      <label>Model<input name="model" maxlength="240" placeholder="Saved default"></label><label>VAE<input name="vae" maxlength="240" placeholder="Saved default"></label>
       <label>DiT<input name="dit" maxlength="240" placeholder="Saved default"></label>
       <label>Text encoder<input name="text_encoder" maxlength="240" placeholder="Saved default"></label>
       <label>Encoder CFG<input name="encoder_cfg" placeholder="1.7"></label><label>Top K<input name="top_k" placeholder="50"></label>

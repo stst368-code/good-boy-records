@@ -33,7 +33,6 @@ def resolve(options,value,label,preferred=None):
         raise ValueError(label+': no MiniMax checkpoint is available on this worker')
     aliases={'bf16':['bf16','bfloat16'],'fp32':['fp32','float32'],'fp16':['fp16','float16'],'int8':['int8','q8'],'fp8':['fp8']}
     candidates=[name for name in relevant if any(alias in name.casefold() for alias in aliases.get(value,[value]))]
-    if label=='VAE' and not candidates:candidates=[name for name in options if 'minimax' in name.casefold() and any(part in name.casefold() for part in ('dav','vae'))]
     if len(candidates)!=1:raise ValueError(f'{label}: choose an exact checkpoint filename; matches={candidates}')
     return candidates[0]
 
@@ -124,7 +123,7 @@ class Client:
         vae_default=(vae_options[1].get('default') if len(vae_options)>1 and isinstance(vae_options[1],dict) else None) or graph['7']['inputs']['vae_name']
         p=job['parameters'];values={k:p[k] for k in ['caption','encoder_seed','duration','encoder_cfg','top_k','sampler_seed','sampler_steps','sampler_cfg','sampler','scheduler']}
         values.update(lyrics=job['lyrics'],text_encoder=resolve(choices('CLIPLoader','clip_name'),p['text_encoder'],'text encoder'),dit=resolve(choices('UNETLoader','unet_name'),p['dit'],'DiT'),
-            vae=resolve(choices('VAELoader','vae_name'),None,'VAE',vae_default),output_prefix='gbr/'+job['attempt_id'])
+            vae=resolve(choices('VAELoader','vae_name'),p.get('vae'),'VAE',vae_default),output_prefix='gbr/'+job['attempt_id'])
         compiled=compile_workflow(graph,bindings,values,nodes)
         identity={k:values[k] for k in ['text_encoder','dit','vae']};identity.update(identity_kind='workflow-and-checkpoint-names',checkpoint_sha256=None,node_classes=compiled['node_classes'])
         identity['source_workflow_sha256']=compiled['source_workflow_sha256']

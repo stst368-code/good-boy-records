@@ -4,19 +4,49 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className
 const time=s=>Math.floor((s||0)/60)+':'+String(Math.floor((s||0)%60)).padStart(2,'0');
 const state=r=>r.publication_status==='published'?'published':r.publication_status==='selected'?'approved':r.rejected?'reject':r.review?'reviewed':'unreviewed';
 const average=r=>r.review&&SCORES.every(([k])=>Number.isFinite(r.review[k]))?SCORES.reduce((a,[k])=>a+r.review[k],0)/4:null;
-export function initLibrary({send,toast,openPreparation}){
+export function initLibrary({send,toast,openPreparation,remix}){
  const root=document.getElementById('cloudLibrary'),q=id=>document.getElementById(id);
  root.innerHTML=`<header class="library-heading"><h1>Library</h1><button id="libRefresh">Refresh</button></header>
  <div class="library-filters"><label>Track / style<input type="search" id="libSearch" placeholder="Search library"></label><label>Variant<select id="libVariant"><option value="">All variants</option></select></label><label>Root<select id="libRoot"><option value="">All roots</option></select></label><label>Status<select id="libState"><option value="">All statuses</option><option value="reviewed">Reviewed · undecided</option><option value="unreviewed">Unreviewed</option><option value="reject">Rejected</option><option value="approved">Approved</option><option value="published">Published</option></select></label><label>From<input type="date" id="libFrom"></label><label>To<input type="date" id="libTo"></label><label>Order<select id="libSort"><option value="title">Track A–Z</option><option value="new">Newest</option><option value="score">Highest score</option></select></label>
  <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label class="library-check"><input id="libBookmarks" type="checkbox"> Bookmarks only</label></div>
  <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select visible</button><button id="libClear">Clear selection</button><button data-bulk="reject">Reject selected</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
  <div id="libPlayer" class="library-player" hidden><button id="libPlay">Play</button><div><strong id="libNow"></strong><div class="library-wave"><canvas id="libWave"></canvas><input id="libSeek" type="range" min="0" max="1" step=".01" aria-label="Playback position"></div></div><output id="libTime">0:00</output></div><div id="libResults"></div>`;
+ const expanded=new Set(),detailsCache=new Map();
+ const dateTime=value=>{const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'medium'}):value||'Date unavailable';};
  let rows=[],visible=[],selection=new Set(),stack=[],ticket=0,playing=null,busy=false,wave=null,storageKey=null;
  const remember=()=>{try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stack));}catch{}};
  const audio=new Audio();audio.preload='metadata';
  const status=q('libStatus'),path=r=>'/collaboration/takes/'+encodeURIComponent(r.generation_id);
  function options(id,values){const node=q(id),old=node.value;node.replaceChildren(new Option(id==='libRoot'?'All roots':'All variants',''),...values.map(v=>new Option(v,v)));if(values.includes(old))node.value=old;}
  function buttons(){q('libCount').textContent=visible.length+' of '+rows.length+' recordings · '+selection.size+' selected';q('libUndo').disabled=busy||!stack.length;root.querySelectorAll('[data-bulk]').forEach(b=>b.disabled=busy||!selection.size);}
+ const labels={model:'Model',dit:'DiT checkpoint',text_encoder:'Text encoder',vae:'VAE',duration:'Target duration (s)',sampler_steps:'Steps',encoder_cfg:'Encoder CFG',top_k:'Top K',sampler_cfg:'Sampler CFG',encoder_seed:'Encoder seed',sampler_seed:'Sampler seed',sampler:'Sampler',scheduler:'Scheduler',gpu_name:'GPU',usable_vram_bytes:'Usable VRAM',vram_total:'VRAM',ram_total_bytes:'RAM',execution_mode:'Execution',revision:'Model revision',checkpoint_sha256:'Checkpoint hashes'};
+ const display=v=>v==null||v===''?'Not recorded':typeof v==='object'?JSON.stringify(v):String(v);
+ function detailTable(title,values){
+  const section=el('section','library-detail-section'),list=el('dl','library-detail-values');section.append(el('h3','',title),list);
+  for(const [key,value] of Object.entries(values)){list.append(el('dt','',labels[key]||key.replaceAll('_',' ')),el('dd','',key.endsWith('_bytes')&&typeof value==='number'?(value/1024**3).toFixed(1)+' GiB':display(value)));}
+  return section;
+ }
+ async function details(r){
+  if(!detailsCache.has(r.generation_id)){
+   const promise=send(path(r)+'/generation-settings').catch(e=>{detailsCache.delete(r.generation_id);throw e;});
+   detailsCache.set(r.generation_id,promise);
+  }return detailsCache.get(r.generation_id);
+ }
+ async function showDetails(r,panel){
+  panel.replaceChildren(el('p','subtle','Loading generation details…'));
+  try{
+   const data=await details(r);if(!panel.isConnected)return;
+   const caption=el('section','library-detail-caption');caption.append(el('h3','','Caption'),el('pre','',data.caption||'Caption not recorded'));
+   const values={};for(const key of ['model','dit','text_encoder','vae','duration','sampler_steps','sampler','scheduler','encoder_cfg','top_k','sampler_cfg','encoder_seed','sampler_seed'])values[key]=data.parameters[key];
+   const hardware={gpu_name:data.hardware.gpu_name,execution_mode:data.execution_mode};
+   for(const key of ['usable_vram_bytes','vram_total','cpu','ram_total_bytes','gpu_count','gpu_uuid'])if(data.hardware[key]!=null)hardware[key]=data.hardware[key];
+   const columns=el('div','library-detail-column');columns.append(detailTable('Generation parameters',values),detailTable('Hardware',hardware));
+   if(Object.keys(data.models).length)columns.append(detailTable('Resolved models',data.models));
+   if(Object.keys(data.environment).length)columns.append(detailTable('Software',data.environment));
+   panel.replaceChildren(caption,columns);
+   if(data.warnings.length)panel.append(el('p','library-detail-warning',data.warnings.join(' ')));
+  }catch(e){panel.replaceChildren(el('p','subtle',e.message));}
+ }
  function paint(){
   const query=q('libSearch').value.trim().toLowerCase().replaceAll('-',' '),min=Number(q('libMin').value),max=Number(q('libMax').value);
   q('libMinValue').textContent=min;q('libMaxValue').textContent=max;
@@ -28,11 +58,11 @@ export function initLibrary({send,toast,openPreparation}){
   const fragment=document.createDocumentFragment();
   for(const group of sorted){
    const section=el('section','library-group'),head=el('h2','',group[0].title+' · Variant '+group[0].variant_key+' · '+group.length+' takes'),grid=el('div','library-grid');section.append(head,grid);
-   for(const [index,r] of group.entries()){
+   for(const r of group){
     const card=el('article','library-take');card.dataset.id=r.generation_id;card.classList.toggle('current',playing===r);
-    const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' take '+(index+1));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
+    const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' '+dateTime(r.created_at));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
     const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));paint();}catch(e){toast(e.message);}};
-    const title=el('div','library-take-title');title.append(el('strong','','Take '+(index+1)+' · '+time(r.duration)),el('small','',[r.cluster,r.style,(r.created_at||'').slice(0,10),r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
+    const title=el('div','library-take-title');title.append(el('strong','',[r.cluster,r.style].filter(Boolean).join(' / ')||'Caption not recorded'),el('small','',[dateTime(r.created_at),time(r.duration),r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
     const download=el('button','','Download');download.onclick=()=>showDownloads(r.generation_id);top.append(check,play,title,bookmark,download);card.append(top);
     const ratings=el('div','library-ratings'),draft={...r.review};const shorts=['Audio','Composition','Consistency','Realism'];
     const save=el('button','','Save ratings');save.disabled=true;
@@ -40,7 +70,12 @@ export function initLibrary({send,toast,openPreparation}){
     const avg=el('strong','library-average',average(r)===null?'Unrated':average(r).toFixed(2)+'/5');save.onclick=async()=>{save.disabled=true;try{const result=await send(path(r)+'/review',{...draft,note:r.review?.note||'',revision:r.review_revision});r.review=result.review;r.review_revision=result.revision;paint();}catch(e){toast(e.message);save.disabled=false;}};ratings.append(avg,save);card.append(ratings);
     const bar=el('div','library-state');for(const [key,label] of [['reject','Reject'],['approved','Approved'],['published','Published']]){const b=el('button','',label);b.setAttribute('aria-pressed',String(state(r)===key));b.disabled=busy||state(r)===key;b.onclick=()=>void change([r],key);bar.append(b);}
     const note=el('small','library-state-note',state(r)==='reviewed'?'Reviewed · no decision':state(r)==='unreviewed'?'Awaiting review':state(r)==='published'?'On player site':state(r)==='approved'?'Preparation queue':'Rejected');
-    const prep=el('button','',state(r)==='published'?'Edit release':'Prepare');prep.disabled=!['published','approved'].includes(state(r));prep.onclick=async()=>{try{if(!r.source_ready){const v=await send(path(r)+'/stage',{});if(v.state!=='ready'){toast('Source transfer queued; reopen when ready.');return;}}await openPreparation(state(r)==='published'?{published:r.generation_id}:{recording:r.generation_id});}catch(e){toast(e.message);}};bar.append(prep);card.append(bar,note);grid.append(card);
+    const prep=el('button','',state(r)==='published'?'Edit release':'Prepare');prep.disabled=!['published','approved'].includes(state(r));prep.onclick=async()=>{try{if(!r.source_ready){const v=await send(path(r)+'/stage',{});if(v.state!=='ready'){toast('Source transfer queued; reopen when ready.');return;}}await openPreparation(state(r)==='published'?{published:r.generation_id}:{recording:r.generation_id});}catch(e){toast(e.message);}};bar.append(prep);card.append(bar,note);
+    const actions=el('div','library-detail-actions'),toggle=el('button','','Generation details'),remixButton=el('button','','Remix'),panel=el('div','library-generation-details');
+    panel.hidden=!expanded.has(r.generation_id);toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);
+    toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);if(panel.hidden)expanded.delete(r.generation_id);else{expanded.add(r.generation_id);void showDetails(r,panel);}};
+    remixButton.onclick=async()=>{remixButton.disabled=true;try{await remix(await details(r));}catch(e){toast(e.message);}finally{remixButton.disabled=false;}};
+    actions.append(toggle,remixButton);card.append(actions,panel);grid.append(card);if(!panel.hidden)void showDetails(r,panel);
    }fragment.append(section);
   }
   if(!visible.length)fragment.append(el('p','subtle','No recordings match these filters.'));
@@ -55,6 +90,6 @@ export function initLibrary({send,toast,openPreparation}){
  async function change(items,target){if(busy||!items.length)return;const retract=items.filter(r=>state(r)==='published'&&target!=='published').length;if((items.length>1||retract)&&!confirm((retract?retract+' published recording(s) will be removed from the player. ':'')+'Change '+items.length+' recording(s)?'))return;busy=true;buttons();let actions=[],failed=[];for(const r of items){try{const result=await send(path(r)+'/library-status',{status:target,expected:{publication_status:r.publication_status,publication_revision:r.publication_revision??null,rejected:Number(!!r.rejected)}});actions.push(result.action);Object.assign(r,result);}catch(e){failed.push(r.title+': '+e.message);}}if(actions.length)stack.push(actions);remember();busy=false;status.textContent=actions.length+' changed'+(failed.length?' · '+failed.join('; '):'');paint();}
  q('libUndo').onclick=async()=>{if(busy||!stack.length)return;busy=true;buttons();const actions=stack.pop(),failed=[];for(const id of actions.slice().reverse()){try{const v=await send('/collaboration/library/undo/'+id,{});const r=rows.find(r=>r.generation_id===v.generation_id);if(r)Object.assign(r,v);}catch(e){failed.push(id);toast(e.message);}}if(failed.length)stack.push(failed);remember();busy=false;status.textContent=(actions.length-failed.length)+' restored'+(failed.length?' · '+failed.length+' could not be restored':'');paint();};
  for(const id of ['libSearch','libVariant','libRoot','libState','libFrom','libTo','libSort','libMin','libMax','libUnrated','libBookmarks'])q(id).oninput=()=>{if(Number(q('libMin').value)>Number(q('libMax').value)){if(id==='libMin')q('libMax').value=q('libMin').value;else q('libMin').value=q('libMax').value;}paint();};
- q('libRefresh').onclick=load;q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
+ q('libRefresh').onclick=()=>{detailsCache.clear();return load();};q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
  return {async open(profile){storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}await send('/collaboration/library/index',{});await load();},close(){ticket++;audio.pause();}};
 }

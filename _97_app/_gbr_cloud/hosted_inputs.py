@@ -15,12 +15,13 @@ from .core import Conflict, now
 DEFAULTS={'model':'MiniMaxAI/MiniMax-Music3','dit':'auto','text_encoder':'auto','duration':360,
           'encoder_cfg':1.7,'top_k':50,'sampler':'euler','scheduler':'ddim_uniform',
           'sampler_cfg':1.7,'sampler_steps':35,'encoder_seed':'auto','sampler_seed':'auto'}
+SUPPORTED=set(DEFAULTS)|{'vae'}
 LIMITS={'duration':(.04,360),'encoder_cfg':(0,50),'sampler_cfg':(0,50),
         'top_k':(1,10000),'sampler_steps':(1,1000)}
 
 
 def parameters(value):
-    if not isinstance(value,dict) or set(value)-set(DEFAULTS):
+    if not isinstance(value,dict) or set(value)-SUPPORTED:
         raise ValueError('Choose supported music generation controls')
     result={}
     for key,raw in value.items():
@@ -86,7 +87,7 @@ def recipe(value,key,variant,*,allow_draft=False):
     normalize_genres(clean)
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')
-    controls=parameters({**{k:metadata[k] for k in DEFAULTS if k in metadata},**supplied})
+    controls=parameters({**{k:metadata[k] for k in SUPPORTED if k in metadata},**supplied})
     raw=value.get('yaml')
     if raw is not None and (not isinstance(raw,str) or len(raw.encode())>192*1024):
         raise ValueError('Generation YAML exceeds the source size limit')

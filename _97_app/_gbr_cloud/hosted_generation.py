@@ -80,6 +80,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     caption_selection=value.get('caption_selection')
     hash_parts=[name,value.get('input'),revision,repetitions,controls,worker,snapshot]
     if caption_selection:hash_parts.append(caption_selection)
+    if value.get('lyrics_recording'):hash_parts.append({'lyrics_recording':value['lyrics_recording']})
     if bench is not None:hash_parts.append(bench)
     request_hash=sha(canonical(hash_parts).encode())
     existing=await studio.one('SELECT request_sha256 FROM gbr_cloud_generation_batches WHERE id=?',(identifier,))
@@ -91,22 +92,42 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
     if disabled:raise ValueError('This lyric variant is disabled for generation')
     if snapshot is not None:incoming=normalize_genres(snapshot)
+    if value.get('lyrics_recording'):
+        if not isinstance(value['lyrics_recording'],str):raise ValueError('Choose a recorded lyric source')
+        if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select recorded lyrics')
+        from .recording_settings import recording_settings
+        from .hosted_inputs import recipe
+        recorded=await recording_settings(studio,value['lyrics_recording'])
+        if (recorded['song_key'],recorded['variant_key'])!=(current['song_key'],current['variant_key']) or recorded['lyrics'] is None:
+            raise ValueError('Original lyrics are unavailable for this variant')
+        metadata={**incoming['metadata'],'lyrics':recorded['lyrics'],'language':recorded['language'] or incoming['metadata'].get('language','en'),
+                  'censor_ignores':recorded['censor_ignores']}
+        incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'],allow_draft=True)
+
     if bench is not None:
         from .hosted_inputs import recipe
         incoming=recipe({'metadata':{**incoming['metadata'],**bench['edited']},'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
         if not 30<=controls.get('duration',0)<=60:raise ValueError('Test Bench duration must be 30–60 seconds')
     if caption_selection:
         if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select independent captions')
-        if not isinstance(caption_selection,dict) or set(caption_selection)!={'id','revision'}:raise ValueError('Choose a caption version')
-        from .hosted_writing import stored,document
         from .hosted_inputs import recipe
-        state,_=await stored(studio)
-        caption=document(state,caption_selection['id'],caption_selection['revision'])
-        if await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(caption_selection['id'],)):
-            raise ValueError('This caption is disabled for generation')
+        if not isinstance(caption_selection,dict):raise ValueError('Choose a caption version')
+        if set(caption_selection)=={'recording'}:
+            if not isinstance(caption_selection['recording'],str):raise ValueError('Choose a recorded caption source')
+            from .recording_settings import recording_settings
+            recorded=await recording_settings(studio,caption_selection['recording'])
+            if not recorded['caption_enabled']:raise ValueError('This caption is disabled for generation')
+            caption={'caption':recorded['caption'],'metadata':{'cluster':recorded['cluster'],'style':recorded['style']}}
+        elif set(caption_selection)=={'id','revision'}:
+            from .hosted_writing import stored,document
+            state,_=await stored(studio)
+            caption=document(state,caption_selection['id'],caption_selection['revision'])
+            if await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(caption_selection['id'],)):
+                raise ValueError('This caption is disabled for generation')
+        else:raise ValueError('Choose a caption version')
         metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster'],'style':caption['metadata'].get('style','')}
         incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
-        incoming['caption_selection']=caption_selection
+        if 'id' in caption_selection:incoming['caption_selection']=caption_selection
 
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Choose an independent caption before queuing this lyric set (it has no legacy saved caption)')

@@ -158,7 +158,7 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         signature=sha(RAW)
         assert standby.put('/api/cloud/objects/'+signature,content=RAW).status_code==200
         output={'source':{'sha256':signature,'size':len(RAW),'sample_rate':44100,'channels':2,'duration':6},
-                'pcm_sha256':sha(b'test PCM'),'models':{'revision':'music3'},'hardware':{'gpu_name':'Test A40'},
+                'pcm_sha256':sha(b'test PCM'),'models':{'revision':'music3','dit':'minimax_fp16.safetensors','text_encoder':'minimax_bf16.safetensors','vae':'minimax_dav.safetensors'},'hardware':{'gpu_name':'Test A40'},
                 'completed_yaml':'title: Hosted song\nlyrics: Old verse\n',
                 'waveform':{'source_sha256':signature,'duration':6,'peaks':[]}}
         headers={'X-GBR-Lease':same['lease']}
@@ -172,6 +172,37 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         next_take=standby.post('/api/cloud-generation/claim',json=work).json()['job']
         assert next_take['run_id']!=same['run_id']
         assert next_take['parameters']['sampler_seed']!=same['parameters']['sampler_seed']
+        details=owner.get('/api/collaboration/takes/'+gid+'/generation-settings')
+        assert details.is_success,details.text
+        settings=details.json()
+        assert settings['caption']=='Dry guitars' and settings['lyrics']=='Old verse'
+        assert settings['parameters']['sampler_seed']==same['parameters']['sampler_seed']
+        assert settings['parameters']['encoder_seed']==same['parameters']['encoder_seed']
+        assert settings['hardware']['gpu_name']=='Test A40'
+        assert settings['parameters']['dit']=='minimax_fp16.safetensors'
+        assert settings['parameters']['vae']=='minimax_dav.safetensors'
+        again=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':value['id'],
+            'revision':2,'repetitions':1,'parameters':settings['parameters'],'lyrics_recording':gid,
+            'caption_selection':{'recording':gid}})
+        assert again.is_success,again.text
+        cloned=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert cloned['metadata']['lyrics']=='Old verse' and cloned['metadata']['caption']=='Dry guitars'
+        assert cloned['parameters']['sampler_seed']==same['parameters']['sampler_seed']
+        assert not run(core.one('SELECT 1 FROM gbr_cloud_bench WHERE id=?',(again.json()['id'],)))
+        other=owner.post(inp,json={'title':'Another song','lyrics':'Different verse','caption':'Different caption',
+            'style':'Pop','language':'en','expected_revision':0}).json()
+        changed=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':other['id'],
+            'revision':1,'repetitions':1,'parameters':{**settings['parameters'],'sampler_steps':42},
+            'caption_selection':{'recording':gid}})
+        assert changed.is_success,changed.text
+        from _gbr_cloud.codec import get_json
+        import json
+        ref=run(core.one('SELECT payload_key FROM gbr_cloud_generation_batches WHERE id=?',(changed.json()['id'],)))
+        frozen=run(get_json(core.bucket,json.loads(ref['payload_key'])))
+        assert frozen['metadata']['lyrics']=='Different verse' and frozen['metadata']['caption']=='Dry guitars'
+        assert frozen['parameters']['sampler_steps']==42
+
+
 
 
 @pytest.mark.parametrize('discover_from_desktop',[False,True])

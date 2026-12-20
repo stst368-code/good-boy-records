@@ -142,7 +142,7 @@ def router(studio,body,media):
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
             ELSE 'offline' END AS source_availability,
             coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
-            json_extract(c.source_json,'$.recording.style') style,
+            coalesce(nullif(json_extract(c.source_json,'$.recording.style'),''),json_extract(m.parsed_json,'$.style'),s.genre) style,
             CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null')
                 THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END AS cluster,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
@@ -202,6 +202,12 @@ def router(studio,body,media):
         limit=150 if library else 30
         return {'takes':rows[:limit],'tracks':filters,'next_before':rows[limit-1]['cursor'] if len(rows)>limit else None,
                 'label_queue_count':count['total'] if count else 0}
+
+    @routes.get('/takes/{gid}/generation-settings')
+    async def generation_settings(gid:str,request:Request):
+        curator(request)
+        from .recording_settings import recording_settings
+        return await recording_settings(studio(request),gid)
 
     @routes.api_route('/takes/{gid}/audio',methods=['GET','HEAD'])
     async def audio(gid:str,request:Request):

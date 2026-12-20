@@ -123,7 +123,10 @@ const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const review=initCloudReview({send,api,openPreparation:showPreparation});
 const generation=initHostedGeneration({send,toast});
-const library=initLibrary({send,toast,openPreparation:showPreparation});
+const library=initLibrary({send,toast,openPreparation:showPreparation,remix:async data=>{
+ if(!generation.canLoadRecording())return;
+ view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecording(data);
+}});
 const bench=initBench({send,toast,push:async(kind,meta,trial)=>{view('cloudWritingTab');await generation.openWriting();await generation.benchDraft(kind,meta,trial);}});
 async function generationPanel(panel){
  if(panel==='bench'&&!staff())return;

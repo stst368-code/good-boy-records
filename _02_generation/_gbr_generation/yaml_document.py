@@ -10,7 +10,7 @@ from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 FIELD_ORDER = (
-    "song_id", "variant_id", "title", "cluster", "style", "model", "dit", "text_encoder",
+    "song_id", "variant_id", "title", "cluster", "style", "model", "dit", "text_encoder", "vae",
     "encoder_cfg", "encoder_seed", "top_k", "sampler", "scheduler", "sampler_cfg",
     "sampler_seed", "sampler_steps", "duration", "generation_datetime", "caption", "lyrics",
 )

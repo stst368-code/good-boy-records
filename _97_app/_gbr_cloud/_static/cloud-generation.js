@@ -10,7 +10,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  let refreshing=false,batchRows=[];
  const url='/cloud-generation';
  const selected=new Set(),selectedCaptions=new Set();
- let captions=[],visibleTracks=[],visibleCaptions=[],captionVersionRequest=0;
+ let recorded=null, captions=[],visibleTracks=[],visibleCaptions=[],captionVersionRequest=0;
  const age=(value,days)=>!days||value&&Date.now()-value<=Number(days)*86400000;
  const stamp=row=>Date.parse(row.updated_at)||0;
  const titleCompare=(a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'});
@@ -49,7 +49,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
   try{const saved=await send(url+'/availability',{kind,id:row.id,enabled:row.enabled===false||row.enabled===0});row.enabled=saved.enabled;if(kind==='lyrics'){if(!row.enabled)selected.delete(row.id);paintTracks();paintWritingLibrary();}}
   catch(error){toast(error.message);}finally{button.disabled=false;}
  }
- function count(){q('hostedSelectionCount').textContent=selected.size+' selected · '+visibleTracks.length+' visible';q('hostedCaptionCount').textContent=selectedCaptions.size?selectedCaptions.size+' selected · '+visibleCaptions.length+' visible':'Saved song captions · '+visibleCaptions.length+' visible';updatePlan();}
+ function recordedCaption(){return recorded&&q('hostedRecordedCaption').checked;}
+ function count(){q('hostedSelectionCount').textContent=selected.size+' selected · '+visibleTracks.length+' visible';q('hostedCaptionCount').textContent=(selectedCaptions.size||recordedCaption())?(selectedCaptions.size+Number(!!recordedCaption()))+' selected · '+visibleCaptions.length+' visible':'Saved song captions · '+visibleCaptions.length+' visible';updatePlan();}
  function paintTracks(){
   const query=q('hostedTrackSearch').value.toLowerCase(),sort=q('hostedTrackSort').value;
   visibleTracks=inputs.filter(r=>r.enabled!==0&&r.enabled!==false&&age(stamp(r),q('hostedTrackAge').value)&&[r.title,r.song_key,r.variant_key,r.version_name].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.title,b.title)||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(a.title,b.title));
@@ -58,15 +59,15 @@ export function initHostedGeneration({send,toast=()=>{}}){
  function paintCaptions(){
   const sort=q('hostedCaptionSort').value,query=q('hostedCaptionSearch').value.toLowerCase(),root=q('hostedCaptionRoot').value,source=q('hostedCaptionSource').value;
   visibleCaptions=captions.filter(r=>r.enabled!==false&&r.enabled!==0&&age((r.updated_at||0)*1000,q('hostedCaptionAge').value)&&(!root||r.cluster===root)&&(!source||r.source===source)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.style,b.style):(sort==='new'?(b.updated_at||0)-(a.updated_at||0):(a.updated_at||0)-(b.updated_at||0))||titleCompare(a.style,b.style));
-  grid('hostedCaptionTable',visibleCaptions,selectedCaptions,r=>r.style,r=>[r.cluster,r.version&&r.version!==r.style?r.version:r.source].join(' · '),()=>{count();void captionVersions();});count();
+  grid('hostedCaptionTable',visibleCaptions,selectedCaptions,r=>r.style,r=>[r.cluster,r.version&&r.version!==r.style?r.version:r.source].join(' · '),()=>{if(selectedCaptions.size)q('hostedRecordedCaption').checked=false;count();void captionVersions();});count();
  }
  q('hostedTrackSearch').oninput=paintTracks;q('hostedTrackAge').onchange=q('hostedTrackSort').onchange=paintTracks;
  q('hostedCaptionSearch').oninput=paintCaptions;
  for(const id of ['hostedCaptionAge','hostedCaptionSort','hostedCaptionRoot','hostedCaptionSource'])q(id).onchange=paintCaptions;
  q('hostedClearTracks').onclick=()=>{selected.clear();paintTracks();};
  q('hostedAllTracks').onclick=()=>{visibleTracks.forEach(r=>selected.add(r.id));paintTracks();};
- q('hostedClearCaptions').onclick=()=>{selectedCaptions.clear();paintCaptions();void captionVersions();};
- q('hostedAllCaptions').onclick=()=>{visibleCaptions.forEach(r=>selectedCaptions.add(r.id));paintCaptions();void captionVersions();};
+ q('hostedClearCaptions').onclick=()=>{q('hostedRecordedCaption').checked=false;selectedCaptions.clear();paintCaptions();void captionVersions();};
+ q('hostedAllCaptions').onclick=()=>{q('hostedRecordedCaption').checked=false;visibleCaptions.forEach(r=>selectedCaptions.add(r.id));paintCaptions();void captionVersions();};
  async function captionVersions(){
   const request=++captionVersionRequest,select=q('hostedCaptionRevision'),id=selectedCaptions.size===1?[...selectedCaptions][0]:null;
   select.replaceChildren(new Option('Current versions',''));select.disabled=true;
@@ -161,7 +162,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  const numeric={duration:[false,false],sampler_steps:[true,false],encoder_cfg:[false,false],top_k:[true,false],sampler_cfg:[false,false],encoder_seed:[true,true],sampler_seed:[true,true]};
  function parameterCombos(values,max=500){
   let combos=[{}];
-  for(const key of [...Object.keys(numeric),'sampler','scheduler','dit','text_encoder']){
+  for(const key of [...Object.keys(numeric),'sampler','scheduler','dit','text_encoder','model','vae']){
    if(!values[key]?.trim())continue;
    const vals=numeric[key]?expression(values[key],...numeric[key]).values:values[key].split(',').map(v=>v.trim());
    if(!vals.length||vals.some(v=>!v))throw Error('Enter explicit '+key+' values or leave blank');
@@ -170,7 +171,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   }return combos;
  }
  function updatePlan(){
-  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*Math.max(1,selectedCaptions.size)*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=n+' takes'+(n>500?' · maximum 500':'');}
+  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*Math.max(1,selectedCaptions.size+Number(!!recordedCaption()))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=n+' takes'+(n>500?' · maximum 500':'');}
   catch{q('hostedPlanCount').textContent='Check parameters';}
  }
  queue.addEventListener('input',updatePlan);
@@ -186,12 +187,15 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(order==='oldest')chosen.sort((a,b)=>Number(a.song_key)-Number(b.song_key)||titleOrder(a,b));
   if(order==='filename')chosen.sort((a,b)=>titleCompare(a.file||a.song_key+'-'+a.variant_key,b.file||b.song_key+'-'+b.variant_key));
   if(order==='album')chosen.sort((a,b)=>titleCompare(a.album_name||'',b.album_name||'')||(Number(a.album_position)||Infinity)-(Number(b.album_position)||Infinity)||titleOrder(a,b));
-  const captionChoices=selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
+  const captionChoices=recordedCaption()?[{recording:recorded.generation_id}]:selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
   if(order==='caption')captionChoices.sort((a,b)=>titleCompare(a?.id||'',b?.id||''));
   if(chosen.length*combos.length*captionChoices.length*repetitions>500)throw Error('Choose no more than 500 takes per submission');
-  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{})});
+  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{}),
+   ...(recorded&&q('hostedRecordedLyrics').checked&&String(input.song_key)===String(recorded.song_key)&&String(input.variant_key)===String(recorded.variant_key)?{lyrics_recording:recorded.generation_id}:{})});
   let payloads=order==='caption'?captionChoices.flatMap(c=>chosen.flatMap(input=>combos.map(parameters=>make(input,c,parameters)))):chosen.flatMap(input=>captionChoices.flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
-  const total=payloads.length*repetitions;if(total>500)throw Error('Choose no more than 500 takes per submission');
+  const total=payloads.length*repetitions;
+  if(recorded){const blanks=recorded.missing.filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use the selected lyrics / worker defaults for these fields?'))return;}
+  if(total>500)throw Error('Choose no more than 500 takes per submission');
   const signature=JSON.stringify([order,payloads]);
   if(pending?.signature!==signature){
    if(order==='shuffle'){
@@ -308,6 +312,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
    finally{authoringRequest=null;}
   })();return authoringRequest;
  }
+ q('hostedRecordedCaption').onchange=()=>{if(recordedCaption())selectedCaptions.clear();paintCaptions();void captionVersions();};
+ q('hostedClearRecorded').onclick=()=>{recorded=null;q('hostedRecordedSource').hidden=true;q('hostedRecordedCaption').checked=false;q('hostedRecordedLyrics').checked=false;count();};
  writingBaseline=snapshot();updateWritingState();
  return {
   async openWriting(){
@@ -339,6 +345,27 @@ export function initHostedGeneration({send,toast=()=>{}}){
    for(const key of ['title','lyrics','cluster','style'])writing.elements[key].value=meta[key]||'';
    writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));selectWritingPanel('lyrics');updateWritingState();paintWritingLibrary();
    writingStatus.textContent='Trial loaded as a draft. Save to keep these lyrics.';
+  },
+  canLoadRecording(){
+   if(queue.querySelector('[type=submit]').disabled)return false;
+   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input')].some(i=>i.name!=='repetitions'&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
+  },
+  async loadRecording(data){
+   recorded=data;pending=null;selected.clear();selectedCaptions.clear();
+   queue.reset();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
+   for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key])queue.elements[key].value=String(value);
+   for(const id of ['hostedTrackSearch','hostedCaptionSearch','hostedTrackAge','hostedCaptionAge','hostedCaptionRoot','hostedCaptionSource'])q(id).value='';
+   const input=inputs.find(r=>String(r.song_key)===String(data.song_key)&&String(r.variant_key)===String(data.variant_key)&&r.enabled!==false&&r.enabled!==0);
+   if(input)selected.add(input.id);
+   q('hostedRecordedSource').hidden=false;
+   q('hostedRecordedTitle').textContent=data.title+' · Variant '+data.variant_key+' · '+[data.cluster,data.style].filter(Boolean).join(' / ');
+   q('hostedRecordedLyrics').checked=!!input&&data.lyrics!==null;
+   q('hostedRecordedLyrics').disabled=!input||data.lyrics===null;
+   q('hostedRecordedCaption').checked=!!data.caption.trim()&&data.caption_enabled!==false;
+   q('hostedRecordedCaption').disabled=!data.caption.trim()||data.caption_enabled===false;
+   q('hostedRecordedWarnings').textContent=[...data.warnings,...(!input?['Original lyric variant is unavailable or disabled. Select another variant.']:data.lyrics===null?['Recorded lyrics unavailable; using the current lyric revision.']:[])].join(' ');
+   message.textContent='';paintTracks();paintCaptions();await captionVersions();count();
+   for(const [id,key] of [['hostedTrackTable',input?.id]])if(key)q(id).querySelector('[data-id="'+CSS.escape(key)+'"]')?.scrollIntoView({block:'nearest'});
   },
   async open(profile){
    account=profile;
