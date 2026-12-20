@@ -330,5 +330,5 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     }catch(e){report(e.message);}finally{lock(false);}
   }
   save.onclick=()=>persist(false);revise.onclick=()=>persist(true);
-  return {configure,open};
+  return {configure,open,importText:text=>importer.open(text)};
 }

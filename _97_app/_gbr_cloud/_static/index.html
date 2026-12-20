@@ -49,30 +49,67 @@
       <ul id="hostedTakes" class="generation-hosted-list"></ul></div>
   </section>
 </main>
-<main id="cloudWriting" class="cloud-generation" hidden><header><h1>Writing</h1></header>  <section id="hostedWriting" class="cloud-generation-panel"><h2>Lyrics &amp; song variants</h2>
-    <label>Open a saved song / variant<select id="hostedWritingSource"></select></label><label>Saved revision<select id="hostedWritingRevision" disabled></select></label><form id="hostedWritingForm">
-      <div class="desktop-controls">
-        <label>Title<input name="title" maxlength="500" required></label>
-        <label>Song ID<input name="song_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" placeholder="Assign a new ID"></label>
-        <label>Variant ID<input name="variant_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" value="1" required></label>
-        <label>Genre root<input name="cluster" maxlength="240"></label><label>Style<input name="style" maxlength="240"></label>
-        <label>Language<input name="language" maxlength="40" value="en"></label>
-        <label>Label<select name="label"><option value="">Unassigned</option></select></label>
-        <label>Artists<select name="artists" multiple size="4" aria-label="Artists"></select></label>
-        <label>Album<input name="album_name" maxlength="500" list="hostedAlbumNames"><datalist id="hostedAlbumNames"></datalist></label>
-        <label>Album position<input name="album_position" type="number" min="1" max="999999" step="1"></label>
-        <label>Inspiration artist<input name="inspiration_author" maxlength="500"></label>
-        <label>Song inspiration<input name="inspiration_track" maxlength="500"></label>
+<main id="cloudWriting" hidden>
+  <div id="writingDeck" class="writing-deck" data-panel="overview">
+    <section class="writing-pane writing-pane-lyrics" data-writing-pane="lyrics">
+      <button class="writing-door" id="writingLyricsTab" type="button" aria-expanded="false" aria-controls="hostedWriting">
+        <span class="writing-door-title">Lyrics</span><span class="writing-door-note">Songs &amp; lyric versions</span>
+      </button>
+      <div class="writing-pane-content" id="hostedWriting" hidden>
+        <header class="writing-workspace-header"><div><h1>Lyrics</h1><span id="hostedWritingState" class="writing-draft-state" role="status">New lyric set</span></div>
+          <div class="writing-workspace-actions"><button id="hostedNewInput" type="button">New song</button><button id="hostedNewVariant" type="button" disabled>Save as new variant</button><button id="hostedSaveLyrics" type="submit" form="hostedWritingForm" class="primary">Save lyrics</button><button type="button" data-writing-overview>Overview</button></div>
+        </header>
+        <p id="hostedWritingStatus" role="status"></p>
+        <div class="writing-lyrics-layout">
+          <aside class="writing-song-library" aria-label="Saved lyric sets">
+            <div class="writing-library-heading"><h2>Song library</h2><output id="hostedWritingCount"></output></div>
+            <input type="search" id="hostedWritingSearch" placeholder="Find a song or version" aria-label="Find a song or version">
+            <div class="writing-library-filters"><select id="hostedWritingSort" aria-label="Sort lyric sets"><option value="title">A–Z</option><option value="new">Newest first</option><option value="old">Oldest first</option></select><select id="hostedWritingAge" aria-label="Lyric set age"><option value="">All ages</option><option value="1">Last day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></div>
+            <div id="hostedWritingLibrary" class="writing-library-grid" aria-label="Lyric sets"></div>
+          </aside>
+          <form id="hostedWritingForm" class="writing-lyric-form">
+            <section class="writing-editor-main">
+              <div class="writing-editor-heading"><label>Song title<input name="title" maxlength="500" required placeholder="Untitled song"></label><label>Saved revision<select id="hostedWritingRevision" disabled><option value="">Not saved yet</option></select></label></div>
+              <label class="writing-lyric-field">Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false" placeholder="Write or paste lyrics here…"></textarea></label>
+            </section>
+            <aside class="writing-song-meta" aria-label="Song information">
+              <h2>Song details</h2>
+              <div class="writing-meta-grid">
+                <label>Song ID<input name="song_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" placeholder="Auto assign"></label>
+                <label>Variant ID<input name="variant_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" value="1" required></label>
+                <label>Genre root<input name="cluster" maxlength="240" list="hostedGenreRoots"></label><datalist id="hostedGenreRoots"></datalist>
+                <label>Style<input name="style" maxlength="240"></label>
+                <label class="writing-span">Language<input name="language" maxlength="40" value="en"></label>
+              </div>
+              <h2>Credits &amp; album</h2>
+              <div class="writing-meta-grid">
+                <label class="writing-span">Label<select name="label"><option value="">Unassigned</option></select></label>
+                <div class="writing-span writing-artist-field"><span>Artists</span><select name="artists" multiple hidden aria-label="Artists"></select><div id="hostedArtistOptions" class="writing-artist-options" role="group" aria-label="Choose artists"></div></div>
+                <label class="writing-span">Album<input name="album_name" maxlength="500" list="hostedAlbumNames"><datalist id="hostedAlbumNames"></datalist></label>
+                <label class="writing-span">Album position<input name="album_position" type="number" min="1" max="999999" step="1"></label>
+                <label class="writing-span">Inspiration artist<input name="inspiration_author" maxlength="500"></label>
+                <label class="writing-span">Song inspiration<input name="inspiration_track" maxlength="500"></label>
+              </div>
+              <h2>Version details</h2>
+              <label>Version name<input name="version_name" maxlength="120"></label><label>Version note<textarea name="version_note" rows="3" maxlength="2000"></textarea></label>
+              <input type="hidden" name="caption">
+              <div id="hostedLegacyCaption" class="writing-legacy-caption" hidden><span>Existing saved caption retained.</span><button id="hostedInspectCaption" type="button">Review in caption designer</button></div>
+            </aside>
+          </form>
+        </div>
       </div>
-      <label>Version name<input name="version_name" maxlength="120"></label><label>Version note<textarea name="version_note" rows="2" maxlength="2000"></textarea></label><label>Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false"></textarea></label>
-      <label>Caption <small>Required to generate</small><textarea name="caption" rows="6" maxlength="20000"></textarea></label>
-      <div class="desktop-controls"><button type="submit">Save Writing input</button>
-        <button id="hostedLoadInput" type="button">Edit selected song</button>
-        <button id="hostedNewVariant" type="button">Save as new lyric variant</button><button id="hostedNewInput" type="button">New song</button></div>
-      <p id="hostedWritingStatus" role="status"></p>
-    </form>
-  </section>
-<section id="cloudCaptionDesigner"></section></main><template id="cloudReviewTemplate"><!-- shared-review-workspace --></template>
+    </section>
+    <section class="writing-pane writing-pane-captions" data-writing-pane="captions">
+      <button class="writing-door" id="writingCaptionsTab" type="button" aria-expanded="false" aria-controls="writingCaptions">
+        <span class="writing-door-title">Captions</span><span class="writing-door-note">Design, import &amp; saved captions</span>
+      </button>
+      <div class="writing-pane-content writing-captions-content" id="writingCaptions" hidden>
+        <header class="writing-workspace-header"><div><h1>Captions</h1></div><button type="button" data-writing-overview>Overview</button></header>
+        <section id="cloudCaptionDesigner"></section>
+      </div>
+    </section>
+  </div>
+</main><template id="cloudReviewTemplate"><!-- shared-review-workspace --></template>
 <main id="cloudHistory" hidden></main>
 <main id="cloudResearch" hidden></main>
 <main id="cloudRoster" aria-label="Labels and artists" hidden></main>

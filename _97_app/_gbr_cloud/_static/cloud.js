@@ -120,7 +120,7 @@ const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>t
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const review=initCloudReview({send,api,openPreparation:showPreparation});
-const generation=initHostedGeneration({send});
+const generation=initHostedGeneration({send,toast});
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
  for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active&&!(id==='cloudWorkerJobs'&&panel==='cloudWorkerOverview');}

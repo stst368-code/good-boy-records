@@ -1,7 +1,7 @@
 import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
-export function initHostedGeneration({send}){
+export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
@@ -51,7 +51,7 @@ export function initHostedGeneration({send}){
    options(select,[[data.current,'Current'],...data.versions.map(v=>[v.id,new Date(v.saved_at*1000).toLocaleString()])]);select.disabled=false;
   }catch(error){message.textContent=error.message;}
  }
- let designer,roster=[];
+ let designer,roster=[],writingRequest=0,writingLoading=false,writingSaving=false,libraryReady=false,writingBaseline='',authoringReady=false;
  const fields=()=>({...Object.fromEntries(new FormData(writing)),artists:[...writing.elements.artists.selectedOptions].map(option=>option.value)});
  function paintCredits(label='',artists=[]){
   const labels=roster.filter(row=>!row.archived||row.id===label);
@@ -61,8 +61,13 @@ export function initHostedGeneration({send}){
   const people=(roster.find(row=>row.id===label)?.artists||[]).filter(row=>!row.archived||artists.includes(row.id));
   writing.elements.artists.replaceChildren(...people.map(row=>new Option(row.name,row.id,false,artists.includes(row.id))));
   for(const id of artists)if(!people.some(row=>row.id===id))writing.elements.artists.add(new Option(id+' (imported)',id,false,true));
+  const list=q('hostedArtistOptions');list.replaceChildren(...[...writing.elements.artists.options].map(option=>{
+   const button=document.createElement('button');button.type='button';button.textContent=option.textContent;button.setAttribute('aria-pressed',String(option.selected));
+   button.onclick=()=>{option.selected=!option.selected;button.setAttribute('aria-pressed',String(option.selected));writing.dispatchEvent(new Event('input',{bubbles:true}));};return button;
+  }));if(!list.children.length){const hint=document.createElement('small');hint.textContent=label?'No artists available':'Choose a label';list.append(hint);}
+
  }
- writing.elements.label.onchange=()=>paintCredits(writing.elements.label.value,[]);
+ writing.elements.label.onchange=()=>{paintCredits(writing.elements.label.value,[]);updateWritingState();};
 
  function options(select,rows){
   const previous=select.value;
@@ -72,10 +77,41 @@ export function initHostedGeneration({send}){
  async function recipes(){
   const view=version,value=await send(url+'/inputs');
   if(view!==version)return;
-  inputs=value.inputs;
-  const rows=[['','Choose a Writing input'],...[...inputs].sort((a,b)=>stamp(b)-stamp(a)).map(row=>[row.id,`${row.title} · variant ${row.variant_key}`])];
-  options(q('hostedWritingSource'),rows);for(const id of selected)if(!inputs.some(r=>r.id===id))selected.delete(id);paintTracks();
+  inputs=value.inputs;libraryReady=true;
+  for(const id of selected)if(!inputs.some(r=>r.id===id))selected.delete(id);paintTracks();paintWritingLibrary();
  }
+ const displayTitle=row=>row.title||'Untitled';
+ function paintWritingLibrary(){
+  const query=q('hostedWritingSearch').value.trim().toLowerCase(),sort=q('hostedWritingSort').value;
+  const tokens=query.split(/\s+/).filter(Boolean);
+  const rows=inputs.filter(r=>age(stamp(r),q('hostedWritingAge').value)&&tokens.every(token=>[r.title,r.version_name,r.variant_key,r.song_key].join(' ').toLowerCase().replaceAll('-',' ').includes(token.replaceAll('-',' ')))).sort((a,b)=>sort==='title'?titleCompare(displayTitle(a),displayTitle(b))||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(displayTitle(a),displayTitle(b)));
+  const list=q('hostedWritingLibrary'),fragment=document.createDocumentFragment(),scroll=list.scrollTop;
+  q('hostedWritingCount').textContent=rows.length+' / '+inputs.length;
+  for(const row of rows){
+   const button=document.createElement('button');button.type='button';button.dataset.id=row.id;button.setAttribute('aria-current',String(editing?.id===row.id));
+   const title=document.createElement('strong');title.textContent=displayTitle(row).replaceAll('-',' ');
+   const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+(row.version_name?' · '+row.version_name:'')+' · v'+row.revision;
+   button.append(title,detail);button.onclick=()=>void loadSong(row.id);fragment.append(button);
+  }
+  if(!rows.length){const p=document.createElement('p');p.textContent=libraryReady?'No matching lyric sets.':'Loading lyric library…';fragment.append(p);}
+  list.replaceChildren(fragment);list.scrollTop=scroll;
+ }
+ q('hostedWritingSearch').oninput=paintWritingLibrary;
+ q('hostedWritingSort').onchange=q('hostedWritingAge').onchange=paintWritingLibrary;
+ function selectWritingPanel(panel){
+  q('writingDeck').dataset.panel=panel;
+  for(const [key,tab,content] of [['lyrics','writingLyricsTab','hostedWriting'],['captions','writingCaptionsTab','writingCaptions']]){
+   const active=panel===key;const button=q(tab);button.hidden=active;button.setAttribute('aria-expanded',String(active));
+   q(content).hidden=!active;
+  }
+  if(panel==='lyrics')paintWritingLibrary();
+  if(panel==='captions'&&!authoringReady)void loadAuthoring();
+ }
+ q('writingLyricsTab').onclick=()=>selectWritingPanel('lyrics');
+ q('writingCaptionsTab').onclick=()=>selectWritingPanel('captions');
+ for(const button of document.querySelectorAll('[data-writing-overview]'))button.onclick=()=>selectWritingPanel('overview');
+ const nav=document.querySelector('.cloud-nav');
+ if(nav&&globalThis.ResizeObserver)new ResizeObserver(()=>q('cloudWriting').style.setProperty('--writing-nav-height',nav.getBoundingClientRect().height+'px')).observe(nav);
  async function showBatch(id){
   if(selectedBatch!==id)selectedTakes.clear();selectedBatch=id;
   const view=version,result=await send(url+'/batches/'+encodeURIComponent(id));
@@ -201,55 +237,117 @@ export function initHostedGeneration({send}){
   pending=null;
   await refresh();
  });
- q('hostedNewInput').onclick=()=>{
-  if(editing&&!confirm('Start a new song? Unsaved edits will be discarded.'))return;
-  editing=null;writing.reset();q('hostedWritingRevision').replaceChildren();q('hostedWritingRevision').disabled=true;writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;
-  paintCredits();
-  writingStatus.textContent='';writing.elements.title.focus();
- };
- q('hostedLoadInput').onclick=action(writing,writingStatus,async()=>{
-  const id=q('hostedWritingSource').value;
-  if(!id)throw Error('Choose a Writing input in the queue form');
-  if(editing&&!confirm('Open this song? Unsaved edits will be discarded.'))return;
-  const value=await send(url+'/inputs/'+encodeURIComponent(id));
-  loadFields(value);
-  editing=value;writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
-  await versions(value.id);writingStatus.textContent='Editing revision '+value.revision+'.';
- });
- function loadFields(value){for(const name of ['title','song_id','variant_id','cluster','style','language','lyrics','caption','version_name','version_note','album_name','album_position','inspiration_author','inspiration_track'])writing.elements[name].value=value.metadata[name]??'';paintCredits(value.metadata.label||'',value.metadata.artists||[]);writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));}
- async function versions(id){const result=await send(url+'/inputs/'+encodeURIComponent(id)+'/versions');options(q('hostedWritingRevision'),result.versions.map(row=>[String(row.revision),'Revision '+row.revision+(row.revision===result.current?' (current)':'')+(row.editor?.startsWith('worker:')?' · desktop import':'')+' · '+new Date(row.created_at).toLocaleString()]));q('hostedWritingRevision').value=String(result.current);q('hostedWritingRevision').disabled=false;}
- q('hostedWritingRevision').onchange=async()=>{if(!editing)return;if(!confirm('Load this saved revision? Unsaved edits will be replaced. Saving creates a new revision.')){q('hostedWritingRevision').value=String(editing.viewed_revision||editing.revision);return;}try{const value=await send(url+'/inputs/'+editing.id+'/versions/'+q('hostedWritingRevision').value);loadFields(value);editing=value;writingStatus.textContent='Viewing revision '+value.viewed_revision+'; save to create a new revision.';}catch(error){writingStatus.textContent=error.message;}};
- q('hostedNewVariant').onclick=action(writing,writingStatus,async()=>{
-  if(!editing)throw Error('Save or open a song before creating a lyric variant');
-  if(!confirm('Save a new variant without replacing the existing lyrics?'))return;
-  const values=fields();const variants=inputs.filter(r=>r.song_key===editing.song_key).map(r=>Number(r.variant_key)||0);
-  const variant=String(Math.max(Number(editing.variant_key)||0,...variants)+1);
-  const saved=await send(url+'/inputs',{...values,song_id:editing.song_key,variant_id:variant,expected_revision:0,parameters:editing.parameters||{}});
-  editing={...editing,...saved};writing.elements.variant_id.value=variant;await recipes();q('hostedWritingSource').value=saved.id;await versions(saved.id);writingStatus.textContent='Saved new lyric variant '+variant+'.';
- });
- writing.onsubmit=action(writing,writingStatus,async()=>{
-  const saved=await send(url+'/inputs',{...fields(),expected_revision:editing?.revision||0,parameters:editing?.parameters||{}});
-  editing={...editing,...saved};
-  writing.elements.song_id.value=saved.song_key;writing.elements.variant_id.value=saved.variant_key;
+ const revisionSelect=q('hostedWritingRevision');
+ const snapshot=()=>JSON.stringify(fields());
+ const dirty=()=>snapshot()!==writingBaseline;
+ function updateWritingState(){
+  const label=q('hostedWritingState');
+  label.textContent=(editing?'Revision '+(editing.viewed_revision||editing.revision):'New lyric set')+(dirty()?' · Unsaved changes':'');
+  label.dataset.dirty=String(dirty());
+  q('hostedLegacyCaption').hidden=!writing.elements.caption.value.trim();
+  q('hostedNewVariant').disabled=!editing||writingSaving||writingLoading;
+ }
+ function lockWriting(){
+  writing.inert=writingLoading||writingSaving;
+  q('hostedSaveLyrics').disabled=writingLoading||writingSaving;
+  q('hostedNewInput').disabled=writingSaving;
+  updateWritingState();
+ }
+ writing.addEventListener('input',updateWritingState);
+ writing.addEventListener('change',updateWritingState);
+ window.addEventListener('beforeunload',event=>{if(dirty()){event.preventDefault();event.returnValue='';}});
+ function mayReplace(){return !dirty()||confirm('Discard unsaved lyric and song detail changes?');}
+ function installVersions(result,revision){
+  options(revisionSelect,result.versions.map(row=>[String(row.revision),'Revision '+row.revision+(row.revision===result.current?' (current)':'')+(row.editor?.startsWith('worker:')?' · imported':'')+' · '+new Date(row.created_at).toLocaleDateString()]));
+  revisionSelect.value=String(revision);revisionSelect.disabled=false;
+ }
+ function loadFields(value){
+  const meta=value.metadata;
+  if(!meta||typeof meta.lyrics!=='string')throw Error('This saved revision has no readable lyrics payload. The current draft was preserved.');
+  for(const name of ['title','song_id','variant_id','cluster','style','language','lyrics','caption','version_name','version_note','album_name','album_position','inspiration_author','inspiration_track']){
+   writing.elements[name].value=meta[name]??({title:value.title,song_id:value.song_key,variant_id:value.variant_key,language:'en'}[name]??'');
+  }
+  paintCredits(meta.label||'',meta.artists||[]);writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
+  writing.elements.lyrics.scrollTop=0;
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
-  await recipes();q('hostedWritingSource').value=saved.id;
-  await versions(saved.id);writingStatus.textContent='Saved revision '+saved.revision+'.';
- });
+ }
+ async function loadSong(id,revision=null){
+  if(writingSaving||(!revision&&editing?.id===id&&!writingLoading&&(!editing.viewed_revision||editing.viewed_revision===editing.revision)))return;
+  if(!mayReplace()){revisionSelect.value=String(editing?.viewed_revision||editing?.revision||'');return;}
+  const request=++writingRequest;writingLoading=true;lockWriting();writingStatus.textContent='Opening saved lyrics…';
+  try{
+   const path=url+'/inputs/'+encodeURIComponent(id);
+   const [value,history]=await Promise.all([send(path+(revision?'/versions/'+encodeURIComponent(revision):'')),send(path+'/versions')]);
+   if(request!==writingRequest)return;
+   loadFields(value);editing=value;installVersions(history,value.viewed_revision||value.revision);writingBaseline=snapshot();
+   writingStatus.textContent=revision?'Viewing revision '+value.viewed_revision+'; saving creates a new revision.':'';
+   paintWritingLibrary();
+  }catch(error){if(request===writingRequest){writingStatus.textContent='Could not open lyrics: '+error.message;revisionSelect.value=String(editing?.viewed_revision||editing?.revision||'');}}
+  finally{if(request===writingRequest){writingLoading=false;lockWriting();}}
+ }
+ q('hostedNewInput').onclick=()=>{
+  if(writingSaving||!mayReplace())return;
+  ++writingRequest;writingLoading=false;editing=null;writing.reset();writing.elements.caption.value='';
+  revisionSelect.replaceChildren(new Option('Not saved yet',''));revisionSelect.disabled=true;
+  writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;
+  paintCredits();writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
+  writingBaseline=snapshot();writingStatus.textContent='';lockWriting();paintWritingLibrary();writing.elements.title.focus();
+ };
+ revisionSelect.onchange=()=>{if(editing)void loadSong(editing.id,revisionSelect.value);};
+ async function persistLyrics(newVariant){
+  if(writingLoading||writingSaving||!writing.reportValidity())return;
+  if(newVariant&&(!editing||!confirm('Save as a new lyric variant without replacing the existing lyrics?')))return;
+  writingSaving=true;lockWriting();writingStatus.textContent='Saving lyrics…';
+  try{
+   const values=fields(),expected=editing?.revision||0;
+   if(newVariant){
+    const variants=inputs.filter(r=>r.song_key===editing.song_key).map(r=>Number(r.variant_key)||0);
+    values.song_id=editing.song_key;values.variant_id=String(Math.max(Number(editing.variant_key)||0,...variants)+1);
+   }
+   const saved=await send(url+'/inputs',{...values,expected_revision:newVariant?0:expected,parameters:editing?.parameters||{}});
+   editing={parameters:editing?.parameters||{},...saved};writing.elements.song_id.value=saved.song_key;writing.elements.variant_id.value=saved.variant_key;
+   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
+   writingBaseline=snapshot();let status=newVariant?'Saved new lyric variant '+saved.variant_key+'.':'Saved revision '+saved.revision+'.';
+   try{await Promise.all([recipes(),send(url+'/inputs/'+encodeURIComponent(saved.id)+'/versions').then(history=>installVersions(history,saved.revision))]);paintWritingLibrary();}
+   catch(error){status+=' Library refresh failed: '+error.message;}
+   writingStatus.textContent=status;
+  }catch(error){writingStatus.textContent=error.message;}
+  finally{writingSaving=false;lockWriting();}
+ }
+ q('hostedNewVariant').onclick=()=>void persistLyrics(true);
+ writing.onsubmit=event=>{event.preventDefault();void persistLyrics(false);};
+ q('hostedInspectCaption').onclick=async()=>{
+  selectWritingPanel('captions');
+  if(!authoringReady)await loadAuthoring();
+  if(authoringReady)designer?.importText(writing.elements.caption.value);
+ };
+ let authoringRequest=null;
+ function loadAuthoring(){
+  if(authoringRequest)return authoringRequest;
+  authoringRequest=(async()=>{
+   try{
+    const authoring=await send('/writing/authoring');designer.configure(authoring);authoringReady=true;
+    q('hostedAlbumNames').replaceChildren(...(authoring.albums||[]).map(name=>new Option(name,name)));
+    q('hostedGenreRoots').replaceChildren(...(authoring.clusters||[]).map(name=>new Option(name,name)));
+   }catch(error){toast('Caption catalogue unavailable: '+error.message);}
+   finally{authoringRequest=null;}
+  })();return authoringRequest;
+ }
+ writingBaseline=snapshot();updateWritingState();
  return {
   async openWriting(){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast:msg=>{writingStatus.textContent=msg;}});
-    const use=document.createElement('button');use.type='button';use.textContent='Use live caption in this song';use.onclick=()=>{
-     const text=q('captionLibraryText').value;if(!text.trim())return;
-     if(writing.elements.caption.value&&!confirm('Replace the song’s current caption with the live caption?'))return;
-     writing.elements.caption.value=text;writing.elements.cluster.value=q('captionCluster').value;writing.elements.caption.dispatchEvent(new Event('input',{bubbles:true}));writingStatus.textContent='Caption copied into song. Save the Writing input.';
-    };q('cloudCaptionDesigner').before(use);
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast});
    }
-   const [authoring,profiles]=await Promise.all([send('/writing/authoring'),send('/releases/roster')]);
-   const label=writing.elements.label.value,artists=[...writing.elements.artists.selectedOptions].map(option=>option.value);
-   roster=profiles.labels;paintCredits(label,artists);designer.configure(authoring);
-   q('hostedAlbumNames').replaceChildren(...(authoring.albums||[]).map(name=>new Option(name,name)));await recipes();
+   // Fetch separately: a failed caption or roster request must not prevent
+   // opening a saved lyric set. Do not reconstruct either editor on tab switch.
+   const result=await Promise.allSettled([recipes(),loadAuthoring(),send('/releases/roster').then(profiles=>{
+    const hadChanges=dirty(),label=writing.elements.label.value,artists=[...writing.elements.artists.selectedOptions].map(option=>option.value);
+    roster=profiles.labels;paintCredits(label,artists);if(!hadChanges)writingBaseline=snapshot();updateWritingState();
+   })]);
+   if(result[0].status==='rejected')writingStatus.textContent='Lyric library unavailable: '+result[0].reason.message;
+   if(result[2].status==='rejected')toast('Credits unavailable: '+result[2].reason.message);
   },
   async open(profile){
    account=profile;

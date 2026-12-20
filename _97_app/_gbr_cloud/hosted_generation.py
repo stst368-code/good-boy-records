@@ -100,7 +100,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None):
         incoming['caption_selection']=caption_selection
 
     if not incoming['metadata']['caption'].strip():
-        raise ValueError('Add a caption to this Writing input before queuing generation')
+        raise ValueError('Choose an independent caption before queuing this lyric set (it has no legacy saved caption)')
     key=current['song_key'];variant=current['variant_key']
     title=incoming['metadata']['title'];stamp=now()
     workflow=music_workflow()
@@ -415,13 +415,13 @@ def router(studio,body):
 
     @routes.get('/inputs/{identifier}/versions')
     async def input_versions(identifier:str,request:Request):
-        profile=generation_user(request);s=studio(request);row,_=await read_input(s,identifier)
+        profile=generation_user(request);s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
         await access_input(s,profile,row)
         return {'current':row['revision'],'versions':await s.db.all('SELECT revision,editor,created_at FROM gbr_cloud_writing_revisions WHERE input_id=? ORDER BY revision DESC',(identifier,))}
 
     @routes.get('/inputs/{identifier}/versions/{revision}')
     async def input_version(identifier:str,revision:int,request:Request):
-        profile=generation_user(request);s=studio(request);row,_=await read_input(s,identifier)
+        profile=generation_user(request);s=studio(request);row=await s.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
         await access_input(s,profile,row)
         version=await s.one('SELECT * FROM gbr_cloud_writing_revisions WHERE input_id=? AND revision=?',(identifier,revision))
         if not version:raise KeyError('Writing revision not found')
