@@ -199,7 +199,10 @@ def router(studio,body):
         result=render(base,value);result['context']=context(base,value,result['selected']);return result
     @routes.get('/caption-library')
     async def captions(request:Request):
-        state,_=await stored(studio(request));return listing(state)
+        s=studio(request);state,_=await stored(s);result=listing(state)
+        disabled={r['identifier'] for r in await s.db.all("SELECT identifier FROM gbr_cloud_input_availability WHERE kind='caption' AND enabled=0")}
+        for row in result['captions']:row['enabled']=row['id'] not in disabled
+        return result
     @routes.get('/caption-library/{identifier}')
     async def open_caption(identifier:str,request:Request,revision:str|None=None):
         state,_=await stored(studio(request));return document(state,identifier,revision)

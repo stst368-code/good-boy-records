@@ -63,6 +63,39 @@ def pricing(spans):
             'cost_basis':sorted({s['cost_basis'] for s in counted if s['cost_basis']})}
 
 
+# Single reference rate for the full pod runtime; never sum nested timing spans.
+RUNPOD_RATES={
+ 'rtx 2000 ada':.24,'rtx a4000':.25,'rtx a4500':.25,'rtx a5000':.27,'rtx 4000 ada':.28,
+ 'rtx 3090':.50,'rtx pro 4000':.57,'a40':.59,'l4':.69,'rtx a6000':.69,'pro 6000 mig 24gb':.69,
+ 'rtx pro 4500':.72,'rtx pro 4500 se':.72,'l40':.82,'rtx 4090':.89,'l40s':1.09,'rtx 6000 ada':1.09,
+ 'rtx 5090':1.39,'pro 6000 mig 48gb':1.39,'a100 pcie':2.09,'a100 sxm':2.19,'rtx pro 6000':2.69,
+ 'rtx pro 6000 wk':2.79,'h100 pcie':2.89,'h100 nvl':3.19,'h200 nvl':3.79,'h100 sxm':4.39,
+ 'h200 sxm':5.29,'b200':8.99,'b300':9.29,'b300 pc':9.29,'mi300x':2.39,'mi350x':5.49,
+}
+
+def pod_hourly(gpu):
+    import re
+    name=str(gpu or '').lower()
+    name=re.sub(r'[^a-z0-9]+',' ',name).strip()
+    name=re.sub(r'\b(?:nvidia|geforce|generation|blackwell|amd|tesla)\b',' ',name)
+    name=' '.join(name.split()).replace('24 gb','24gb').replace('48 gb','48gb')
+    if 'mig' in name and '6000' in name:
+        if '24gb' in name or '1g 24gb' in name:return RUNPOD_RATES['pro 6000 mig 24gb']
+        if '48gb' in name or '2g 48gb' in name:return RUNPOD_RATES['pro 6000 mig 48gb']
+        return None
+    name=name.replace('workstation edition','wk').replace('workstation','wk').replace('server edition','').replace('sxm4','sxm').replace('sxm5','sxm')
+    for key in sorted(RUNPOD_RATES,key=len,reverse=True):
+        if re.search(r'(?<![a-z0-9])'+re.escape(key)+r'(?![a-z0-9])',name):return RUNPOD_RATES[key]
+    return None
+
+def pod_cost(gpu,seconds,compute=None):
+    rate=pod_hourly(gpu)
+    full=rate*seconds/3600 if rate is not None and number(seconds) and seconds>=0 else None
+    partial=rate*compute/3600 if rate is not None and number(compute) and compute>=0 else None
+    return {'hourly_usd':rate,'estimated_cost_usd':full,'known_cost_usd':full if full is not None else partial,
+            'pricing_complete':full is not None,'cost_basis':['GPU hourly rate'] if rate is not None else []}
+
+
 def bucket(rows,key):
     groups=defaultdict(list)
     for row in rows:groups[row[key]].append(row)
@@ -204,7 +237,7 @@ async def project(studio,*,private=False):
                     'model_revision':models.get('revision'),'software':{k:software.get(k) for k in ('torch','diffusers','transformers')},
                     'stages':[{k:s[k] for k in ('stage','duration_seconds','includes_children')} for s in timing],
                     'resources':[{k:r[k] for k in RESOURCE_FIELDS} for r in resource],
-                    **{k:maximum(r[k] for r in resource) for k in ('peak_allocated_bytes','peak_reserved_bytes','peak_observed_device_bytes')},**pricing(timing)})
+                    **{k:maximum(r[k] for r in resource) for k in ('peak_allocated_bytes','peak_reserved_bytes','peak_observed_device_bytes')},**pod_cost(attempt['gpu_name'] or obj(meta.get('hardware')).get('gpu_name') or g['hardware'],total,compute)})
             actual=next((a for a in reversed(history) if a['status']=='succeeded'),{})
             cache_status=None
             for artifact in artifacts[(run or {}).get('id')]:
@@ -255,7 +288,7 @@ async def project(studio,*,private=False):
     return result,lineage_rows,ranks,receipts
 
 
-async def publish(studio,*,allow_smaller=False):
+async def publish(studio,*,allow_smaller=False,only_changed=False):
     if not studio.public:raise ValueError('Public research storage is unavailable')
     old,etag=await studio.public.read_version(POINTER,MAX_JSON)
     previous=obj(old.decode() if old else None)
@@ -263,6 +296,8 @@ async def publish(studio,*,allow_smaller=False):
     if not payload['count']:raise ValueError('No eligible D1 recordings to publish')
     if not allow_smaller and payload['count']<previous.get('recordings',0):
         raise Conflict('D1 research has fewer recordings than the published snapshot. Finish historical reconciliation or explicitly confirm the smaller snapshot.')
+    data_hash=sha(canonical({k:v for k,v in payload.items() if k!='generated_at'}).encode())
+    if only_changed and previous.get('data_sha256')==data_hash:return previous
     raw=(canonical(payload)+'\n').encode();digest=sha(raw);key='gbr/v2/research/'+digest+'.json'
     # Map only actual public catalogue entries. A hidden alias never enters rows.
     path,_=destination('public');catalogue,_=await studio.public.read_version(path,MAX_JSON)
@@ -270,7 +305,7 @@ async def publish(studio,*,allow_smaller=False):
     by_gen={gid:r['id'] for r in payload['generations'] for gid in r['generation_ids']}
     resolved=[{'recording_id':by_gen[r['generation_id']],'release_id':r['release_id']} for r in receipts if r['generation_id'] in by_gen]
     manifest={'format':'gbr-public-research-v1','url':PUBLIC_BASE+'/'+key,'sha256':digest,'recordings':payload['count'],
-              'generated_at':payload['generated_at'],'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
+              'generated_at':payload['generated_at'],'data_sha256':data_hash,'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
     await studio.public.put(key,raw,'application/json')
     if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):
         raise Conflict('Another research snapshot was published. Refresh and retry.')

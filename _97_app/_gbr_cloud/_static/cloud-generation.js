@@ -1,39 +1,63 @@
 import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
+import {writingCensorship} from './writing-censorship.js';
 export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
- let account,inputs=[],selectedBatch=null,editing=null,timer,version=0,pending=null;
- let refreshing=false,batchRows=[],stopping=false;
- const selectedBatches=new Set(),selectedTakes=new Set();
+ let account,inputs=[],editing=null,timer,version=0,pending=null;
+ let refreshing=false,batchRows=[];
  const url='/cloud-generation';
  const selected=new Set(),selectedCaptions=new Set();
  let captions=[],visibleTracks=[],visibleCaptions=[],captionVersionRequest=0;
  const age=(value,days)=>!days||value&&Date.now()-value<=Number(days)*86400000;
  const stamp=row=>Date.parse(row.updated_at)||0;
  const titleCompare=(a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'});
+ function groupRows(rows,key){
+  const groups=new Map();for(const row of rows){const k=key(row);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(row);}return groups;
+ }
  function grid(id,rows,selection,title,subtitle,changed){
-  const root=q(id),fragment=document.createDocumentFragment();
-  for(const row of rows){
-   const button=document.createElement('button');button.type='button';button.className='generation-card';
-   button.setAttribute('aria-pressed',String(selection.has(row.id)));button.dataset.id=row.id;
-   const name=document.createElement('strong'),meta=document.createElement('small');name.textContent=title(row);meta.textContent=subtitle(row);
-   button.append(name,meta);button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));changed();};fragment.append(button);
+  const root=q(id),fragment=document.createDocumentFragment(),scroll=root.scrollTop,isCaption=id==='hostedCaptionTable';
+  const groups=groupRows(rows,r=>isCaption?r.cluster:r.song_key);
+  function branch(parent,name,members){
+   const line=document.createElement('div');line.className='generation-branch';
+   const choose=document.createElement('button');choose.type='button';choose.className='generation-group-select';
+   choose.textContent=name;choose.setAttribute('aria-label','Select or clear '+name);
+   const state=()=>{const n=members.filter(r=>selection.has(r.id)).length;choose.dataset.count=n+' / '+members.length;choose.setAttribute('aria-pressed',String(n===members.length));};
+   choose.onclick=()=>{const all=members.every(r=>selection.has(r.id));members.forEach(r=>all?selection.delete(r.id):selection.add(r.id));grid(id,rows,selection,title,subtitle,changed);changed();};state();
+   const cells=document.createElement('div');cells.className='generation-branch-items';
+   for(const [i,row] of members.entries()){
+    const button=document.createElement('button');button.type='button';button.className='generation-card';button.dataset.id=row.id;
+    button.setAttribute('aria-pressed',String(selection.has(row.id)));
+    const name=document.createElement('strong'),meta=document.createElement('small');
+    name.textContent=isCaption?(row.version&&row.version!==row.style?row.version:'Variant '+(i+1)):(row.version_name||'Variant '+row.variant_key);
+    meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);
+    button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));state();changed();};cells.append(button);
+   }
+   line.append(choose,cells);parent.append(line);
   }
-  if(!rows.length){const empty=document.createElement('p');empty.className='generation-empty';empty.textContent='No matching items';fragment.append(empty);}
-  root.replaceChildren(fragment);
+  for(const [key,members] of groups){
+   if(isCaption){const section=document.createElement('div');section.className='generation-root-group';const h=document.createElement('h3');h.textContent=key;section.append(h);for(const [style,variants] of groupRows(members,r=>r.style))branch(section,style,variants);fragment.append(section);}
+   else branch(fragment,members[0].title.replaceAll('-',' '),members);
+  }
+  if(!rows.length){const empty=document.createElement('p');empty.textContent='No matching enabled items';fragment.append(empty);}
+  root.replaceChildren(fragment);root.scrollTop=scroll;
+ }
+ async function availability(row,kind,button){
+  button.disabled=true;
+  try{const saved=await send(url+'/availability',{kind,id:row.id,enabled:row.enabled===false||row.enabled===0});row.enabled=saved.enabled;if(kind==='lyrics'){if(!row.enabled)selected.delete(row.id);paintTracks();paintWritingLibrary();}}
+  catch(error){toast(error.message);}finally{button.disabled=false;}
  }
  function count(){q('hostedSelectionCount').textContent=selected.size+' selected · '+visibleTracks.length+' visible';q('hostedCaptionCount').textContent=selectedCaptions.size?selectedCaptions.size+' selected · '+visibleCaptions.length+' visible':'Saved song captions · '+visibleCaptions.length+' visible';updatePlan();}
  function paintTracks(){
   const query=q('hostedTrackSearch').value.toLowerCase(),sort=q('hostedTrackSort').value;
-  visibleTracks=inputs.filter(r=>age(stamp(r),q('hostedTrackAge').value)&&[r.title,r.song_key,r.variant_key,r.version_name].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.title,b.title)||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(a.title,b.title));
+  visibleTracks=inputs.filter(r=>r.enabled!==0&&r.enabled!==false&&age(stamp(r),q('hostedTrackAge').value)&&[r.title,r.song_key,r.variant_key,r.version_name].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.title,b.title)||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(a.title,b.title));
   grid('hostedTrackTable',visibleTracks,selected,r=>r.title,r=>[r.version_name||'Variant '+r.variant_key,'#'+r.song_key].join(' · '),count);count();
  }
  function paintCaptions(){
   const sort=q('hostedCaptionSort').value,query=q('hostedCaptionSearch').value.toLowerCase(),root=q('hostedCaptionRoot').value,source=q('hostedCaptionSource').value;
-  visibleCaptions=captions.filter(r=>age((r.updated_at||0)*1000,q('hostedCaptionAge').value)&&(!root||r.cluster===root)&&(!source||r.source===source)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.style,b.style):(sort==='new'?(b.updated_at||0)-(a.updated_at||0):(a.updated_at||0)-(b.updated_at||0))||titleCompare(a.style,b.style));
+  visibleCaptions=captions.filter(r=>r.enabled!==false&&r.enabled!==0&&age((r.updated_at||0)*1000,q('hostedCaptionAge').value)&&(!root||r.cluster===root)&&(!source||r.source===source)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(query)).sort((a,b)=>sort==='title'?titleCompare(a.style,b.style):(sort==='new'?(b.updated_at||0)-(a.updated_at||0):(a.updated_at||0)-(b.updated_at||0))||titleCompare(a.style,b.style));
   grid('hostedCaptionTable',visibleCaptions,selectedCaptions,r=>r.style,r=>[r.cluster,r.version&&r.version!==r.style?r.version:r.source].join(' · '),()=>{count();void captionVersions();});count();
  }
  q('hostedTrackSearch').oninput=paintTracks;q('hostedTrackAge').onchange=q('hostedTrackSort').onchange=paintTracks;
@@ -51,8 +75,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
    options(select,[[data.current,'Current'],...data.versions.map(v=>[v.id,new Date(v.saved_at*1000).toLocaleString()])]);select.disabled=false;
   }catch(error){message.textContent=error.message;}
  }
- let designer,roster=[],writingRequest=0,writingLoading=false,writingSaving=false,libraryReady=false,writingBaseline='',authoringReady=false;
- const fields=()=>({...Object.fromEntries(new FormData(writing)),artists:[...writing.elements.artists.selectedOptions].map(option=>option.value)});
+ let censor,designer,roster=[],writingRequest=0,writingLoading=false,writingSaving=false,libraryReady=false,writingBaseline='',authoringReady=false;
+ const fields=()=>({...Object.fromEntries(new FormData(writing)),censor_ignores:censor?.ignores()||[],artists:[...writing.elements.artists.selectedOptions].map(option=>option.value)});
  function paintCredits(label='',artists=[]){
   const labels=roster.filter(row=>!row.archived||row.id===label);
   options(writing.elements.label,[['','Unassigned'],...labels.map(row=>[row.id,row.name])]);
@@ -78,7 +102,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   const view=version,value=await send(url+'/inputs');
   if(view!==version)return;
   inputs=value.inputs;libraryReady=true;
-  for(const id of selected)if(!inputs.some(r=>r.id===id))selected.delete(id);paintTracks();paintWritingLibrary();
+  for(const id of selected)if(!inputs.some(r=>r.id===id&&r.enabled!==0&&r.enabled!==false))selected.delete(id);paintTracks();paintWritingLibrary();
  }
  const displayTitle=row=>row.title||'Untitled';
  function paintWritingLibrary(){
@@ -91,7 +115,9 @@ export function initHostedGeneration({send,toast=()=>{}}){
    const button=document.createElement('button');button.type='button';button.dataset.id=row.id;button.setAttribute('aria-current',String(editing?.id===row.id));
    const title=document.createElement('strong');title.textContent=displayTitle(row).replaceAll('-',' ');
    const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+(row.version_name?' · '+row.version_name:'')+' · v'+row.revision;
-   button.append(title,detail);button.onclick=()=>void loadSong(row.id);fragment.append(button);
+   button.append(title,detail);button.onclick=()=>void loadSong(row.id);
+   const wrapper=document.createElement('div');wrapper.className='writing-library-item';wrapper.dataset.disabled=String(row.enabled===0||row.enabled===false);
+   const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=wrapper.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-label',toggle.textContent+' for generation: '+row.title+' variant '+row.variant_key);toggle.setAttribute('aria-pressed',String(wrapper.dataset.disabled!=='true'));toggle.onclick=()=>availability(row,'lyrics',toggle);wrapper.append(button,toggle);fragment.append(wrapper);
   }
   if(!rows.length){const p=document.createElement('p');p.textContent=libraryReady?'No matching lyric sets.':'Loading lyric library…';fragment.append(p);}
   list.replaceChildren(fragment);list.scrollTop=scroll;
@@ -112,67 +138,16 @@ export function initHostedGeneration({send,toast=()=>{}}){
  for(const button of document.querySelectorAll('[data-writing-overview]'))button.onclick=()=>selectWritingPanel('overview');
  const nav=document.querySelector('.cloud-nav');
  if(nav&&globalThis.ResizeObserver)new ResizeObserver(()=>q('cloudWriting').style.setProperty('--writing-nav-height',nav.getBoundingClientRect().height+'px')).observe(nav);
- async function showBatch(id){
-  if(selectedBatch!==id)selectedTakes.clear();selectedBatch=id;
-  const view=version,result=await send(url+'/batches/'+encodeURIComponent(id));
-  if(view!==version||selectedBatch!==id)return;
-  q('hostedBatchDetails').hidden=false;q('hostedBatchTitle').textContent=result.title||'Generation batch';
-  q('hostedTakes').replaceChildren(...result.jobs.map(row=>{
-   const item=document.createElement('li');
-   item.textContent=[`Take ${row.ordinal+1}`,row.status,row.worker,row.error||row.progress?.phase?.replaceAll('_',' ')].filter(Boolean).join(' · ');
-   if(['queued','running'].includes(row.status)){
-    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel take';
-    cancel.onclick=async()=>{if(!confirm('Cancel this take?'))return;cancel.disabled=true;
-     try{await send(url+'/takes/'+encodeURIComponent(row.id)+'/cancel',{});await refresh();}
-     catch(error){message.textContent=error.message;cancel.disabled=false;}};
-    const check=document.createElement('input');check.type='checkbox';check.checked=selectedTakes.has(row.id);check.setAttribute('aria-label','Select take '+(row.ordinal+1));check.onchange=()=>{check.checked?selectedTakes.add(row.id):selectedTakes.delete(row.id);};item.prepend(check,' ');item.append(' ',cancel);
-   }
-   return item;
-  }));
-  const eligible=result.jobs.filter(row=>['queued','running'].includes(row.status));const active=eligible.length>0;
-  let stop=q('hostedCancelSelectedTakes');if(!stop){stop=document.createElement('button');stop.type='button';stop.id='hostedCancelSelectedTakes';stop.textContent='Cancel selected takes';q('hostedTakes').before(stop);}
-  stop.hidden=!active;stop.onclick=()=>cancelItems(eligible.filter(r=>selectedTakes.has(r.id)),'takes',selectedTakes);
-  let cancelBatch=q('hostedCancelBatch');
-  if(!cancelBatch){cancelBatch=document.createElement('button');cancelBatch.type='button';cancelBatch.id='hostedCancelBatch';cancelBatch.textContent='Cancel remaining takes';q('hostedTakes').before(cancelBatch);}
-  cancelBatch.hidden=!active;cancelBatch.onclick=async()=>{if(!confirm('Cancel all unfinished takes in this batch?'))return;cancelBatch.disabled=true;
-   try{await send(url+'/batches/'+encodeURIComponent(id)+'/cancel',{});await refresh();}
-   catch(error){message.textContent=error.message;}finally{cancelBatch.disabled=false;}};
- }
- const activeBatch=r=>['queued','running'].includes(r.status);
- function batchControls(){
-  const eligible=batchRows.filter(activeBatch),count=eligible.filter(r=>selectedBatches.has(r.id)).length;
-  q('hostedSelectBatches').checked=eligible.length>0&&count===eligible.length;q('hostedSelectBatches').indeterminate=count>0&&count<eligible.length;
-  q('hostedCancelSelectedBatches').disabled=stopping||!count;q('hostedCancelAllBatches').disabled=stopping||!eligible.length;
- }
- async function cancelItems(items,kind,selection){
-  if(stopping||!items.length||!confirm('Cancel '+items.length+' '+kind+'? Running work may be lost.'))return;
-  stopping=true;batchControls();let done=0,errors=[];
-  for(const row of items){try{await send(url+'/'+kind+'/'+encodeURIComponent(row.id)+'/cancel',{});done++;selection.delete(row.id);}catch(e){errors.push(e.message);}}
-  stopping=false;await refresh();message.textContent=done+' cancellation requests accepted.'+(errors.length?' '+errors.length+' failed: '+errors.join('; '):'');
- }
- q('hostedSelectBatches').onchange=()=>{for(const r of batchRows.filter(activeBatch))q('hostedSelectBatches').checked?selectedBatches.add(r.id):selectedBatches.delete(r.id);void refresh();};
- q('hostedCancelSelectedBatches').onclick=()=>cancelItems(batchRows.filter(r=>activeBatch(r)&&selectedBatches.has(r.id)),'batches',selectedBatches);
- q('hostedCancelAllBatches').onclick=()=>cancelItems(batchRows.filter(activeBatch),'batches',selectedBatches);
  async function refresh(){
-  if(refreshing)return;
-  const view=version;refreshing=true;
+  if(refreshing)return;const view=version;refreshing=true;
   try{
-   const value=await send(url+'/batches');
-   if(view!==version)return;
-   q('hostedWorkers').textContent=value.online?`${value.online} generation ${value.online===1?'worker':'workers'} online`:'No generation workers online. Studio will hold queued takes.';
-   options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu+(row.online?'':' · offline')])]);
-   batchRows=value.batches;for(const id of selectedBatches)if(!batchRows.some(r=>r.id===id&&activeBatch(r)))selectedBatches.delete(id);batchControls();
-   q('hostedBatches').replaceChildren(...value.batches.map(row=>{
-    const item=document.createElement('li'),button=document.createElement('button');
-    button.type='button';button.className='quiet-button';
-    button.textContent=`${row.title} · ${row.completed}/${row.takes} · ${row.status}`;
-    button.onclick=()=>showBatch(row.id).catch(error=>{message.textContent=error.message;});
-    if(activeBatch(row)){const check=document.createElement('input');check.type='checkbox';check.checked=selectedBatches.has(row.id);check.setAttribute('aria-label','Select batch '+row.title);check.onchange=()=>{check.checked?selectedBatches.add(row.id):selectedBatches.delete(row.id);batchControls();};item.append(check);}
-    item.append(button);return item;
-   }));
-   if(selectedBatch)await showBatch(selectedBatch);
+   const value=await send(url+'/batches');if(view!==version)return;
+   q('hostedWorkers').textContent=value.online?value.online+' generation workers online':'No generation workers online · queued takes will wait';
+   options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu])]);
+   batchRows=value.batches.filter(r=>['queued','running'].includes(r.status));q('hostedCancelAllBatches').disabled=!batchRows.length;
   }finally{refreshing=false;}
  }
+ q('hostedCancelAllBatches').onclick=async()=>{if(!confirm('Cancel your active generations?'))return;for(const row of batchRows){try{await send(url+'/batches/'+encodeURIComponent(row.id)+'/cancel',{});}catch(e){toast(e.message);}}await refresh();};
  function action(form,status,handler){
   return async event=>{
    event?.preventDefault();
@@ -231,7 +206,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   try{
    for(let i=pending.done;i<payloads.length;i++){
     const result=await send(url+'/batches',{...payloads[i],id:pending.ids[i]});
-    pending.done=i+1;selectedBatch=result.id;message.textContent=queued()+' / '+total+' takes queued.';
+    pending.done=i+1;message.textContent=queued()+' / '+total+' takes queued.';
    }
   }catch(error){throw Error(queued()+' / '+total+' takes queued. '+error.message+' Retry unchanged settings to resume without duplicates.');}
   pending=null;
@@ -267,7 +242,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   for(const name of ['title','song_id','variant_id','cluster','style','language','lyrics','caption','version_name','version_note','album_name','album_position','inspiration_author','inspiration_track']){
    writing.elements[name].value=meta[name]??({title:value.title,song_id:value.song_key,variant_id:value.variant_key,language:'en'}[name]??'');
   }
-  paintCredits(meta.label||'',meta.artists||[]);writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
+  censor?.setIgnores(meta.censor_ignores||[]);paintCredits(meta.label||'',meta.artists||[]);writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
   writing.elements.lyrics.scrollTop=0;
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
  }
@@ -287,7 +262,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  }
  q('hostedNewInput').onclick=()=>{
   if(writingSaving||!mayReplace())return;
-  ++writingRequest;writingLoading=false;editing=null;writing.reset();writing.elements.caption.value='';
+  ++writingRequest;writingLoading=false;editing=null;writing.reset();censor?.setIgnores([]);writing.elements.caption.value='';
   revisionSelect.replaceChildren(new Option('Not saved yet',''));revisionSelect.disabled=true;
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;
   paintCredits();writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
@@ -338,11 +313,12 @@ export function initHostedGeneration({send,toast=()=>{}}){
   async openWriting(){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast});
+    censor=writingCensorship(writing.elements.lyrics,q('writingCensorPanel'),{api:send,toast,changed:updateWritingState});
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false})});
    }
    // Fetch separately: a failed caption or roster request must not prevent
    // opening a saved lyric set. Do not reconstruct either editor on tab switch.
-   const result=await Promise.allSettled([recipes(),loadAuthoring(),send('/releases/roster').then(profiles=>{
+   void censor.refresh();const result=await Promise.allSettled([recipes(),loadAuthoring(),send('/releases/roster').then(profiles=>{
     const hadChanges=dirty(),label=writing.elements.label.value,artists=[...writing.elements.artists.selectedOptions].map(option=>option.value);
     roster=profiles.labels;paintCredits(label,artists);if(!hadChanges)writingBaseline=snapshot();updateWritingState();
    })]);
@@ -358,7 +334,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
     if(current.revision!==trial.input_revision)throw Error('The original lyrics have changed since this trial. Send as a new song instead.');
     loadFields(current);editing=current;installVersions(await send(url+'/inputs/'+encodeURIComponent(trial.input_id)+'/versions'),current.revision);writingBaseline=snapshot();
    }else{
-    editing=null;writing.reset();writing.elements.caption.value='';writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;paintCredits();revisionSelect.replaceChildren(new Option('Not saved yet',''));revisionSelect.disabled=true;writingBaseline=snapshot();
+    editing=null;writing.reset();censor?.setIgnores([]);writing.elements.caption.value='';writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=false;paintCredits();revisionSelect.replaceChildren(new Option('Not saved yet',''));revisionSelect.disabled=true;writingBaseline=snapshot();
    }
    for(const key of ['title','lyrics','cluster','style'])writing.elements[key].value=meta[key]||'';
    writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));selectWritingPanel('lyrics');updateWritingState();paintWritingLibrary();
@@ -367,11 +343,11 @@ export function initHostedGeneration({send,toast=()=>{}}){
   async open(profile){
    account=profile;
    const staff=['owner','studio'].includes(account.role);
-   q('hostedWorkerLabel').hidden=!staff;q('hostedCaptionBrowser').hidden=!staff;if(!staff)selectedCaptions.clear();
-   if(staff){try{captions=(await send('/writing/caption-library')).captions;for(const id of selectedCaptions)if(!captions.some(r=>r.id===id))selectedCaptions.delete(id);options(q('hostedCaptionRoot'),[['','All roots'],...[...new Set(captions.map(c=>c.cluster))].sort(titleCompare).map(v=>[v,v])]);paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];
+   q('generationManageJobs').hidden=!staff;q('hostedScopedQueue').hidden=staff;q('hostedWorkerLabel').hidden=!staff;q('hostedCaptionBrowser').hidden=!staff;if(!staff)selectedCaptions.clear();
+   if(staff){try{captions=(await send('/writing/caption-library')).captions;for(const id of selectedCaptions)if(!captions.some(r=>r.id===id&&r.enabled!==0&&r.enabled!==false))selectedCaptions.delete(id);options(q('hostedCaptionRoot'),[['','All roots'],...[...new Set(captions.map(c=>c.cluster))].sort(titleCompare).map(v=>[v,v])]);paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];
    await Promise.all([recipes(),refresh()]);
    timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},6000);
   },
-  close(){version++;clearInterval(timer);selectedBatch=null;q('hostedBatchDetails').hidden=true;},
+  close(){version++;clearInterval(timer);},
  };
 }

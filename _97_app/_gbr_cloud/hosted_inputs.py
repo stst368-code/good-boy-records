@@ -78,6 +78,11 @@ def recipe(value,key,variant,*,allow_draft=False):
             if not clean.get('album_name'):raise ValueError('Choose an album before assigning its position')
             clean['album_position']=int(position)
     if 'album_name' in clean:clean['album_bool']='t' if clean['album_name'] else 'f'
+    ignores=value.get('censor_ignores',metadata.get('censor_ignores',[]))
+    from _gbr_censorship import normalise
+    if not isinstance(ignores,list) or len(ignores)>500 or any(not isinstance(t,str) or len(t)>200 or not normalise(t) for t in ignores):
+        raise ValueError('Invalid lyric censorship exceptions')
+    if ignores:clean['censor_ignores']=list(dict.fromkeys(normalise(t) for t in ignores))
     normalize_genres(clean)
     supplied=value.get('parameters') or {}
     if not isinstance(supplied,dict):raise ValueError('Invalid generation controls')

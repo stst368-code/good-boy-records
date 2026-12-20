@@ -43,10 +43,10 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   const defaults={music:true,processing:true,alignment:true,fallback_only:false,comfy_url:''};
   const values={...defaults,...worker.agent_settings};configuration.hidden=false;configuration.replaceChildren(element('h2',worker.name+' · Standalone worker settings'));
   const fields=element('div');fields.className='worker-workspace-toolbar';
-  const endpoint=element('input');endpoint.type='text';endpoint.value=values.comfy_url;endpoint.placeholder='Automatic: 8188 / 8000';const label=element('label','Local ComfyUI endpoint ');label.append(endpoint);fields.append(label);
+  const endpoint=element('input');endpoint.type='text';endpoint.value=values.comfy_url;endpoint.placeholder='http://127.0.0.1:8188 (or blank for discovery)';const label=element('label','ComfyUI URL on this machine ');label.append(endpoint);fields.append(label);
   const switches={};for(const [key,name] of Object.entries({music:'Music generation',processing:'Processing tasks',alignment:'Lyric alignment',fallback_only:'Fallback only'})){const input=element('input');input.type='checkbox';input.checked=values[key];switches[key]=input;const label=element('label');label.append(input,' '+name);fields.append(label);}
   const save=button('Save settings',async()=>{save.disabled=true;try{await agentConfig(worker,{comfy_url:endpoint.value,...Object.fromEntries(Object.entries(switches).map(([key,input])=>[key,input.checked]))});toast?.('Worker settings saved. The agent will apply them before its next job.');configuration.hidden=true;await refresh();}catch(error){toast?.(error.message);}finally{save.disabled=false;}});
-  fields.append(save,button('Close',()=>configuration.hidden=true));configuration.append(fields,element('p','Applies to the standalone agent on the paired computer. No remote URL, model download or RunPod creation.'));
+  fields.append(save,button('Close',()=>configuration.hidden=true));configuration.append(fields,element('p','For Dorne, enter the address shown in its ComfyUI console, normally http://127.0.0.1:8188. Leave blank to discover ports 8188, 8000 and 8189. The paired standalone agent checks the endpoint on that computer, not in the browser.'));configuration.scrollIntoView({block:'nearest'});
  }
  offline.onchange=()=>{void refresh();};
  const toolbar=element('div');toolbar.className='worker-workspace-toolbar';
@@ -132,7 +132,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const actions=row.insertCell();actions.className='worker-row-actions';
    actions.append(button('Jobs',()=>choose(worker.key)));
    if(editWorker&&worker.source==='generation')actions.append(button('Edit',()=>editWorker(worker.id)));
-   if(agentConfig&&worker.source==='cloud'&&!worker.dedicated_runpod)actions.append(button('Configure agent',()=>configure(worker)));
+   if(agentConfig&&worker.source==='cloud'&&!worker.dedicated_runpod)actions.append(button('Configure ComfyUI & tasks',()=>configure(worker)));
    if(policy&&worker.source==='cloud'){
     const enabled=element('input');enabled.type='checkbox';enabled.checked=worker.enabled!==false;
     enabled.setAttribute('aria-label','Enable '+worker.name);

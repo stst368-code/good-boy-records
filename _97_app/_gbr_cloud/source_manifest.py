@@ -27,6 +27,10 @@ def initial_bundle(recording, source, metadata, yaml, waveform=None):
     lyrics = metadata.get('lyrics') or ''
     language = language_value(metadata.get('language'), lyrics)
     words = position_lyrics(lyric_words(lyrics, language), duration)
+    if metadata.get('censor_ignores'):
+        from _gbr_censorship import Matcher,entry
+        matcher=Matcher({'entries':[entry({'term':t,'modes':['profanity','corporate']},True) for t in metadata['censor_ignores']]})
+        for i in matcher.analyse([{k:v for k,v in w.items() if k not in ('start','end')} for w in words],'corporate')['matched']:words[i]['censor_override']='never'
     lyric_hash = sha(canonical([metadata.get('language') or 'en', lyrics]).encode())
     project = {
         'version': 1,

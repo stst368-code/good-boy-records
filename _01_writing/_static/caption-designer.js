@@ -23,7 +23,7 @@ export function mergePreview(previous,edited,next){
   return lines.join('\n');
 }
 
-export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
+export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability}){
   panel.innerHTML=`
     <div class="generation-panel cd-head">
       <div class="writing-heading"><h2>Caption designer</h2>
@@ -242,6 +242,25 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts}){
     }});
   function showRows(){
     const q=search.value.trim().toLowerCase();
+    if(onAvailability){
+      const list=$('captionLibraryTree'),grouped=new Map();
+      for(const r of (rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))){
+        if(!grouped.has(r.cluster))grouped.set(r.cluster,[]);grouped.get(r.cluster).push(r);
+      }
+      const fragment=document.createDocumentFragment();
+      for(const [root,items] of grouped){
+        const section=document.createElement('section');section.className='caption-availability-group';
+        const heading=document.createElement('h3');heading.textContent=root;section.append(heading);
+        const cells=document.createElement('div');cells.className='caption-availability-cells';
+        for(const row of items){
+          const item=document.createElement('div');item.className='caption-availability-item';item.dataset.disabled=String(row.enabled===false);
+          const openButton=document.createElement('button');openButton.type='button';openButton.textContent=row.style+(row.version&&row.version!==row.style?' · '+row.version:'')+' · '+row.source;openButton.onclick=()=>open(row.id);
+          const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=row.enabled===false?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(row.enabled!==false));
+          toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();}catch(e){report(e.message);}finally{toggle.disabled=false;}};
+          item.append(openButton,toggle);cells.append(item);
+        }section.append(cells);fragment.append(section);
+      }list.replaceChildren(fragment);return;
+    }
     tree.render((rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&
       [r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))
       .map(r=>({...r,parent_id:r.cluster,parent_title:r.cluster,title:r.style||r.id,subtitle:r.id,history:String(r.version_count)})),{reveal:!!q});

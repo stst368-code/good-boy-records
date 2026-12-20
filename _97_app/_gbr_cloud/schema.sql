@@ -216,3 +216,5 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_library_dispositions (
  generation_id TEXT PRIMARY KEY REFERENCES generations(id),
  rejected INTEGER NOT NULL CHECK(rejected IN (0,1))
 );
+
+CREATE TABLE IF NOT EXISTS gbr_cloud_input_availability (kind TEXT NOT NULL, identifier TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,identifier));

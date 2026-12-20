@@ -107,6 +107,7 @@ def main():
                 expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('An unsaved draft')
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
                 page.locator('#cloudGenerationTab').click()
+                page.locator('#generationStudio').click()
                 expect(page.locator('#hostedTrackBrowser')).to_be_visible()
                 expect(page.locator('#hostedCaptionBrowser')).to_be_visible()
                 assert page.locator('#hostedQueueForm details').count()==0

@@ -145,7 +145,7 @@ def build(destination=None):
     shutil.copyfile(ROOT/'_97_app/_windows_cloud_deploy.py',destination/'_windows_cloud_deploy.py')
     config={'name':'gbr-studio','main':'_src/entry.py','base_dir':'_src','account_id':'fa2cdc9f025f76b30a7169ce8755b0a5',
             'compatibility_date':'2026-12-06','compatibility_flags':['python_workers'],
-            'limits':{'cpu_ms':300000},'workers_dev':True,
+            'limits':{'cpu_ms':300000},'workers_dev':True,'triggers':{'crons':['*/15 * * * *']},
             'assets':{'directory':'public','binding':'ASSETS','run_worker_first':True},
             'd1_databases':[{'binding':'DB','database_name':'gbr-studio','database_id':'a253e478-0f25-49c4-9773-885fb1dd55aa'}],
             'r2_buckets':[{'binding':'PRIVATE','bucket_name':'gbr-studio-data'}, {'binding':'PUBLIC','bucket_name':'good-boy-records'}]}

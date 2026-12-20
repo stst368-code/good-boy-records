@@ -88,7 +88,7 @@ async function showReview(){
 }
 async function showGeneration(){
  if(!can('generate'))throw Error('This account cannot queue generation.');
- view('cloudGenerationTab');await generationPanel('studio');
+ view('cloudGenerationTab');await generationPanel(staff()?'overview':'studio');
 }
 async function clearOffline(){
  localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');
@@ -126,13 +126,20 @@ const generation=initHostedGeneration({send,toast});
 const library=initLibrary({send,toast,openPreparation:showPreparation});
 const bench=initBench({send,toast,push:async(kind,meta,trial)=>{view('cloudWritingTab');await generation.openWriting();await generation.benchDraft(kind,meta,trial);}});
 async function generationPanel(panel){
- const test=panel==='bench';if(test&&!staff())return;
- q('cloudGenerationStudio').hidden=test;q('cloudBench').hidden=!test;
- q('generationStudio').setAttribute('aria-pressed',String(!test));q('generationBench').setAttribute('aria-pressed',String(test));
- if(test){generation.close();await bench.open();}else{bench.close();generation.close();await generation.open(session);}
+ if(panel==='bench'&&!staff())return;
+ generation.close();bench.close();
+ q('generationDeck').dataset.panel=panel;
+ q('generationDeck').classList.toggle('scoped-generation',!staff());
+ q('generationStudio').hidden=panel==='studio';q('generationBench').hidden=panel==='bench'||!staff();
+ q('cloudGenerationStudio').hidden=panel!=='studio';q('generationBenchContent').hidden=panel!=='bench';
+ for(const [id,key] of [['generationStudio','studio'],['generationBench','bench']])q(id).setAttribute('aria-expanded',String(panel===key));
+ for(const button of document.querySelectorAll('[data-generation-overview]'))button.hidden=!staff();
+ if(panel==='bench')await bench.open();else if(panel==='studio')await generation.open(session);
 }
 q('generationStudio').onclick=()=>generationPanel('studio').catch(e=>toast(e.message));
 q('generationBench').onclick=()=>generationPanel('bench').catch(e=>toast(e.message));
+for(const button of document.querySelectorAll('[data-generation-overview]'))button.onclick=()=>generationPanel('overview');
+q('generationManageJobs').onclick=()=>q('workersButton').click();
 q('cloudLibraryTab').onclick=async()=>{try{view('cloudLibraryTab');await library.open(session);}catch(e){toast(e.message);}};
 
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
@@ -244,7 +251,7 @@ q('cloudWorkerTimings').onclick=async()=>{
 };
 
 q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
-q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`Windows (desktop):\npy -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render\n\nOR Linux (RunPod, from its own GBR checkout):\npython3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --name RunPod-\$RUNPOD_POD_ID\npython3 _97_app/run_gbr.py cloud-generation-worker --comfy-url http://127.0.0.1:8188`; }catch(error){toast(error.message);}};
+q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`Windows (desktop):\npy -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render\npy -3 _97_app/run_gbr.py cloud-agent install\npy -3 _97_app/run_gbr.py cloud-agent start\n\nOR Linux (RunPod, from its own GBR checkout):\npython3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --name RunPod-\$RUNPOD_POD_ID\npython3 _97_app/run_gbr.py cloud-generation-worker --comfy-url http://127.0.0.1:8188`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{try{await send('/cloud/logout',{});session=null;await clearOffline();location.reload();}catch(error){toast(error.message);}};
 q('offlineDownload').onclick=async()=>{
  const gid=q('prepProject')?.value;if(!gid)return toast('Choose a recording first.');

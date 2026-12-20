@@ -88,6 +88,8 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
         return await batch_state(studio,identifier)
     current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
     await access_input(studio,profile,current)
+    disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
+    if disabled:raise ValueError('This lyric variant is disabled for generation')
     if snapshot is not None:incoming=normalize_genres(snapshot)
     if bench is not None:
         from .hosted_inputs import recipe
@@ -100,6 +102,8 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
         from .hosted_inputs import recipe
         state,_=await stored(studio)
         caption=document(state,caption_selection['id'],caption_selection['revision'])
+        if await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(caption_selection['id'],)):
+            raise ValueError('This caption is disabled for generation')
         metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster'],'style':caption['metadata'].get('style','')}
         incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
         incoming['caption_selection']=caption_selection
@@ -417,12 +421,28 @@ def router(studio,body):
         rows=await s.db.all("""SELECT i.id,i.song_key,i.variant_key,i.title,i.revision,i.updated_at,
             coalesce(json_extract(v.metadata_json,'$.album_name'),json_extract(m.metadata_json,'$.album_name')) album_name,
             coalesce(json_extract(v.metadata_json,'$.album_position'),json_extract(m.metadata_json,'$.album_position')) album_position,
-            json_extract(v.metadata_json,'$.version_name') version_name,v.filename file
+            json_extract(v.metadata_json,'$.version_name') version_name,v.filename file,
+            coalesce((SELECT enabled FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=i.id),1) enabled
             FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key
             LEFT JOIN catalogue_variants v ON v.song_id=i.song_key AND v.variant_id=i.variant_key
             WHERE ?=1 OR EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=i.song_key)
             ORDER BY i.title COLLATE NOCASE,i.variant_key""",(request.state.staff,profile['username']))
         return {'inputs':rows}
+
+    @routes.post('/availability')
+    async def availability(request:Request):
+        generation_user(request,staff=True);s=studio(request);value=await body(request,8192)
+        kind,identifier,enabled=value.get('kind'),value.get('id'),value.get('enabled')
+        if kind not in ('lyrics','caption') or not isinstance(identifier,str) or type(enabled) is not bool:
+            raise ValueError('Choose an item and availability')
+        if kind=='lyrics':
+            if not await s.one('SELECT 1 FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,)):
+                raise ValueError('Lyric variant unavailable')
+        else:
+            from .hosted_writing import stored,document
+            state,_=await stored(s);document(state,identifier)
+        await s.db.batch([('INSERT INTO gbr_cloud_input_availability VALUES(?,?,?) ON CONFLICT(kind,identifier) DO UPDATE SET enabled=excluded.enabled',(kind,identifier,int(enabled)))])
+        return {'id':identifier,'enabled':enabled}
 
     @routes.get('/inputs/{identifier}')
     async def input_document(identifier:str,request:Request):

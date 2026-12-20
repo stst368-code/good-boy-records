@@ -18,7 +18,7 @@ LOG=logging.getLogger(__name__)
 
 def discover(configured):
     if configured:return configured
-    return next((url for url in ('http://127.0.0.1:8188','http://127.0.0.1:8000') if reachable_local_comfy(url)),None)
+    return next((url for url in ('http://127.0.0.1:8188','http://127.0.0.1:8000','http://127.0.0.1:8189') if reachable_local_comfy(url)),None)
 
 
 def run(config,cache,*,stop=None):

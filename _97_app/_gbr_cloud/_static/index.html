@@ -9,9 +9,11 @@
 <main id="cloudReview" hidden></main>
 <main id="cloudLibrary" hidden></main>
 <main id="cloudGeneration" class="cloud-generation" hidden>
-  <header><h1>Generation</h1><div class="generation-subtabs"><button id="generationStudio" aria-pressed="true">Studio</button><button id="generationBench" aria-pressed="false">Test Bench</button></div><p id="hostedWorkers" class="subtle"></p></header>
-  <div id="cloudBench" hidden></div>
-  <div id="cloudGenerationStudio">
+  <div id="generationDeck" class="writing-deck" data-panel="overview">
+  <section class="writing-pane generation-pane-studio">
+  <button id="generationStudio" class="writing-door" type="button" aria-expanded="false"><span class="writing-door-title">Studio</span><span class="writing-door-note">Queue full tracks</span></button>
+  <div id="cloudGenerationStudio" class="writing-pane-content" hidden>
+  <header class="writing-workspace-header"><h1>Studio</h1><span id="hostedWorkers" class="subtle"></span><div class="writing-workspace-actions"><button id="generationManageJobs" type="button">Manage jobs</button><button data-generation-overview type="button">Overview</button></div></header>
   <form id="hostedQueueForm" class="cloud-generation-panel">
     <div class="generation-selectors">
       <section id="hostedTrackBrowser" class="generation-selector" aria-label="Lyrics selection">
@@ -46,12 +48,11 @@
       </div><div class="generation-submit"><p id="hostedQueueStatus" role="status"></p><button type="submit" class="primary">Queue in Studio</button></div>
     </section>
   </form>
-  <section class="cloud-generation-panel" aria-label="Hosted batches"><h2>Batches</h2>
-    <div class="desktop-controls"><label><input type="checkbox" id="hostedSelectBatches"> Select all active batches</label><button type="button" id="hostedCancelSelectedBatches" disabled>Cancel selected batches</button><button type="button" id="hostedCancelAllBatches" disabled>Cancel all generations</button></div><ul id="hostedBatches" class="generation-hosted-list"></ul>
-    <div id="hostedBatchDetails" hidden><h3 id="hostedBatchTitle"></h3>
-      <ul id="hostedTakes" class="generation-hosted-list"></ul></div>
-  </section>
-  </div>
+  <div id="hostedScopedQueue" hidden><button type="button" id="hostedCancelAllBatches">Cancel my active generations</button></div>
+  </div></section>
+  <section class="writing-pane generation-pane-bench"><button id="generationBench" class="writing-door" type="button" aria-expanded="false"><span class="writing-door-title">Test Bench</span><span class="writing-door-note">Compare short experiments</span></button>
+  <div id="generationBenchContent" class="writing-pane-content" hidden><header class="writing-workspace-header"><h1>Test Bench</h1><button data-generation-overview type="button">Overview</button></header><div id="cloudBench"></div></div>
+  </section></div>
 </main>
 <main id="cloudWriting" hidden>
   <div id="writingDeck" class="writing-deck" data-panel="overview">
@@ -77,7 +78,7 @@
               <label class="writing-lyric-field">Lyrics<textarea name="lyrics" rows="8" maxlength="40000" spellcheck="false" placeholder="Write or paste lyrics here…"></textarea></label>
             </section>
             <aside class="writing-song-meta" aria-label="Song information">
-              <h2>Song details</h2>
+              <section id="writingCensorPanel" aria-label="Censorship"></section><h2>Song details</h2>
               <div class="writing-meta-grid">
                 <label>Song ID<input name="song_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" placeholder="Auto assign"></label>
                 <label>Variant ID<input name="variant_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" value="1" required></label>

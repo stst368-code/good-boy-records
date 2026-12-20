@@ -161,7 +161,7 @@ def discovered_comfy_url(generation, *, local_only=False, configured=''):
         addresses=[entry['connection']['address'] for entry in registered if generation.workers.automatic(entry)]
         if not registered or addresses:
             disabled={entry['connection']['address'].rstrip('/') for entry in registered if not generation.workers.automatic(entry)}
-            addresses.extend(address for address in ('http://127.0.0.1:8188','http://127.0.0.1:8000') if address not in disabled and address not in addresses)
+            addresses.extend(address for address in ('http://127.0.0.1:8188','http://127.0.0.1:8000','http://127.0.0.1:8189') if address not in disabled and address not in addresses)
         return next((address for address in addresses if reachable_local_comfy(address)),None)
 
     candidates = []
@@ -197,7 +197,7 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
             address = (fixed.address if fixed else discover()) if active else None
             if not address:
                 if time.monotonic()>=inventory_due or last_address:
-                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'Music generation disabled in worker settings' if not active else 'No reachable enabled local ComfyUI endpoint. Check Workers → Configure agent or Desktop → Local ComfyUI.' if respect_local_queue else 'No eligible idle ComfyUI endpoint discovered.'})
+                    client.request('/api/cloud-generation/inventory',{'status':'unchecked','reachable':False,'reason':'Music generation disabled in worker settings' if not active else 'No reachable enabled local ComfyUI endpoint. Check Workers → Configure ComfyUI & tasks or Desktop → Local ComfyUI.' if respect_local_queue else 'No eligible idle ComfyUI endpoint discovered.'})
                     inventory_due=time.monotonic()+30;last_address=None;last_status=None
             else:
                 comfy = fixed or comfy_client(address)

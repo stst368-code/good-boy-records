@@ -5,6 +5,7 @@ const fmt=(n,places=2)=>finite(n)?n.toLocaleString(undefined,{maximumFractionDig
 const money=n=>finite(n)?'$'+n.toFixed(3):'—';
 const seconds=n=>finite(n)?Math.floor(n/60)+'m '+Math.round(n%60)+'s':'—';
 const wall=r=>r.wall_seconds??r.compute_seconds;
+const hourly=r=>(r.attempts||[]).filter(a=>a.status==='succeeded').at(-1)?.hourly_usd;
 const cost=r=>{const a=(r.attempts||[]).filter(a=>a.status==='succeeded').at(-1);return a?.pricing_complete?a.estimated_cost_usd:null;};
 const date=r=>String(r.generation_timestamp||'').slice(0,10);
 function groups(rows,keys){
@@ -14,7 +15,7 @@ function groups(rows,keys){
   const rated=items.filter(r=>finite(r.quality_score)),timed=items.filter(r=>finite(wall(r))&&r.duration>0),priced=items.filter(r=>finite(cost(r))&&r.duration>0);
   return {name,n:items.length,rated:rated.length,rating:avg(rated.map(r=>r.quality_score)),rejected:items.filter(r=>r.publishing_status==='rejected').length,
     timing:avg(timed.map(r=>wall(r)*60/r.duration)),timed:timed.length,cost:priced.length?priced.reduce((s,r)=>s+cost(r),0)/(priced.reduce((s,r)=>s+r.duration,0)/60):null,priced:priced.length,
-    vram:avg(items.map(r=>r.usable_vram_bytes? r.usable_vram_bytes/1024**3:null)),metrics:['audio_quality','composition','consistency','realism'].map(k=>avg(items.map(r=>r.review_metrics?.[k])))};
+    hourly:avg(items.map(hourly)),vram:avg(items.map(r=>r.usable_vram_bytes? r.usable_vram_bytes/1024**3:null)),metrics:['audio_quality','composition','consistency','realism'].map(k=>avg(items.map(r=>r.review_metrics?.[k])))};
  });
 }
 function table(rows,columns){
@@ -69,7 +70,7 @@ export function initResearch({root,send,toast}){
    body.append(section('Generation timeline · colour by mean rating',dailyChart(rows)),by('Genre roots',r=>[r.cluster]),by('Caption source',r=>[r.caption_source]));
    if(data.runs?.length)body.append(section('Generation ledger · all dates',table(data.runs,[{label:'Status',value:r=>r.status},{label:'Runs',value:r=>r.count}])));
   }else if(active==='Hardware & cost'){
-   body.append(el('p','Time uses recorded end-to-end wall time when available, otherwise Comfy execution time. USD/min includes only complete recorded prices; unknown costs are not zero.','subtle'),by('Hardware',r=>[r.gpu_name],[...cols,{label:'VRAM (GiB)',value:r=>r.vram,format:fmt}]));
+   body.append(el('p','Time uses recorded end-to-end wall time when available, otherwise Comfy execution time. USD/min uses the GPU hourly rate and measured wall time; unknown rates or durations are not zero.','subtle'),by('Hardware',r=>[r.gpu_name],[...cols,{label:'USD / hour',value:r=>r.hourly,format:money},{label:'VRAM (GiB)',value:r=>r.vram,format:fmt}]));
   }else if(active==='Models & parameters'){
    for(const [name,key] of [['Model','model'],['Diffusion checkpoint','dit'],['Text encoder','text_encoder'],['Steps','sampler_steps'],['Sampler CFG','sampler_cfg'],['Encoder CFG','encoder_cfg'],['Top K','top_k']])body.append(by(name,r=>[String(r[key]??'Unknown')]));
   }else if(active==='Sampler & scheduler'){

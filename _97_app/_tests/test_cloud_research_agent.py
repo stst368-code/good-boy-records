@@ -27,6 +27,8 @@ def test_research_reads_d1_and_hides_private_aliases(cloud):
         raw=public.files['gbr/v2/research/'+manifest['sha256']+'.json']
         data=json.loads(raw)
         assert sha(raw)==manifest['sha256'] and data['count']==1
+        from _gbr_cloud.research import publish
+        assert run(publish(type(core)(core.db,core.bucket,public),only_changed=True))['sha256']==manifest['sha256']
         assert b'hello world' not in raw and b'components' not in raw
         from _gbr_cloud.research import project
         run(core.db.batch([("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
@@ -69,3 +71,30 @@ def test_research_pricing_inclusive_parents_and_incomplete_cost():
     assert pricing([total,child])['estimated_cost_usd']==.10
     assert pricing([child])['estimated_cost_usd'] is None
     assert pricing([child])['known_cost_usd']==.08
+
+def test_pod_cost_rates():
+    from _gbr_cloud.research import pod_cost,pod_hourly
+    assert pod_hourly('cuda:0 NVIDIA A40 : cudaMallocAsync') == .59
+    assert pod_hourly('NVIDIA RTX 6000 Ada Generation') == 1.09
+    assert pod_hourly('NVIDIA RTX PRO 6000 Blackwell MIG 2g.48gb') == 1.39
+    assert pod_hourly('NVIDIA A100-SXM4-80GB') == 2.19
+    assert pod_hourly('NVIDIA GeForce RTX 4070 Ti') is None
+    assert pod_cost('A40',3600)['estimated_cost_usd']==.59
+    assert pod_cost('A40',None,1800)['known_cost_usd']==.295
+    assert not pod_cost('A40',None,1800)['pricing_complete']
+
+def test_availability_preserves_saved_lyrics(cloud):
+    core,_=cloud
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        saved=owner.post('/api/cloud-generation/inputs',json={'title':'Availability test','lyrics':'A verse','caption':'A caption','expected_revision':0}).json()
+        identifier=saved['id']
+        route='/api/cloud-generation/availability'
+        assert owner.post(route,json={'kind':'lyrics','id':identifier,'enabled':False}).is_success
+        row=next(r for r in owner.get('/api/cloud-generation/inputs').json()['inputs'] if r['id']==identifier)
+        assert row['enabled']==0 and row['revision']==1
+        import uuid
+        assert owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':identifier,'revision':1,'repetitions':1}).status_code==400
+        assert owner.post(route,json={'kind':'lyrics','id':identifier,'enabled':True}).is_success
+        assert owner.get('/api/cloud-generation/inputs/'+identifier).json()['metadata']['lyrics']=='A verse'
