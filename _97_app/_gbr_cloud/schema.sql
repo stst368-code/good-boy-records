@@ -256,3 +256,25 @@ CREATE VIEW gbr_catalogue_bookmarks AS
  UNION
  SELECT b.generation_id,r.name_key,r.display_name FROM bookmarks b JOIN reviewers r ON r.id=b.reviewer_id
  WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=b.generation_id AND q.username=r.name_key);
+
+-- Lossy reference audio never changes the immutable original identity.
+CREATE TABLE IF NOT EXISTS gbr_recording_opus (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id),
+ original_sha256 TEXT NOT NULL, original_size INTEGER NOT NULL,
+ object_sha256 TEXT NOT NULL REFERENCES gbr_cloud_objects(sha256),
+ manifest_key TEXT NOT NULL, duration REAL NOT NULL, archived_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_archive_jobs (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id),
+ observed_at REAL NOT NULL, state TEXT NOT NULL CHECK(state IN ('observed','queued','running','done','failed')),
+ worker_id TEXT, lease TEXT, lease_until REAL, error TEXT
+);
+CREATE TABLE IF NOT EXISTS gbr_archive_retired (
+ key TEXT PRIMARY KEY, sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL, deleted_at TEXT
+);
+-- A retired physical key is never reused (including on overlapping uploads).
+CREATE TRIGGER IF NOT EXISTS gbr_archive_no_retired_key
+ BEFORE INSERT ON gbr_cloud_objects
+ WHEN EXISTS(SELECT 1 FROM gbr_archive_retired WHERE key=NEW.key)
+ BEGIN SELECT RAISE(ABORT,'Retired object key; retry upload'); END;
+CREATE INDEX IF NOT EXISTS idx_archive_sources_digest ON gbr_cloud_projects(source_sha256,generation_id);

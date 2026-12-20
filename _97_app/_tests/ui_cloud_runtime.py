@@ -80,6 +80,17 @@ def check(folder,url):
     except CloudError as error:assert error.status==400
     else:raise AssertionError('An incorrect checksum was registered')
     client.request('/api/cloud/sync',payload)
+    def staff_json(path,data=None):
+        headers={'Origin':url,'Cookie':login_cookie}
+        if data is not None:headers['Content-Type']='application/json'
+        request=Request(url+path,data=json.dumps(data).encode() if data is not None else None,headers=headers)
+        with urlopen(request,timeout=30) as response:return json.load(response)
+    indexed=staff_json('/api/collaboration/library/index',{})
+    assert indexed['indexed'] and indexed['count']==1
+    assert staff_json('/api/collaboration/library/index',{})['count']==0
+    assert staff_json('/api/site/storage')['categories']
+    inventory=staff_json('/api/site/storage-inventory?bucket=private')
+    assert inventory['groups'] and 'cursor' in inventory
     selection='/api/cloud/selection/generation'
     client.request(selection,{'status':'not_selected'})
     previous=client.request('/api/cloud/sync-state')['projects'][0]['selection_updated_at']

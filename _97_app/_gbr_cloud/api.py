@@ -312,6 +312,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
             if existing['size_bytes']!=size:raise Conflict('Immutable object size differs')
             return {'sha256':digest,'size':size,'reused':True}
         key='gbr/studio/objects/'+digest[:2]+'/'+digest
+        if await s.one('SELECT 1 FROM gbr_archive_retired WHERE key=?',(key,)):key='gbr/studio/objects/'+digest[:2]+'/'+digest+'-'+uuid.uuid4().hex
         mime=request.headers.get('content-type','application/octet-stream')
         await s.bucket.write_stream(key,request.stream(),size,digest,mime)
         return await s.register_object(digest,key,size,mime)
@@ -641,6 +642,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     app.include_router(source_router(studio,body))
     from .recording_archive import router as archive_router
     app.include_router(archive_router(studio,body))
+    from .archive_optimization import router as optimisation_router
+    app.include_router(optimisation_router(studio,body))
     from .hosted_generation import router as generation_router
     app.include_router(generation_router(studio,body))
     try:
@@ -670,6 +673,10 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if artifact:
             asset=await studio(request).one('SELECT 1 FROM gbr_cloud_assets WHERE id=? AND generation_id=?',(artifact,gid))
             if not asset:raise KeyError('Working audio does not belong to this recording')
+        if not artifact and not head['source_asset']:
+            from .recording_archive import archived_audio
+            archived=await archived_audio(studio(request),gid,request)
+            if archived is not None:return archived
         return await media(request,artifact or head['source_asset'])
     @app.get('/api/preparation/artifacts/{identifier}')
     async def artifact(identifier:str,request:Request):return await media(request,identifier)

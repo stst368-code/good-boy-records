@@ -160,6 +160,8 @@ async def stage_status(studio,gid):
     head=await studio.one('SELECT manifest_key FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
     if not head:
         raise KeyError('Recording not found')
+    if await studio.one("SELECT 1 FROM gbr_recording_opus x JOIN gbr_cloud_projects c USING(generation_id) WHERE x.generation_id=? AND c.source_asset=''",(gid,)):
+        return {'state':'compressed','has_worker':False}
     if head['manifest_key']:
         return {'state':'ready'}
     source=await studio.one('SELECT 1 FROM gbr_recording_sources WHERE generation_id=? LIMIT 1',(gid,))
@@ -171,6 +173,8 @@ async def stage_source(studio,gid):
     current=await stage_status(studio,gid)
     if current['state']=='ready':
         return current
+    if current['state']=='compressed':
+        raise Conflict('This is a compressed reference. Regenerate the original using Remix before Preparation.')
     from .recording_archive import restore_project
     if await restore_project(studio,gid):
         return {'state':'ready'}

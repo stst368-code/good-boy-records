@@ -8,4 +8,17 @@ app=create_app()
 class Default(asgi.entrypoint(app)):
     async def scheduled(self,controller):
         studio=CloudStudio(Database(self.env.DB),Objects(self.env.PRIVATE),Objects(self.env.PUBLIC))
+        from datetime import datetime,timezone
+        from _gbr_cloud.archive_optimization import schedule,cleanup
+        try:
+            from zoneinfo import ZoneInfo
+            local=datetime.now(ZoneInfo('Europe/London'))
+        except Exception:
+            local=datetime.now(timezone.utc)
+        try:
+            await schedule(studio,midnight=local.hour==0)
+            await cleanup(studio)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Archive scheduler failed; research publication continues')
         await publish(studio,only_changed=True)

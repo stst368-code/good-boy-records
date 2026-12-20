@@ -67,7 +67,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSiteTab:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review.close();generation.close();library.close();bench.close();prep?.close();historyEditor?.close();
@@ -102,7 +102,7 @@ function paintAccess(){
  q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
- for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
+ for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudSiteTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
  q('cloudStoryInputs').hidden=session.role!=='owner';
  const syncRepair=q('cloudSyncRepair');
@@ -218,6 +218,36 @@ q('cloudRosterTab').onclick=async()=>{
 };
 const research=initResearch({root:q('cloudResearch'),send,toast});
 q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');await research.open(session);}catch(error){toast(error.message);}};
+const site=q('cloudSite');
+site.innerHTML='<header class="library-heading"><h1>Site / Storage</h1><div class="actions"><button id="siteRefresh">Refresh</button><button id="siteScan">Scan R2 buckets</button><button id="siteOptimise">Queue eligible archives</button></div></header><div id="siteSummary" class="site-summary"></div><div class="site-grid"><section><h2>Registered media</h2><div id="siteCategories"></div></section><section><h2>Archive jobs</h2><div id="siteJobs"></div><p id="siteStatus" role="status"></p></section></div><section><h2>R2 object inventory</h2><p class="subtle">Includes unregistered objects, manifests and public media. Scan to calculate actual stored bytes.</p><div id="siteInventory" class="site-grid"></div></section><section><h2>Traffic</h2><p class="subtle">Cloudflare traffic analytics are not connected. Storage scans do not measure visits or bandwidth.</p></section>';
+const bytes=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1000?(n/1000).toFixed(1)+' KB':n+' B';
+function siteRow(container,label,count,size,total){const line=document.createElement('div');line.className='site-storage-row';const name=document.createElement('strong');name.textContent=label;const info=document.createElement('span');info.textContent=count+' objects · '+bytes(size);const meter=document.createElement('div');meter.className='site-meter';const fill=document.createElement('i');fill.style.width=(total?100*size/total:0)+'%';meter.append(fill);line.append(name,info,meter);container.append(line);}
+async function siteRefresh(){
+ const data=await send('/site/storage'),total=data.categories.reduce((sum,r)=>sum+Number(r.bytes||0),0);
+ q('siteSummary').replaceChildren();
+ for(const [label,value] of [['Registered storage',bytes(total)],['Opus references',data.archive.recordings],['Original bytes represented',bytes(data.archive.original_bytes)],['Opus stored bytes',bytes(data.archive.compressed_bytes)],['R2 bytes reclaimed',bytes(data.reclaimed_bytes)]]){
+  const tile=document.createElement('div');const caption=document.createElement('span');caption.textContent=label;const number=document.createElement('strong');number.textContent=value;tile.append(caption,number);q('siteSummary').append(tile);
+ }
+ q('siteCategories').replaceChildren();for(const r of data.categories)siteRow(q('siteCategories'),r.category,r.objects,r.bytes,total);
+ q('siteJobs').replaceChildren();for(const r of data.jobs){const line=document.createElement('p');line.textContent=r.state+' · '+r.count;q('siteJobs').append(line);}
+ if(!data.jobs.length)q('siteJobs').textContent='No archive jobs yet.';
+ for(const r of data.recent||[]){const line=document.createElement('div');line.className='site-job';const name=document.createElement('strong');name.textContent=r.title;const detail=document.createElement('span');detail.textContent=[r.state,r.worker,r.error].filter(Boolean).join(' · ');line.append(name,detail);q('siteJobs').append(line);}
+}
+let scanning=false;
+q('siteScan').onclick=async()=>{
+ if(scanning)return;scanning=true;q('siteScan').disabled=true;q('siteInventory').replaceChildren();
+ try{for(const bucket of ['private','public']){
+  const section=document.createElement('section');const heading=document.createElement('h3');heading.textContent=bucket==='private'?'Studio private bucket':'Public website bucket';section.append(heading);q('siteInventory').append(section);
+  let cursor='',groups={},pages=0;
+  do{q('siteStatus').textContent='Scanning '+bucket+' — '+(++pages)+' pages';const result=await send('/site/storage-inventory?bucket='+bucket+'&cursor='+encodeURIComponent(cursor));for(const [name,item] of Object.entries(result.groups)){const total=groups[name]??={bytes:0,objects:0};total.bytes+=item.bytes;total.objects+=item.objects;}const next=result.cursor;if(next&&next===cursor)throw Error('Inventory cursor did not advance');cursor=next||'';}while(cursor);
+  const total=Object.values(groups).reduce((sum,row)=>sum+row.bytes,0);heading.textContent+=' · '+bytes(total);
+  for(const [name,r] of Object.entries(groups).sort((a,b)=>b[1].bytes-a[1].bytes))siteRow(section,name,r.objects,r.bytes,total);
+ }q('siteStatus').textContent='R2 inventory complete.';}catch(e){q('siteStatus').textContent=e.message;}finally{scanning=false;q('siteScan').disabled=false;}
+};
+q('siteRefresh').onclick=()=>siteRefresh().catch(e=>toast(e.message));
+q('siteOptimise').onclick=async()=>{if(!confirm('Queue unprotected FLAC rejects eligible for Opus conversion? The verified originals will be retired only after conversion.'))return;try{const r=await send('/site/archive-optimisation',{});q('siteStatus').textContent=r.queued+' archive jobs queued';await siteRefresh();}catch(e){toast(e.message);}};
+q('cloudSiteTab').onclick=async()=>{try{if(!staff())return;view('cloudSiteTab');await siteRefresh();}catch(e){toast(e.message);}};
+
 q('cloudHistoryTab').onclick=async()=>{
  try {
   view('cloudHistoryTab');

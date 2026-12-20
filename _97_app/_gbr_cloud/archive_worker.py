@@ -49,11 +49,12 @@ def encode_original(path,destination,size):
     return (destination,'gzip') if destination.stat().st_size<size else (path,'original')
 
 
-def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None,rejected_only=False):
+def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None,rejected_only=False,opus=False):
+    if opus and not rejected_only:raise ValueError('Opus conversion requires --rejected-only')
     cutoff=datetime.now(timezone.utc)-timedelta(days=older_days)
     path=Path(database).resolve(strict=True)
-    result={'dry_run':client is None,'older_than_days':older_days,'rejected_only':rejected_only,'eligible_takes':0,'unavailable_takes':0,
-            'protected_in_cloud':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
+    result={'dry_run':client is None,'encoding':'opus-160k' if opus else 'lossless','older_than_days':older_days,'rejected_only':rejected_only,'eligible_takes':0,'unavailable_takes':0,
+            'protected_in_cloud':0,'non_flac_takes':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
             'archive_bytes':0,'sample_original_bytes':0,'sample_archive_bytes':0,'sample_restore_seconds':0.,
             'sample_count':0,'errors':[]}
     originals=set();stored=set();samples_remaining=samples
@@ -75,6 +76,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
             try:
                 source=source_entry(row,file,registered)
                 raw_size,checksum=source['size'],source['sha256']
+                if opus and file.suffix.casefold()!='.flac':result['non_flac_takes']+=1;continue
                 unique=checksum not in originals
                 originals.add(checksum);result['original_bytes']+=raw_size
                 if unique:
@@ -83,23 +85,46 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                 if client is not None:
                     indexed=client.request('/api/local-media/catalogue',{'takes':[source]})
                     if indexed['conflicts']:raise ValueError(indexed['conflicts'][0]['error'])
-                    url='/api/local-media/archive/'+gid
+                    url='/api/local-media/'+('opus/' if opus else 'archive/')+gid
                     status=client.request(url)
+                    if opus and not status['eligible'] and not status['archived']:
+                        decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
+                        if decision:
+                            client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
+                            status=client.request(url)
                     if status['archived']:
                         result['archived']+=1
                         continue
-                    if status['protected']:
+                    if (not status.get('eligible',False) if opus else status['protected']):
                         result['protected_in_cloud']+=1
                         continue
-                    encoded,encoding=encode_original(file,temporary/'original.gz',raw_size)
+                    if opus:
+                        from .client import digest as file_digest
+                        if file_digest(file)!=checksum:raise ValueError('Local FLAC bytes changed since indexing')
+                        from .opus_worker import encode_opus
+                        from _gbr_preparation.waveform import source_waveform
+                        encoded=temporary/'reference.opus';encoding='opus'
+                        actual=encode_opus(file,encoded,row['duration'])
+                        manifest=source_bundle(db,row,source,source_waveform(file,checksum))
+                        details={'original_sha256':checksum,'duration':actual}
+                    else:
+                        encoded,encoding=encode_original(file,temporary/'original.gz',raw_size)
+                        manifest=source_bundle(db,row,source);details={}
                     uploaded=client.upload(encoded)
-                    manifest=source_bundle(db,row,source)
-                    saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':encoding,'manifest':manifest})
+                    saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':encoding,'manifest':manifest,**details})
                     if not saved['archived'] or saved['original_sha256']!=checksum:
                         raise ValueError('Cloud Studio did not confirm this original')
                     result['archived']+=1
+                    print('Archived '+gid+' ('+str(saved['stored_bytes'])+' bytes)',flush=True)
                     if uploaded['sha256'] not in stored:
                         result['archive_bytes']+=saved['stored_bytes'];stored.add(uploaded['sha256'])
+                elif opus and unique and samples_remaining:
+                    from .opus_worker import encode_opus
+                    encoded=temporary/'sample.opus'
+                    encode_opus(file,encoded,row['duration'])
+                    result['sample_original_bytes']+=raw_size
+                    result['sample_archive_bytes']+=encoded.stat().st_size
+                    result['sample_count']+=1;samples_remaining-=1
                 elif unique and samples_remaining and file.suffix.casefold() in UNCOMPRESSED and raw_size<=MAX_GZIP_SOURCE:
                     encoded,encoding=encode_original(file,temporary/'sample.gz',raw_size)
                     raw_stream=gzip.open if encoding=='gzip' else open
@@ -116,5 +141,5 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                 result['errors'].append({'generation_id':gid,'error':str(error)})
     result['sample_restore_seconds']=round(result['sample_restore_seconds'],3)
     ratio=result['sample_archive_bytes']/result['sample_original_bytes'] if result['sample_original_bytes'] else 1
-    result['estimated_archive_bytes']=round(result['unique_original_bytes']-result['unique_compressible_bytes']*(1-ratio))
+    result['estimated_archive_bytes']=round(result['unique_original_bytes']*ratio) if opus else round(result['unique_original_bytes']-result['unique_compressible_bytes']*(1-ratio))
     return result

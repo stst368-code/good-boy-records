@@ -21,7 +21,8 @@ async def entry(studio,gid):
 
 
 async def archived_manifest(studio,gid):
-    row=await entry(studio,gid)
+    from .archive_optimization import opus_entry
+    row=await opus_entry(studio,gid) or await entry(studio,gid)
     return await get_json(studio.bucket,json.loads(row['manifest_key'])) if row else None
 
 
@@ -50,13 +51,15 @@ async def original_chunks(bucket,row):
 
 
 async def archived_audio(studio,gid,request):
-    row=await entry(studio,gid)
+    from .archive_optimization import opus_entry
+    compressed=await opus_entry(studio,gid)
+    row=compressed or await entry(studio,gid)
     if not row:return None
-    size=row['original_size'];header=request.headers.get('range')
+    size=row['size_bytes'] if compressed else row['original_size'];header=request.headers.get('range')
     try:start,end=range_bounds(header,size)
     except ValueError:return Response(status_code=416,headers={'Content-Range':f'bytes */{size}'})
     length=end-start+1;status=206 if header else 200
-    headers={'Accept-Ranges':'bytes','Content-Length':str(length),'ETag':'"'+row['original_sha256']+'"'}
+    headers={'Accept-Ranges':'bytes','Content-Length':str(length),'ETag':'"'+(row['object_sha256'] if compressed else row['original_sha256'])+'"'}
     if header:headers['Content-Range']=f'bytes {start}-{end}/{size}'
     if request.method=='HEAD':return Response(status_code=status,media_type=row['mime'],headers=headers)
 
@@ -69,7 +72,7 @@ async def archived_audio(studio,gid,request):
             if stop>end:break
             offset=stop
 
-    chunks=studio.bucket.chunks(row['key'],start,length) if row['encoding']=='original' else expanded_range()
+    chunks=studio.bucket.chunks(row['key'],start,length) if compressed or row['encoding']=='original' else expanded_range()
     return StreamingResponse(chunks,status_code=status,media_type=row['mime'],headers=headers)
 
 
@@ -107,7 +110,8 @@ def router(studio,body):
         host=paired(request);s=studio(request)
         source=await s.one('SELECT sha256 FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,host))
         if not source:raise HTTPException(404,'Register the original recording first')
-        row=await entry(s,gid)
+        from .archive_optimization import opus_entry
+        row=await opus_entry(s,gid) or await entry(s,gid)
         return {'archived':bool(row),'protected':bool(await protected(s,gid)),
                 'original_sha256':row['original_sha256'] if row else source['sha256'],
                 'stored_bytes':row['size_bytes'] if row else None}
@@ -123,7 +127,8 @@ def router(studio,body):
         encoding=value.get('encoding')
         if not isinstance(object_digest,str) or not HEX256.fullmatch(object_digest) or encoding not in ('original','gzip'):
             raise ValueError('Invalid archive object')
-        if existing:=await entry(s,gid):
+        from .archive_optimization import opus_entry
+        if existing:=await opus_entry(s,gid) or await entry(s,gid):
             if existing['original_sha256']!=raw_digest:raise Conflict('The archived original has a different checksum')
             return {'archived':True,'original_sha256':raw_digest,'stored_bytes':existing['size_bytes']}
         if await protected(s,gid):raise Conflict('This take is bookmarked or flagged for the label or publication')

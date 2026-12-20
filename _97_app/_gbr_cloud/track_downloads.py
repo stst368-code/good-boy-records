@@ -179,6 +179,12 @@ def cloud_routes(studio):
             is_original=row['id']==head['source_asset']
             items.append(asset(row['id'],title,'original' if is_original else row['kind'],row['mime'],row['size_bytes'],open_r2))
         if not any(item['kind']=='original' for item in items):
+            from .archive_optimization import opus_entry
+            compressed=await opus_entry(s,gid)
+            if compressed:
+                async def open_opus():return s.bucket.chunks(compressed['key'],0,compressed['size_bytes'])
+                items.append(asset('original',title,'original','audio/ogg',compressed['size_bytes'],open_opus,'reference.opus'))
+        if not any(item['kind']=='original' for item in items):
             # The review player may be using an identical R2 source linked to
             # another take. Downloads must resolve the same verified bytes.
             from .collaboration import review_source_copies

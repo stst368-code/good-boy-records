@@ -221,6 +221,7 @@ class CloudStudio:
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any'):
         from .review_ledger import FULL_RATING_SQL
         rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,identity.catalogue_title,identity.variant_key,identity.variant_name,identity.caption_root,identity.caption_style,
+            EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
             EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
@@ -244,10 +245,10 @@ class CloudStudio:
             if published and row['status']!='published':continue
             if not published and row['status']=='published':continue
             raw=row.pop('source_json');info=json.loads(raw) if raw else {};summary=info.get('recording') or {}
-            ready=bool(row.pop('manifest_key'))
+            ready=bool(row.pop('manifest_key')) and not row['compressed_archive']
             value={**row,**summary,'status':row['status'],'ready':ready,'completed':row['status']=='published','tasks':[], 'masters':[],'artworks':[]}
             if not ready:
-                value['yaml_error']='Waiting for the source computer to upload this recording and its preparation files'
+                value['yaml_error']='Compressed reference: use Remix to regenerate the FLAC' if row['compressed_archive'] else 'Waiting for the source computer to upload this recording and its preparation files'
                 value['promotion']={'status':'waiting for source upload'}
             value['bookmark_reviewers']=json.loads(row['bookmark_reviewers'])
             value['bookmarked']=bool(value.get('bookmarked') or value['bookmark_reviewers'])
@@ -305,6 +306,8 @@ class CloudStudio:
         return {'updated':True}
 
     async def enqueue(self,gid,kind,body,*,expected_revision=None):
+        if await self.one("SELECT 1 FROM gbr_recording_opus x JOIN gbr_cloud_projects c USING(generation_id) WHERE x.generation_id=? AND c.source_asset=''",(gid,)):
+            raise Conflict('This recording is a compressed reference. Regenerate or restore the original FLAC before processing.')
         head,manifest=await self.manifest(gid);project=await self.project(gid)
         revision=body.get('song_project_id') or project['revision_id']
         if revision!=project['revision_id'] or (expected_revision is not None and revision!=expected_revision):
@@ -636,6 +639,7 @@ class CloudStudio:
         return {'id':identifier}
 
     async def register_object(self,digest,key,size,mime):
+        if await self.one('SELECT 1 FROM gbr_archive_retired WHERE key=?',(key,)):raise Conflict('Retired object key; retry upload')
         await self.db.batch([('INSERT OR IGNORE INTO gbr_cloud_objects VALUES(?,?,?,?,?)',(digest,key,size,mime,now()))])
         return {'sha256':digest,'key':key,'size':size}
 
@@ -652,7 +656,7 @@ class CloudStudio:
             raise ValueError('Bookmark sync accepts private drafts only')
         allowed={r['name'] for r in await self.db.all("""SELECT name FROM sqlite_schema WHERE type='table'
             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name NOT LIKE 'gbr_desktop_%'
-            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name<>'_gbr_payload_refs'""")}
+            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name NOT LIKE 'gbr_archive_%' AND name NOT LIKE 'gbr_catalogue_%' AND name<>'_gbr_payload_refs'""")}
         pending_refs=[]
         for record in records:
             table=record['table']

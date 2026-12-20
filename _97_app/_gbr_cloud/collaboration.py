@@ -137,10 +137,11 @@ def router(studio,body,media):
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
         take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
             coalesce(identity.variant_key,'1') variant_key,identity.variant_name,identity.caption_id,identity.parent_exists,identity.variant_exists,p.updated_at publication_revision,
-            c.manifest_key<>'' AS source_ready,
-            EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) AS archived,
+            c.manifest_key<>'' AND NOT (c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)) AS source_ready,
+            EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS compressed_archive,
+            EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
-            WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) THEN 'archive'
+            WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) THEN 'archive'
             WHEN EXISTS(SELECT 1 FROM {R2_SOURCE_COPY}) THEN 'cloud_copy'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_sources r JOIN gbr_source_workers w USING(device_id)
                 JOIN gbr_cloud_devices d ON d.id=r.device_id

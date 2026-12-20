@@ -25,6 +25,18 @@ class Database:
 class Objects:
     def __init__(self,binding):self.binding=binding
     async def delete(self,key):await self.binding.delete(key)
+    async def inventory(self,cursor=''):
+        options={'limit':1000}
+        if cursor:options['cursor']=cursor
+        page=await self.binding.list(options)
+        groups={}
+        for obj in page.objects:
+            key=str(obj.key);parts=key.split('/')
+            prefix='/'.join(parts[:3]) if key.startswith('gbr/studio/') else '/'.join(parts[:2])
+            group=groups.setdefault(prefix or '(root)',{'objects':0,'bytes':0})
+            group['objects']+=1;group['bytes']+=int(obj.size)
+        return {'groups':groups,'cursor':str(page.cursor) if page.truncated else None}
+
     async def read(self,key,limit):
         value=await self.binding.get(key)
         if value is None:raise ValueError('Required cloud object is unavailable')

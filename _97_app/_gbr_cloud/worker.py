@@ -212,6 +212,20 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
         client.request('/api/cloud/heartbeat',values)
         task=client.request('/api/cloud/claim',{}).get('task') if not values['busy'] else None
         if not task:
+            # Archive work is secondary to ordinary processing. A failed
+            # archive must not stop an otherwise healthy Studio worker.
+            if not values['busy'] and values.get('tools',{}).get('FFmpeg') and values.get('tools',{}).get('FFprobe'):
+                from .opus_worker import run_once
+                archive_stop=threading.Event()
+                def report_archive():
+                    while not archive_stop.wait(8):
+                        try:client.request('/api/cloud/heartbeat',{**values,'busy':True})
+                        except (OSError,CloudError):pass
+                reporter=threading.Thread(target=report_archive,daemon=True);reporter.start()
+                try:run_once(client,Path(cache)/'archive')
+                except (OSError,ValueError,RuntimeError) as error:
+                    if not isinstance(error,CloudError) or error.status not in (403,404):print('Archive optimisation: '+str(error),file=sys.stderr,flush=True)
+                finally:archive_stop.set();reporter.join(timeout=2)
             if once:return
             stop.wait(3);continue
         heartbeat_stop=threading.Event()

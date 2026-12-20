@@ -1,0 +1,75 @@
+"""Real FFmpeg encoding, protected aliases, verified cloud retirement and local migration."""
+import shutil
+import subprocess
+import time
+from pathlib import Path
+import pytest
+from test_cloud import cloud, run
+from test_cloud_migration import make_clients, laptop_take, register, manifest, PASSWORD
+from _gbr_cloud.codec import sha
+from _gbr_cloud.opus_worker import encode_opus
+from _gbr_cloud.archive_optimization import schedule
+
+@pytest.fixture
+def media(tmp_path):
+    if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):pytest.skip('FFmpeg required')
+    source=tmp_path/'track.flac';target=tmp_path/'track.opus'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','anoisesrc=color=pink:sample_rate=48000:duration=10',
+                    '-ac','2',str(source)],check=True)
+    length=encode_opus(source,target,10)
+    return source.read_bytes(),target.read_bytes(),length
+
+def test_cloud_archive_preserves_metadata_and_checks_protection(tmp_path,media):
+    raw,opus,length=media
+    fixture=cloud.__wrapped__(tmp_path,audio_bytes=raw);core,payload=next(fixture)
+    try:
+        owner,host,second=make_clients(core)
+        with owner,host,second:
+            assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+            run(core.db.batch([("INSERT INTO gbr_cloud_review_takes VALUES('generation','1',0,'2025-01-01')",()),
+                ("UPDATE publishing_selection SET status='rejected',updated_at='2025-01-01' WHERE generation_id='generation'",())]))
+            run(schedule(core,midnight=True))
+            job=host.post('/api/archive-optimisation/claim',json={}).json()['task']
+            assert job['generation_id']=='generation'
+            assert host.get('/api/archive-optimisation/generation/source',headers={'X-GBR-Lease':job['lease']}).content==raw
+            digest=sha(opus)
+            assert host.put('/api/cloud/objects/'+digest,content=opus,headers={'Content-Type':'audio/ogg'}).status_code==200
+            value={'original_sha256':sha(raw),'object_sha256':digest,'duration':length,'lease':job['lease']}
+            url='/api/archive-optimisation/generation/complete'
+            # Another user's bookmark acquired during conversion protects original.
+            run(core.db.batch([("INSERT INTO gbr_cloud_review_queue(generation_id,username,bookmarked) VALUES('generation','esther',1)",())]))
+            assert host.post(url,json=value).status_code==409
+            assert 'source' in core.bucket.files
+            run(core.db.batch([("DELETE FROM gbr_cloud_review_queue WHERE username='esther'",())]))
+            res=host.post(url,json=value);assert res.status_code==200,res.text
+            assert res.json()['encoding']=='opus'
+            assert 'source' not in core.bucket.files
+            assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(sha(raw),)))
+            assert run(core.one("SELECT source_sha256 FROM gbr_cloud_projects WHERE generation_id='generation'"))['source_sha256']==sha(raw)
+            _,saved=run(core.manifest('generation'));assert saved['yaml']==payload['yaml']
+            response=owner.get('/api/collaboration/takes/generation/audio',headers={'Range':'bytes=0-31'})
+            assert response.status_code==206 and response.content==opus[:32]
+            assert response.headers['content-type']=='audio/ogg'
+            assert owner.get('/api/site/storage').json()['reclaimed_bytes']==len(raw)
+            assert owner.post('/api/collaboration/takes/generation/stage',json={}).status_code==409
+    finally:fixture.close()
+
+def test_local_opus_archive_never_uploads_original(cloud,media):
+    core,_=cloud;raw,opus,length=media
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        take={**laptop_take('legacy-flac'),'mime':'audio/flac','original_filename':'take.flac','sha256':sha(raw),'size':len(raw)}
+        register(host,take);gid=take['generation_id']
+        url='/api/local-media/opus/'+gid
+        assert not host.get(url).json()['eligible']
+        run(core.db.batch([("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES(?,'rejected','2025-01-01')",(gid,))]))
+        assert host.get(url).json()['eligible']
+        digest=sha(opus)
+        assert host.put('/api/cloud/objects/'+digest,content=opus,headers={'Content-Type':'audio/ogg'}).status_code==200
+        res=host.post(url,json={'original_sha256':sha(raw),'object_sha256':digest,'duration':length,'manifest':manifest(take)})
+        assert res.status_code==200,res.text
+        assert host.get(url).json()['archived']
+        assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(sha(raw),)))
+        assert owner.get('/api/collaboration/takes/'+gid+'/audio').content==opus
+        assert owner.get('/api/collaboration/takes/'+gid+'/waveform').status_code==200
