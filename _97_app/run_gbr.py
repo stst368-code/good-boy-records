@@ -41,7 +41,7 @@ def main(argv=None):
             migrate(ROOT)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             raise SystemExit(str(exc)) from exc
-    if (not argv or argv[0] not in COMMANDS or argv[0] in {'test-generation', 'cleanup-generations','cloud-sync','cloud-worker','cloud-generation-worker'} or argv[:2]==['cloud-agent','run']) and '--help' not in argv and '-h' not in argv:
+    if (not argv or argv[0] not in COMMANDS or argv[0] in {'test-generation', 'cleanup-generations','cloud-sync','cloud-worker','cloud-generation-worker'} or (argv[:1]==['cloud-agent'] and argv[1:2] in (['run'],['doctor']))) and '--help' not in argv and '-h' not in argv:
         from dependencies import bootstrap
         delegated = bootstrap(ROOT, argv)
         if delegated is not None:

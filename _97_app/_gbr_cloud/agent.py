@@ -34,6 +34,11 @@ def run(config,cache,*,stop=None):
         local_defaults=dict(settings)
         guard=threading.Lock()
         error=None
+        detected_address=None
+        def discover_music():
+            nonlocal detected_address
+            detected_address=discover(current()['comfy_url'])
+            return detected_address
         def config_loop():
             nonlocal settings,error
             while not stop.is_set():
@@ -49,7 +54,7 @@ def run(config,cache,*,stop=None):
         def music_loop():
             while not stop.is_set():
                 try:
-                    generation_worker.run(config,cache/'cloud-generation',discover=lambda:discover(current()['comfy_url']),
+                    generation_worker.run(config,cache/'cloud-generation',discover=discover_music,
                                           stop=stop,respect_local_queue=True,enabled=lambda:current()['music'])
                 except (OSError,ValueError,RuntimeError) as exc:LOG.warning('Music worker: %s',exc)
                 stop.wait(5)
@@ -57,7 +62,9 @@ def run(config,cache,*,stop=None):
             while not stop.is_set():
                 prefs=current()
                 try:
-                    address=discover(prefs['comfy_url']) if prefs['processing'] else None
+                    # Processing does not depend on ComfyUI discovery: a dead
+                    # music endpoint must not delay the alignment heartbeat.
+                    address=prefs['comfy_url'] or detected_address
                     if prefs['processing']:
                         worker.run(config,cache/'cloud-media',alignment=prefs['alignment'],comfy=address,
                                    once=True,stop=stop,fallback_only=prefs['fallback_only'],agent_mode='standalone')
@@ -85,6 +92,30 @@ def run(config,cache,*,stop=None):
         finally:
             stop.set()
             for thread in threads:thread.join(timeout=10)
+
+
+def doctor(config,cache):
+    """Inspect the paired agent without claiming jobs or exposing credentials."""
+    from . import worker
+    generation_worker_modules()
+    config=Path(config);directory=Path(cache)/'cloud-media'
+    if not config.is_file():raise ValueError('This machine is not paired. Pair in Studio Workers first.')
+    local=json.loads(config.read_text(encoding='utf-8'))
+    report=Client.load(config).request('/api/cloud/agent-settings')
+    prefs=validate(report['settings']) if report['revision'] else {**DEFAULTS,'comfy_url':local.get('comfy_url') or ''}
+    directory.mkdir(parents=True,exist_ok=True)
+    address=discover(prefs['comfy_url'])
+    profile=worker.capabilities(directory,prefs['alignment'],address,prefs['fallback_only'])
+    chosen=worker.alignment_python()
+    print(json.dumps({'paired':True,'name':local.get('name'),'device_id':local.get('id'),
+        'standalone_worker':bool(local.get('standalone_worker')),'settings':prefs,
+        'comfy_reachable':bool(address and reachable_local_comfy(address)),
+        'comfy_endpoint':address,'alignment_python':str(chosen) if chosen else None,
+        'processing':profile,'effective_processing_capabilities':profile['capabilities'] if prefs['processing'] else []},
+        indent=2,ensure_ascii=False))
+    if not chosen:print('Alignment runtime missing. Run python _97_app/run_gbr.py setup-processing.')
+    if not local.get('standalone_worker'):print('Standalone worker is not enabled. Close Desktop Studio, install and start cloud-agent.')
+    if not prefs['processing'] or not prefs['alignment']:print('Enable processing and alignment in Studio Workers → Configure ComfyUI & tasks.')
 
 
 def mark_standalone(config,enabled):

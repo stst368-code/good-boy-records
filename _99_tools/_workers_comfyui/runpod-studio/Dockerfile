@@ -13,6 +13,8 @@ COPY _03_review/_generation_review/_review/ _03_review/_generation_review/_revie
 COPY _04_preparation/_gbr_preparation/ _04_preparation/_gbr_preparation/
 COPY _98_database/_gbr_database/ _98_database/_gbr_database/
 COPY _99_tools/_workers_infdit/_gbr_worker/ _99_tools/_workers_infdit/_gbr_worker/
+COPY _99_tools/_workers_processing/ _99_tools/_workers_processing/
+RUN PIP_NO_CACHE_DIR=1 python _99_tools/_workers_processing/setup_worker.py --cuda cu128
 COPY _99_tools/_workers_comfyui/ _99_tools/_workers_comfyui/
 ENV PYTHONPATH=/opt/gbr:/opt/gbr/_97_app:/opt/gbr/_04_preparation:/opt/gbr/_98_database
 ARG BAKE_MODELS=false

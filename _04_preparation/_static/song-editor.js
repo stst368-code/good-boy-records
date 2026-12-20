@@ -1,3 +1,4 @@
+import {planLyricConfiguration} from './lyric-configuration.js';
 import {uid,clone,size,spans,duration,sounds,words,warp,split,insertGap,gesture,duplicate,remove,move,cutRange,setJoinFade,sourceRanges,addVocalCuts,restoreVocalCut,projectedVocalCuts} from './song-model.js';
 import {createSongPreview} from './song-preview.js';
 import {createLightPreview,timelineCues,waveformFade} from './song-light-preview.js';
@@ -496,6 +497,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
       <button type="button" data-object="lineSplit">Break before selection</button><button type="button" data-object="lineJoin">Join previous line</button>
       <button type="button" data-object="lineSplitAfter">Break after selection</button><button type="button" data-object="lineJoinNext">Join next line</button><button type="button" data-object="muteWords">Remove vocal audio</button>
       <button id="songWordLight" type="button" data-object="wordLight" ${selectedCueWord()?'':'disabled'}>Add light cue for word</button>
+      <button type="button" data-object="applyConfiguration">Apply configuration to all</button>
      </div>
      <label>Language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label>
     </fieldset>
@@ -522,6 +524,13 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    const cue=document.lighting.cues[selected.id];if(!cue){selected=null;return inspect();}q('songInspectorTitle').textContent='Light cue';
    const at=cue.segment_id?(spans(document).find(s=>s.id===cue.segment_id)?.at||0)+cue.offset:cue.at;
    panel.innerHTML=`<label>Name<input data-key="label" value="${esc(cue.label)}"></label><div class="song-fields">${input('Timeline start / s','at',at,0,duration(document))+input('Length / s','duration',cue.duration,.01,120)+input('Whole-sky intensity','boost',cue.boost,0,3,.1)}</div><button data-object="removeLight" class="secondary">Remove cue</button>`;
+   const pattern=cue.pattern||{mode:'bloom',rate:1,direction:'clockwise',width:.25,trail:true,fill:false};
+   panel.insertAdjacentHTML('beforeend',`<fieldset><legend>Light pattern</legend><div class="song-fields"><label>Mode<select data-pattern="mode">${Object.entries({bloom:'Whole galaxy',strobe:'Strobe',random:'Random stars',loop:'Orbit / chase'}).map(([k,v])=>`<option value="${k}" ${pattern.mode===k?'selected':''}>${v}</option>`).join('')}</select></label>
+   ${pattern.mode!=='bloom'?input('Cycles / second','pattern_rate',pattern.rate,.1,2,.1):''}
+   ${['random','loop'].includes(pattern.mode)?input(pattern.mode==='loop'?'Chase width (fraction)':'Star density (fraction)','pattern_width',pattern.width,.05,1,.05):''}
+   ${pattern.mode==='loop'?'<label>Direction<select data-pattern="direction"><option value="clockwise" '+(pattern.direction==='clockwise'?'selected':'')+'>Clockwise</option><option value="counterclockwise" '+(pattern.direction==='counterclockwise'?'selected':'')+'>Counterclockwise</option></select></label>':''}</div>
+   ${['loop','random'].includes(pattern.mode)?`<label class="prep-checkbox"><input type="checkbox" data-pattern="trail" ${pattern.trail?'checked':''}>Soft trail / fade</label>`:''}
+   ${pattern.mode==='loop'?`<label class="prep-checkbox"><input type="checkbox" data-pattern="fill" ${pattern.fill?'checked':''}>Keep stars illuminated after sweep</label>`:''}</fieldset>`);
    const fade=cue.fade||defaultFade(cue);
    panel.insertAdjacentHTML('beforeend',`<fieldset><legend>Fade</legend>
     <label class="prep-checkbox"><input type="checkbox" data-fade="enabled" ${cue.fade?'checked':''}>Custom fade</label>
@@ -573,6 +582,13 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   }
   if(selected?.kind==='word'&&field.hasAttribute('data-part-weight')){
    mutate(()=>{const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id);setPartShare(word,Number(field.dataset.partWeight),Number(field.value));document.approved=false;});return;
+  }
+  if(selected?.kind==='light'&&(field.dataset.pattern||key?.startsWith('pattern_'))){
+   mutate(()=>{const cue=document.lighting.cues[selected.id],property=field.dataset.pattern||key.slice(8);
+    cue.pattern||={mode:'bloom',rate:1,direction:'clockwise',width:.25,trail:true,fill:false};
+    if(field.type==='number'&&(!field.checkValidity()||!Number.isFinite(field.valueAsNumber)))throw Error('Enter a value inside the displayed range');
+    cue.pattern[property]=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;
+   });return;
   }
   if(selected?.kind==='light'&&(field.dataset.fade||key?.startsWith('fade_'))){
    const index=selected.id,property=field.dataset.fade||key.slice(5);
@@ -738,6 +754,13 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
 
   const action=event.target.closest('[data-object]')?.dataset.object;if(!action||!selected)return;
   if(action==='muteWords'){await requestVocalCuts(selectedWords(document,wordIds()).map(w=>({start:w.start,end:w.end,word_ids:[w.id]})));return;}
+  if(action==='applyConfiguration'){
+   if(pendingWordField()&&!submitWordField(wordField()))return;
+   const plan=planLyricConfiguration(document,wordIds(),selected.id);
+   if(!plan.count&&!plan.occurrences){toast('No other matching word or phrase.');return;}
+   if(!confirm('Apply splits, emphasis and lighting to '+Math.max(plan.count,plan.occurrences)+' matching occurrences? Existing contained light cues will be replaced. Word timing stays unchanged.'))return;
+   mutate(()=>{plan.apply();});toast('Configuration applied · undo available');return;
+  }
   if(action==='wordLight'){
    const word=selectedCueWord();
    if(word)mutate(()=>addLightCue(word.start,Math.max(.01,word.end-word.start)));

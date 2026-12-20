@@ -150,6 +150,19 @@ def validate_light_fade(value,length):
     return result
 
 
+def validate_light_pattern(value):
+    if not isinstance(value,dict) or set(value)-{'mode','rate','direction','width','trail','fill'}:
+        raise ValueError('Invalid light pattern')
+    mode=value.get('mode','bloom')
+    direction=value.get('direction','clockwise')
+    if mode not in ('bloom','strobe','random','loop') or direction not in ('clockwise','counterclockwise'):
+        raise ValueError('Invalid light pattern mode or direction')
+    fill=value.get('fill',False);trail=value.get('trail',True)
+    if type(fill) is not bool or type(trail) is not bool:raise ValueError('Invalid light pattern switches')
+    return {'mode':mode,'direction':direction,'rate':number(value.get('rate',1),.1,2,'light pattern rate'),
+            'width':number(value.get('width',.25),.05,1,'light pattern width'),'trail':trail,'fill':fill}
+
+
 def lighting(data, features):
     sensitivity=number(data.get('sensitivity',1),.25,3,'light sensitivity')
     duration=features['duration'];sections=[]
@@ -161,6 +174,7 @@ def lighting(data, features):
         label=section.get('label','')
         if not isinstance(label,str) or len(label)>200:raise ValueError('Invalid section label')
         sections.append({'start':start,'end':end,'boost':number(section.get('boost',1),0,3,'section boost'),'label':label})
+        if section.get('pattern') is not None:sections[-1]['pattern']=validate_light_pattern(section['pattern'])
         if section.get('fade'):
             sections[-1]['fade']=validate_light_fade(section['fade'],end-start)
     if len(sections)>200:raise ValueError('At most 200 light sections per recording')

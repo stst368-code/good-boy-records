@@ -19,10 +19,19 @@ ROOT=Path(__file__).resolve().parents[2]
 _speed=None
 
 
+@lru_cache(maxsize=8)
+def _alignment_probe(candidate,period):
+    try:
+        result=subprocess.run([str(candidate),'-c',"import importlib.util,sys; sys.exit(0 if all(importlib.util.find_spec(n) for n in ('torch','demucs','whisperx')) else 1)"],capture_output=True,timeout=8)
+        return result.returncode==0
+    except (OSError,subprocess.SubprocessError):return False
+
+
 def alignment_python():
-    candidates=[ROOT/'_99_tools/_workers_processing/.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')]
+    configured=os.environ.get('GBR_ALIGNMENT_PYTHON')
+    candidates=([Path(configured)] if configured else [])+[ROOT/'_99_tools/_workers_processing/.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')]
     for candidate in candidates:
-        if candidate.is_file():return candidate
+        if candidate.is_file() and _alignment_probe(candidate,int(time.monotonic()//60)):return candidate
     if all(importlib.util.find_spec(n) for n in ['torch','demucs','whisperx']):return Path(sys.executable)
     return None
 
@@ -105,7 +114,7 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
             **({'tempo_render_version':RELEASE_TEMPO_VERSION} if audio else {})}
 
 
-def execute(client,task,cache,stop=None,comfy=None):
+def execute(client,task,cache,stop=None,comfy=None,*,gpu_alignment=False):
     stop=stop or threading.Event();directory=Path(cache);directory.mkdir(parents=True,exist_ok=True)
     assets={a['id']:a for a in task['assets']}
     source_id=task['source_asset'];source=client.download(assets[source_id],directory)
@@ -117,7 +126,7 @@ def execute(client,task,cache,stop=None,comfy=None):
     if not advice['eligible']:raise ValueError('; '.join(advice['reasons']))
     recipe={**task['recipe'],'clips':{}}
     stems={}
-    for identifier in {s['clip_id'] for s in project['sounds']}:
+    for identifier in ({s['clip_id'] for s in project['sounds']} if task['kind']!='lyric_alignment' else []):
         asset=assets.get(identifier)
         if not asset:raise ValueError('A sound clip is unavailable')
         path=client.download(asset,directory)
@@ -131,7 +140,7 @@ def execute(client,task,cache,stop=None,comfy=None):
         if not 0<info.duration<=120.001:raise ValueError('Sound clip is outside its allowed duration')
         from .client import digest
         recipe['clips'][identifier]={'path':str(path),'sha256':digest(path),'duration':info.duration}
-    if project.get('stem_task_id'):
+    if project.get('stem_task_id') and task['kind']!='lyric_alignment':
         for kind,label in [('stem_vocals','vocals'),('stem_accompaniment','accompaniment')]:
             asset=next((a for a in assets.values() if a['kind']==kind and json.loads(a['metadata_json']).get('processing_task_id')==project['stem_task_id']),None)
             if not asset:raise ValueError('A selected stem has not finished uploading')
@@ -147,8 +156,14 @@ def execute(client,task,cache,stop=None,comfy=None):
             request['recipe']={**recipe,'words':project['words'],'language':project['language']}
             script=ROOT/'_99_tools/_workers_processing/alignment.py'
             interpreter=str(alignment_python() or sys.executable)
-            # Cloud preparation uses CPU alignment so a paired desktop may keep diffusing.
-            request['_device']='cpu'
+            # The hosted queues hold mutually exclusive leases. Dedicated pods
+            # can free cached diffusion weights and use CUDA for alignment.
+            request['_device']='auto' if gpu_alignment else 'cpu'
+            if gpu_alignment and comfy:
+                from urllib.request import Request
+                with urlopen(Request(comfy.rstrip('/')+'/free',data=b'{"unload_models":true,"free_memory":true}',headers={'Content-Type':'application/json'}),timeout=15) as reply:
+                    reply.read()
+                stop.wait(2)
         elif task['kind'].startswith('video_'):
             from .native_video import execute as render_video
             result=render_video(client,task,assets,folder,directory,stop,comfy)
@@ -160,6 +175,8 @@ def execute(client,task,cache,stop=None,comfy=None):
             return upload_result(client,task,result,folder,started)
         else:script=ROOT/'_99_tools/_workers_processing/worker.py'
         environment=os.environ.copy();environment.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
+        if gpu_alignment and (libraries:=environment.get('GBR_ALIGNMENT_LD_LIBRARY_PATH')):
+            environment['LD_LIBRARY_PATH']=libraries+os.pathsep+environment.get('LD_LIBRARY_PATH','')
         with (folder/'stdout.json').open('w+b') as stdout,(folder/'stderr.log').open('w+b') as stderr:
             environment['PYTHONPATH']=os.pathsep.join([str(ROOT),str(ROOT/'_04_preparation'),environment.get('PYTHONPATH','')])
             process=subprocess.Popen([interpreter,str(script)],stdin=subprocess.PIPE,stdout=stdout,stderr=stderr,env=environment)
@@ -201,12 +218,14 @@ def upload_result(client,task,result,folder,started):
     return client.request('/api/cloud/tasks/'+task['id']+'/complete',payload)
 
 
-def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None,agent_mode=None):
+def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None,agent_mode=None,alignment_only=False,gpu_alignment=False):
     stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
     client=Client.load(config)
     comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
     while not stop.is_set():
         values=capabilities(cache,alignment,comfy,fallback_only)
+        values['tools']['GPU alignment']=bool(gpu_alignment and 'lyric_alignment' in values['capabilities'])
+        if alignment_only:values['capabilities']=[cap for cap in values['capabilities'] if cap=='lyric_alignment']
         values['busy']=bool(externally_busy and externally_busy())
         if agent_mode:values['agent_mode']=agent_mode
         client.request('/api/cloud/heartbeat',values)
@@ -214,7 +233,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
         if not task:
             # Archive work is secondary to ordinary processing. A failed
             # archive must not stop an otherwise healthy Studio worker.
-            if not values['busy'] and values.get('tools',{}).get('FFmpeg') and values.get('tools',{}).get('FFprobe'):
+            if not alignment_only and not values['busy'] and values.get('tools',{}).get('FFmpeg') and values.get('tools',{}).get('FFprobe'):
                 from .opus_worker import run_once
                 archive_stop=threading.Event()
                 def report_archive():
@@ -232,13 +251,14 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
         def heartbeat():
             while not heartbeat_stop.wait(8):
                 try:
-                    client.request('/api/cloud/heartbeat',{**capabilities(cache,alignment,comfy,fallback_only),'busy':True,**({'agent_mode':agent_mode} if agent_mode else {})})
+                    client.request('/api/cloud/heartbeat',{**values,'busy':True,**({'agent_mode':agent_mode} if agent_mode else {})})
                     client.request('/api/cloud/tasks/'+task['id']+'/progress',{'lease':task['lease'],'progress':{}})
                 except (OSError,CloudError):pass
         reporter=threading.Thread(target=heartbeat,daemon=True);reporter.start()
         try:
             print('Processing '+task['kind']+' · '+task['generation_id'][:12],flush=True)
-            execute(client,task,cache,stop,comfy)
+            if gpu_alignment:execute(client,task,cache,stop,comfy,gpu_alignment=True)
+            else:execute(client,task,cache,stop,comfy)
             print('Completed and verified upload.',flush=True)
         except (OSError,ValueError,RuntimeError) as error:
             if not stop.is_set():

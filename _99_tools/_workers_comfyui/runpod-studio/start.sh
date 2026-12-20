@@ -7,6 +7,8 @@ dir="$(dirname "$0")"
 work="${RP_WORKSPACE:-/workspace}/gbr-studio"
 mkdir -p "$work/pods/$RUNPOD_POD_ID"
 export GBR_DEVICE_PATH="$work/pods/$RUNPOD_POD_ID/device.json"
+export HF_HOME="$work/alignment-models/huggingface"
+export TORCH_HOME="$work/alignment-models/torch"
 export GBR_CACHE_PATH="$work/pods/$RUNPOD_POD_ID/cache"
 models=/opt/ComfyUI/models
 if [[ ! -f "$models/diffusion_models/minimax_music3_dit_fp32.safetensors" ]]; then
@@ -23,6 +25,7 @@ for i in $(seq 1 180); do
   sleep 2
 done
 curl -fsS http://127.0.0.1:8188/system_stats >/dev/null
-python "$dir/agent.py" &
+alignment_libs="$(find /opt/gbr/_99_tools/_workers_processing/.venv -path '*/nvidia/*/lib' -type d -print | paste -sd: -)"
+GBR_ALIGNMENT_LD_LIBRARY_PATH="$alignment_libs" python "$dir/agent.py" &
 agent=$!
 wait -n "$comfy" "$agent"

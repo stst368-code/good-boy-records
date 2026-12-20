@@ -85,6 +85,8 @@ def compute_factor(device, capability='audio_render'):
     speed=device.get('audio_realtime_factor') or 0
     cores=device.get('cpu_cores') or 0
     ram=(device.get('ram_total_bytes') or 0)/GIB
+    if capability=='lyric_alignment':
+        return (((device.get('gpu') or {}).get('vram_bytes') or 0)/GIB*4 if device.get('tools',{}).get('GPU alignment') else 0)+cores+ram/16
     if capability=='video_generate':
         return ((device.get('gpu') or {}).get('vram_bytes') or 0)/GIB*4+cores/4+speed/8
     if capability=='audio_render' and speed:

@@ -249,10 +249,11 @@ def main(command,arguments):
         print(json.dumps(result));return 0
     if command=='cloud-agent':
         parser=argparse.ArgumentParser(description='Standalone Studio worker; no desktop UI or local database needed.')
-        parser.add_argument('action',choices=['run','install','start','stop','status','uninstall'])
+        parser.add_argument('action',choices=['run','install','start','stop','status','uninstall','doctor'])
         args=parser.parse_args(arguments)
-        from _gbr_cloud.agent import foreground,windows_task
+        from _gbr_cloud.agent import foreground,windows_task,doctor
         if args.action=='run':foreground(DEVICE,RUNTIME)
+        elif args.action=='doctor':doctor(DEVICE,RUNTIME)
         else:windows_task(args.action,ROOT,DEVICE)
         return 0
     if command=='cloud-worker':

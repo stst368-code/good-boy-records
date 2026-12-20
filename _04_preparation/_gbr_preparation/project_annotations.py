@@ -51,6 +51,7 @@ def annotations(project,source_sha,revision,features,final_duration):
         left=clock.output(at)
         if end<=left:continue
         section={'start':left,'end':end,'boost':cue['boost'],'label':cue['label']}
+        if cue.get('pattern'):section['pattern']=cue['pattern']
         if cue.get('fade'):
             fade=cue['fade']
             fade_at=min(end,clock.output(at+fade['start']))

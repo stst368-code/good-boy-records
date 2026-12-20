@@ -692,3 +692,31 @@ def test_library_index_skips_existing_and_tolerates_legacy_json(cloud):
         assert run(core.one("SELECT song_key FROM gbr_cloud_review_takes WHERE generation_id='generation'"))['song_key']=='local-song'
         assert owner.post('/api/collaboration/library/index',json={}).json()['count']==0
         assert owner.get('/api/collaboration/takes?library=true').status_code==200
+
+
+def test_pod_alignment_claim_and_asset_scope(cloud):
+    from test_cloud import save
+    core,_=cloud
+    owner,_,_=make_clients(core)
+    revision=save(core)['revision_id']
+    queued=run(core.enqueue('generation','lyric_alignment',{'song_project_id':revision}))
+    preview=run(core.enqueue('generation','mix_preview',{'song_project_id':revision}))
+    with owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        token=owner.post('/api/cloud/admin/runpod-token',json={}).json()['token']
+        with TestClient(create_app(core.db,core.bucket,secret='test-secret',password=password_hash(PASSWORD)),base_url=ORIGIN) as pod:
+            credential=pod.post('/api/cloud/runpod/enrol',json={'pod_id':'alignment-pod','token':token}).json()
+            pod.headers['Authorization']='Bearer '+credential['token']
+            asset=run(core.one("SELECT source_asset FROM gbr_cloud_projects WHERE generation_id='generation'"))['source_asset']
+            assert pod.get('/api/preparation/artifacts/'+asset).status_code==403
+            beat={'capabilities':['lyric_alignment','audio_render'],'memory_available_bytes':32*2**30,'scratch_available_bytes':32*2**30,
+                  'gpu':{'name':'A40','vram_bytes':48*2**30},'tools':{'GPU alignment':True}}
+            assert pod.post('/api/cloud/heartbeat',json=beat).is_success
+            task=pod.post('/api/cloud/claim',json={}).json()['task']
+            assert task['id']==queued['id']
+            assert pod.get('/api/preparation/artifacts/'+asset).is_success
+            assert pod.post('/api/cloud/tasks/'+task['id']+'/fail',json={'lease':task['lease'],'error':'test'}).is_success
+            assert pod.get('/api/preparation/artifacts/'+asset).status_code==403
+            assert pod.post('/api/cloud/claim',json={}).json()['task'] is None
+            assert run(core.task(preview['id']))['status']=='waiting'
+            assert pod.get('/api/cloud/devices').status_code==403

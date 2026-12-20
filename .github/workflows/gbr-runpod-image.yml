@@ -6,6 +6,7 @@ on:
     paths:
       - '_99_tools/_workers_comfyui/**'
       - '_99_tools/_workers_infdit/_gbr_worker/**'
+      - '_99_tools/_workers_processing/**'
       - '_97_app/_gbr_cloud/**'
       - '_02_generation/_gbr_generation/**'
       - '_03_review/_generation_review/_review/**'

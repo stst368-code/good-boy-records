@@ -5403,7 +5403,7 @@ async function loadPlaybackVisuals(t){
 function playbackPeakState(){
   const events=activePlaybackVisuals?.dance?.events,now=Number(audio.currentTime)||0;
   return {available:Array.isArray(events),...GBRLighting.automaticAt(events,now),
-    manualDrive:GBRLighting.manualAt(GBRLighting.manualCues(activePlaybackVisuals),now)};
+    manualDrive:GBRLighting.manualAt(GBRLighting.manualCues(activePlaybackVisuals),now),manualPatterns:GBRLighting.activePatterns(GBRLighting.manualCues(activePlaybackVisuals),now,reducedStars.matches)};
 }
 function bpmOf(t){
   const direct=[t?.bpm,t?.tempo,t?.audio?.bpm,t?.metadata?.bpm,t?.parameters?.bpm,t?.global_metadata?.bpm,t?.genre?.bpm];
@@ -5436,7 +5436,7 @@ function musicVisualState(t){
   const fallbackPulse=Math.max(beatPulse,subPulse*.72),fallbackProgress=Math.max(.08,Math.min(1,beat/.30));
   const peakMoment=testMode?1:(peak.available?peak.drive:fallbackGate*(.32+.68*fallbackPulse));
   const peakProgress=testMode?1:(peak.available?peak.progress:fallbackProgress);
-  return{level,high,bpm,beatClock,beat,beatPulse,subPulse,tempo,intensity,peakMoment,peakProgress,peakAnalysed:peak.available,manualDrive:power&&albumLightEnabled&&!audio.paused?peak.manualDrive:0}
+  return{level,high,bpm,beatClock,beat,beatPulse,subPulse,tempo,intensity,peakMoment,peakProgress,peakAnalysed:peak.available,manualDrive:power&&albumLightEnabled&&!audio.paused?peak.manualDrive:0,manualPatterns:power&&albumLightEnabled&&!audio.paused?peak.manualPatterns:[]}
 }
 function fmt(v){if(!Number.isFinite(v))return'0:00';const m=Math.floor(v/60),s=Math.floor(v%60);return`${m}:${String(s).padStart(2,'0')}`}
 function clickSound(kind='button'){
@@ -7471,7 +7471,7 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
   if(!starCtx||!ui.starCanvas)return;starCtx.clearRect(0,0,w,h);
   const visualLamp=testMode?1:(albumLightEnabled?lamp:0),darkness=Math.pow(Math.max(0,1-visualLamp),2.75),reveal=.010+.990*darkness;
   const beatClock=Number.isFinite(music.beatClock)?music.beatClock:0;
-  const manual=Math.max(0,Math.min(1,music.manualDrive||0)),reduced=reducedStars.matches;
+  const reduced=reducedStars.matches;
   const {zoom}=camera,xOffset=w/2-camera.x*zoom,yOffset=h/2-camera.y*zoom;
   for(const st of stars){
     const x=st.x*zoom+xOffset,y=st.y*zoom+yOffset;
@@ -7500,6 +7500,7 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
     const fancy=scheduled*audioDrive*(st.twinkleGain||1)+.28*(music.peakMoment||0);
     const gasFieldDrive=st.field?visualLamp:1;const alpha=st.a*ambient*reveal*gasFieldDrive*(1+fancy*(st.field?1.7:2.65));
     const baseRadius=st.r*(1+fancy*(st.field?.48:.78));
+    const manual=GBRLighting.starAt(music.manualPatterns||[],Math.atan2(st.y-world.h/2,st.x-world.w/2)/(2*Math.PI),st.x*0.137+st.y*0.731);
     const radius=baseRadius*(1+manual*(reduced?.3:1.5));
     // Full-field cue: every visible star blooms independently of its beat offset.
     const cueAlpha=manual*(reduced?.4:.84);

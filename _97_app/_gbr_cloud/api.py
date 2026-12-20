@@ -94,9 +94,12 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
                     permitted=(path in ('/api/cloud-generation/claim','/api/cloud-generation/inventory') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud-generation/jobs/[a-f0-9]+/(progress|complete|fail)',path) and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/objects/[a-f0-9]{64}',path) and request.method in ('GET','PUT')
+                        or path in ('/api/cloud/heartbeat','/api/cloud/claim') and request.method=='POST'
+                        or re.fullmatch(r'/api/cloud/tasks/[a-zA-Z0-9_-]+/(progress|complete|fail)',path) and request.method=='POST'
+                        or re.fullmatch(r'/api/preparation/artifacts/[a-zA-Z0-9_-]+',path) and request.method=='GET'
                         or path=='/api/cloud/uploads' and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/uploads/[a-f0-9]+/(?:[0-9]+|complete)',path) and request.method in ('PUT','POST'))
-                    if not permitted:return JSONResponse({'detail':'Dedicated music worker credential'},status_code=403)
+                    if not permitted:return JSONResponse({'detail':'Dedicated RunPod worker credential'},status_code=403)
 
         cookie=request.cookies.get(COOKIE,'')
         claims=session_claims(cookie,key) if cookie else None
@@ -383,7 +386,10 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.post('/api/cloud/heartbeat')
     async def heartbeat(request:Request):
         if not request.state.device:raise HTTPException(403,'Use a paired machine')
-        return await studio(request).heartbeat(request.state.device,await body(request))
+        s=studio(request);value=await body(request)
+        if await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(request.state.device,)):
+            value['capabilities']=[cap for cap in value.get('capabilities',[]) if cap=='lyric_alignment']
+        return await s.heartbeat(request.state.device,value)
 
     @app.post('/api/cloud/claim')
     async def claim(request:Request):
@@ -618,6 +624,12 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         s=studio(request)
         asset=await s.one('SELECT a.*,o.key,o.mime,o.size_bytes FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE a.id=?',(identifier,))
         if not asset:raise KeyError('Asset has not finished uploading')
+        device=request.state.device
+        if device and await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(device,)):
+            if not await s.one("""SELECT 1 FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id
+                WHERE d.worker_id=? AND d.lease_until>? AND t.status='running' AND t.kind='lyric_alignment'
+                AND t.generation_id=?""",(device,time.time(),asset['generation_id'])):
+                raise HTTPException(403,'This pod has no active alignment lease for this recording')
         start=0;end=asset['size_bytes']-1;status=200
         header=request.headers.get('range')
         if header:

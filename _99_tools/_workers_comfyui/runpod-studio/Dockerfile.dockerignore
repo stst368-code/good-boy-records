@@ -21,6 +21,9 @@
 !_99_tools/_workers_infdit/
 !_99_tools/_workers_infdit/_gbr_worker/
 !_99_tools/_workers_infdit/_gbr_worker/**
+!_99_tools/_workers_processing/
+!_99_tools/_workers_processing/*.py
+!_99_tools/_workers_processing/requirements.txt
 !_99_tools/_workers_comfyui/
 !_99_tools/_workers_comfyui/**
 **/__pycache__/

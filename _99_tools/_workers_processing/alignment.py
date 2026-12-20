@@ -240,7 +240,7 @@ if __name__=='__main__':
     from contextlib import nullcontext
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'_workers_infdit'))
     from _gbr_worker.hardware import discover,gpu_lock
-    request['_device']=processing_device(torch)
+    request['_device']=processing_device(torch,request.get('_device'))
     hardware=discover(torch,torch.device('cuda:0')) if request['_device']=='cuda' else {}
     report(request,'device','Waiting to acquire the local processing device',device='cuda' if hardware else 'cpu',gpu_name=hardware.get('gpu_name'),vram_bytes=hardware.get('usable_vram_bytes'))
     lock=gpu_lock(hardware['gpu_uuid'] or hardware['address']) if hardware else nullcontext()
