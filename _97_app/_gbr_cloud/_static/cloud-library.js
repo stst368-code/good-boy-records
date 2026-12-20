@@ -66,7 +66,7 @@ export function initLibrary({send,toast,openPreparation,remix}){
     const card=el('article','library-take');card.dataset.id=r.generation_id;card.classList.toggle('current',playing===r);
     const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' '+dateTime(r.created_at));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
     const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));await load();}catch(e){toast(e.message);}};
-    const title=el('div','library-take-title');title.append(el('strong','',[r.cluster,r.style].filter(Boolean).join(' / ')||'Caption not recorded'),el('small','',[dateTime(r.created_at),time(r.duration),r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
+    const title=el('div','library-take-title');title.append(el('strong','',[r.cluster,r.style].filter(Boolean).join(' / ')||'Caption not recorded'),el('small','',[dateTime(r.created_at),time(r.duration),r.compressed_archive?'Opus archive':r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
     const download=el('button','','Download');download.onclick=()=>showDownloads(r.generation_id);top.append(check,play,title,bookmark,download);card.append(top);
     if(r.bookmark_reviewers?.length)card.append(el('small','library-state-note','★ '+r.bookmark_reviewers.join(', ')));
     const found=exceptionData?.issues.find(x=>x.generation_id===r.generation_id);
@@ -149,5 +149,5 @@ export function initLibrary({send,toast,openPreparation,remix}){
  }
  q('exceptionApply').onclick=()=>applyExceptions();q('exceptionMatches').onclick=()=>applyExceptions(true);
  q('libRefresh').onclick=()=>{detailsCache.clear();return exceptionMode?audit():load();};q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
- return {async open(profile){account=profile;storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}await send('/collaboration/library/index',{});await load();if(exceptionMode)await audit();},close(){ticket++;audio.pause();}};
+ return {async open(profile){account=profile;storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}let indexed;do{indexed=await send('/collaboration/library/index',{});}while(indexed.more);await load();if(exceptionMode)await audit();},close(){ticket++;audio.pause();}};
 }

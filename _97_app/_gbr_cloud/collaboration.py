@@ -98,14 +98,19 @@ def router(studio,body,media):
         curator(request);s=studio(request)
         # Previously prepared/published recordings can predate the review inbox.
         # Index their existing cloud project, without uploading or exposing media.
-        await s.db.batch([("""INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at)
-            SELECT c.generation_id,coalesce(nullif(json_extract(c.source_json,'$.recording.song_key'),''),
-                nullif(CAST(json_extract(c.source_json,'$.recording.song_id') AS TEXT),''),
-                nullif(CAST(json_extract(m.parsed_json,'$.song_id') AS TEXT),''),'local-'||g.song_id),
+        # Limit writes and avoid parsing metadata for already indexed projects.
+        # The old unbounded insert could fail on a single malformed legacy row
+        # or hit D1's per-query execution limits on a mature catalogue.
+        rows=await s.db.all("""INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at)
+            SELECT c.generation_id,coalesce(nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),''),
+                nullif(CAST(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_id') AS TEXT),''),
+                nullif(CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id') AS TEXT),''),'local-'||g.song_id),
                 coalesce(g.generation_timestamp,g.created_at,c.updated_at)
             FROM gbr_cloud_projects c JOIN generations g ON g.id=c.generation_id
-            LEFT JOIN generation_metadata m ON m.generation_id=g.id""",())])
-        return {'indexed':True}
+            LEFT JOIN generation_metadata m ON m.generation_id=g.id
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_review_takes t WHERE t.generation_id=c.generation_id)
+            ORDER BY c.generation_id LIMIT 100 RETURNING generation_id""")
+        return {'indexed':True,'count':len(rows),'more':len(rows)==100}
 
     @routes.get('/takes')
     async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False):
@@ -117,7 +122,7 @@ def router(studio,body,media):
             'all':'1=1',
             'unreviewed':"""r.revision IS NULL AND legacy.id IS NULL
                 AND coalesce(q.skipped,0)=0 AND coalesce(disposition.rejected,q.rejected,0)=0
-                AND coalesce(json_extract(c.source_json,'$.recording.released_audio'),0)=0
+                AND coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.released_audio'),0)=0
                 AND NOT EXISTS(SELECT 1 FROM generations published
                     JOIN publishing_selection public ON public.generation_id=published.id
                     JOIN audio recording ON recording.id=published.audio_id
@@ -141,13 +146,13 @@ def router(studio,body,media):
                 JOIN gbr_cloud_devices d ON d.id=r.device_id
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
             ELSE 'offline' END AS source_availability,
-            coalesce(identity.catalogue_title,json_extract(c.source_json,'$.recording.title'),s.title) title,
-            coalesce(identity.caption_style,nullif(json_extract(c.source_json,'$.recording.style'),''),json_extract(m.parsed_json,'$.style'),s.genre) style,
-            coalesce(identity.caption_root,CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null') THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END) AS cluster,
+            coalesce(identity.catalogue_title,json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.title'),s.title) title,
+            coalesce(identity.caption_style,nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style'),''),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),s.genre) style,
+            coalesce(identity.caption_root,CASE WHEN json_type(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') IN ('text','null') THEN json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') ELSE s.cluster END) AS cluster,
             CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=t.generation_id) ELSE '[]' END bookmark_reviewers,
             CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(json_object('reviewer',u.display_name,'username',u.name_key,'audio_quality',rating.audio_quality,'composition',rating.composition,'consistency',rating.consistency,'realism',rating.realism))
               FROM latest_reviewer_reviews rating JOIN reviewers u ON u.id=rating.reviewer_id WHERE rating.audio_id=g.audio_id) ELSE '[]' END team_ratings,
-            CASE WHEN p.status='published' AND {1 if library else 0} THEN NOT EXISTS(SELECT 1 FROM processing_tasks task WHERE task.generation_id=g.id AND task.kind='release_prepare' AND task.status='done' AND nullif(json_extract(task.recipe_json,'$.track.artwork_url'),'') IS NOT NULL) ELSE 0 END artwork_unverified,
+            CASE WHEN p.status='published' AND {1 if library else 0} THEN NOT EXISTS(SELECT 1 FROM processing_tasks task WHERE task.generation_id=g.id AND task.kind='release_prepare' AND task.status='done' AND nullif(json_extract(CASE WHEN json_valid(task.recipe_json) THEN task.recipe_json ELSE '{{}}' END,'$.track.artwork_url'),'') IS NOT NULL) ELSE 0 END artwork_unverified,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             {FULL_RATING_SQL} AS fully_rated,
@@ -200,9 +205,9 @@ def router(studio,body,media):
             row['review']=json.loads(row.pop('review_json') or 'null')
             row['label_flagged']=bool(row['label_flagged'])
             row['fully_rated']=bool(row['fully_rated'])
-            row['bookmark_reviewers']=json.loads(row['bookmark_reviewers'])
-            row['team_ratings']=json.loads(row['team_ratings'])
-            row['label_reviewers']=json.loads(row['label_reviewers'])
+            row['bookmark_reviewers']=json.loads(row['bookmark_reviewers'] or '[]')
+            row['team_ratings']=json.loads(row['team_ratings'] or '[]')
+            row['label_reviewers']=json.loads(row['label_reviewers'] or '[]')
             if not allowed(profile,'publish'):row['master_id']=None
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)

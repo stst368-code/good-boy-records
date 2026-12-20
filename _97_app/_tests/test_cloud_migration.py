@@ -623,3 +623,18 @@ def test_catalogue_identity_repairs_and_bookmarks(cloud):
         assert row['bookmark_reviewers']==['esther'] and not row['bookmarked']
         assert owner.get('/api/preparation/projects?bookmark_filter=all').json()['projects'][0]['bookmark_reviewers']==['esther']
         assert owner.get('/api/preparation/projects?bookmark_filter=mine').json()['projects']==[]
+
+
+def test_library_index_skips_existing_and_tolerates_legacy_json(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        run(core.db.batch([("UPDATE gbr_cloud_projects SET source_json='not-json' WHERE generation_id='generation'",()),
+                           ("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status) VALUES('generation','not-json','{}','legacy')",())]))
+        first=owner.post('/api/collaboration/library/index',json={})
+        assert first.status_code==200,first.text
+        assert first.json()['count']==1
+        assert run(core.one("SELECT song_key FROM gbr_cloud_review_takes WHERE generation_id='generation'"))['song_key']=='local-song'
+        assert owner.post('/api/collaboration/library/index',json={}).json()['count']==0
+        assert owner.get('/api/collaboration/takes?library=true').status_code==200
