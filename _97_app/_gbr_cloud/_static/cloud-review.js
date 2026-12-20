@@ -37,11 +37,11 @@ export function initCloudReview({send,api}){
    <button id="reviewHandle" type="button" hidden>Mark handled</button>
    <button id="reviewArchive" type="button" hidden>Archive in R2</button>`;
  const transport=document.createElement('div');transport.className='cloud-review-transport';
+ q('reviewTools').append(transport,cloudActions);
  const auto=q('autoplayNext').closest('label');
  transport.append(auto,q('autoSubmitLabel'),q('submitReview'),q('reviewPlay'),q('reviewDownload'));
  q('reviewPlay').classList.add('primary');q('reviewPlay').textContent='▶ Play';
  root.querySelector('.review-listen-controls').hidden=true;
- q('reviewTools').append(transport,cloudActions);
  const archiveButton=q('reviewArchive');
  const captionPanel=document.createElement('section');captionPanel.id='reviewCaption';captionPanel.hidden=true;
  captionPanel.setAttribute('aria-labelledby','reviewCaptionHeading');

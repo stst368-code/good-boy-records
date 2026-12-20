@@ -690,7 +690,7 @@ def test_build_uses_only_source_modules_and_cold_login_assets_are_public(cloud,t
     app=create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only'),assets=assets)
     with TestClient(app,base_url='https://studio.test') as client:
         assert client.get('/api/preparation/projects').status_code==401
-        queue=['/cloud.js','/static/censorship.js'];seen=set()
+        queue=['/cloud-bootstrap.js','/static/censorship.js'];seen=set()
         while queue:
             path=queue.pop()
             if path in seen:continue

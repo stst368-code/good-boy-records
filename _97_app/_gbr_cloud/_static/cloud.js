@@ -5,13 +5,11 @@ import {cloudWorkerQueue,initWorkerWorkspace,loadWorkerSources} from '/static/wo
 import {renderChoice,processingKind} from '/static/cloud-controls.js';
 import {initDesktop} from '/desktop.js';
 import {initTeam} from '/team.js';
-import {initCloudReview} from '/cloud-review.js';
-import {initResearch} from '/research.js';
 import {initLibrary} from '/cloud-library.js';
 import {initBench} from '/cloud-bench.js';
 import {initHostedGeneration} from '/cloud-generation.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let toastTimer,prep,session,historyEditor,rosterEditor;
+let toastTimer,prep,session,historyEditor,rosterEditor,review,research;
 const staff=()=>session?.role==='owner'||session?.role==='studio';
 const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
@@ -74,7 +72,7 @@ async function flush(){
 const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSiteTab:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
- desktop.close();review.close();generation.close();library.close();bench.close();research.close();prep?.close();historyEditor?.close();
+ desktop.close();review?.close();generation.close();library.close();bench.close();research?.close();prep?.close();historyEditor?.close();
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
@@ -88,7 +86,9 @@ async function showPreparation(options={}){
  await prep.open(options);
 }
 async function showReview(){
- view('cloudReviewTab');await review.open(session);
+ view('cloudReviewTab');
+ if(!review){const {initCloudReview}=await import('/cloud-review.js');review||=initCloudReview({send,api});}
+ if(!q('cloudReview').hidden)await review.open(session);
 }
 async function showGeneration(){
  if(!can('generate'))throw Error('This account cannot queue generation.');
@@ -125,7 +125,6 @@ async function show(account){
 const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
-const review=initCloudReview({send,api});
 const generation=initHostedGeneration({send,toast});
 const library=initLibrary({send,toast,openPreparation:showPreparation,remix:async data=>{
  if(!generation.canLoadRecording())return;
@@ -183,10 +182,13 @@ const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async(
  },open:async()=>{view('workersButton');workerTab('cloudWorkerJobs');await cloudWorkers.refresh();}});
 q('loginForm').onsubmit=async event=>{
  event.preventDefault();
+ const button=q('loginForm').querySelector('button[type=submit]');
+ if(button.disabled)return;button.disabled=true;q('loginMessage').textContent='Signing in…';
  try{
   const account=await send('/cloud/login',{username:q('loginUsername').value,password:q('loginPassword').value});
-  q('loginPassword').value='';await show(account);
+  q('loginPassword').value='';q('loginMessage').textContent='';await show(account);
  }catch(error){if(session)toast(error.message);else q('loginMessage').textContent=error.message;}
+ finally{button.disabled=false;}
 };
 const setupForm=q('accountSetupForm'),invite=new URLSearchParams(location.hash.slice(1));
 if(invite.has('setup')&&invite.has('code')){
@@ -220,8 +222,7 @@ q('cloudRosterTab').onclick=async()=>{
   if(!q('cloudRoster').hidden)await rosterEditor.open();
  } catch(error) { toast(error.message); }
 };
-const research=initResearch({root:q('cloudResearch'),send,toast});
-q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');await research.open(session);}catch(error){toast(error.message);}};
+q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}if(!q('cloudResearch').hidden)await research.open(session);}catch(error){toast(error.message);}};
 const site=q('cloudSite');
 site.innerHTML='<header class="library-heading"><h1>Site / Storage</h1><div class="actions"><button id="siteRefresh">Refresh</button><button id="siteScan">Scan R2 buckets</button><button id="siteOptimise">Queue eligible archives</button></div></header><div id="siteSummary" class="site-summary"></div><div class="site-grid"><section><h2>Registered media</h2><div id="siteCategories"></div></section><section><h2>Archive jobs</h2><div id="siteJobs"></div><p id="siteStatus" role="status"></p></section></div><section><h2>R2 object inventory</h2><p class="subtle">Includes unregistered objects, manifests and public media. Scan to calculate actual stored bytes.</p><div id="siteInventory" class="site-grid"></div></section><section><h2>Traffic</h2><p class="subtle">Cloudflare traffic analytics are not connected. Storage scans do not measure visits or bandwidth.</p></section>';
 const bytes=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1000?(n/1000).toFixed(1)+' KB':n+' B';

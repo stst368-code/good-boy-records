@@ -314,6 +314,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 core.db.connection.execute("INSERT INTO gbr_cloud_review_takes VALUES('another-take','11',0,'2026-12-17T00:00:00Z')")
                 core.db.connection.commit()
                 page.locator('#cloudReviewTab').click()
+                page.locator('#jumpQueue').wait_for(state='attached')
                 if page.locator('#jumpQueue').is_visible():
                     page.locator('#jumpQueue').click()
                 another=page.locator('#queueList [data-review-id=another-take]')
@@ -328,7 +329,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#reviewPrep')).to_have_count(0)
                 expect(page.locator('#reviewCaption')).to_be_visible()
                 expect(page.locator('#reviewCaptionText')).to_have_text('Original caption for Another take')
-                expect(page.locator('#distributionFlag')).to_be_disabled()
+                expect(page.locator('#distributionFlag')).to_be_enabled()
                 expect(another.get_by_role('button',name='Pause Another take')).to_be_visible()
                 end_full_take="audio => {audio.currentTime = audio.duration - .15;}"
                 review_audio=page.locator('#reviewCard audio')
@@ -345,8 +346,11 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(ready.get_by_role('button',name='Pause Ready bookmark')).to_be_visible()
                 ready.get_by_role('button',name='Pause Ready bookmark').click()
                 expect(ready.get_by_role('button',name='Play Ready bookmark')).to_be_visible()
-                page.locator('#reviewShare').click()
-                page.get_by_role('button',name='Hide from team').wait_for()
+                # Team access is still assigned server-side; the share toggle
+                # is no longer part of the review workspace.
+                assert page.locator('#reviewShare').count()==0
+                core.db.connection.execute("UPDATE gbr_cloud_review_takes SET shared=1 WHERE generation_id='ready-bookmark'")
+                core.db.connection.commit()
                 guest=browser.new_page(viewport={'width':args.width,'height':args.height},has_touch=mobile,is_mobile=mobile)
                 guest.on('pageerror',lambda error:errors.append(str(error)))
                 guest.goto(link)

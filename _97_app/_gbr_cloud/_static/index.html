@@ -186,7 +186,7 @@
   <audio id="captureAudio" controls preload="none" hidden></audio>
   <div id="captureClips"></div>
 </dialog><div id="toast" role="status" hidden></div>
-<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>GBR Studio</h1><label>Account<input id="loginUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="Simon" maxlength="40" required></label><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p id="loginMessage" role="status"></p></form>
+<section id="cloudLogin" class="cloud-login"><form id="loginForm"><img src="/static/icon.svg" width="64" alt="GBR"><h1>GBR Studio</h1><label>Account<input id="loginUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="Simon" maxlength="40" required></label><label>Studio password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button type="submit" disabled>Sign in</button><p id="loginMessage" role="status">Loading Studio…</p></form>
 <details class="cloud-account-setup" id="accountSetup"><summary>Set up your account</summary><form id="accountSetupForm">
   <label>Account<input name="username" autocomplete="username" autocapitalize="none" maxlength="40" required></label>
   <label>Setup code<input name="code" maxlength="32" required></label>
@@ -202,4 +202,4 @@
 <section id="cloudWorkerOverview" role="tabpanel"><button id="cloudWorkersRefresh">Refresh workers</button></section>
 <section id="cloudWorkerJobs" role="tabpanel" hidden></section>
 <section id="cloudWorkerSetup" role="tabpanel" hidden><div id="cloudDevices"></div><button id="cloudWorkerTimings" type="button">Download processing times</button><output id="cloudWorkerTimingsStatus" role="status"></output><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre><h3>Dedicated RunPod workers</h3><p>Store the enrolment token as a RunPod secret. Each pod receives its own restricted music-worker credential.</p><button id="cloudRunpodToken" type="button">Generate / rotate RunPod token</button><button id="cloudRunpodRevoke" type="button">Disable new pod enrolment</button><pre id="cloudRunpodTokenValue" role="status"></pre></section></main>
-<script type="module" src="/cloud.js"></script></body></html>
+<script type="module" src="/cloud-bootstrap.js"></script></body></html>
