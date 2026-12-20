@@ -74,7 +74,7 @@ async function flush(){
 const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSiteTab:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
- desktop.close();review.close();generation.close();library.close();bench.close();prep?.close();historyEditor?.close();
+ desktop.close();review.close();generation.close();library.close();bench.close();research.close();prep?.close();historyEditor?.close();
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }

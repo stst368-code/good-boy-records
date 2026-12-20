@@ -318,8 +318,105 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     return manifest
 
 
+PLAYGROUND_PARAMETERS=(*PARAMETERS,'vae','duration')
+PLAYGROUND_PAGE=100
+
+
+def playground_controls(row,run,attempt):
+    meta=obj(row.get('parsed_json'));embedded=obj(row.get('embedded_json'))
+    effective=obj(run.get('effective_json'))
+    models={**obj(embedded.get('models')),**obj(meta.get('models')),**obj(attempt.get('actual_models_json'))}
+    result={}
+    for k in PLAYGROUND_PARAMETERS:
+        choices=[effective.get(k),meta.get(k),row.get(k)]
+        if k in ('dit','text_encoder','vae'):choices.insert(0,models.get(k))
+        value=next((v for v in choices if v is not None and v not in ('','auto') and type(v) in (str,int,float)),None)
+        if value is not None and k.endswith('_seed'):value=str(value)
+        if k in ('dit','text_encoder','vae'):value=safe_checkpoint(value)
+        result[k]=value
+    return result
+
+
+async def playground_recordings(s,song,variant,cursor):
+    from .identity_sql import joins
+    sql,fields=joins()
+    # Use the indexed take/song relation, not the global recording projection.
+    if not await s.one('SELECT 1 FROM catalogue_variants WHERE song_id=? AND variant_id=?',(song,variant)):
+        raise HTTPException(404,'Choose an existing song and variant')
+    rows=await s.db.all(f"""SELECT g.id,g.audio_id,coalesce(g.generation_timestamp,g.created_at) generated_at,
+        a.duration audio_duration,m.rowid rid,m.parsed_json,m.embedded_json,m.hardware,
+        {','.join('m.'+k for k in PARAMETERS)},s.cluster,s.genre,
+        {fields['caption_root']} caption_root,{fields['caption_style']} caption_style,
+        {fields['caption_id']} caption_id
+        FROM gbr_cloud_review_takes t JOIN generations g ON g.id=t.generation_id
+        JOIN audio a ON a.id=g.audio_id JOIN songs s ON s.id=g.song_id
+        LEFT JOIN generation_metadata m ON m.generation_id=g.id
+        LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
+        {sql}
+        WHERE t.song_key=? AND {fields['variant_key']}=? AND t.generation_id>?
+        ORDER BY t.generation_id LIMIT ?""",(song,variant,cursor,PLAYGROUND_PAGE))
+    if not rows:return {'recordings':[],'next_cursor':None}
+    await hydrate_fields(s,'generation_metadata',rows,('parsed_json','embedded_json'))
+    gids=canonical([r['id'] for r in rows]);aids=canonical(list({r['audio_id'] for r in rows}))
+    linked=bucket(await s.db.all("""SELECT l.review_generation_id,r.id,r.rowid rid,r.effective_json
+        FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
+        WHERE l.review_generation_id IN (SELECT value FROM json_each(?)) AND r.status='succeeded'""",(gids,)),'review_generation_id')
+    runs=[v[0] for v in linked.values() if len(v)==1]
+    await hydrate_fields(s,'generation_runs',runs,('effective_json',))
+    run_ids=canonical(list({r['id'] for r in runs}))
+    attempts=await s.db.all("""SELECT a.id,a.run_id,a.rowid rid,a.actual_models_json,w.gpu_name
+        FROM generation_attempts a LEFT JOIN worker_sessions w ON w.id=a.worker_session_id
+        WHERE a.run_id IN (SELECT value FROM json_each(?)) AND a.status='succeeded'""",(run_ids,))
+    await hydrate_fields(s,'generation_attempts',attempts,('actual_models_json',))
+    by_run=bucket(attempts,'run_id')
+    reviews={r['audio_id']:r for r in await s.db.all("""SELECT audio_id,count(*) review_count,
+        avg(audio_quality) audio_quality,avg(composition) composition,avg(consistency) consistency,avg(realism) realism
+        FROM latest_reviewer_reviews WHERE audio_id IN (SELECT value FROM json_each(?)) GROUP BY audio_id""",(aids,))}
+    result=[]
+    for row in rows:
+        matches=linked[row['id']];run=matches[0] if len(matches)==1 else {}
+        choices=by_run[run.get('id')];meta=obj(row['parsed_json'])
+        attempt=next((a for a in choices if a['id']==meta.get('gbr_attempt_id')),None) or (choices[0] if len(choices)==1 else {})
+        review=reviews.get(row['audio_id'],{})
+        hardware=obj(row['hardware'])
+        result.append({'id':row['id'],'generated_at':row['generated_at'],'duration':row['audio_duration'],
+            'root':row['caption_root'] or row['cluster'],'caption':row['caption_style'] or row['genre'],'caption_id':row['caption_id'],
+            'parameters':playground_controls(row,run,attempt),
+            'gpu':attempt.get('gpu_name') or obj(meta.get('hardware')).get('gpu_name') or hardware.get('gpu_name') or (row['hardware'] if not hardware else None),
+            'review_count':review.get('review_count',0),'ratings':{k:review.get(k) for k in METRICS},
+            'rating':mean(review.get(k) for k in METRICS),'ambiguous_run':len(matches)>1})
+    return {'recordings':result,'next_cursor':rows[-1]['id'] if len(rows)==PLAYGROUND_PAGE else None}
+
+
+async def playground_analysis(s,gid):
+    row=await s.one("""SELECT a.rowid rid,a.id,a.metrics_json FROM generations g
+        JOIN analyses a ON a.audio_id=g.audio_id WHERE g.id=? ORDER BY a.created_at DESC,a.rowid DESC LIMIT 1""",(gid,))
+    if not row:return {'metrics':{},'events':[]}
+    await hydrate_fields(s,'analyses',[row],('metrics_json',))
+    metrics=obj(row['metrics_json'])
+    events=await s.db.all("""SELECT type,start,end,severity,confidence FROM audio_events WHERE analysis_id=?
+        ORDER BY severity DESC,start LIMIT 200""",(row['id'],))
+    return {'metrics':{k:metrics[k] for k in ANALYSIS_FIELDS if number(metrics.get(k))},'events':events}
+
+
 def router(studio,body):
     routes=APIRouter(prefix='/api/research')
+    @routes.get('/playground/catalogue')
+    async def playground_catalogue(request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        rows=await studio(request).db.all("""SELECT s.song_id,s.title,v.variant_id,
+            json_extract(CASE WHEN json_valid(v.metadata_json) THEN v.metadata_json ELSE '{}' END,'$.version_name') variant_name
+            FROM catalogue_songs s JOIN catalogue_variants v ON v.song_id=s.song_id
+            ORDER BY s.title,v.variant_id""")
+        return {'variants':rows}
+    @routes.get('/playground/recordings')
+    async def playground_takes(request:Request,song:str,variant:str,cursor:str=''):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        return await playground_recordings(studio(request),song,variant,cursor)
+    @routes.get('/playground/analysis/{gid}')
+    async def playground_metrics(request:Request,gid:str):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        return await playground_analysis(studio(request),gid)
     @routes.get('')
     async def research(request:Request):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')

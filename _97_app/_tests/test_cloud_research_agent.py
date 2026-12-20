@@ -98,3 +98,35 @@ def test_availability_preserves_saved_lyrics(cloud):
         assert owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':identifier,'revision':1,'repetitions':1}).status_code==400
         assert owner.post(route,json={'kind':'lyrics','id':identifier,'enabled':True}).is_success
         assert owner.get('/api/cloud-generation/inputs/'+identifier).json()['metadata']['lyrics']=='A verse'
+
+
+def test_playground_scope_and_seed_precision(cloud):
+    core,_=cloud
+    db=core.db
+    run(db.batch([
+        ("INSERT INTO catalogue_songs VALUES('play-song','Play song','{}')",()),
+        ("INSERT INTO catalogue_variants VALUES('play-song','1','one.yaml','{}')",()),
+        ("INSERT INTO catalogue_variants VALUES('play-song','2','two.yaml','{}')",()),
+        ("INSERT OR REPLACE INTO gbr_cloud_review_takes(generation_id,song_key,shared,created_at) VALUES('generation','play-song',0,'2026-12-06')",()),
+        ("INSERT INTO gbr_catalogue_recording_assignments(generation_id,variant_key) VALUES('generation','1')",()),
+        ("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status,sampler_seed,sampler_steps) VALUES('generation','{}','{}','ok','18446744073709551615',35)",()),
+    ]))
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        path='/api/research/playground/recordings'
+        assert owner.get(path,params={'song':'play-song','variant':'1'}).status_code==401
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        catalogue=owner.get('/api/research/playground/catalogue')
+        assert catalogue.is_success,catalogue.text
+        assert {v['variant_id'] for v in catalogue.json()['variants'] if v['song_id']=='play-song'}=={'1','2'}
+        response=owner.get(path,params={'song':'play-song','variant':'1'})
+        assert response.is_success,response.text
+        rows=response.json()['recordings']
+        assert len(rows)==1 and rows[0]['id']=='generation'
+        assert rows[0]['parameters']['sampler_seed']=='18446744073709551615'
+        assert rows[0]['parameters']['sampler_steps']==35
+        assert rows[0]['parameters']['encoder_seed'] is None
+        assert rows[0]['rating'] is None
+        assert owner.get(path,params={'song':'play-song','variant':'2'}).json()['recordings']==[]
+        assert owner.get(path,params={'song':'play-song','variant':'3'}).status_code==404
+        assert owner.get('/api/research/playground/analysis/generation').json()=={'metrics':{},'events':[]}

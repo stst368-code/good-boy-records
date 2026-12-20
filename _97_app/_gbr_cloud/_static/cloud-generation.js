@@ -2,6 +2,14 @@ import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
 import {writingCensorship} from './writing-censorship.js';
+// Shorten only a repeated leading group name, not the saved caption identity.
+export function captionTileTitle(title,group){
+ const original=String(title||'').trim(),prefix=String(group||'').trim();
+ if(!prefix)return original;
+ const tokens=prefix.split(/[\s_-]+/).map(t=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&'));
+ const match=original.match(new RegExp('^'+tokens.join('[\\s_-]+')+'[\\s_–—:-]+','i'));
+ return match&&original.slice(match[0].length).trim()||original;
+}
 export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
@@ -52,7 +60,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
     const button=document.createElement('button');button.type='button';button.className='generation-card';button.dataset.id=row.id;
     button.setAttribute('aria-pressed',String(selection.has(row.id)));
     const name=document.createElement('strong'),meta=document.createElement('small');
-    name.textContent=isCaption?(row.version||row.style||'Caption '+(i+1)):(row.version_name||'Variant '+row.variant_key);
+    name.textContent=isCaption?captionTileTitle(captionTileTitle(row.version||row.style||'Caption '+(i+1),row.style),row.cluster):(row.version_name||'Variant '+row.variant_key);
     meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);if(isCaption)previewCaption(button,row);
     button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));state();changed();};cells.append(button);
    }
