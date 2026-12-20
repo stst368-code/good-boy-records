@@ -84,8 +84,12 @@ def main():
         other=deepcopy(payload)
         other['recording'].update(generation_id='another-take',title='Another take')
         other['yaml']['metadata']['caption']='Original caption for Another take'
+        # Distinct synthetic recordings must not be deduplicated by the review queue.
+        core.db.connection.execute("""INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at)
+            SELECT 'another-audio',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'""",('d'*64,))
+        other['recording']['audio_id']='another-audio'
         core.db.connection.execute("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
-            SELECT 'another-take',audio_id,song_id,'another-take-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'""")
+            SELECT 'another-take','another-audio',song_id,'another-take-meta',original_filename,original_directory,created_at FROM generations WHERE id='generation'""")
         core.db.connection.commit()
         run(core.ingest(other))
         recording=run(core.project('ready-bookmark'))
