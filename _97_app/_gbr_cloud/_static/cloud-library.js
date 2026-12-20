@@ -6,13 +6,17 @@ const state=r=>r.publication_status==='published'?'published':r.publication_stat
 const average=r=>r.review&&SCORES.every(([k])=>Number.isFinite(r.review[k]))?SCORES.reduce((a,[k])=>a+r.review[k],0)/4:null;
 export function initLibrary({send,toast,openPreparation,remix}){
  const root=document.getElementById('cloudLibrary'),q=id=>document.getElementById(id);
- root.innerHTML=`<header class="library-heading"><h1>Library</h1><button id="libRefresh">Refresh</button></header>
+ root.innerHTML=`<header class="library-heading"><h1>Library</h1><div class="actions"><button id="libRecordings" aria-pressed="true">Recordings</button><button id="libExceptions" aria-pressed="false">Exceptions</button><button id="libRefresh">Refresh</button></div></header>
  <div class="library-filters"><label>Track / style<input type="search" id="libSearch" placeholder="Search library"></label><label>Variant<select id="libVariant"><option value="">All variants</option></select></label><label>Root<select id="libRoot"><option value="">All roots</option></select></label><label>Status<select id="libState"><option value="">All statuses</option><option value="reviewed">Reviewed · undecided</option><option value="unreviewed">Unreviewed</option><option value="reject">Rejected</option><option value="approved">Approved</option><option value="published">Published</option></select></label><label>From<input type="date" id="libFrom"></label><label>To<input type="date" id="libTo"></label><label>Order<select id="libSort"><option value="title">Track A–Z</option><option value="new">Newest</option><option value="score">Highest score</option></select></label>
- <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label class="library-check"><input id="libBookmarks" type="checkbox"> Bookmarks only</label></div>
+ <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label>Bookmarks<select id="libBookmarks"><option value="any">All recordings</option><option value="all">All users’ bookmarks</option><option value="mine">My bookmarks</option></select></label></div>
  <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select visible</button><button id="libClear">Clear selection</button><button data-bulk="reject">Reject selected</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
- <div id="libPlayer" class="library-player" hidden><button id="libPlay">Play</button><div><strong id="libNow"></strong><div class="library-wave"><canvas id="libWave"></canvas><input id="libSeek" type="range" min="0" max="1" step=".01" aria-label="Playback position"></div></div><output id="libTime">0:00</output></div><div id="libResults"></div>`;
+ <div id="libPlayer" class="library-player" hidden><button id="libPlay">Play</button><div><strong id="libNow"></strong><div class="library-wave"><canvas id="libWave"></canvas><input id="libSeek" type="range" min="0" max="1" step=".01" aria-label="Playback position"></div></div><output id="libTime">0:00</output></div><div id="libResults"></div><section id="libExceptionPage" class="library-exceptions" hidden>
+ <div class="exception-toolbar"><label>Find exceptions<input type="search" id="exceptionSearch"></label><label>Issue<select id="exceptionFilter"><option value="">All issues</option></select></label><button id="exceptionSelect">Select visible</button><button id="exceptionClear">Clear selection</button><output id="exceptionCount"></output></div>
+ <div class="exception-toolbar"><label>Assign parent and variant<select id="exceptionVariant"><option value="">Keep existing assignment</option></select></label><label>Assign caption<select id="exceptionCaption"><option value="">Keep existing caption</option></select></label><button class="primary" id="exceptionApply">Apply to selected</button><button id="exceptionMatches">Apply exact caption matches</button></div>
+ <p id="exceptionStatus" role="status"></p><div id="exceptionRows"></div></section>`;
  const expanded=new Set(),detailsCache=new Map();
  const dateTime=value=>{const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'medium'}):value||'Date unavailable';};
+ let account,exceptionMode=false,exceptionData=null,exceptionVisible=[],exceptionSelected=new Set(),exceptionBusy=false;
  let rows=[],visible=[],selection=new Set(),stack=[],ticket=0,playing=null,busy=false,wave=null,storageKey=null;
  const remember=()=>{try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stack));}catch{}};
  const audio=new Audio();audio.preload='metadata';
@@ -50,24 +54,31 @@ export function initLibrary({send,toast,openPreparation,remix}){
  function paint(){
   const query=q('libSearch').value.trim().toLowerCase().replaceAll('-',' '),min=Number(q('libMin').value),max=Number(q('libMax').value);
   q('libMinValue').textContent=min;q('libMaxValue').textContent=max;
-  visible=rows.filter(r=>{const a=average(r),date=(r.created_at||'').slice(0,10);return (!query||[r.title,r.style,r.cluster].join(' ').toLowerCase().replaceAll('-',' ').includes(query))&&(!q('libRoot').value||r.cluster===q('libRoot').value)&&(!q('libVariant').value||String(r.variant_key)===q('libVariant').value)&&(!q('libState').value||state(r)===q('libState').value)&&(!q('libBookmarks').checked||r.bookmarked)&&(!q('libFrom').value||date>=q('libFrom').value)&&(!q('libTo').value||date<=q('libTo').value)&&(a===null?q('libUnrated').checked:a>=min&&a<=max);});
+  visible=rows.filter(r=>{const a=average(r),date=(r.created_at||'').slice(0,10);return (!query||[r.title,r.style,r.cluster].join(' ').toLowerCase().replaceAll('-',' ').includes(query))&&(!q('libRoot').value||r.cluster===q('libRoot').value)&&(!q('libVariant').value||String(r.variant_key)===q('libVariant').value)&&(!q('libState').value||state(r)===q('libState').value)&&(q('libBookmarks').value==='any'||(q('libBookmarks').value==='mine'?r.bookmarked:r.bookmarked||r.bookmark_reviewers?.length))&&(!q('libFrom').value||date>=q('libFrom').value)&&(!q('libTo').value||date<=q('libTo').value)&&(a===null?q('libUnrated').checked:a>=min&&a<=max);});
   const order=q('libSort').value;
   const groups=new Map();
   for(const r of visible){const key=r.song_key+'|'+r.variant_key;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}
   const sorted=[...groups.values()].sort((a,b)=>order==='new'?String(b[0].created_at).localeCompare(String(a[0].created_at)):order==='score'?Math.max(...b.map(r=>average(r)??-1))-Math.max(...a.map(r=>average(r)??-1)):a[0].title.localeCompare(b[0].title,undefined,{numeric:true})||String(a[0].variant_key).localeCompare(String(b[0].variant_key),undefined,{numeric:true}));
   const fragment=document.createDocumentFragment();
   for(const group of sorted){
-   const section=el('section','library-group'),head=el('h2','',group[0].title+' · Variant '+group[0].variant_key+' · '+group.length+' takes'),grid=el('div','library-grid');section.append(head,grid);
+   const section=el('section','library-group'),head=el('h2','',group[0].title+' · '+(group[0].variant_name||'Variant '+group[0].variant_key)+' · '+group.length+' takes'),grid=el('div','library-grid');section.append(head,grid);
    for(const r of group){
     const card=el('article','library-take');card.dataset.id=r.generation_id;card.classList.toggle('current',playing===r);
     const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' '+dateTime(r.created_at));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
-    const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));paint();}catch(e){toast(e.message);}};
+    const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));await load();}catch(e){toast(e.message);}};
     const title=el('div','library-take-title');title.append(el('strong','',[r.cluster,r.style].filter(Boolean).join(' / ')||'Caption not recorded'),el('small','',[dateTime(r.created_at),time(r.duration),r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
     const download=el('button','','Download');download.onclick=()=>showDownloads(r.generation_id);top.append(check,play,title,bookmark,download);card.append(top);
+    if(r.bookmark_reviewers?.length)card.append(el('small','library-state-note','★ '+r.bookmark_reviewers.join(', ')));
+    const found=exceptionData?.issues.find(x=>x.generation_id===r.generation_id);
+    const flags=found?.issues||[!r.parent_exists?'Missing parent song':'',!r.variant_exists?'Missing variant':'',!r.caption_id?'Caption not linked':'',r.artwork_unverified?'Published artwork missing or unverified':''].filter(Boolean);
+    if(flags.length){const flag=el('button','library-issue',flags.join(' · '));flag.onclick=async()=>{await openExceptions();q('exceptionSearch').value=r.generation_id;paintExceptions();};card.append(flag);}
     const ratings=el('div','library-ratings'),draft={...r.review};const shorts=['Audio','Composition','Consistency','Realism'];
     const save=el('button','','Save ratings');save.disabled=true;
     SCORES.forEach(([key,label],i)=>{const wrap=el('label','',shorts[i]),select=el('select');select.setAttribute('aria-label',label);select.append(new Option('—',''),...Array.from({length:6},(_,i)=>new Option(String(i),String(i))));select.value=draft[key]??'';select.onchange=()=>{draft[key]=select.value===''?undefined:Number(select.value);save.disabled=!SCORES.every(([k])=>Number.isInteger(draft[k]));};wrap.append(select);ratings.append(wrap);});
     const avg=el('strong','library-average',average(r)===null?'Unrated':average(r).toFixed(2)+'/5');save.onclick=async()=>{save.disabled=true;try{const result=await send(path(r)+'/review',{...draft,note:r.review?.note||'',revision:r.review_revision});r.review=result.review;r.review_revision=result.revision;r.fully_rated=true;paint();}catch(e){toast(e.message);save.disabled=false;}};ratings.append(avg,save);card.append(ratings);
+    for(const rating of (r.team_ratings||[]).filter(v=>v.username!==account?.username)){
+     card.append(el('small','library-state-note',rating.reviewer+' · '+SCORES.map(([k,label])=>label+' '+rating[k]+'/5').join(' · ')));
+    }
     const bar=el('div','library-state');for(const [key,label] of [['reject','Reject'],['approved','Approved'],['published','Published']]){const b=el('button','',label);b.setAttribute('aria-pressed',String(state(r)===key));b.disabled=busy||state(r)===key||(key!=='reject'&&!r.fully_rated&&!['approved','published'].includes(state(r)));if(b.disabled&&key!=='reject'&&!r.fully_rated)b.title='Save all four ratings before approving';b.onclick=()=>void change([r],key);bar.append(b);}
     const note=el('small','library-state-note',state(r)==='reviewed'?'Reviewed · no decision':state(r)==='unreviewed'?'Awaiting review':state(r)==='published'?'On player site':state(r)==='approved'?'Preparation queue':'Rejected');
     const prep=el('button','',state(r)==='published'?'Edit release':'Prepare');prep.disabled=!['published','approved'].includes(state(r));prep.onclick=async()=>{try{if(!r.source_ready){const v=await send(path(r)+'/stage',{});if(v.state!=='ready'){toast('Source transfer queued; reopen when ready.');return;}}await openPreparation(state(r)==='published'?{published:r.generation_id}:{recording:r.generation_id});}catch(e){toast(e.message);}};bar.append(prep);card.append(bar,note);
@@ -90,6 +101,53 @@ export function initLibrary({send,toast,openPreparation,remix}){
  async function change(items,target){if(busy||!items.length)return;const retract=items.filter(r=>state(r)==='published'&&target!=='published').length;if((items.length>1||retract)&&!confirm((retract?retract+' published recording(s) will be removed from the player. ':'')+'Change '+items.length+' recording(s)?'))return;busy=true;buttons();let actions=[],failed=[];for(const r of items){try{const result=await send(path(r)+'/library-status',{status:target,expected:{publication_status:r.publication_status,publication_revision:r.publication_revision??null,rejected:Number(!!r.rejected)}});actions.push(result.action);Object.assign(r,result);}catch(e){failed.push(r.title+': '+e.message);}}if(actions.length)stack.push(actions);remember();busy=false;status.textContent=actions.length+' changed'+(failed.length?' · '+failed.join('; '):'');paint();}
  q('libUndo').onclick=async()=>{if(busy||!stack.length)return;busy=true;buttons();const actions=stack.pop(),failed=[];for(const id of actions.slice().reverse()){try{const v=await send('/collaboration/library/undo/'+id,{});const r=rows.find(r=>r.generation_id===v.generation_id);if(r)Object.assign(r,v);}catch(e){failed.push(id);toast(e.message);}}if(failed.length)stack.push(failed);remember();busy=false;status.textContent=(actions.length-failed.length)+' restored'+(failed.length?' · '+failed.length+' could not be restored':'');paint();};
  for(const id of ['libSearch','libVariant','libRoot','libState','libFrom','libTo','libSort','libMin','libMax','libUnrated','libBookmarks'])q(id).oninput=()=>{if(Number(q('libMin').value)>Number(q('libMax').value)){if(id==='libMin')q('libMax').value=q('libMin').value;else q('libMin').value=q('libMax').value;}paint();};
- q('libRefresh').onclick=()=>{detailsCache.clear();return load();};q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
- return {async open(profile){storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}await send('/collaboration/library/index',{});await load();},close(){ticket++;audio.pause();}};
+ function paintExceptions(){
+  if(!exceptionData)return;
+  const query=q('exceptionSearch').value.toLowerCase(),filter=q('exceptionFilter').value;
+  exceptionVisible=exceptionData.issues.filter(r=>[r.catalogue_title,r.title,r.generation_id,r.song_key,r.variant_key,r.caption_id,...r.issues].join(' ').toLowerCase().includes(query)&&(!filter||r.issues.includes(filter)));
+  q('exceptionCount').textContent=exceptionVisible.length+' exceptions · '+exceptionSelected.size+' selected';
+  q('exceptionApply').disabled=exceptionBusy||!exceptionSelected.size;
+  q('exceptionMatches').disabled=exceptionBusy||!exceptionData.issues.some(r=>exceptionSelected.has(r.generation_id)&&r.suggested_caption_id);
+  q('exceptionRows').replaceChildren(...exceptionVisible.map(r=>{
+   const row=el('article','exception-row'),check=el('input');check.type='checkbox';check.checked=exceptionSelected.has(r.generation_id);check.setAttribute('aria-label','Select '+(r.catalogue_title||r.title));check.onchange=()=>{check.checked?exceptionSelected.add(r.generation_id):exceptionSelected.delete(r.generation_id);paintExceptions();};
+   const title=el('div');title.append(el('strong','',r.catalogue_title||r.title),el('small','','Song '+r.song_key+' · '+(r.variant_name||r.variant_key||'No variant')));
+   const flags=el('div');flags.append(el('strong','library-issue',r.issues.join(' · ')));if(r.suggested_caption_id){const c=exceptionData.captions.find(c=>c.id===r.suggested_caption_id);flags.append(el('small','','Exact caption: '+(c?.version||c?.style||r.suggested_caption_id)));}
+   const action=el('button','','Select');action.onclick=()=>{exceptionSelected.clear();exceptionSelected.add(r.generation_id);if(r.suggested_caption_id)q('exceptionCaption').value=r.suggested_caption_id;paintExceptions();};
+   row.append(check,title,flags,action);
+   if(r.publication_status==='published'&&r.issues.some(i=>i.includes('artwork'))){const art=el('button','','Edit artwork');art.onclick=()=>openPreparation({published:r.generation_id});row.append(art);}
+   return row;
+  }));
+ }
+ async function audit(){
+  q('exceptionStatus').textContent='Checking catalogue links…';
+  try{
+   exceptionData=await send('/collaboration/library/exceptions');const current=q('exceptionFilter').value;
+   q('exceptionFilter').replaceChildren(new Option('All issues',''),...[...new Set(exceptionData.issues.flatMap(r=>r.issues))].map(i=>new Option(i,i)));q('exceptionFilter').value=current;
+   q('exceptionVariant').replaceChildren(new Option('Keep existing assignment',''),...exceptionData.variants.filter(r=>r.variant_id).map(r=>new Option(r.title+' · '+(r.variant_name||'Variant '+r.variant_id),JSON.stringify([r.song_id,r.variant_id]))));
+   q('exceptionCaption').replaceChildren(new Option('Keep existing caption',''),...exceptionData.captions.map(r=>new Option(r.cluster+' / '+r.style+' · '+r.version,r.id)));
+   exceptionSelected=new Set([...exceptionSelected].filter(id=>exceptionData.issues.some(r=>r.generation_id===id)));
+   q('exceptionStatus').textContent='';paintExceptions();if(!exceptionMode)paint();
+  }catch(e){q('exceptionStatus').textContent=e.message;toast(e.message);}
+ }
+ async function openExceptions(){exceptionMode=true;audio.pause();q('libRecordings').setAttribute('aria-pressed','false');q('libExceptions').setAttribute('aria-pressed','true');for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libPlayer'),q('libResults')])node.hidden=true;q('libExceptionPage').hidden=false;await audit();}
+ q('libRecordings').onclick=()=>{exceptionMode=false;q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])node.hidden=false;void load();};
+ q('libExceptions').onclick=openExceptions;
+ q('exceptionSearch').oninput=q('exceptionFilter').onchange=paintExceptions;
+ q('exceptionSelect').onclick=()=>{exceptionVisible.forEach(r=>exceptionSelected.add(r.generation_id));paintExceptions();};
+ q('exceptionClear').onclick=()=>{exceptionSelected.clear();paintExceptions();};
+ async function applyExceptions(exact=false){
+  if(exceptionBusy||!exceptionSelected.size)return;
+  const chosen=exceptionData.issues.filter(r=>exceptionSelected.has(r.generation_id)),groups=new Map();
+  const pair=q('exceptionVariant').value?JSON.parse(q('exceptionVariant').value):null,caption=q('exceptionCaption').value;
+  if(!exact&&!pair&&!caption){q('exceptionStatus').textContent='Choose at least one assignment.';return;}
+  for(const row of chosen){const cid=exact?row.suggested_caption_id:caption;if(exact&&!cid)continue;const args=exact?{caption_id:cid}:{...(pair?{song_key:pair[0],variant_key:pair[1]}:{}),...(cid?{caption_id:cid}:{})};const key=JSON.stringify(args);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row.generation_id);}
+  const total=[...groups.values()].reduce((n,a)=>n+a.length,0);if(!total||!confirm('Update catalogue assignments for '+total+' recordings? Original audio and generation history remain unchanged.'))return;
+  exceptionBusy=true;paintExceptions();let count=0,warnings=[];
+  try{for(const [key,ids] of groups)for(let i=0;i<ids.length;i+=40){const result=await send('/collaboration/library/exceptions',{...JSON.parse(key),ids:ids.slice(i,i+40)});count+=result.updated;if(result.publication_warning)warnings.push(result.publication_warning);}}
+  catch(e){warnings.push(e.message);}
+  finally{exceptionBusy=false;await audit();q('exceptionStatus').textContent=count+' updated. '+warnings.join(' · ');}
+ }
+ q('exceptionApply').onclick=()=>applyExceptions();q('exceptionMatches').onclick=()=>applyExceptions(true);
+ q('libRefresh').onclick=()=>{detailsCache.clear();return exceptionMode?audit():load();};q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
+ return {async open(profile){account=profile;storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}await send('/collaboration/library/index',{});await load();if(exceptionMode)await audit();},close(){ticket++;audio.pause();}};
 }

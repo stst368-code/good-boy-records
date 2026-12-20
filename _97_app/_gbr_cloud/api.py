@@ -395,9 +395,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return await s.dispatch_action(identifier,action,value)
 
     @app.get('/api/preparation/projects')
-    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True):
+    async def projects(request:Request,focused:str|None=None,published:bool=False,flagged_only:bool=True,bookmark_filter:str='any'):
         return await studio(request).projects(focused,published,flagged_only,
-            member=request.state.user if request.state.scoped else None)
+            member=request.state.user if request.state.scoped else None,reviewer=(request.state.profile or {}).get('username'),bookmark_filter=bookmark_filter)
     @app.post('/api/preparation/sync')
     async def refresh(request:Request):return await projects(request)
     @app.get('/api/preparation/effects')

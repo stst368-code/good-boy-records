@@ -92,6 +92,11 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
     if disabled:raise ValueError('This lyric variant is disabled for generation')
     if snapshot is not None:incoming=normalize_genres(snapshot)
+    else:
+        # Current catalogue title / variant label may have changed since the
+        # immutable Writing revision. Freeze the current display identity on new runs.
+        from .hosted_inputs import recipe
+        incoming=recipe({'metadata':incoming['metadata'],'parameters':incoming['parameters']},current['song_key'],current['variant_key'],allow_draft=True)
     if value.get('lyrics_recording'):
         if not isinstance(value['lyrics_recording'],str):raise ValueError('Choose a recorded lyric source')
         if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select recorded lyrics')
@@ -128,6 +133,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
         metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption['metadata']['cluster'],'style':caption['metadata'].get('style','')}
         incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
         if 'id' in caption_selection:incoming['caption_selection']=caption_selection
+        elif recorded.get('caption_id'):incoming['caption_selection']={'id':recorded['caption_id'],'revision':None}
 
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Choose an independent caption before queuing this lyric set (it has no legacy saved caption)')
@@ -176,6 +182,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
                 ?,json_extract(value,'$.id') FROM json_each(?)""",
              (identifier,source_id,key,variant,title,incoming['metadata']['cluster'],incoming['metadata']['style'],
               workflow['sha256'],raw_params,raw_params,stamp,plan)),
+            *([("INSERT INTO gbr_catalogue_run_captions SELECT id,? FROM generation_runs WHERE batch_id=?",(incoming['caption_selection']['id'],identifier))] if incoming.get('caption_selection') else []),
             ("""INSERT INTO gbr_cloud_generation_queue(run_id,batch_id,ordinal)
                 SELECT json_extract(value,'$.id'),?,key FROM json_each(?)""",(identifier,plan)),
             ('DELETE FROM gbr_cloud_guards',()),
@@ -439,7 +446,7 @@ def router(studio,body):
     @routes.get('/inputs')
     async def inputs(request:Request):
         profile=generation_user(request);s=studio(request)
-        rows=await s.db.all("""SELECT i.id,i.song_key,i.variant_key,i.title,i.revision,i.updated_at,
+        rows=await s.db.all("""SELECT i.id,i.song_key,i.variant_key,coalesce(m.title,i.title) title,i.revision,i.updated_at,
             coalesce(json_extract(v.metadata_json,'$.album_name'),json_extract(m.metadata_json,'$.album_name')) album_name,
             coalesce(json_extract(v.metadata_json,'$.album_position'),json_extract(m.metadata_json,'$.album_position')) album_position,
             json_extract(v.metadata_json,'$.version_name') version_name,v.filename file,

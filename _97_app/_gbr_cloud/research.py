@@ -154,6 +154,7 @@ async def project(studio,*,private=False):
         if not generations:continue
         await hydrate_fields(studio,'generation_metadata',generations,('parsed_json','embedded_json'))
         by_audio=bucket(generations,'audio_id');gids=canonical([g['id'] for g in generations])
+        identities={r['generation_id']:r for r in await db.all('SELECT * FROM gbr_catalogue_recordings WHERE generation_id IN (SELECT value FROM json_each(?))',(gids,))} if 'gbr_catalogue_recordings' in tables else {}
         reviews=await db.all("""SELECT id,generation_id,audio_id,reviewer_id,created_at,assessment_revision,tags_recorded,
             audio_quality,composition,consistency,realism,revision FROM latest_reviewer_reviews
             WHERE audio_id IN (SELECT value FROM json_each(?)) ORDER BY revision,id""",(ids,))
@@ -263,6 +264,10 @@ async def project(studio,*,private=False):
                  'execution_mode':actual.get('execution_mode'),'wall_seconds':actual.get('wall_seconds'),'compute_seconds':actual.get('compute_seconds'),
                  'peak_allocated_bytes':actual.get('peak_allocated_bytes'),'peak_observed_device_bytes':actual.get('peak_observed_device_bytes'),
                  'attempts':history,'audio_analysis':{k:by_analysis.get(aid,{}).get(k) for k in ANALYSIS_FIELDS},**values}
+            identity=identities.get(g['id']) or {}
+            if identity.get('catalogue_title'):row.update(title=identity['catalogue_title'],song_id=identity['song_key'])
+            if identity.get('variant_key'):row['variant_id']=identity['variant_key']
+            if identity.get('caption_root'):row.update(cluster=identity['caption_root'],version=identity['caption_style'])
             for field in ('caption','lyrics'):
                 value=effective.get(field) or meta.get(field) or embedded.get(field)
                 if isinstance(value,str):row[field+'_words']=len(value.split());row[field+'_chars']=len(value)

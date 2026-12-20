@@ -586,3 +586,40 @@ def test_library_status_and_undo(cloud):
         original=next(a for a in assets if a['kind']=='original')
         assert original['available'] and original['mime']=='audio/flac'
         assert owner.get('/api/collaboration/takes/generation/downloads/file/'+original['id']).content==b'example audio bytes'
+
+
+def test_catalogue_identity_repairs_and_bookmarks(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        owner.post('/api/cloud/login',json={'password':PASSWORD})
+        url='/api/cloud-generation/inputs'
+        base=owner.post(url,json={'song_id':'123','variant_id':'1','title':'Old title','lyrics':'Verse','expected_revision':0}).json()
+        alt=owner.post(url,json={'song_id':'123','variant_id':'2','title':'Old title','lyrics':'Other verse','expected_revision':0}).json()
+        run(core.db.batch([("INSERT INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','123','2026-12-20')",())]))
+        row=owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]
+        assert row['title']=='Old title' and row['parent_exists'] and not row['variant_exists']
+        audit=owner.get('/api/collaboration/library/exceptions')
+        assert audit.is_success,audit.text
+        assert any('Missing variant' in r['issues'] for r in audit.json()['issues'])
+        official=next(r for r in audit.json()['captions'] if r['source']=='official')
+        assert official['version'] and '-' not in official['version']
+        repaired=owner.post('/api/collaboration/library/exceptions',json={'ids':['generation'],'song_key':'123','variant_key':'2','caption_id':official['id']})
+        assert repaired.is_success,repaired.text
+        saved=owner.post(url,json={'song_id':'123','variant_id':'2','title':'New title','version_name':'Alternate','lyrics':'Other verse','expected_revision':1})
+        assert saved.is_success,saved.text
+        assert owner.get(url+'/'+base['id']).json()['metadata']['title']=='New title'
+        assert owner.get(url+'/'+alt['id']+'/versions/1').json()['metadata']['title']=='Old title'
+        original=owner.get('/api/writing/caption-library/'+official['id']).json()
+        new_root=next(r['cluster'] for r in audit.json()['captions'] if r['cluster']!=official['cluster'])
+        moved=owner.post('/api/writing/caption-library/'+official['id']+'/identity',json={'root':new_root,'style':'New caption name','version':'Named variation'})
+        assert moved.is_success,moved.text
+        after=owner.get('/api/writing/caption-library/'+official['id']).json()
+        assert after['caption']==original['caption'] and after['current']==original['current']
+        assert after['metadata']['style']=='New caption name' and after['metadata']['cluster']==new_root
+        run(core.db.batch([("INSERT INTO gbr_cloud_review_queue(generation_id,username,bookmarked) VALUES('generation','esther',1)",())]))
+        row=owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]
+        assert row['title']=='New title' and row['variant_name']=='Alternate' and row['style']=='New caption name' and row['cluster']==new_root
+        assert row['bookmark_reviewers']==['esther'] and not row['bookmarked']
+        assert owner.get('/api/preparation/projects?bookmark_filter=all').json()['projects'][0]['bookmark_reviewers']==['esther']
+        assert owner.get('/api/preparation/projects?bookmark_filter=mine').json()['projects']==[]

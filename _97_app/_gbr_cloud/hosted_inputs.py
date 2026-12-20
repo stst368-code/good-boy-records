@@ -60,7 +60,7 @@ def recipe(value,key,variant,*,allow_draft=False):
         if not isinstance(field,str) or len(field)>limit:
             raise ValueError('Invalid '+name)
         if (name=='title' or name=='caption' and not allow_draft) and not field.strip():raise ValueError('Enter a '+name)
-        if field or name not in ('version_name','version_note'):clean[name]=field if name in ('lyrics','caption') else field.strip()
+        if field or name=='version_name' and (name in value or name in metadata) or name not in ('version_name','version_note'):clean[name]=field if name in ('lyrics','caption') else field.strip()
     for name,limit in [('label',128),('album_name',500),('inspiration_author',500),('inspiration_track',500)]:
         if name not in value and name not in metadata:continue
         field=value.get(name,metadata.get(name)) or ''
@@ -113,14 +113,17 @@ async def access_input(studio,profile,row):
 
 
 async def read_input(studio,identifier,revision=None):
-    row=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
+    row=await studio.one('SELECT i.*,coalesce(m.title,i.title) AS canonical_title FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key WHERE i.id=?',(identifier,))
     if not row:return None,None
+    row['title']=row.pop('canonical_title')
     if revision is not None and revision!=row['revision']:
         raise Conflict('This Writing input changed. Open the latest revision before submitting')
     value=normalize_genres(await get_json(studio.bucket,json.loads(row['payload_key'])))
     # Older cloud snapshots predate these metadata controls. Expose existing
     # catalogue assignments without silently changing any saved revision.
-    value['metadata']={**await catalogue_metadata(studio,row['song_key'],row['variant_key']),**value['metadata']}
+    current=await catalogue_metadata(studio,row['song_key'],row['variant_key'])
+    value['metadata']={**current,**value['metadata'],'title':row['title']}
+    if 'version_name' in current:value['metadata']['version_name']=current['version_name']
     return row,value
 
 
@@ -146,7 +149,7 @@ async def current_authoring_metadata(studio,song,variant):
     if row:
         meta=(await get_json(studio.bucket,json.loads(row['payload_key'])))['metadata']
         for k in ('label','artists','album_name','album_position','inspiration_author','inspiration_track','version_name','version_note'):
-            if k in meta:value[k]=meta[k]
+            if k in meta and (k!='version_name' or k not in value):value[k]=meta[k]
     return value
 
 
@@ -195,7 +198,12 @@ async def save_input(studio,value,editor,*,seed=False):
         raise Conflict('This Writing input was saved elsewhere. Reopen the latest revision')
     latest=await studio.one('SELECT coalesce(max(revision),0) latest FROM gbr_cloud_writing_revisions WHERE input_id=?',(identifier,))
     high=latest['latest'];version=max(expected,high)+1
-    title=clean['metadata']['title'];stamp=desktop_stamp(value) if seed else now()
+    title=clean['metadata']['title'];parent=await studio.one('SELECT title FROM catalogue_songs WHERE song_id=?',(key,))
+    rename=not seed and bool(parent) and parent['title']!=title
+    expected_title=value.get('expected_title')
+    if not seed and expected_title is not None and parent and expected_title!=parent['title']:
+        raise Conflict('The parent song was renamed elsewhere. Reopen this lyric set.')
+    stamp=desktop_stamp(value) if seed else now()
     if not seed and 'label' in clean['metadata']:
         from .roster import state
         from _gbr_roster import find_profile
@@ -219,6 +227,7 @@ async def save_input(studio,value,editor,*,seed=False):
         await studio.db.batch([
             ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN coalesce(
                (SELECT revision FROM gbr_cloud_writing_inputs WHERE id=?),0)=? AND coalesce((SELECT max(revision) FROM gbr_cloud_writing_revisions WHERE input_id=?),0)=? THEN 1 ELSE 0 END""",(identifier,expected,identifier,high)),
+            *([("INSERT INTO gbr_cloud_guards SELECT CASE WHEN (SELECT title FROM catalogue_songs WHERE song_id=?)=? THEN 1 ELSE 0 END",(key,parent['title']))] if rename else []),
             ("INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)",(key,title,patch)),
             ("UPDATE catalogue_songs SET title=?,metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND ?='1'",(title,patch,key,variant)),
             ("INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)",(key,variant,key+'-'+variant+'.yaml',patch)),
@@ -227,6 +236,12 @@ async def save_input(studio,value,editor,*,seed=False):
                title=excluded.title,revision=excluded.revision,payload_key=excluded.payload_key,
                editor=excluded.editor,updated_at=excluded.updated_at""",(identifier,key,variant,title,version,ref,editor,stamp)),
             ("INSERT INTO gbr_cloud_writing_revisions VALUES(?,?,?,?,?)",(identifier,version,ref,editor,stamp)),
+            *([
+                ("UPDATE catalogue_songs SET title=?,metadata_json=json_set(metadata_json,'$.title',?) WHERE song_id=?",(title,title,key)),
+                ("UPDATE catalogue_variants SET metadata_json=json_set(metadata_json,'$.title',?) WHERE song_id=?",(title,key)),
+                ('UPDATE gbr_cloud_writing_inputs SET title=? WHERE song_key=?',(title,key)),
+                ('UPDATE generation_runs SET title=? WHERE song_id=?',(title,key)),
+            ] if rename else []),
             ("DELETE FROM gbr_cloud_guards",()),
         ])
     except Exception as error:
@@ -236,5 +251,9 @@ async def save_input(studio,value,editor,*,seed=False):
             if raced:
                 return await save_input(studio,value,editor,seed=True)
         raise Conflict('This Writing input was saved elsewhere. Reopen the latest revision') from error
-    return {'id':identifier,'song_key':key,'variant_key':variant,'title':title,'revision':version,
+    public={}
+    if not seed:
+        from .catalogue_management import refresh_public
+        public=await refresh_public(studio,song=key) if rename or 'version_name' in clean['metadata'] else {}
+    return {**public,'id':identifier,'song_key':key,'variant_key':variant,'title':title,'revision':version,
             'updated_at':stamp}

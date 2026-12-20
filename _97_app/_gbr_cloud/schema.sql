@@ -218,3 +218,39 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_library_dispositions (
 );
 
 CREATE TABLE IF NOT EXISTS gbr_cloud_input_availability (kind TEXT NOT NULL, identifier TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,identifier));
+
+-- Mutable catalogue identity is separate from immutable generation inputs.
+CREATE TABLE IF NOT EXISTS gbr_catalogue_caption_identity (
+ caption_id TEXT PRIMARY KEY, root TEXT NOT NULL, style TEXT NOT NULL, version TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_catalogue_run_captions (
+ run_id TEXT PRIMARY KEY REFERENCES generation_runs(id), caption_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_catalogue_recording_assignments (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id), variant_key TEXT, caption_id TEXT
+);
+CREATE VIEW IF NOT EXISTS gbr_catalogue_recordings AS
+ SELECT base.*, cs.title AS catalogue_title, json_extract(cv.metadata_json,'$.version_name') AS variant_name,
+        ci.root AS caption_root,ci.style AS caption_style,ci.version AS caption_version,
+        cs.song_id IS NOT NULL AS parent_exists,cv.variant_id IS NOT NULL AS variant_exists
+ FROM (
+ SELECT c.generation_id,CAST(coalesce(t.song_key,json_extract(c.source_json,'$.recording.song_key'),json_extract(c.source_json,'$.recording.song_id'),json_extract(m.parsed_json,'$.song_id'),'local-'||gen.song_id) AS TEXT) song_key,
+ CAST(coalesce(x.variant_key,json_extract(c.source_json,'$.recording.variant_id'),json_extract(m.parsed_json,'$.variant_id'),
+ (SELECT CASE WHEN count(DISTINCT r.variant_id)=1 THEN min(r.variant_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=c.generation_id)) AS TEXT) variant_key,
+ coalesce(x.caption_id,
+ (SELECT CASE WHEN count(DISTINCT rc.caption_id)=1 THEN min(rc.caption_id) END FROM generation_output_links l JOIN gbr_catalogue_run_captions rc ON rc.run_id=l.run_id WHERE l.review_generation_id=c.generation_id),
+ json_extract(m.parsed_json,'$.caption_template_id'),json_extract(m.parsed_json,'$.template_id'),
+ (SELECT CASE WHEN count(DISTINCT r.template_id)=1 THEN min(r.template_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=c.generation_id AND r.template_id<>'gbr-music-full')) caption_id
+ FROM gbr_cloud_projects c LEFT JOIN gbr_cloud_review_takes t USING(generation_id) JOIN generations gen ON gen.id=c.generation_id
+ LEFT JOIN generation_metadata m ON m.generation_id=c.generation_id
+ LEFT JOIN gbr_catalogue_recording_assignments x ON x.generation_id=c.generation_id
+ ) base
+ LEFT JOIN catalogue_songs cs ON cs.song_id=base.song_key
+ LEFT JOIN catalogue_variants cv ON cv.song_id=base.song_key AND cv.variant_id=base.variant_key
+ LEFT JOIN gbr_catalogue_caption_identity ci ON ci.caption_id=base.caption_id;
+CREATE VIEW IF NOT EXISTS gbr_catalogue_bookmarks AS
+ SELECT q.generation_id,q.username AS reviewer,coalesce(p.display_name,q.username) AS display_name
+ FROM gbr_cloud_review_queue q LEFT JOIN gbr_cloud_member_profiles p USING(username) WHERE q.bookmarked=1
+ UNION
+ SELECT b.generation_id,r.name_key,r.display_name FROM bookmarks b JOIN reviewers r ON r.id=b.reviewer_id
+ WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=b.generation_id AND q.username=r.name_key);

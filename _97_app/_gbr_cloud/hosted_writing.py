@@ -40,10 +40,12 @@ def seed():
 
 async def stored(studio):
     raw,tag=await studio.bucket.read_version(KEY,LIMIT)
-    return (json.loads(raw) if raw else {'captions':{},'bricks':[]}),tag
+    state=json.loads(raw) if raw else {'captions':{},'bricks':[]}
+    state['identities']={r['caption_id']:r for r in await studio.db.all('SELECT * FROM gbr_catalogue_caption_identity')}
+    return state,tag
 
 async def commit(studio,state,tag):
-    raw=canonical(state).encode()
+    raw=canonical({k:v for k,v in state.items() if k!='identities'}).encode()
     if len(raw)>LIMIT:raise ValueError('Caption library exceeds its storage limit')
     if not await studio.bucket.compare_put(KEY,raw,tag):raise Conflict('The caption library changed. Reopen and retry.')
 
@@ -63,6 +65,19 @@ def folder(state):
         write_if_changed(base/path,current['caption'])
         rows[identifier]={**rows.get(identifier,{}),'ID':identifier,'cluster':record['root'],
                           'template_source':'custom','template':path,'style_primary':record.get('style') or record['version'] or record['root'],'version':record['version']}
+    official_stems={}
+    for identifier,row in rows.items():
+        if row['template_source']=='minimax':
+            stem=re.sub(r'_[0-9]+$','',identifier)
+            official_stems[stem]=official_stems.get(stem,0)+1
+    for identifier,row in rows.items():
+        if row['template_source']=='minimax' and not row.get('version'):
+            stem=re.sub(r'_[0-9]+$','',identifier)
+            label=stem.replace('-',' ').replace('_',' ').title()
+            number=re.search(r'_([0-9]+)$',identifier)
+            row['version']=label+(f' {int(number[1])}' if number and official_stems[stem]>1 else '')
+    for identifier,identity in state.get('identities',{}).items():
+        if identifier in rows:rows[identifier].update(cluster=identity['root'],style_primary=identity['style'],version=identity['version'])
     stream=io.StringIO(newline='');writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
     writer.writeheader();writer.writerows(rows.values())
     write_if_changed(base/'styles.csv',stream.getvalue())
@@ -77,9 +92,9 @@ def document(state,identifier,revision=None):
         current=record['current'];revision=revision or current;entry=record['versions'].get(revision)
         if not entry:raise KeyError('Caption version not found')
         return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],
-                'settings':imported_settings(entry['caption']),'designer':entry.get('designer'),'note':entry.get('note',''),
+                'settings':imported_settings(entry['caption']),'designer':entry.get('designer') if (entry.get('designer') or {}).get('recipe',{}).get('root',record['root'])==row['cluster'] else None,'note':entry.get('note',''),
                 'desktop_notes':entry.get('desktop_notes',[]),
-                'metadata':{'cluster':record['root'],'version':record['version'],'source':'custom','style':', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},
+                'metadata':{'cluster':row['cluster'],'version':row['version'],'source':'custom','style':state.get('identities',{}).get(identifier,{}).get('style') or ', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},
                 'versions':[{'id':k,'saved_at':v['saved_at']} for k,v in sorted(record['versions'].items(),key=lambda pair:pair[1]['saved_at'],reverse=True) if k!=current]}
     path=base/row['template'].replace('\\','/');raw=path.read_bytes();current=sha(raw)
     if revision and revision!=current:raise Conflict('Caption reference changed')
@@ -228,8 +243,14 @@ def router(studio,body):
         design=render(folder(state)[0],recipe,value.get('edited_caption'));revision=sha(design['caption'].encode())
         if revision==old['current']:raise ValueError('Caption text is unchanged')
         record=state['captions'].setdefault(identifier,{'root':recipe.root,'version':old['metadata']['version'],'current':old['current'],'versions':{old['current']:{'caption':old['caption'],'designer':old['designer'],'note':old['note'],'saved_at':time.time()}}})
+        record['root']=recipe.root
         record['versions'][revision]={'caption':design['caption'],'designer':design,'note':'','saved_at':time.time()};record['current']=revision
         await commit(s,state,tag);return document(state,identifier)
+    @routes.post('/caption-library/{identifier}/identity')
+    async def identity(identifier:str,request:Request):
+        from .catalogue_management import rename_caption
+        value=await body(request,8192)
+        return await rename_caption(studio(request),identifier,value['root'],value['style'],value.get('version'))
     @routes.post('/caption-library/{identifier}/note')
     async def note(identifier:str,request:Request):
         value=await body(request,8192);s=studio(request);state,tag=await stored(s)

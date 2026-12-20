@@ -95,7 +95,7 @@ export function initCloudReview({send,api}){
  for(const event of ['play','pause','ended'])audio.addEventListener(event,paintQueuePlayback);
  function list(){
   const groups=new Map();
-  for(const take of takes){const key=take.song_key+'|'+take.variant_key;if(!groups.has(key)){const group=document.createElement('section');group.className='review-take-group';const heading=document.createElement('h3');heading.textContent=take.title+' · Variant '+(take.variant_key||'1');group.append(heading);const grid=document.createElement('div');grid.className='review-take-grid';group.append(grid);groups.set(key,group);}}
+  for(const take of takes){const key=take.song_key+'|'+take.variant_key;if(!groups.has(key)){const group=document.createElement('section');group.className='review-take-group';const heading=document.createElement('h3');heading.textContent=take.title+' · '+(take.variant_name||'Variant '+(take.variant_key||'1'));group.append(heading);const grid=document.createElement('div');grid.className='review-take-grid';group.append(grid);groups.set(key,group);}}
   takes.forEach((take,index)=>{
    const row=document.createElement('article');row.className='listen-row';row.dataset.reviewId=take.generation_id;
    const play=document.createElement('button');play.type='button';play.className='listen-play';

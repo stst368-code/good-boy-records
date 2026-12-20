@@ -280,3 +280,31 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #reviewCaption{margin-top:1rem;padding:1rem 1.2rem;border:1px solid #354653;border-radius:.6rem;background:#16212b}
 #reviewCaption h2{font-size:1.1rem;margin:0 0 .65rem}
 #reviewCaptionText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.95rem;line-height:1.65;user-select:text}
+
+/* Keep the remix source and controls in normal flow; only the picker bodies scroll. */
+#hostedQueueForm .generation-recorded-source{flex:none}
+#hostedQueueForm .generation-selectors{min-height:260px;overflow:hidden}
+#hostedQueueForm .generation-selector{min-height:0;overflow:hidden}
+#hostedQueueForm .generation-card-grid{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#hostedQueueForm .generation-bottom{position:relative;z-index:2;background:#141c24}
+#hostedQueueForm .generation-parameters{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+#hostedQueueForm .generation-parameters input{font-variant-numeric:tabular-nums}
+#cloudGenerationStudio{overflow:auto}
+@media(max-width:850px){#hostedQueueForm .generation-selectors{min-height:0;overflow:visible}#hostedQueueForm .generation-card-grid{min-height:260px;flex:none}}
+
+.generation-caption-hover{position:fixed;z-index:10000;pointer-events:none;width:min(580px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;border:1px solid #c6a66b;background:#18232b;color:#f0f2f3;border-radius:10px;box-shadow:0 12px 45px #0009;font-size:13px;line-height:1.5}
+#captionIdentityDialog form{display:grid;gap:12px;min-width:min(450px,80vw)}
+.library-exceptions{display:grid;gap:12px}.exception-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.exception-toolbar label{flex:1 1 180px}.exception-row{display:grid;grid-template-columns:auto minmax(180px,1fr) minmax(180px,2fr) auto;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #394b58;background:#1a252e}.exception-row small{color:#e9b779}.library-issue{color:#e9b779;font-size:.85rem}
+
+#cloudLibrary [hidden]{display:none!important}
+#hostedQueueForm{flex:1 0 auto;overflow:visible;min-height:0}
+#hostedQueueForm .generation-selectors{flex:1 1 auto;min-height:280px;grid-template-rows:minmax(0,1fr)}
+#cloudGenerationStudio{display:flex;flex-direction:column}
+@media(max-width:640px){#hostedQueueForm .generation-selectors{grid-template-rows:auto;min-height:0}}
+/* A dedicated grid row for each area, including a zero-height source row
+   when Remix is inactive. The parameter row cannot cover either picker. */
+#hostedQueueForm{display:grid;grid-template-rows:auto minmax(280px,1fr) auto;flex:1 1 0;min-height:0;overflow:visible}
+#hostedQueueForm .generation-recorded-source{grid-row:1}
+#hostedQueueForm .generation-selectors{grid-row:2;min-height:0}
+#hostedQueueForm .generation-bottom{grid-row:3}
+@media(max-width:850px){#hostedQueueForm{display:flex;flex:0 0 auto}#hostedQueueForm .generation-selectors{min-height:0}}

@@ -23,11 +23,11 @@ export function mergePreview(previous,edited,next){
   return lines.join('\n');
 }
 
-export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability}){
+export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability,onIdentity}){
   panel.innerHTML=`
     <div class="generation-panel cd-head">
       <div class="writing-heading"><h2>Caption designer</h2>
-        <div class="cd-actions"><button id="cdBrowse">Open caption</button><button id="cdImportStart">Paste / Import Caption</button><button id="captionClear">New caption</button></div></div>
+        <div class="cd-actions"><button id="cdBrowse">Open caption</button><button id="cdIdentity" hidden>Rename / move caption</button><button id="cdImportStart">Paste / Import Caption</button><button id="captionClear">New caption</button></div></div>
       <div class="cd-grid cd-setup">
         <label>Genre root<select id="captionCluster" required><option value="">Choose a genre root…</option></select></label>
         <label>Library<select id="captionOrigin"><option value="both">Both</option><option value="official">Official</option><option value="custom">Custom</option></select></label>
@@ -205,6 +205,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;
     panel.querySelector('.cd-jump').hidden=!name;
     version.value=data?.metadata.version||'';
+    $('cdIdentity').hidden=!data||!onIdentity;
     full.value=data?.caption||'';full.disabled=true;
     $('cdRevision').hidden=!data;
     note.value=data?.note||'';
@@ -319,6 +320,15 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
   $('cdCopy').onclick=async()=>{
     try{await navigator.clipboard.writeText(full.value);toast('Caption copied.');}
     catch{full.select();report('Copy the selected caption.');}
+  };
+  $('cdIdentity').onclick=()=>{
+    if(!opened||!permit())return;
+    let dialog=panel.querySelector('#captionIdentityDialog');
+    if(!dialog){dialog=document.createElement('dialog');dialog.id='captionIdentityDialog';dialog.innerHTML='<form method="dialog"><h2>Caption identity</h2><label>Style / name<input name="style" required maxlength="500"></label><label>Version name<input name="version" maxlength="500"></label><label>Genre root<select name="root"></select></label><p>Updates linked recordings and queued generation labels. Original caption text and revisions stay unchanged.</p><div class="actions"><button value="cancel">Cancel</button><button value="apply" class="primary">Apply</button></div></form>';panel.append(dialog);}
+    const form=dialog.querySelector('form');form.elements.style.value=opened.metadata.style;form.elements.version.value=opened.metadata.version;
+    form.elements.root.replaceChildren(...options.clusters.map(r=>new Option(r,r)));form.elements.root.value=opened.metadata.cluster;
+    dialog.onclose=async()=>{if(dialog.returnValue!=='apply')return;lock(true);try{const result=await onIdentity(opened.id,Object.fromEntries(new FormData(form)));const data=await api(endpoint(opened.id));++libraryId;rows=null;start(data.metadata.cluster,data);report('Caption identity updated.'+(result.publication_warning?' '+result.publication_warning:''));}catch(e){report(e.message);}finally{lock(false);}};
+    dialog.showModal();
   };
   $('captionNoteSave').onclick=async()=>{
     lock(true);

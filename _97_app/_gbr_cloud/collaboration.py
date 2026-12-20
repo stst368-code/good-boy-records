@@ -131,7 +131,7 @@ def router(studio,body,media):
         if queue not in filters_sql:raise ValueError('Choose a review queue')
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
         take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
-            coalesce(json_extract(c.source_json,'$.recording.variant_id'),json_extract(m.parsed_json,'$.variant_id'),(SELECT run.variant_id FROM generation_output_links link JOIN generation_runs run ON run.id=link.run_id WHERE link.review_generation_id=g.id LIMIT 1),'1') variant_key,p.updated_at publication_revision,
+            coalesce(identity.variant_key,'1') variant_key,identity.variant_name,identity.caption_id,identity.parent_exists,identity.variant_exists,p.updated_at publication_revision,
             c.manifest_key<>'' AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
@@ -141,10 +141,13 @@ def router(studio,body,media):
                 JOIN gbr_cloud_devices d ON d.id=r.device_id
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
             ELSE 'offline' END AS source_availability,
-            coalesce(json_extract(c.source_json,'$.recording.title'),s.title) title,
-            coalesce(nullif(json_extract(c.source_json,'$.recording.style'),''),json_extract(m.parsed_json,'$.style'),s.genre) style,
-            CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null')
-                THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END AS cluster,
+            coalesce(identity.catalogue_title,json_extract(c.source_json,'$.recording.title'),s.title) title,
+            coalesce(identity.caption_style,nullif(json_extract(c.source_json,'$.recording.style'),''),json_extract(m.parsed_json,'$.style'),s.genre) style,
+            coalesce(identity.caption_root,CASE WHEN json_type(c.source_json,'$.recording.cluster') IN ('text','null') THEN json_extract(c.source_json,'$.recording.cluster') ELSE s.cluster END) AS cluster,
+            CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=t.generation_id) ELSE '[]' END bookmark_reviewers,
+            CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(json_object('reviewer',u.display_name,'username',u.name_key,'audio_quality',rating.audio_quality,'composition',rating.composition,'consistency',rating.consistency,'realism',rating.realism))
+              FROM latest_reviewer_reviews rating JOIN reviewers u ON u.id=rating.reviewer_id WHERE rating.audio_id=g.audio_id) ELSE '[]' END team_ratings,
+            CASE WHEN p.status='published' AND {1 if library else 0} THEN NOT EXISTS(SELECT 1 FROM processing_tasks task WHERE task.generation_id=g.id AND task.kind='release_prepare' AND task.status='done' AND nullif(json_extract(task.recipe_json,'$.track.artwork_url'),'') IS NOT NULL) ELSE 0 END artwork_unverified,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             {FULL_RATING_SQL} AS fully_rated,
@@ -163,6 +166,7 @@ def router(studio,body,media):
             FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
             LEFT JOIN generation_metadata m ON m.generation_id=g.id
+            LEFT JOIN gbr_catalogue_recordings identity ON identity.generation_id=g.id
             LEFT JOIN gbr_cloud_library_dispositions disposition ON disposition.generation_id=t.generation_id
             LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
@@ -187,8 +191,8 @@ def router(studio,body,media):
         else:
             query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT {151 if library else 31}'''
         rows=await s.db.all(query,args)
-        filters=await s.db.all('''SELECT t.song_key AS id,max(s.title) AS title FROM gbr_cloud_review_takes t
-            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+        filters=await s.db.all('''SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title FROM gbr_cloud_review_takes t
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key
             WHERE ('''+scope+') AND '+REVIEW_VISIBLE+' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
         for row in rows:
             row.pop('pcm_sha256',None)
@@ -196,6 +200,8 @@ def router(studio,body,media):
             row['review']=json.loads(row.pop('review_json') or 'null')
             row['label_flagged']=bool(row['label_flagged'])
             row['fully_rated']=bool(row['fully_rated'])
+            row['bookmark_reviewers']=json.loads(row['bookmark_reviewers'])
+            row['team_ratings']=json.loads(row['team_ratings'])
             row['label_reviewers']=json.loads(row['label_reviewers'])
             if not allowed(profile,'publish'):row['master_id']=None
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
@@ -204,6 +210,56 @@ def router(studio,body,media):
         limit=150 if library else 30
         return {'takes':rows[:limit],'tracks':filters,'next_before':rows[limit-1]['cursor'] if len(rows)>limit else None,
                 'label_queue_count':count['total'] if count else 0}
+
+    @routes.get('/library/exceptions')
+    async def exceptions(request:Request):
+        curator(request);s=studio(request)
+        from .hosted_writing import stored
+        from .catalogue_management import caption_matches
+        state,_=await stored(s);catalogue,rows=await caption_matches(s,state)
+        choices=await s.db.all("""SELECT m.song_id,m.title,v.variant_id,json_extract(v.metadata_json,'$.version_name') variant_name
+           FROM catalogue_songs m LEFT JOIN catalogue_variants v USING(song_id) ORDER BY m.title,v.variant_id""")
+        from _gbr_genre_roots import canonical_root
+        from _gbr_writing.caption_components import catalogue as roots
+        from .hosted_writing import folder
+        valid_roots=set(roots(folder(state)[0]))
+        issues=[]
+        for row in rows:
+            flags=[]
+            if not row['parent_exists']:flags.append('Missing parent song')
+            if not row['variant_exists']:flags.append('Missing variant')
+            candidate=catalogue.get(row['caption_id'])
+            if not candidate:flags.append('Caption not linked' if row.get('suggested_caption_id') else 'Missing or unlinked caption')
+            elif canonical_root(candidate['cluster']) not in valid_roots:flags.append('Caption missing root')
+            if row['publication_status']=='published' and not row['artwork_url']:flags.append('Published artwork missing or unverified')
+            if flags:issues.append({**row,'issues':flags})
+        return {'issues':issues,'variants':choices,'captions':list(catalogue.values())}
+
+    @routes.post('/library/exceptions')
+    async def repair_exceptions(request:Request):
+        curator(request);s=studio(request);value=await body(request,64*1024)
+        ids=value.get('ids');song=value.get('song_key');variant=value.get('variant_key');caption=value.get('caption_id')
+        if not isinstance(ids,list) or not 1<=len(ids)<=40 or len(set(ids))!=len(ids):raise ValueError('Select up to 40 distinct recordings')
+        if not any((song,variant,caption)):raise ValueError('Choose at least one assignment')
+        if song and not variant:raise ValueError('Choose the target song and variant together')
+        from .hosted_writing import stored,document
+        from .catalogue_management import refresh_public
+        if caption:
+            state,_=await stored(s);doc=document(state,caption)
+        statements=[]
+        for gid in ids:
+            row=await s.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,))
+            if not row:raise ValueError('Recording unavailable')
+            if variant and not await s.one('SELECT 1 FROM catalogue_variants WHERE song_id=? AND variant_id=?',(song or row['song_key'],variant)):raise ValueError('Target variant unavailable')
+            if song and song!=row['song_key']:
+                # A new parent has a different access scope; do not share it automatically.
+                statements.append(('UPDATE gbr_cloud_review_takes SET song_key=?,shared=0 WHERE generation_id=?',(song,gid)))
+            statements.append(("""INSERT INTO gbr_catalogue_recording_assignments(generation_id,variant_key,caption_id) VALUES(?,?,?)
+            ON CONFLICT(generation_id) DO UPDATE SET variant_key=coalesce(excluded.variant_key,variant_key),caption_id=coalesce(excluded.caption_id,caption_id)""",(gid,variant,caption)))
+        if caption:
+            meta=doc['metadata'];statements.append(('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',(caption,meta['cluster'],meta['style'],meta['version'])))
+        await s.db.batch(statements)
+        return {'updated':len(ids),**await refresh_public(s,ids=set(ids))}
 
     @routes.get('/takes/{gid}/generation-settings')
     async def generation_settings(gid:str,request:Request):

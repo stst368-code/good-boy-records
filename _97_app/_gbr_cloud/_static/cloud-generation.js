@@ -10,6 +10,27 @@ export function initHostedGeneration({send,toast=()=>{}}){
  let refreshing=false,batchRows=[];
  const url='/cloud-generation';
  const selected=new Set(),selectedCaptions=new Set();
+ let hoverTimer,hoverTicket=0,hoverPopup,hoverCache=new Map();
+ function previewCaption(button,row){
+  let x=0,y=0;
+  const hide=()=>{clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;};
+  button.onpointerenter=event=>{
+   if(event.pointerType==='touch')return;
+   hide();x=event.clientX;y=event.clientY;const ticket=hoverTicket;
+   hoverTimer=setTimeout(async()=>{
+    try{
+     let data=hoverCache.get(row.id+':'+row.revision);
+     if(!data){data=await send('/writing/caption-library/'+encodeURIComponent(row.id)+'?revision='+encodeURIComponent(row.revision));hoverCache.set(row.id+':'+row.revision,data);}
+     if(ticket!==hoverTicket||!button.isConnected||!button.matches(':hover'))return;
+     hoverPopup=document.createElement('div');hoverPopup.className='generation-caption-hover';hoverPopup.setAttribute('role','tooltip');hoverPopup.textContent=data.caption;
+     document.body.append(hoverPopup);const rect=hoverPopup.getBoundingClientRect();
+     hoverPopup.style.left=Math.max(8,Math.min(x+16,innerWidth-rect.width-8))+'px';hoverPopup.style.top=Math.max(8,Math.min(y+16,innerHeight-rect.height-8))+'px';
+    }catch{}
+   },1400);
+  };
+  button.onpointermove=event=>{x=event.clientX;y=event.clientY;};
+  button.onpointerleave=hide;button.onpointerdown=hide;
+ }
  let recorded=null, captions=[],visibleTracks=[],visibleCaptions=[],captionVersionRequest=0;
  const age=(value,days)=>!days||value&&Date.now()-value<=Number(days)*86400000;
  const stamp=row=>Date.parse(row.updated_at)||0;
@@ -31,8 +52,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
     const button=document.createElement('button');button.type='button';button.className='generation-card';button.dataset.id=row.id;
     button.setAttribute('aria-pressed',String(selection.has(row.id)));
     const name=document.createElement('strong'),meta=document.createElement('small');
-    name.textContent=isCaption?(row.version&&row.version!==row.style?row.version:'Variant '+(i+1)):(row.version_name||'Variant '+row.variant_key);
-    meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);
+    name.textContent=isCaption?(row.version||row.style||'Caption '+(i+1)):(row.version_name||'Variant '+row.variant_key);
+    meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);if(isCaption)previewCaption(button,row);
     button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));state();changed();};cells.append(button);
    }
    line.append(choose,cells);parent.append(line);
@@ -170,11 +191,22 @@ export function initHostedGeneration({send,toast=()=>{}}){
    combos=combos.flatMap(c=>vals.map(v=>({...c,[key]:v})));
   }return combos;
  }
+ function luckyChoices(values,choices,randomize=false){
+  if(values.caption_mode!=='random')return choices;
+  if(recordedCaption()||!selectedCaptions.size)throw Error('Select catalogue captions for the lucky dip');
+  const roots=Number(values.random_roots),per=Number(values.random_captions);
+  if(!Number.isInteger(roots)||roots<1||!Number.isInteger(per)||per<1)throw Error('Choose positive whole numbers for lucky dip');
+  const groups=[...groupRows(choices,c=>captions.find(r=>r.id===c.id)?.cluster).values()].filter(group=>group.length>=per);
+  if(groups.length<roots)throw Error('Choose at least '+roots+' roots with '+per+' selected captions each');
+  const sample=(array,n)=>{const copy=[...array];if(randomize)for(let i=copy.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[copy[i],copy[j]]=[copy[j],copy[i]];}return copy.slice(0,n);};
+  return sample(groups,roots).flatMap(group=>sample(group,per));
+ }
  function updatePlan(){
-  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*Math.max(1,selectedCaptions.size+Number(!!recordedCaption()))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=n+' takes'+(n>500?' · maximum 500':'');}
+  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*(values.caption_mode==='random'?luckyChoices(values,[...selectedCaptions].map(id=>({id}))).length:Math.max(1,selectedCaptions.size+Number(!!recordedCaption())))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=n+' takes'+(n>500?' · maximum 500':'');}
   catch{q('hostedPlanCount').textContent='Check parameters';}
  }
  queue.addEventListener('input',updatePlan);
+ queue.elements.caption_mode.onchange=()=>{const enabled=queue.elements.caption_mode.value==='random';for(const key of ['random_roots','random_captions'])queue.elements[key].closest('label').hidden=!enabled;updatePlan();};queue.elements.caption_mode.onchange();
  queue.onsubmit=action(queue,message,async()=>{
   const values=Object.fromEntries(new FormData(queue));
   const chosen=[...selected].map(id=>inputs.find(row=>row.id===id)).filter(Boolean);
@@ -189,14 +221,17 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(order==='album')chosen.sort((a,b)=>titleCompare(a.album_name||'',b.album_name||'')||(Number(a.album_position)||Infinity)-(Number(b.album_position)||Infinity)||titleOrder(a,b));
   const captionChoices=recordedCaption()?[{recording:recorded.generation_id}]:selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
   if(order==='caption')captionChoices.sort((a,b)=>titleCompare(a?.id||'',b?.id||''));
-  if(chosen.length*combos.length*captionChoices.length*repetitions>500)throw Error('Choose no more than 500 takes per submission');
+  const perTrack=values.caption_mode==='random'?luckyChoices(values,captionChoices).length:captionChoices.length;
+  if(chosen.length*combos.length*perTrack*repetitions>500)throw Error('Choose no more than 500 takes per submission');
   const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{}),
    ...(recorded&&q('hostedRecordedLyrics').checked&&String(input.song_key)===String(recorded.song_key)&&String(input.variant_key)===String(recorded.variant_key)?{lyrics_recording:recorded.generation_id}:{})});
-  let payloads=order==='caption'?captionChoices.flatMap(c=>chosen.flatMap(input=>combos.map(parameters=>make(input,c,parameters)))):chosen.flatMap(input=>captionChoices.flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
-  const total=payloads.length*repetitions;
-  if(recorded){const blanks=recorded.missing.filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use the selected lyrics / worker defaults for these fields?'))return;}
+  const signature=JSON.stringify([values,chosen.map(r=>[r.id,r.revision]),captionChoices,recorded?.generation_id,q('hostedRecordedLyrics').checked]);
+  let payloads=pending?.signature===signature?pending.payloads:chosen.flatMap(input=>luckyChoices(values,captionChoices,true).flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
+  if(order==='caption'&&pending?.signature!==signature)payloads.sort((a,b)=>titleCompare(a.caption_selection?.id||'',b.caption_selection?.id||''));
+  const total=payloads.reduce((n,p)=>n+p.repetitions,0);
+  if(recorded){const blanks=(recorded.missing||[]).filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use the selected lyrics / worker defaults for these fields?'))return;}
   if(total>500)throw Error('Choose no more than 500 takes per submission');
-  const signature=JSON.stringify([order,payloads]);
+
   if(pending?.signature!==signature){
    if(order==='shuffle'){
     payloads=payloads.flatMap(p=>Array.from({length:repetitions},()=>({...p,repetitions:1})));
@@ -206,7 +241,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   }
   payloads=pending.payloads;
   const queued=()=>payloads.slice(0,pending.done).reduce((n,p)=>n+p.repetitions,0);
-  if(total>1&&!confirm('Queue '+total+' takes across '+chosen.length+' variants, '+captionChoices.length+' caption choices and '+combos.length+' parameter combinations?'))return;
+  if(total>1&&!confirm('Queue '+total+' takes across '+chosen.length+' variants'+(values.caption_mode==='random'?' with '+perTrack+' randomly selected captions per variant':', '+captionChoices.length+' caption choices')+'?'))return;
   try{
    for(let i=pending.done;i<payloads.length;i++){
     const result=await send(url+'/batches',{...payloads[i],id:pending.ids[i]});
@@ -279,17 +314,18 @@ export function initHostedGeneration({send,toast=()=>{}}){
   writingSaving=true;lockWriting();writingStatus.textContent='Saving lyrics…';
   try{
    const values=fields(),expected=editing?.revision||0;
+   if(editing&&values.title!==editing.title&&!confirm('Rename the parent song and all linked recordings to '+values.title+'?'))return;
    if(newVariant){
     const variants=inputs.filter(r=>r.song_key===editing.song_key).map(r=>Number(r.variant_key)||0);
     values.song_id=editing.song_key;values.variant_id=String(Math.max(Number(editing.variant_key)||0,...variants)+1);
    }
-   const saved=await send(url+'/inputs',{...values,expected_revision:newVariant?0:expected,parameters:editing?.parameters||{}});
+   const saved=await send(url+'/inputs',{...values,expected_revision:newVariant?0:expected,...(editing?{expected_title:editing.title}:{}),parameters:editing?.parameters||{}});
    editing={parameters:editing?.parameters||{},...saved};writing.elements.song_id.value=saved.song_key;writing.elements.variant_id.value=saved.variant_key;
    writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
    writingBaseline=snapshot();let status=newVariant?'Saved new lyric variant '+saved.variant_key+'.':'Saved revision '+saved.revision+'.';
    try{await Promise.all([recipes(),send(url+'/inputs/'+encodeURIComponent(saved.id)+'/versions').then(history=>installVersions(history,saved.revision))]);paintWritingLibrary();}
    catch(error){status+=' Library refresh failed: '+error.message;}
-   writingStatus.textContent=status;
+   writingStatus.textContent=status+(saved.publication_warning?' '+saved.publication_warning:'');
   }catch(error){writingStatus.textContent=error.message;}
   finally{writingSaving=false;lockWriting();}
  }
@@ -320,7 +356,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
     censor=writingCensorship(writing.elements.lyrics,q('writingCensorPanel'),{api:send,toast,changed:updateWritingState});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false})});
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
    }
    // Fetch separately: a failed caption or roster request must not prevent
    // opening a saved lyric set. Do not reconstruct either editor on tab switch.
@@ -348,11 +384,11 @@ export function initHostedGeneration({send,toast=()=>{}}){
   },
   canLoadRecording(){
    if(queue.querySelector('[type=submit]').disabled)return false;
-   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input')].some(i=>i.name!=='repetitions'&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
+   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input')].some(i=>!['repetitions','random_roots','random_captions'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
   },
   async loadRecording(data){
    recorded=data;pending=null;selected.clear();selectedCaptions.clear();
-   queue.reset();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
+   queue.reset();queue.elements.caption_mode.value='all';queue.elements.caption_mode.onchange();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
    for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key])queue.elements[key].value=String(value);
    for(const id of ['hostedTrackSearch','hostedCaptionSearch','hostedTrackAge','hostedCaptionAge','hostedCaptionRoot','hostedCaptionSource'])q(id).value='';
    const input=inputs.find(r=>String(r.song_key)===String(data.song_key)&&String(r.variant_key)===String(data.variant_key)&&r.enabled!==false&&r.enabled!==0);
@@ -363,7 +399,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    q('hostedRecordedLyrics').disabled=!input||data.lyrics===null;
    q('hostedRecordedCaption').checked=!!data.caption.trim()&&data.caption_enabled!==false;
    q('hostedRecordedCaption').disabled=!data.caption.trim()||data.caption_enabled===false;
-   q('hostedRecordedWarnings').textContent=[...data.warnings,...(!input?['Original lyric variant is unavailable or disabled. Select another variant.']:data.lyrics===null?['Recorded lyrics unavailable; using the current lyric revision.']:[])].join(' ');
+   q('hostedRecordedWarnings').textContent=[...(data.warnings||[]),...(!input?['Original lyric variant is unavailable or disabled. Select another variant.']:data.lyrics===null?['Recorded lyrics unavailable; using the current lyric revision.']:[])].join(' ');
    message.textContent='';paintTracks();paintCaptions();await captionVersions();count();
    for(const [id,key] of [['hostedTrackTable',input?.id]])if(key)q(id).querySelector('[data-id="'+CSS.escape(key)+'"]')?.scrollIntoView({block:'nearest'});
   },
@@ -375,6 +411,6 @@ export function initHostedGeneration({send,toast=()=>{}}){
    await Promise.all([recipes(),refresh()]);
    timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},6000);
   },
-  close(){version++;clearInterval(timer);},
+  close(){version++;clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
  };
 }

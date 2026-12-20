@@ -88,10 +88,14 @@ async def recording_settings(studio,gid,*,caption_only=False):
     lyrics=original.get('lyrics') if isinstance(original.get('lyrics'),str) else None
     if controls.get('model') and 'minimax' not in controls['model'].casefold():warnings.append('This recording used a different model family; the current Studio workflow supports MiniMax Music 3 only.')
     if not caption.strip():warnings.append('Original caption unavailable; select a caption before queuing.')
+    identity=await studio.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)) or {}
+    cluster=identity.get('caption_root') or cluster;style=identity.get('caption_style') or style
+    variant=identity.get('variant_key') or variant
     selection=obj(frozen.get('caption_selection'))
+    if identity.get('caption_id'):selection['id']=identity['caption_id']
     caption_enabled=not (selection.get('id') and await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(selection['id'],)))
     if not caption_enabled:warnings.append('The original caption is disabled for generation; choose another caption.')
-    return {'generation_id':gid,'song_key':row['song_key'],'variant_key':variant,'title':original.get('title') or row['title'],
+    return {'generation_id':gid,'song_key':row['song_key'],'variant_key':variant,'title':identity.get('catalogue_title') or original.get('title') or row['title'],'caption_id':selection.get('id'),'variant_name':identity.get('variant_name'),
             'cluster':cluster,'style':style,'generated_at':row['generated_at'],'caption':caption,'caption_enabled':caption_enabled,'lyrics':lyrics,
             'language':original.get('language'),'censor_ignores':original.get('censor_ignores',[]),
             'parameters':controls,'missing':missing,'models':models,'hardware':hardware,

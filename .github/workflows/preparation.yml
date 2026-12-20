@@ -39,6 +39,7 @@ jobs:
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 390 --screenshots _97_app/_runtime/ui-mobile
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 844 --height 390 --touch --screenshots _97_app/_runtime/ui-mobile
           python _97_app/_tests/ui_cloud.py --browser "$GBR_TEST_BROWSER" --width 360 --height 800 --touch --screenshots _97_app/_runtime/ui-mobile
+          python _97_app/_tests/ui_catalogue.py --browser "$GBR_TEST_BROWSER"
           python _97_app/_tests/ui_workers.py --browser "$GBR_TEST_BROWSER"
           python _01_writing/_tests/ui_authoring.py --browser "$GBR_TEST_BROWSER"
       - uses: actions/upload-artifact@v4

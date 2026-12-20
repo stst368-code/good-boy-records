@@ -123,7 +123,12 @@ async def publish(studio,public,task,assets,device,token):
         await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})
     except KeyError:pass
     from .hosted_inputs import current_authoring_metadata
-    meta=settings['metadata'];recording=settings['recording'];title=display_title(meta.get('title') or recording.get('title'))
+    meta=dict(settings['metadata']);recording=settings['recording']
+    identity=await studio.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)) or {}
+    if identity.get('catalogue_title'):meta.update(title=identity['catalogue_title'],song_id=identity['song_key'])
+    if identity.get('variant_key'):meta['variant_id']=identity['variant_key']
+    if identity.get('caption_root'):meta.update(cluster=identity['caption_root'],style=identity['caption_style'])
+    title=display_title(meta.get('title') or recording.get('title'))
     authoring=await current_authoring_metadata(studio,str(meta['song_id']),str(meta['variant_id']))
     meta={**meta,**authoring}
     identifier='gbr-'+str(meta['song_id'])+'-'+str(meta['variant_id'])+'-'+str(recording['audio_id'])[:16]
@@ -133,7 +138,7 @@ async def publish(studio,public,task,assets,device,token):
     if old.get('id'):identifier=old['id']
     name=await studio.one("SELECT recipe_json FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
     display=json.loads(name['recipe_json']).get('display_name') if name else None
-    track={'id':identifier,'displayTitle':display or title,'title':display or title,'group_title':old.get('group_title') or title,
+    track={'id':identifier,'displayTitle':display or title,'title':display or title,'group_title':title if identity.get('catalogue_title') else old.get('group_title') or title,
         'composition':str(meta['song_id']),'song_id':meta['song_id'],'variant_id':meta['variant_id'],
         'shareToken':old.get('shareToken') or share_token(identifier,'release'),'variant':str(meta.get('style') or meta.get('style_primary') or ''),
         'version':str(meta.get('style') or meta.get('style_primary') or ''),'language':project['language'],'explicit':meta.get('explicit'),
@@ -141,6 +146,7 @@ async def publish(studio,public,task,assets,device,token):
         'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
+    if identity.get('variant_name'):track['variant_name']=identity['variant_name']
     track['lyric_contrast']=project.get('lyric_contrast',1)
     if 'poi' in project:track['poi']=min(master_duration-.001,TempoMap(project.get('tempo')).output(project['poi']))
     if 'poi' not in track and old.get('poi') is not None:track['poi']=old['poi']

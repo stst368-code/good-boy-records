@@ -218,9 +218,11 @@ class CloudStudio:
             return identifier+'-0'
         return None
 
-    async def projects(self,focused=None,published=False,flagged_only=True,*,member=None):
+    async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any'):
         from .review_ledger import FULL_RATING_SQL
-        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
+        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,identity.catalogue_title,identity.variant_key,identity.variant_name,identity.caption_root,identity.caption_style,
+            (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
+            EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
             ,(SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) published_artwork_url
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
@@ -228,14 +230,14 @@ class CloudStudio:
             ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
-            LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
+            LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id LEFT JOIN gbr_catalogue_recordings identity ON identity.generation_id=g.id
             WHERE (p.status IN ('selected','published') OR (?=0 AND
-                (json_extract(c.source_json,'$.recording.bookmarked')=1 OR (g.id=? AND c.manifest_key<>''))
+                (json_extract(c.source_json,'$.recording.bookmarked')=1 OR EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) OR (g.id=? AND c.manifest_key<>''))
                 AND (c.head_id IS NOT NULL OR {FULL_RATING_SQL} OR NOT EXISTS(
                     SELECT 1 FROM gbr_cloud_review_takes take WHERE take.generation_id=g.id))))
               AND (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks m ON m.song_key=t.song_key
                     WHERE t.generation_id=g.id AND t.shared=1 AND m.username=?))
-            ORDER BY c.updated_at DESC,g.id''',(flagged_only,focused,member,member))
+            ORDER BY c.updated_at DESC,g.id''',(member,member,reviewer,flagged_only,member,member,focused,member,member))
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
         for row in rows:
@@ -247,7 +249,14 @@ class CloudStudio:
             if not ready:
                 value['yaml_error']='Waiting for the source computer to upload this recording and its preparation files'
                 value['promotion']={'status':'waiting for source upload'}
-            if row.get('display_name'):value['title']=row['display_name']
+            value['bookmark_reviewers']=json.loads(row['bookmark_reviewers'])
+            value['bookmarked']=bool(value.get('bookmarked') or value['bookmark_reviewers'])
+            if bookmark_filter=='mine' and not row['mine_bookmark']:continue
+            if bookmark_filter=='all' and not value['bookmarked']:continue
+            if row.get('catalogue_title'):value['title']=row['catalogue_title']
+            elif row.get('display_name'):value['title']=row['display_name']
+            if row.get('variant_key'):value['variant_id']=row['variant_key']
+            if row.get('caption_root'):value.update(cluster=row['caption_root'],style=row['caption_style'])
             if ready and detailed==row['generation_id']:
                 if published and row['published_task_id'] and not row['published_visibility']:
                     release=await self.task(row['published_task_id'])
