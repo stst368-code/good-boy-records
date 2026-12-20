@@ -20,6 +20,9 @@
 !_98_database/_gbr_database/
 !_98_database/_gbr_database/**
 !_99_tools/
+!_99_tools/_censorship/
+!_99_tools/_censorship/_data/
+!_99_tools/_censorship/_data/*.json
 !_99_tools/_workers_infdit/
 !_99_tools/_workers_infdit/_gbr_worker/
 !_99_tools/_workers_infdit/_gbr_worker/**

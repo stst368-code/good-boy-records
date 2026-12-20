@@ -49,12 +49,12 @@ def encode_original(path,destination,size):
     return (destination,'gzip') if destination.stat().st_size<size else (path,'original')
 
 
-def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None,rejected_only=False,opus=False):
-    if opus and not rejected_only:raise ValueError('Opus conversion requires --rejected-only')
+def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=None,rejected_only=False,opus=False,migrate=False):
+    if opus and not rejected_only and not migrate:raise ValueError('Opus conversion requires --rejected-only')
     cutoff=datetime.now(timezone.utc)-timedelta(days=older_days)
     path=Path(database).resolve(strict=True)
     result={'dry_run':client is None,'encoding':'opus-160k' if opus else 'lossless','older_than_days':older_days,'rejected_only':rejected_only,'eligible_takes':0,'unavailable_takes':0,
-            'protected_in_cloud':0,'non_flac_takes':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
+            'protected_in_cloud':0,'already_in_cloud':0,'waveforms_backfilled':0,'originals_uploaded':0,'non_flac_takes':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
             'archive_bytes':0,'sample_original_bytes':0,'sample_archive_bytes':0,'sample_restore_seconds':0.,
             'sample_count':0,'errors':[]}
     originals=set();stored=set();samples_remaining=samples
@@ -63,7 +63,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
         conn.execute('PRAGMA query_only=ON')
         db=ReadOnlyCatalogue(conn);temporary=Path(temporary)
         for row,location in inventory(db):
-            if not eligible(row,cutoff,rejected_only=rejected_only):
+            if not migrate and not eligible(row,cutoff,rejected_only=rejected_only):
                 continue
             if limit is not None and result['eligible_takes']>=limit:
                 break
@@ -76,7 +76,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
             try:
                 source=source_entry(row,file,registered)
                 raw_size,checksum=source['size'],source['sha256']
-                if opus and file.suffix.casefold()!='.flac':result['non_flac_takes']+=1;continue
+                if opus and not migrate and file.suffix.casefold()!='.flac':result['non_flac_takes']+=1;continue
                 unique=checksum not in originals
                 originals.add(checksum);result['original_bytes']+=raw_size
                 if unique:
@@ -85,6 +85,44 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                 if client is not None:
                     indexed=client.request('/api/local-media/catalogue',{'takes':[source]})
                     if indexed['conflicts']:raise ValueError(indexed['conflicts'][0]['error'])
+                    if migrate:
+                        status=client.request('/api/local-media/archive/'+gid)
+                        if status['archived'] or status['cloud_ready']:
+                            result['already_in_cloud']+=1
+                            wave_url='/api/local-media/migrate/'+gid+'/waveform'
+                            if client.request(wave_url)['needed']:
+                                from _gbr_preparation.waveform import source_waveform
+                                if client.request(wave_url,source_waveform(file,checksum)).get('updated'):result['waveforms_backfilled']+=1
+                            continue
+                        compress=file.suffix.casefold()=='.flac' and eligible(row,cutoff,rejected_only=True)
+                        url='/api/local-media/opus/'+gid
+                        if compress:
+                            status=client.request(url)
+                            if not status['eligible']:
+                                decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
+                                if decision:
+                                    client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
+                                    status=client.request(url)
+                            compress=status['eligible']
+                        from _gbr_preparation.waveform import source_waveform
+                        manifest=source_bundle(db,row,source,source_waveform(file,checksum))
+                        if compress and manifest.get('yaml',{}).get('yaml'):
+                            from .opus_worker import encode_opus
+                            encoded=temporary/'reference.opus'
+                            actual=encode_opus(file,encoded,row['duration'])
+                            uploaded=client.upload(encoded)
+                            saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':'opus','manifest':manifest,'original_sha256':checksum,'duration':actual})
+                            if not saved['archived'] or saved['original_sha256']!=checksum:raise ValueError('Cloud did not confirm Opus archive')
+                            result['archived']+=1
+                        else:
+                            uploaded=client.upload(file)
+                            if uploaded['sha256']!=checksum:raise ValueError('Local original changed')
+                            saved=client.request('/api/local-media/migrate/'+gid,manifest)
+                            if not saved['ready']:raise ValueError('Cloud did not confirm original')
+                            result['originals_uploaded']+=1
+                        result['archive_bytes']+=uploaded['size']
+                        print('Migrated '+gid+(' (Opus)' if compress and manifest.get('yaml',{}).get('yaml') else ' (original)'),flush=True)
+                        continue
                     url='/api/local-media/'+('opus/' if opus else 'archive/')+gid
                     status=client.request(url)
                     if opus and not status['eligible'] and not status['archived']:
@@ -109,7 +147,8 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                         details={'original_sha256':checksum,'duration':actual}
                     else:
                         encoded,encoding=encode_original(file,temporary/'original.gz',raw_size)
-                        manifest=source_bundle(db,row,source);details={}
+                        from _gbr_preparation.waveform import source_waveform
+                        manifest=source_bundle(db,row,source,source_waveform(file,checksum));details={}
                     uploaded=client.upload(encoded)
                     saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':encoding,'manifest':manifest,**details})
                     if not saved['archived'] or saved['original_sha256']!=checksum:

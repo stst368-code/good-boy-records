@@ -251,7 +251,7 @@ def router(studio,body,media):
         ids=value.get('ids');song=value.get('song_key');variant=value.get('variant_key');caption=value.get('caption_id')
         if not isinstance(ids,list) or not 1<=len(ids)<=40 or len(set(ids))!=len(ids):raise ValueError('Select up to 40 distinct recordings')
         if not any((song,variant,caption)):raise ValueError('Choose at least one assignment')
-        if song and not variant:raise ValueError('Choose the target song and variant together')
+        if song and not await s.one('SELECT 1 FROM catalogue_songs WHERE song_id=?',(song,)):raise ValueError('Target parent unavailable')
         from .hosted_writing import stored,document
         from .catalogue_management import refresh_public
         if caption:
@@ -265,11 +265,17 @@ def router(studio,body,media):
                 # A new parent has a different access scope; do not share it automatically.
                 statements.append(('UPDATE gbr_cloud_review_takes SET song_key=?,shared=0 WHERE generation_id=?',(song,gid)))
             statements.append(("""INSERT INTO gbr_catalogue_recording_assignments(generation_id,variant_key,caption_id) VALUES(?,?,?)
-            ON CONFLICT(generation_id) DO UPDATE SET variant_key=coalesce(excluded.variant_key,variant_key),caption_id=coalesce(excluded.caption_id,caption_id)""",(gid,variant,caption)))
+            ON CONFLICT(generation_id) DO UPDATE SET variant_key=coalesce(excluded.variant_key,variant_key),caption_id=coalesce(excluded.caption_id,caption_id)""",(gid,variant or ('__unassigned__' if song and song!=row['song_key'] else None),caption)))
         if caption:
             meta=doc['metadata'];statements.append(('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',(caption,meta['cluster'],meta['style'],meta['version'])))
         await s.db.batch(statements)
         return {'updated':len(ids),**await refresh_public(s,ids=set(ids))}
+
+    @routes.post('/library/exceptions/recover')
+    async def recover_exception(request:Request):
+        profile=curator(request);s=studio(request);value=await body(request,8192)
+        from .exception_recovery import recover
+        return await recover(s,value.get('generation_id'),profile['username'])
 
     @routes.get('/takes/{gid}/generation-settings')
     async def generation_settings(gid:str,request:Request):
@@ -308,7 +314,7 @@ def router(studio,body,media):
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
         await shared_take(s,profile,gid,allow_unindexed=True)
         head=await s.one('SELECT manifest_key FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        if head and (await stage_status(s,gid))['state']=='ready':
+        if head and head['manifest_key']:
             _,manifest=await s.manifest(gid)
         else:
             from .recording_archive import archived_manifest
@@ -316,6 +322,9 @@ def router(studio,body,media):
         waveform=manifest['waveform'] if manifest else {'peaks':[],'snap_points':[]}
         if waveform.get('peaks'):
             return waveform
+        from .recording_archive import archived_manifest
+        archived=await archived_manifest(s,gid)
+        if archived and archived.get('waveform',{}).get('peaks'):return archived['waveform']
         for copy in await review_source_copies(s,gid,5):
             _,matched=await s.manifest(copy['generation_id'])
             if matched['waveform'].get('peaks'):

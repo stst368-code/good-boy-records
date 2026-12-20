@@ -112,7 +112,9 @@ def router(studio,body):
         if not source:raise HTTPException(404,'Register the original recording first')
         from .archive_optimization import opus_entry
         row=await opus_entry(s,gid) or await entry(s,gid)
-        return {'archived':bool(row),'protected':bool(await protected(s,gid)),
+        ready=await s.one("""SELECT 1 FROM gbr_cloud_projects c JOIN gbr_cloud_assets a ON a.id=c.source_asset
+            JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE c.generation_id=? AND c.manifest_key<>'' AND a.sha256=c.source_sha256""",(gid,))
+        return {'cloud_ready':bool(ready),'archived':bool(row),'protected':bool(await protected(s,gid)),
                 'original_sha256':row['original_sha256'] if row else source['sha256'],
                 'stored_bytes':row['size_bytes'] if row else None}
 

@@ -386,6 +386,8 @@ async def playground_recordings(s,song,variant,cursor):
         {','.join('m.'+k for k in PARAMETERS)},s.cluster,s.genre,
         {fields['caption_root']} caption_root,{fields['caption_style']} caption_style,
         {fields['caption_id']} caption_id,
+        coalesce((SELECT manifest_key FROM gbr_recording_opus WHERE generation_id=g.id),
+          (SELECT manifest_key FROM gbr_recording_archives WHERE generation_id=g.id)) archive_manifest,
         CASE WHEN coalesce(c.source_asset,'')<>'' OR EXISTS(SELECT 1 FROM gbr_recording_archives z WHERE z.generation_id=g.id)
           OR EXISTS(SELECT 1 FROM gbr_recording_opus z WHERE z.generation_id=g.id)
           OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset AND ca.sha256=cp.source_sha256 JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=c.source_sha256 AND cp.source_sha256<>'' AND cp.source_asset<>'') THEN 'cloud'
@@ -428,6 +430,16 @@ async def playground_recordings(s,song,variant,cursor):
     for row in rows:
         matches=linked[row['id']];run=matches[0] if len(matches)==1 else {}
         choices=by_run[run.get('id')];meta=obj(row['parsed_json'])
+        if not meta.get('lyrics') and not meta.get('caption') and row['archive_manifest']:
+            # Locally migrated archives may have only a catalogue stub in D1.
+            # Recover recorded parameters from the immutable source manifest.
+            try:
+                from .codec import get_json
+                manifest=await get_json(s.bucket,json.loads(row['archive_manifest']))
+                if manifest and not manifest.get('yaml',{}).get('editable'):
+                    meta={**obj(manifest['yaml'].get('metadata')),**meta}
+                    row['parsed_json']=canonical(meta)
+            except (KeyError,ValueError,OSError):pass
         attempt=next((a for a in choices if a['id']==meta.get('gbr_attempt_id')),None) or (choices[0] if len(choices)==1 else {})
         review=reviews.get(row['audio_id'],{})
         hardware=obj(row['hardware'])

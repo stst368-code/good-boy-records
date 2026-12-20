@@ -27,7 +27,7 @@ async def caption_matches(s,state,*,include_missing=False):
     while True:
         page=await s.db.all("""SELECT v.*,m.rowid __rid,json_extract(m.parsed_json,'$.caption') caption_text,
             refs.reference_json caption_ref,
-            coalesce(p.status,'not_selected') publication_status,g.title,
+            coalesce(p.status,'not_selected') publication_status,g.title,coalesce(gen.generation_timestamp,gen.created_at) generated_at,
             (SELECT CASE WHEN count(DISTINCT b.payload_key)=1 THEN min(b.payload_key) END
               FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
               JOIN gbr_cloud_generation_batches b ON b.id=r.batch_id WHERE l.review_generation_id=v.generation_id) frozen_ref,

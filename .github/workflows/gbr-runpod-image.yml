@@ -15,6 +15,7 @@ on:
       - '_98_database/_gbr_database/**'
       - '_gbr_*.py'
       - '_gbr_censor_words.json'
+      - '_99_tools/_censorship/_data/**'
       - '.github/workflows/gbr-runpod-image.yml'
 permissions:
   contents: read

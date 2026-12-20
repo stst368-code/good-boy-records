@@ -296,6 +296,55 @@ def router(studio,body):
                            (message,time.time(),gid,*args))])
         return {'state':'failed'}
 
+    @routes.api_route('/migrate/{gid}/waveform',methods=['GET','POST'])
+    async def migrate_waveform(gid:str,request:Request):
+        host=paired(request);s=studio(request)
+        head=await s.one("""SELECT c.* FROM gbr_cloud_projects c JOIN gbr_recording_sources r USING(generation_id)
+            WHERE c.generation_id=? AND r.device_id=? AND c.source_sha256=r.sha256""",(gid,host))
+        if not head:raise HTTPException(404,'Register the original first')
+        from .recording_archive import entry
+        from .archive_optimization import opus_entry
+        from .codec import get_json,put_json
+        opus=await opus_entry(s,gid)
+        archive=opus or await entry(s,gid)
+        ref=head['manifest_key'] or (archive or {}).get('manifest_key')
+        if not ref:return {'needed':False}
+        manifest=await get_json(s.bucket,json.loads(ref))
+        if manifest.get('waveform',{}).get('peaks'):return {'needed':False}
+        if request.method=='GET':return {'needed':True}
+        waveform=await body(request)
+        if waveform.get('source_sha256')!=head['source_sha256'] or not isinstance(waveform.get('peaks'),list) or not waveform['peaks']:
+            raise ValueError('Expected waveform from the exact original recording')
+        manifest['waveform']=waveform
+        if head['manifest_key']:
+            await s.update_manifest(gid,head,manifest)
+        else:
+            # Only the derived waveform is updated, never the original audio or YAML.
+            fresh=canonical(await put_json(s.bucket,manifest))
+            table='gbr_recording_opus' if opus else 'gbr_recording_archives'
+            await s.db.batch([('UPDATE '+table+' SET manifest_key=? WHERE generation_id=? AND manifest_key=?',(fresh,gid,ref))])
+        return {'needed':False,'updated':True}
+
+    @routes.post('/migrate/{gid}')
+    async def migrate(gid:str,request:Request):
+        """Upload an original without staging it for Preparation or changing reviews."""
+        host=paired(request);s=studio(request);value=await body(request)
+        head=await s.one("""SELECT c.* FROM gbr_cloud_projects c JOIN gbr_recording_sources r USING(generation_id)
+            WHERE c.generation_id=? AND r.device_id=? AND r.sha256=c.source_sha256""",(gid,host))
+        if not head:raise HTTPException(404,'Register the original first')
+        if head['source_asset'] and head['manifest_key']:return {'ready':True}
+        if head['manifest_key'] or head['head_id']:raise Conflict('Cloud project already has a manifest; original not replaced')
+        from .recording_archive import entry
+        from .archive_optimization import opus_entry
+        if await entry(s,gid) or await opus_entry(s,gid):return {'ready':True}
+        summary=json.loads(head['source_json'])
+        if value.get('source')!={k:v for k,v in summary.items() if k!='recording'} or value.get('recording',{}).get('generation_id')!=gid:
+            raise Conflict('Original differs from registered recording')
+        from .source_manifest import metadata_records
+        payload={**value,'recording':summary['recording'],'assets':[],'records':metadata_records(gid,value.get('yaml'))}
+        gate=("SELECT 1 FROM gbr_cloud_projects c JOIN gbr_recording_sources r USING(generation_id) WHERE c.generation_id=? AND r.device_id=? AND r.sha256=c.source_sha256 AND c.manifest_key='' AND c.head_id IS NULL",(gid,host))
+        return await s.ingest(payload,select=False,gate=gate)
+
     @routes.post('/stage/{gid}/complete')
     async def complete(gid:str,request:Request):
         host=paired(request);s=studio(request);gate=await source_lease(s,gid,host,request)

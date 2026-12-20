@@ -7,6 +7,8 @@ WORKDIR /opt/gbr
 # Only source trees; no database, recordings, runtime credentials or local configs.
 COPY _gbr_*.py ./
 COPY _gbr_censor_words.json ./
+COPY _99_tools/_censorship/_data/ _99_tools/_censorship/_data/
+RUN python -c "from _gbr_censorship import baseline; assert baseline()['entries']"
 COPY _97_app/_gbr_cloud/ _97_app/_gbr_cloud/
 COPY _02_generation/_gbr_generation/ _02_generation/_gbr_generation/
 COPY _03_review/_generation_review/_review/ _03_review/_generation_review/_review/
