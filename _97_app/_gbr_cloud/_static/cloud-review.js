@@ -32,11 +32,16 @@ export function initCloudReview({send,api}){
  q('queueButton').hidden=true;
 
  const cloudActions=document.createElement('div');cloudActions.className='actions';
- cloudActions.innerHTML=`<button id="reviewShare" type="button" hidden></button>
+ cloudActions.innerHTML=`
    <button id="reviewFinish" type="button" hidden>Publish rendered master</button>
    <button id="reviewHandle" type="button" hidden>Mark handled</button>
    <button id="reviewArchive" type="button" hidden>Archive in R2</button>`;
- q('reviewTools').append(cloudActions);
+ const transport=document.createElement('div');transport.className='cloud-review-transport';
+ const auto=q('autoplayNext').closest('label');
+ transport.append(auto,q('autoSubmitLabel'),q('submitReview'),q('reviewPlay'),q('reviewDownload'));
+ q('reviewPlay').classList.add('primary');q('reviewPlay').textContent='▶ Play';
+ root.querySelector('.review-listen-controls').hidden=true;
+ q('reviewTools').append(transport,cloudActions);
  const archiveButton=q('reviewArchive');
  const captionPanel=document.createElement('section');captionPanel.id='reviewCaption';captionPanel.hidden=true;
  captionPanel.setAttribute('aria-labelledby','reviewCaptionHeading');
@@ -73,14 +78,14 @@ export function initCloudReview({send,api}){
   ratings.paint(scores,pending);
   root.querySelectorAll('.rating').forEach((row,index)=>row.classList.toggle('keyboard-active',index===ratingIndex));
   q('submitReview').disabled=!complete()||pending;
-  q('distributionFlag').disabled=pending||!selected||(!recommends()&&!selected.fully_rated);
-  q('distributionFlag').title=!recommends()&&selected&&!selected.fully_rated?'Save all four ratings before flagging for publish.':'';
+  q('distributionFlag').disabled=pending||!selected;
+  q('distributionFlag').title=!recommends()&&selected&&!selected.fully_rated?'Flag now; Preparation receives this recording after all four ratings are saved.':'';
  }
 
  const staff=()=>['owner','studio'].includes(profile?.role);
  const can=permission=>Boolean(profile?.permissions.includes(permission));
  const recommends=()=>!can('publish')&&(can('review')||can('flag'));
- const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':staff()?(take.shared?'Shared':'Private'):'';
+ const visible=take=>take.publication_status==='published'?'Published':take.publication_status==='selected'?'Flagged for publishing':take.publish_pending?'Publish flag pending ratings':'';
  const location=take=>({local:'On paired worker',cloud_copy:'In R2',archive:'Archived',offline:'Source offline'}[take.source_availability]||'');
  const canEdit=take=>can(take.publication_status==='published'?'edit_published':'prepare');
  function paintQueuePlayback(){
@@ -108,9 +113,9 @@ export function initCloudReview({send,api}){
     void playback.startFull();
    };
    const detail=document.createElement('div');
-   const title=document.createElement('h3');title.className='listen-track-title';title.textContent='Take '+(groups.get(take.song_key+'|'+take.variant_key).lastChild.children.length+1);
+   const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.style||take.cluster||'Recording';
    const stamp=document.createElement('p');
-   stamp.textContent=[take.style,audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
+   stamp.textContent=[take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);groups.get(take.song_key+'|'+take.variant_key).lastChild.append(row);
@@ -123,17 +128,17 @@ export function initCloudReview({send,api}){
  function actions(){
   if(!selected)return;
   const take=selected;
-  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),location(take),visible(take)].filter(Boolean).join(' · ');
-  q('reviewShare').textContent=take.shared?'Hide from team':'Share with assigned team';
-  q('reviewShare').hidden=q('viewReviews').hidden=!staff();
-  archiveButton.hidden=profile?.role!=='owner'||take.shared||take.publication_status!=='not_selected'||
+  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),take.generation_id].filter(Boolean).join(' · ');
+  q('trackGenre').title='Generation UID: '+take.generation_id;
+  q('viewReviews').hidden=!staff();
+  archiveButton.hidden=profile?.role!=='owner'||take.publish_pending||take.shared||take.publication_status!=='not_selected'||
     take.source_availability!=='cloud'||Boolean(take.archived)||!(take.review||take.rejected)||Boolean(take.bookmarked);
   const flag=q('distributionFlag'),recommend=recommends();
   flag.hidden=recommend?['published','withdrawn'].includes(take.publication_status):
     take.publication_status!=='not_selected'||!can('flag')||!can('publish');
   flag.textContent=recommend?'Flag for label':'Flag for publish';
-  flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publication_status==='selected'));
-  q('flagSummary').textContent=[staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&!take.fully_rated?'Save all four ratings before flagging for publish.':''].filter(Boolean).join(' · ');
+  flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publish_pending||take.publication_status==='selected'));
+  q('flagSummary').textContent=[staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&take.publish_pending?'Flagged · awaiting all four ratings':''].filter(Boolean).join(' · ');
   q('reviewHandle').hidden=!staff()||queue.value!=='label';
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
@@ -243,7 +248,7 @@ export function initCloudReview({send,api}){
   const take=selected;
   const saved=await send(takePath(take,'review'),{...Object.fromEntries(SCORES.map(([key])=>[key,scores[key]])),
    note:reason.value,revision:take.review_revision});
-  take.review=saved.review;take.review_revision=saved.revision;take.fully_rated=true;lastSaved=take;
+  take.review=saved.review;take.review_revision=saved.revision;take.fully_rated=true;take.publication_status=saved.publication_status||take.publication_status;take.publish_pending=false;lastSaved=take;
   list();actions();
   if(auto)await advance();
   status.textContent='Review saved.';
@@ -253,7 +258,7 @@ export function initCloudReview({send,api}){
   q(id).onclick=action(async()=>{
    const take=selected;
    const changed=await send(takePath(take,'queue'),{field,enabled:!take[field]});
-   Object.assign(take,changed);list();actions();
+   Object.assign(take,changed);if(field==='rejected'&&take.rejected&&can('publish'))take.publish_pending=false;list();actions();
    if(movesQueue&&take[field])await advance();
   });
  }
@@ -272,10 +277,6 @@ export function initCloudReview({send,api}){
   }else if(['ArrowUp','ArrowDown'].includes(event.key)){
    event.preventDefault();ratingIndex=(ratingIndex+SCORES.length+(event.key==='ArrowDown'?1:-1))%SCORES.length;paintScores();
   }
- });
- q('reviewShare').onclick=action(async()=>{
-  const take=selected;const value=await send(takePath(take,'share'),{shared:!take.shared});
-  take.shared=value.shared;list();actions();status.textContent=value.shared?'Available to the assigned team.':'Take is private.';
  });
  archiveButton.onclick=action(async()=>{
   const take=selected;
@@ -298,9 +299,9 @@ export function initCloudReview({send,api}){
    status.textContent=take.label_flagged?'Sent to the label queue.':'Removed from the label queue.';
    list();actions();return;
   }
-  await send(takePath(take,'flag'),{});take.publication_status='selected';
+  const changed=await send(takePath(take,'flag'),{enabled:!take.publish_pending});Object.assign(take,changed);
   list();actions();
-  status.textContent='Flagged for publishing.';
+  status.textContent=take.publication_status==='selected'?'Flagged for publishing.':take.publish_pending?'Flagged; will enter Preparation after ratings are saved.':'Publish flag removed.';
  });
  q('reviewHandle').onclick=action(async()=>{
   await send(takePath(selected,'label-handled'),{});

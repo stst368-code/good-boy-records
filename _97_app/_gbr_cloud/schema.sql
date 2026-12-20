@@ -283,3 +283,9 @@ CREATE TRIGGER IF NOT EXISTS gbr_archive_no_retired_key
  WHEN EXISTS(SELECT 1 FROM gbr_archive_retired WHERE key=NEW.key)
  BEGIN SELECT RAISE(ABORT,'Retired object key; retry upload'); END;
 CREATE INDEX IF NOT EXISTS idx_archive_sources_digest ON gbr_cloud_projects(source_sha256,generation_id);
+
+-- An intention to publish is not a Preparation queue entry until rated.
+CREATE TABLE IF NOT EXISTS gbr_cloud_pending_publish (
+ generation_id TEXT PRIMARY KEY REFERENCES gbr_cloud_review_takes(generation_id),
+ username TEXT NOT NULL, created_at TEXT NOT NULL
+);

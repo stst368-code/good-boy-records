@@ -23,7 +23,7 @@ ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published')
    LEFT JOIN publishing_selection ap ON ap.generation_id=alias.id
    LEFT JOIN gbr_cloud_projects ac ON ac.generation_id=alias.id
    WHERE (alias.audio_id=g.audio_id OR alias.id IN (SELECT generation_id FROM gbr_cloud_projects WHERE source_sha256=c.source_sha256 AND source_sha256<>''))
-   AND (ap.status IN ('selected','published') OR json_extract(CASE WHEN json_valid(ac.source_json) THEN ac.source_json ELSE '{}' END,'$.recording.bookmarked')=1
+   AND (ap.status IN ('selected','published') OR EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pending WHERE pending.generation_id=alias.id) OR json_extract(CASE WHEN json_valid(ac.source_json) THEN ac.source_json ELSE '{}' END,'$.recording.bookmarked')=1
      OR json_extract(CASE WHEN json_valid(ac.source_json) THEN ac.source_json ELSE '{}' END,'$.recording.released_audio')=1
      OR EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=alias.id)
      OR EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=alias.id AND q.bookmarked=1)

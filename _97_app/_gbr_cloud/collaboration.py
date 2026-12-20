@@ -13,7 +13,7 @@ from .controller_api import command_response, queue_command
 from .core import Conflict, now
 from .members import desktop_inputs
 from .recording_sources import SOURCE_ONLINE, local_audio, stage_source, stage_status
-from .review_ledger import FULL_RATING_SQL, SCORES, bookmark_statements, require_full_rating, reviewer_key, save_rating
+from .review_ledger import FULL_RATING_SQL, SCORES, bookmark_statements, require_full_rating, reviewer_key, save_rating, pending_publish_statements
 
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
@@ -159,6 +159,7 @@ def router(studio,body,media):
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             {FULL_RATING_SQL} AS fully_rated,
+            EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pending WHERE pending.generation_id=t.generation_id) publish_pending,
             coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
                 json_object('audio_quality',legacy.audio_quality,'composition',legacy.composition,
                     'consistency',legacy.consistency,'realism',legacy.realism,'note',legacy.reason) END) review_json,
@@ -208,6 +209,7 @@ def router(studio,body,media):
             row['review']=json.loads(row.pop('review_json') or 'null')
             row['label_flagged']=bool(row['label_flagged'])
             row['fully_rated']=bool(row['fully_rated'])
+            row['publish_pending']=bool(row['publish_pending'])
             row['bookmark_reviewers']=json.loads(row['bookmark_reviewers'] or '[]')
             row['team_ratings']=json.loads(row['team_ratings'] or '[]')
             row['label_reviewers']=json.loads(row['label_reviewers'] or '[]')
@@ -332,6 +334,7 @@ def router(studio,body,media):
         if field not in ('bookmarked','skipped','rejected') or type(enabled) is not bool:
             raise ValueError('Choose a review queue action')
         extra=bookmark_statements(gid,profile,enabled) if field=='bookmarked' else []
+        if field=='rejected' and enabled and allowed(profile,'publish'):extra.append(('DELETE FROM gbr_cloud_pending_publish WHERE generation_id=?',(gid,)))
         await s.db.batch([(f"""INSERT INTO gbr_cloud_review_queue(generation_id,username,{field})
             VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET {field}=excluded.{field}""",
             (gid,profile['username'],int(enabled))),*extra])
@@ -376,6 +379,7 @@ def router(studio,body,media):
             ('INSERT INTO gbr_cloud_library_dispositions VALUES(?,?) ON CONFLICT(generation_id) DO UPDATE SET rejected=excluded.rejected',(gid,int(rejected))),
             ("""INSERT INTO gbr_cloud_review_queue(generation_id,username,rejected) VALUES(?,?,?)
                 ON CONFLICT(generation_id,username) DO UPDATE SET rejected=excluded.rejected""",(gid,name,int(rejected))),
+            ('DELETE FROM gbr_cloud_pending_publish WHERE generation_id=?',(gid,)),
             ('DELETE FROM gbr_cloud_guards',())]
         if action:
             statements.append(('INSERT INTO gbr_cloud_library_actions VALUES(?,?,?,?,?,?,NULL)',
@@ -457,7 +461,9 @@ def router(studio,body,media):
         if not isinstance(note,str) or len(note)>20000 or (revision is not None and type(revision) is not int):
             raise ValueError('Invalid review note or version')
         rating['note']=note.strip()
-        return await save_rating(s,gid,profile,rating,revision)
+        saved=await save_rating(s,gid,profile,rating,revision)
+        state=await s.one("SELECT status FROM publishing_selection WHERE generation_id=?",(gid,))
+        return {**saved,'publication_status':(state or {}).get('status','not_selected')}
 
     @routes.post('/takes/{gid}/label-flag')
     async def label_flag(gid:str,request:Request):
@@ -492,7 +498,22 @@ def router(studio,body,media):
         if not allowed(profile,'publish'):
             raise HTTPException(403,'Use Flag for label to recommend this take')
         s=studio(request);await shared_take(s,profile,gid)
-        return await s.select_recording(gid,{'status':'selected','expected_status':'not_selected'})
+        value=await body(request,2048)
+        if 'enabled' not in value:
+            return await s.select_recording(gid,{'status':'selected','expected_status':'not_selected'})
+        if type(value['enabled']) is not bool:raise ValueError('Choose whether to flag for publish')
+        if value['enabled']:
+            stamp=now()
+            await s.db.batch([("""INSERT INTO gbr_cloud_pending_publish(generation_id,username,created_at)
+                SELECT ?,?,? WHERE coalesce((SELECT status FROM publishing_selection WHERE generation_id=?),'not_selected')='not_selected'
+                ON CONFLICT(generation_id) DO NOTHING""",(gid,profile['username'],stamp,gid)),
+                *pending_publish_statements(gid,stamp)])
+        else:
+            await s.db.batch([('DELETE FROM gbr_cloud_pending_publish WHERE generation_id=?',(gid,))])
+        state=await s.one("""SELECT coalesce(p.status,'not_selected') publication_status,
+            EXISTS(SELECT 1 FROM gbr_cloud_pending_publish WHERE generation_id=?) publish_pending
+            FROM generations g LEFT JOIN publishing_selection p ON p.generation_id=g.id WHERE g.id=?""",(gid,gid))
+        return {**state,'publish_pending':bool(state['publish_pending'])}
 
     @routes.get('/generation')
     async def generation(request:Request):

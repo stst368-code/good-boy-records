@@ -130,3 +130,25 @@ def test_playground_scope_and_seed_precision(cloud):
         assert owner.get(path,params={'song':'play-song','variant':'2'}).json()['recordings']==[]
         assert owner.get(path,params={'song':'play-song','variant':'3'}).status_code==404
         assert owner.get('/api/research/playground/analysis/generation').json()=={'metrics':{},'events':[]}
+
+
+def test_pending_publish_flag_promoted_only_after_complete_review(cloud):
+    core,_=cloud
+    run(core.db.batch([
+        ("UPDATE publishing_selection SET status='not_selected' WHERE generation_id='generation'",()),
+        ("INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','song','2026-12-06')",()),
+    ]))
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    route='/api/collaboration/takes/generation'
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        flag=owner.post(route+'/flag',json={'enabled':True})
+        assert flag.is_success,flag.text
+        assert flag.json()=={'publication_status':'not_selected','publish_pending':True}
+        assert owner.post(route+'/review',json={'audio_quality':3}).status_code==400
+        assert owner.post(route+'/flag',json={'enabled':False}).json()['publish_pending'] is False
+        assert owner.post(route+'/flag',json={'enabled':True}).json()['publish_pending'] is True
+        reviewed=owner.post(route+'/review',json={'audio_quality':3,'composition':4,'consistency':5,'realism':4})
+        assert reviewed.is_success,reviewed.text
+        assert reviewed.json()['publication_status']=='selected'
+        assert run(core.one("SELECT 1 FROM gbr_cloud_pending_publish WHERE generation_id='generation'")) is None

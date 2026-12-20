@@ -11,9 +11,9 @@ export function initPreparation({api,toast,access=null}){
   <h1>Preparation</h1>
   <div class="prep-header-actions"><button id="prepBackLibrary" hidden>Back to Library</button><button id="prepDownload" type="button" class="secondary">Download</button><button id="prepRefresh" class="secondary">Refresh tracks</button></div>
  </header>
- <div class="prep-project-bar"><label class="prep-search-recording">Find recording<input id="prepProjectSearch" type="search" placeholder="Track / style"></label><select id="prepProject" hidden aria-label="Recording"></select><div id="prepProjectCards" class="prep-project-cards" role="group" aria-label="Recordings"></div><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label><label id="prepBookmarkFilter" hidden>Bookmarks<select id="prepBookmarkScope"><option value="any">All recordings</option><option value="all">All bookmarked</option><option value="mine">My bookmarks</option></select></label></div>
+ <div class="prep-project-bar"><label class="prep-search-recording">Find recording<input id="prepProjectSearch" type="search" placeholder="Track / style / UID"></label><select id="prepProject" hidden aria-label="Recording"></select><div id="prepProjectCards" class="prep-project-cards" role="group" aria-label="Recordings"></div><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label><label id="prepBookmarkFilter" hidden>Bookmarks<select id="prepBookmarkScope"><option value="any">All recordings</option><option value="all">All bookmarked</option><option value="mine">My bookmarks</option></select></label></div>
  <p id="prepNotice" role="status"></p>
- <section id="prepPublishedLibrary" hidden><div class="published-library-tools"><h1>Published</h1><label>Search<input id="prepPublishedSearch" type="search" placeholder="Track, genre or style"></label><label>Genre<select id="prepPublishedGenre"><option value="">All genres</option></select></label><button id="prepPublishedRefresh" type="button">Refresh</button></div><p id="prepPublishedCount"></p><div id="prepPublishedGrid" class="published-grid"></div></section>
+ <section id="prepPublishedLibrary" hidden><div class="published-library-tools"><h1>Published</h1><label>Search<input id="prepPublishedSearch" type="search" placeholder="Track, genre, style or UID"></label><label>Genre<select id="prepPublishedGenre"><option value="">All genres</option></select></label><button id="prepPublishedRefresh" type="button">Refresh</button></div><p id="prepPublishedCount"></p><div id="prepPublishedGrid" class="published-grid"></div></section>
  <details id="prepQueue" class="prep-processing prep-disclosure">
   <summary>Processing queue <span id="prepQueueStatus" role="status"></span></summary>
   <button id="prepResumeQueue" class="secondary">Check / resume queue</button>
@@ -457,7 +457,7 @@ export function initPreparation({api,toast,access=null}){
  function projectCards(){
   const query=q('prepProjectSearch').value.trim().toLowerCase().replaceAll('-',' ');
   const cards=q('prepProjectCards'),scroll=cards.scrollLeft;
-  const matches=projects.filter(p=>[p.title,p.cluster,p.style,p.variant_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query));
+  const matches=projects.filter(p=>[p.title,p.cluster,p.style,p.variant_id,p.generation_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query)||String(p.generation_id).toLowerCase().includes(query));
   const signature=JSON.stringify([selected,configured,matches.map(p=>[p.generation_id,p.title,p.style,p.variant_id,p.variant_name,p.bookmark_reviewers,p.ready])]);
   if(cards.dataset.signature===signature)return;cards.dataset.signature=signature;
   cards.replaceChildren(...matches.map(p=>{const button=document.createElement('button');button.type='button';button.dataset.id=p.generation_id;button.setAttribute('aria-pressed',String(p.generation_id===selected));button.disabled=!configured;const title=document.createElement('strong');title.textContent=p.title;const detail=document.createElement('small');detail.textContent=[p.variant_name||(p.variant_id?'Variant '+p.variant_id:''),p.style||p.cluster,p.bookmark_reviewers?.length?'★ '+p.bookmark_reviewers.join(', '):'',p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');button.append(title,detail);button.onclick=()=>{q('prepProject').value=p.generation_id;q('prepProject').dispatchEvent(new Event('change'));};return button;}));cards.scrollLeft=scroll;
@@ -493,7 +493,7 @@ export function initPreparation({api,toast,access=null}){
   const genres=[...new Set(projects.map(p=>p.preview_genre?.parent_genre||p.cluster).filter(Boolean))].sort();
   genre.replaceChildren(new Option('All genres',''),...genres.map(v=>new Option(v,v)));if(genres.includes(previous))genre.value=previous;
   const query=q('prepPublishedSearch').value.trim().toLowerCase(),filter=genre.value;
-  const rows=projects.filter(p=>(!filter||(p.preview_genre?.parent_genre||p.cluster)===filter)&&[p.title,p.style,p.cluster,p.preview_genre?.parent_genre].join(' ').toLowerCase().includes(query)).sort((a,b)=>(a.title||'').localeCompare(b.title||''));
+  const rows=projects.filter(p=>(!filter||(p.preview_genre?.parent_genre||p.cluster)===filter)&&[p.title,p.style,p.cluster,p.preview_genre?.parent_genre,p.generation_id].join(' ').toLowerCase().includes(query)).sort((a,b)=>(a.title||'').localeCompare(b.title||''));
   q('prepPublishedCount').textContent=rows.length+' published recordings';
   const signature=JSON.stringify(rows.map(p=>[p.generation_id,p.title,p.style,p.cover_asset_id,p.published_artwork_url,p.ready]));
   if(signature===gallerySignature)return;gallerySignature=signature;

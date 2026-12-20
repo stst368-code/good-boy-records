@@ -366,3 +366,8 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .pg-ruler{display:grid;grid-template-columns:minmax(140px,210px) minmax(0,1fr) minmax(106px,135px);gap:9px;align-items:center;padding:0 9px;margin-bottom:-8px;font-size:.76rem;color:#b6c4cb}
 .pg-ticks{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
 @media(max-width:700px){.pg-ruler{grid-template-columns:minmax(0,1fr) 95px}.pg-ruler>span:first-child{display:none}}
+#cloudReview .cloud-review-transport{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+#cloudReview .cloud-review-transport #reviewPlay{min-width:104px;font-weight:700;font-size:1rem}
+#cloudReview .cloud-review-transport #submitReview{min-width:90px}
+#cloudReview #trackGenre{user-select:text;overflow-wrap:anywhere}
+#cloudReview #queueList{max-height:calc(100vh - 190px);overflow:auto}

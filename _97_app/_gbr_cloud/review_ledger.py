@@ -32,6 +32,20 @@ def seed_reviewer(profile,stamp):
             (sha(('studio-reviewer:'+key).encode()),profile['display_name'],key,stamp))
 
 
+def pending_publish_statements(gid,stamp):
+    # Only a recorded, complete assessment may create a preparation entry.
+    return [
+        (f"""INSERT INTO publishing_selection(generation_id,status,selected_at,updated_at)
+            SELECT g.id,'selected',?,? FROM generations g JOIN gbr_cloud_pending_publish pending ON pending.generation_id=g.id
+            WHERE g.id=? AND {FULL_RATING_SQL}
+            ON CONFLICT(generation_id) DO UPDATE SET status='selected',updated_at=excluded.updated_at,
+                selected_at=coalesce(publishing_selection.selected_at,excluded.selected_at)
+            WHERE publishing_selection.status='not_selected'""",(stamp,stamp,gid)),
+        ("""DELETE FROM gbr_cloud_pending_publish WHERE generation_id=? AND EXISTS(
+            SELECT 1 FROM publishing_selection p WHERE p.generation_id=? AND p.status<>'not_selected')""",(gid,gid))
+    ]
+
+
 async def save_rating(studio,gid,profile,rating,revision):
     name=profile['username'];key=reviewer_key(profile);stamp=now()
     identifier=uuid.uuid4().hex;next_revision=(revision or 0)+1
@@ -61,6 +75,7 @@ async def save_rating(studio,gid,profile,rating,revision):
                 LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=g.id AND q.username=?
                 LEFT JOIN publishing_selection p ON p.generation_id=g.id WHERE g.id=?""",
              (identifier,*values,average,round(average),stamp,'cloud:'+name,rating['note'],identifier,key,name,gid)),
+            *pending_publish_statements(gid,stamp),
             ('DELETE FROM gbr_cloud_guards',()),
         ])
     except Exception as error:

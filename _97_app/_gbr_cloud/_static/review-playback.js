@@ -57,8 +57,8 @@ export function initReviewPlayback(root,audio){
   paint();
  }
  function animate(){tick();frame=audio.paused?0:requestAnimationFrame(animate);}
- audio.addEventListener('play',()=>{play.textContent='Pause review audio';if(!frame)frame=requestAnimationFrame(animate);});
- for(const event of ['pause','ended'])audio.addEventListener(event,()=>{play.textContent='Play review audio';paint();});
+ audio.addEventListener('play',()=>{play.textContent='❚❚ Pause';if(!frame)frame=requestAnimationFrame(animate);});
+ for(const event of ['pause','ended'])audio.addEventListener(event,()=>{play.textContent='▶ Play';paint();});
  for(const event of ['timeupdate','seeked','loadedmetadata'])audio.addEventListener(event,tick);
  canvas.onpointerdown=event=>{
   if(!duration||event.button!==0)return;
