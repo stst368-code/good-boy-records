@@ -227,7 +227,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
                     if not isinstance(error,CloudError) or error.status not in (403,404):print('Archive optimisation: '+str(error),file=sys.stderr,flush=True)
                 finally:archive_stop.set();reporter.join(timeout=2)
             if once:return
-            stop.wait(3);continue
+            stop.wait(10);continue
         heartbeat_stop=threading.Event()
         def heartbeat():
             while not heartbeat_stop.wait(8):

@@ -294,7 +294,19 @@ async def claim(studio,device,value):
     reported=value.get('workflow_sha256');gpu=value.get('gpu')
     if not isinstance(reported,str) or not HEX256.fullmatch(reported) or not isinstance(gpu,str) or not 1<=len(gpu)<=240:
         raise ValueError('A ComfyUI GPU and compatible workflow are required')
-    stamp=time.time();token=secrets.token_hex(24);attempt=uuid.uuid4().hex
+    stamp=time.time()
+    # An empty queue must not run the six-statement claim transaction per poll.
+    pending=await studio.one("""SELECT 1 FROM generation_runs r JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
+        WHERE r.status='queued' AND r.template_sha256=? UNION ALL
+        SELECT 1 FROM generation_runs r JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
+        WHERE r.status='running' AND q.lease_until<=? AND r.template_sha256=? LIMIT 1""",(reported,stamp,reported))
+    if not pending:
+        await studio.db.batch([("""INSERT INTO gbr_cloud_generation_workers VALUES(?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
+           workflow_sha256=excluded.workflow_sha256,last_seen=excluded.last_seen,gpu=excluded.gpu
+           WHERE gbr_cloud_generation_workers.last_seen<? OR gbr_cloud_generation_workers.workflow_sha256<>excluded.workflow_sha256
+             OR gbr_cloud_generation_workers.gpu<>excluded.gpu""",(device,reported,stamp,gpu,stamp-20))])
+        return {'job':None,'poll_after':15}
+    token=secrets.token_hex(24);attempt=uuid.uuid4().hex
     await studio.db.batch([
         ("""INSERT INTO gbr_cloud_generation_workers VALUES(?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
             workflow_sha256=excluded.workflow_sha256,last_seen=excluded.last_seen,gpu=excluded.gpu""",(device,reported,stamp,gpu)),
@@ -328,7 +340,7 @@ async def claim(studio,device,value):
     row=await studio.one("""SELECT q.run_id,q.batch_id,q.attempt_id,q.lease,r.effective_json,r.source_sha256,b.payload_key
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id WHERE q.lease=?""",(token,))
-    if not row:return {'job':None}
+    if not row:return {'job':None,'poll_after':10}
     frozen=await get_json(studio.bucket,json.loads(row.pop('payload_key')))
     normalize_genres(frozen)
     effective=normalize_genres(json.loads(row.pop('effective_json')))

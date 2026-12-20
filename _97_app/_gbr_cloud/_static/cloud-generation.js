@@ -409,7 +409,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    q('generationManageJobs').hidden=!staff;q('hostedScopedQueue').hidden=staff;q('hostedWorkerLabel').hidden=!staff;q('hostedCaptionBrowser').hidden=!staff;if(!staff)selectedCaptions.clear();
    if(staff){try{captions=(await send('/writing/caption-library')).captions;for(const id of selectedCaptions)if(!captions.some(r=>r.id===id&&r.enabled!==0&&r.enabled!==false))selectedCaptions.delete(id);options(q('hostedCaptionRoot'),[['','All roots'],...[...new Set(captions.map(c=>c.cluster))].sort(titleCompare).map(v=>[v,v])]);paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];
    await Promise.all([recipes(),refresh()]);
-   timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},6000);
+   timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},15000);
   },
   close(){version++;clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
  };

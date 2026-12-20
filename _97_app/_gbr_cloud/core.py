@@ -220,7 +220,9 @@ class CloudStudio:
 
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any'):
         from .review_ledger import FULL_RATING_SQL
-        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,identity.catalogue_title,identity.variant_key,identity.variant_name,identity.caption_root,identity.caption_style,
+        from .identity_sql import joins
+        identity_join,identity=joins(take='identity_take',m='identity_meta')
+        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
             EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
@@ -231,7 +233,7 @@ class CloudStudio:
             ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
-            LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id LEFT JOIN gbr_catalogue_recordings identity ON identity.generation_id=g.id
+            LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id LEFT JOIN gbr_cloud_review_takes identity_take ON identity_take.generation_id=g.id LEFT JOIN generation_metadata identity_meta ON identity_meta.generation_id=g.id {identity_join}
             WHERE (p.status IN ('selected','published') OR (?=0 AND
                 (json_extract(c.source_json,'$.recording.bookmarked')=1 OR EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) OR (g.id=? AND c.manifest_key<>''))
                 AND (c.head_id IS NOT NULL OR {FULL_RATING_SQL} OR NOT EXISTS(

@@ -135,8 +135,10 @@ def router(studio,body,media):
         }
         if queue not in filters_sql:raise ValueError('Choose a review queue')
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
+        from .identity_sql import joins
+        identity_join,identity=joins()
         take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
-            coalesce(identity.variant_key,'1') variant_key,identity.variant_name,identity.caption_id,identity.parent_exists,identity.variant_exists,p.updated_at publication_revision,
+            coalesce({identity['variant_key']},'1') variant_key,{identity['variant_name']} variant_name,{identity['caption_id']} caption_id,{identity['parent_exists']} parent_exists,{identity['variant_exists']} variant_exists,p.updated_at publication_revision,
             c.manifest_key<>'' AND NOT (c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)) AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS compressed_archive,
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS archived,
@@ -147,9 +149,9 @@ def router(studio,body,media):
                 JOIN gbr_cloud_devices d ON d.id=r.device_id
                 WHERE r.generation_id=t.generation_id AND w.last_seen>? AND d.revoked=0) THEN 'local'
             ELSE 'offline' END AS source_availability,
-            coalesce(identity.catalogue_title,json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.title'),s.title) title,
-            coalesce(identity.caption_style,nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style'),''),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),s.genre) style,
-            coalesce(identity.caption_root,CASE WHEN json_type(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') IN ('text','null') THEN json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') ELSE s.cluster END) AS cluster,
+            coalesce({identity['catalogue_title']},json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.title'),s.title) title,
+            coalesce({identity['caption_style']},nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style'),''),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),s.genre) style,
+            coalesce({identity['caption_root']},CASE WHEN json_type(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') IN ('text','null') THEN json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') ELSE s.cluster END) AS cluster,
             CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=t.generation_id) ELSE '[]' END bookmark_reviewers,
             CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(json_object('reviewer',u.display_name,'username',u.name_key,'audio_quality',rating.audio_quality,'composition',rating.composition,'consistency',rating.consistency,'realism',rating.realism))
               FROM latest_reviewer_reviews rating JOIN reviewers u ON u.id=rating.reviewer_id WHERE rating.audio_id=g.audio_id) ELSE '[]' END team_ratings,
@@ -172,7 +174,7 @@ def router(studio,body,media):
             FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
             LEFT JOIN generation_metadata m ON m.generation_id=g.id
-            LEFT JOIN gbr_catalogue_recordings identity ON identity.generation_id=g.id
+            {identity_join}
             LEFT JOIN gbr_cloud_library_dispositions disposition ON disposition.generation_id=t.generation_id
             LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
             LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
@@ -195,9 +197,9 @@ def router(studio,body,media):
             SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
             ORDER BY cursor DESC LIMIT 31'''
         else:
-            query=f'''SELECT * FROM ({take_sql}) WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT {151 if library else 31}'''
+            query=f'''{take_sql} AND (? IS NULL OR {cursor}<?) ORDER BY {cursor} DESC LIMIT {151 if library else 31}'''
         rows=await s.db.all(query,args)
-        filters=await s.db.all('''SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title FROM gbr_cloud_review_takes t
+        filters=[] if library else await s.db.all('''SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key
             WHERE ('''+scope+') AND '+REVIEW_VISIBLE+' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
         for row in rows:
@@ -212,7 +214,7 @@ def router(studio,body,media):
             if not allowed(profile,'publish'):row['master_id']=None
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)
-            WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full else None
+            WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full and not library else None
         limit=150 if library else 30
         return {'takes':rows[:limit],'tracks':filters,'next_before':rows[limit-1]['cursor'] if len(rows)>limit else None,
                 'label_queue_count':count['total'] if count else 0}

@@ -17,10 +17,14 @@ const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
 function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
 function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
+let databaseCooldown=0;
 async function send(path,body){
+ if(Date.now()<databaseCooldown){const error=Error('Studio database busy; retry shortly');error.status=503;throw error;}
+
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
  if(!response.ok){
+  if(response.status===503||response.status===429)databaseCooldown=Date.now()+Math.max(15,Number(response.headers.get('Retry-After'))||15)*1000;
   const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;
   if(error.status===401&&session&&navigator.onLine&&path!=='/cloud/login')lockSession();
   throw error;

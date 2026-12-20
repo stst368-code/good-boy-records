@@ -1,8 +1,25 @@
 """Thin Workers bindings. Imported only inside the Cloudflare Python runtime."""
 import hashlib
+import time
 
 
 def py(value):return value.to_py() if hasattr(value,'to_py') else value
+
+
+# Per-isolate safety valve: a D1 overload response stops this isolate from
+# immediately feeding more work into the same database. It is not a global quota.
+_busy_until=0.0
+
+
+def check_capacity():
+    if time.monotonic()<_busy_until:
+        raise RuntimeError('D1 database overloaded — cooldown active')
+
+
+def mark_overload(error):
+    global _busy_until
+    if 'overloaded' in str(error).lower() or 'too many resources consumed' in str(error).lower():
+        _busy_until=time.monotonic()+15
 
 
 class Database:
@@ -12,14 +29,24 @@ class Database:
         values=[str(v) if type(v) is int and abs(v)>2**53-1 else v for v in args]
         return self.binding.prepare(sql).bind(*[bytes(v) if isinstance(v,bytearray) else v for v in values])
     async def all(self,sql,args=()):
-        response=await self.prepare(sql,args).all()
-        if not response.success:raise RuntimeError(str(response.error))
-        return py(response.results)
+        check_capacity()
+        try:
+            response=await self.prepare(sql,args).all()
+            if not response.success:raise RuntimeError(str(response.error))
+            return py(response.results)
+        except Exception as error:
+            mark_overload(error)
+            raise
     async def batch(self,statements):
         # The Workers SDK unwraps prepared statements. Pre-converting this list
         # creates borrowed Python proxies which expire before D1 consumes them.
-        response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
-        return py(response)
+        check_capacity()
+        try:
+            response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
+            return py(response)
+        except Exception as error:
+            mark_overload(error)
+            raise
 
 
 class Objects:

@@ -53,7 +53,7 @@ export function initActivity({api,toast,navigate,openMaster}){
   }
   button.onclick=()=>{dialog.showModal();refresh();};close.onclick=()=>dialog.close();
   document.addEventListener('gbr-activity',()=>{if(enabled){dialog.showModal();refresh();}});
-  return {enable(value){enabled=Boolean(value);button.hidden=!enabled;clearInterval(timer);if(enabled){refresh();timer=setInterval(refresh,5000);}}};
+  return {enable(value){enabled=Boolean(value);button.hidden=!enabled;clearInterval(timer);if(enabled){refresh();timer=setInterval(refresh,15000);}}};
 }
 
 export function recordingNameControl({root,api,toast}){

@@ -1,6 +1,7 @@
 """Run hosted music jobs on a paired ComfyUI machine or dedicated RunPod."""
 import json
 import logging
+import random
 from pathlib import Path
 import sys
 import threading
@@ -189,7 +190,9 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
     stop = stop or threading.Event()
     frozen=music_workflow();workflow=frozen['sha256']
     inventory_due=0;last_address=None;report={};last_status=None
+    backoff=5
     while not stop.is_set():
+        delay=15
         client=None
         try:
             client=Client.load(config)
@@ -221,15 +224,22 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
                         last_status=current['status']
                     if current['status']=='ready':
                         value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow,'gpu':report['gpu'][:240]})
+                        delay=max(5,min(40,value.get('poll_after',15)))
                         if job := value.get('job'):
+                            delay=5
                             journal=Path(cache)/job['run_id']/job['attempt_id']/'comfy.json'
                             previous=comfy.address
                             if journal.is_file():previous=json.loads(journal.read_text(encoding='utf-8'))['hardware']['address']
                             if previous==comfy.address:execute(client,comfy,job,cache,stop)
                             else:
                                 with gpu_lock('gbr-controller:comfyui:'+previous):execute(client,comfy_client(previous),job,cache,stop)
+            backoff=5
         except (CloudError,OSError,ValueError,RuntimeError,KeyError) as error:
+            backoff=min(60,max(15,backoff*2));delay=backoff
             LOG.warning('Hosted generation worker waiting: %s',error)
+            if isinstance(error,CloudError) and error.status in (429,503):
+                if once:raise
+                stop.wait(delay+random.uniform(0,3));continue
             last_address=None;report={}
             if client and (last_status!='unavailable' or time.monotonic()>=inventory_due):
                 try:client.request('/api/cloud-generation/inventory',{'status':'unavailable','reachable':False,'reason':'ComfyUI or inventory probe failed: '+type(error).__name__})
@@ -237,7 +247,7 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
                 inventory_due=time.monotonic()+15;last_status='unavailable'
             if once:raise
         if once:return
-        stop.wait(5)
+        stop.wait(delay+random.uniform(0,3))
 
 
 def describe_inventory(system,nodes,workflow,gpu_available):

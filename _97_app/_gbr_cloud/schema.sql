@@ -229,6 +229,11 @@ CREATE TABLE IF NOT EXISTS gbr_catalogue_run_captions (
 CREATE TABLE IF NOT EXISTS gbr_catalogue_recording_assignments (
  generation_id TEXT PRIMARY KEY REFERENCES generations(id), variant_key TEXT, caption_id TEXT
 );
+-- Reverse lineage lookups are performed for every library recording.
+CREATE INDEX IF NOT EXISTS idx_cloud_output_review ON generation_output_links(review_generation_id,run_id);
+CREATE INDEX IF NOT EXISTS idx_cloud_generation_lease ON gbr_cloud_generation_queue(lease) WHERE lease IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cloud_reviews_audio_reviewer ON reviews(audio_id,reviewer_id,assessment_revision DESC);
+CREATE INDEX IF NOT EXISTS idx_cloud_bookmarks_generation ON bookmarks(generation_id,reviewer_id);
 DROP VIEW IF EXISTS gbr_catalogue_recordings;
 CREATE VIEW gbr_catalogue_recordings AS
  SELECT base.*, cs.title AS catalogue_title, json_extract(CASE WHEN json_valid(cv.metadata_json) THEN cv.metadata_json ELSE '{}' END,'$.version_name') AS variant_name,

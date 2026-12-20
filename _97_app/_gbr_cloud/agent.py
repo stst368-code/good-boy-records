@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import random
 from pathlib import Path
 import signal
 import subprocess
@@ -42,7 +43,7 @@ def run(config,cache,*,stop=None):
                     error=None
                 except (OSError,ValueError,RuntimeError) as exc:
                     if str(exc)!=error:LOG.warning('Configuration unavailable: %s',exc);error=str(exc)
-                stop.wait(10)
+                stop.wait(20+random.uniform(0,4))
         def current():
             with guard:return dict(settings)
         def music_loop():
@@ -64,7 +65,7 @@ def run(config,cache,*,stop=None):
                         values=worker.capabilities(cache,False,None,prefs['fallback_only'])
                         Client.load(config).request('/api/cloud/heartbeat',{**values,'capabilities':[],'agent_mode':'standalone'})
                 except (OSError,ValueError,RuntimeError) as exc:LOG.warning('Processing worker: %s',exc)
-                stop.wait(3 if prefs['processing'] else 10)
+                stop.wait(10+random.uniform(0,3) if prefs['processing'] else 15+random.uniform(0,3))
         cache.mkdir(parents=True,exist_ok=True)
         # Load remote switches before allowing the first job claim.
         try:

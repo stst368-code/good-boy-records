@@ -97,7 +97,28 @@ export function initLibrary({send,toast,openPreparation,remix}){
  q('libPlay').onclick=()=>playing&&playTrack(playing);q('libSeek').oninput=()=>{if(Number.isFinite(audio.duration))audio.currentTime=Number(q('libSeek').value);};
  audio.ontimeupdate=audio.onloadedmetadata=()=>{q('libSeek').max=Number.isFinite(audio.duration)?audio.duration:1;q('libSeek').value=audio.currentTime;q('libTime').textContent=time(audio.currentTime)+' / '+time(audio.duration);};
  for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{q('libPlay').textContent=audio.paused?'Play':'Pause';if(playing){const b=q('libResults').querySelector('[data-id="'+CSS.escape(playing.generation_id)+'"] .library-play');if(b)b.textContent=audio.paused?'Play':'Pause';}});
- async function load(){const request=++ticket;status.textContent='Loading recordings…';try{let next=null,all=[];do{const p=await send('/collaboration/takes?queue=all&library=true'+(next===null?'':'&before='+next));if(request!==ticket)return;all.push(...p.takes);next=p.next_before;}while(next!==null);rows=all;options('libRoot',[...new Set(rows.map(r=>r.cluster).filter(Boolean))].sort());options('libVariant',[...new Set(rows.map(r=>String(r.variant_key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})));status.textContent='';paint();}catch(e){status.textContent=e.message;}}
+ async function load(){
+  const request=++ticket;status.textContent='Loading recordings…';
+  const update=()=>{options('libRoot',[...new Set(rows.map(r=>r.cluster).filter(Boolean))].sort());options('libVariant',[...new Set(rows.map(r=>String(r.variant_key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})));paint();};
+  try{
+   let next=null,all=[],pages=0;
+   do{
+    let p;
+    for(let retry=0;;retry++){
+     try{p=await send('/collaboration/takes?queue=all&library=true'+(next===null?'':'&before='+next));break;}
+     catch(e){if(request!==ticket)return;if(![429,503].includes(e.status)||retry>=2)throw e;
+      status.textContent='Database busy — resuming shortly ('+all.length+' loaded)';await new Promise(r=>setTimeout(r,15000*(retry+1)));if(request!==ticket)return;}
+    }
+    if(request!==ticket)return;
+    all.push(...p.takes);next=p.next_before;pages++;
+    if(pages===1||next===null||pages%10===0){rows=all.slice();update();}
+    status.textContent=next===null?'':all.length+' recordings loaded — continuing…';
+    if(next!==null)await new Promise(r=>setTimeout(r,250));
+    if(request!==ticket)return;
+   }while(next!==null);
+  }catch(e){if(request===ticket)status.textContent=e.message;}
+ }
+
  async function change(items,target){if(busy||!items.length)return;const retract=items.filter(r=>state(r)==='published'&&target!=='published').length;if((items.length>1||retract)&&!confirm((retract?retract+' published recording(s) will be removed from the player. ':'')+'Change '+items.length+' recording(s)?'))return;busy=true;buttons();let actions=[],failed=[];for(const r of items){try{const result=await send(path(r)+'/library-status',{status:target,expected:{publication_status:r.publication_status,publication_revision:r.publication_revision??null,rejected:Number(!!r.rejected)}});actions.push(result.action);Object.assign(r,result);}catch(e){failed.push(r.title+': '+e.message);}}if(actions.length)stack.push(actions);remember();busy=false;status.textContent=actions.length+' changed'+(failed.length?' · '+failed.join('; '):'');paint();}
  q('libUndo').onclick=async()=>{if(busy||!stack.length)return;busy=true;buttons();const actions=stack.pop(),failed=[];for(const id of actions.slice().reverse()){try{const v=await send('/collaboration/library/undo/'+id,{});const r=rows.find(r=>r.generation_id===v.generation_id);if(r)Object.assign(r,v);}catch(e){failed.push(id);toast(e.message);}}if(failed.length)stack.push(failed);remember();busy=false;status.textContent=(actions.length-failed.length)+' restored'+(failed.length?' · '+failed.length+' could not be restored':'');paint();};
  for(const id of ['libSearch','libVariant','libRoot','libState','libFrom','libTo','libSort','libMin','libMax','libUnrated','libBookmarks'])q(id).oninput=()=>{if(Number(q('libMin').value)>Number(q('libMax').value)){if(id==='libMin')q('libMax').value=q('libMin').value;else q('libMin').value=q('libMax').value;}paint();};
