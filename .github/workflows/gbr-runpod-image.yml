@@ -1,4 +1,4 @@
-name: GBR RunPod music worker
+name: GBR RunPod Studio worker
 on:
   workflow_dispatch:
   push:
@@ -11,6 +11,7 @@ on:
       - '_02_generation/_gbr_generation/**'
       - '_03_review/_generation_review/_review/**'
       - '_04_preparation/_gbr_preparation/**'
+      - '_04_preparation/_workflows/albumcoveranimator2.json'
       - '_98_database/_gbr_database/**'
       - '_gbr_*.py'
       - '_gbr_censor_words.json'

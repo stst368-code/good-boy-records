@@ -79,8 +79,8 @@ export function initVideoStudio({root,api,toast,getArtwork,getAudio,pauseSong}){
   const eligible=Boolean(data?.eligible),all=eligible&&doc?.zones.every(z=>z.review==='approved'&&media(z));
   for(const id of ['videoSave','videoGenerateAll','videoGenerate','videoImport','videoApprove','videoReject'])q(id).disabled=busy||!eligible;
   for(const id of ['videoRender','videoRenderPreview','videoExportClip'])q(id).disabled=busy||!all||!data?.options.ffmpeg||id==='videoExportClip'&&!current();
-  q('videoGenerateAll').disabled||=!doc?.zones.some(z=>z.review==='pending')||!q('videoWorker').value;
-  q('videoGenerate').disabled||=!current()||!q('videoWorker').value;
+  q('videoGenerateAll').disabled||=!doc?.zones.some(z=>z.review==='pending');
+  q('videoGenerate').disabled||=!current();
   q('videoAdd').disabled=q('videoRepeatSong').disabled=!current()||current().review!=='approved'||!media(current());
   q('videoSave').disabled||=!doc;
  }
@@ -102,7 +102,7 @@ export function initVideoStudio({root,api,toast,getArtwork,getAudio,pauseSong}){
   q('videoGate').textContent=value.reason|| (value.stale?'Audio, lyrics or artwork changed. Save this project to use the current recording.':!value.options.workers.length?'Add or enable a desktop ComfyUI worker in Settings to generate clips. Existing clips can still be imported.':!value.options.ffmpeg?'Install FFmpeg and FFprobe on this PC to render or import video.':'');
   q('videoWorkspace').hidden=!value.eligible;
   q('videoGate').classList.toggle('video-error',!value.eligible||value.stale);
-  const oldWorker=q('videoWorker').value;q('videoWorker').replaceChildren(...(value.options.workers.length?value.options.workers.map(w=>new Option(w.name,w.id)):[new Option('Configure in Settings','')]));
+  const oldWorker=q('videoWorker').value;q('videoWorker').replaceChildren(new Option('Any compatible worker',''),...value.options.workers.map(w=>new Option(w.name,w.id)));
   if(value.options.workers.some(w=>w.id===oldWorker))q('videoWorker').value=oldWorker;
   q('videoFont').replaceChildren(...value.options.fonts.map(f=>new Option(f,f)));
   if(value.context){

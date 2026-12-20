@@ -200,7 +200,10 @@ def publish_bundle(directory, run, state, result, source, attempt_id, timezone_n
     try:
         bundle.mkdir()
         completed_at = datetime.fromisoformat(result["completed_at"])
-        write_completed_yaml(source, result["actual_parameters"], bundle / (stem + ".yaml"), succeeded=True,
+        completed_parameters={**result["actual_parameters"]}
+        for role in ('dit','text_encoder','vae'):
+            if result["models"].get(role):completed_parameters[role]=result["models"][role]
+        write_completed_yaml(source, completed_parameters, bundle / (stem + ".yaml"), succeeded=True,
                              completed_at=completed_at, timezone_name=timezone_name)
         write_new(bundle / "source.yaml", source)
         destination=bundle/(stem+'.flac')
@@ -220,7 +223,7 @@ def publish_bundle(directory, run, state, result, source, attempt_id, timezone_n
         exported=sf.info(destination)
         if (exported.format,exported.subtype,exported.channels,exported.samplerate)!=('FLAC','PCM_24',2,44100) or exported.frames<=0:
             raise ValueError('Canonical FLAC conversion failed verification; saved worker audio retained')
-        metadata = {**run["effective"], "song_id": run["song_id"], "variant_id": run["variant_id"], "title": run["title"],
+        metadata = {**completed_parameters, "song_id": run["song_id"], "variant_id": run["variant_id"], "title": run["title"],
                     "gbr_run_purpose": run.get('purpose', 'production'),
                     "gbr_run_id": run["id"], "gbr_attempt_id": attempt_id, "gbr_source_sha256": run["source_sha256"],
                     "generation_timestamp": result["completed_at"],

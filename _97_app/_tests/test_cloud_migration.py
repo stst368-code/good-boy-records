@@ -144,7 +144,7 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
               'caption':'More guitars','style':'Rock','language':'en','expected_revision':1}
         assert owner.post(inp,json=edit).json()['revision']==2
         assert owner.post(inp,json=edit).status_code==409
-        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}
+        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
         assert first['metadata']['lyrics']=='Old verse'
         assert first['parameters']['sampler_seed'].isdigit()
@@ -279,7 +279,7 @@ def test_desktop_batch_can_retry_after_the_hosted_writing_head_changes(cloud):
         })
         assert edit.status_code==200,edit.text
         assert desktop.post(path,json=payload).json()==batch.json()
-        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}
+        work={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         job=worker.post('/api/cloud-generation/claim',json=work).json()['job']
         assert job['metadata']['lyrics']=='Original verse'
 
@@ -388,7 +388,7 @@ def test_hosted_cancel_and_worker_dedication(cloud):
         source=owner.post('/api/cloud-generation/inputs',json={'title':'Cancel fixture','lyrics':'Verse','caption':'Guitar','style':'Rock','expected_revision':0}).json()
         batch=uuid.uuid4().hex
         assert owner.post('/api/cloud-generation/batches',json={'id':batch,'input':source['id'],'revision':1,'repetitions':3}).is_success
-        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
         device=run(core.one('SELECT worker_id FROM gbr_cloud_generation_queue WHERE run_id=?',(first['run_id'],)))['worker_id']
         assert owner.post('/api/cloud/devices/'+device+'/policy',json={'enabled':True,'capabilities':['lyric_alignment']}).is_success
@@ -409,7 +409,7 @@ def test_blank_checkpoint_controls_do_not_inherit_old_lyric_models(cloud):
         assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
         source=owner.post('/api/cloud-generation/inputs',json={'title':'Old model fixture','lyrics':'Verse','caption':'Guitar',
             'expected_revision':0,'parameters':{'dit':'unavailable.safetensors','text_encoder':'old.safetensors','vae':'old-vae.safetensors'}}).json()
-        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         for controls,expected in [({},'auto'),({'dit':'minimax_music3_dit_fp32.safetensors'},'minimax_music3_dit_fp32.safetensors')]:
             batch=uuid.uuid4().hex
             response=owner.post('/api/cloud-generation/batches',json={'id':batch,'input':source['id'],'revision':1,'parameters':controls})
@@ -438,7 +438,7 @@ def test_worker_queue_preserves_job_outcomes_across_submissions(cloud):
         queue=owner.get(path).json()
         assert len(queue['jobs'])==86 and not queue['history']
         expected={job['id'] for job in queue['jobs']}
-        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         first=pod.post('/api/cloud-generation/claim',json=work).json()['job']
         assert pod.post('/api/cloud-generation/jobs/'+first['run_id']+'/fail',
             json={'error':'Missing model','retryable':False},
@@ -510,7 +510,7 @@ def test_cloud_writing_revisions_and_independent_caption(cloud):
         assert len(owner.get(inp+'/'+saved['id']+'/versions').json()['versions'])==2
         batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':2,'caption_selection':{'id':caption_id,'revision':original['revision']}})
         assert batch.is_success,batch.text
-        job=pod.post('/api/cloud-generation/claim',json={'gpu':'QA GPU','workflow_sha256':music_workflow()['sha256']}).json()['job']
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'QA GPU','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).json()['job']
         assert job['metadata']['caption']==original['caption']
         assert job['metadata']['lyrics']=='New lyrics'
 
@@ -527,7 +527,7 @@ def test_dedicated_runpod_credentials_are_scoped(cloud):
             credential=enrolled.json()
             pod.headers['Authorization']='Bearer '+credential['token']
             assert pod.get('/api/cloud/devices').status_code==403
-            assert pod.post('/api/cloud-generation/claim',json={'gpu':'QA A40','workflow_sha256':music_workflow()['sha256']}).is_success
+            assert pod.post('/api/cloud-generation/claim',json={'gpu':'QA A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).is_success
             assert pod.post('/api/cloud/admin/runpod-token',json={}).status_code==403
             assert owner.post('/api/cloud/admin/runpod-token',json={'revoke':True}).is_success
         with TestClient(create_app(core.db,core.bucket,secret='test-secret',password=password_hash(PASSWORD)),base_url=ORIGIN) as pod:
@@ -595,7 +595,7 @@ def test_test_bench_uses_same_queue_without_polluting_review(cloud):
             'parameters':{'duration':45,'encoder_seed':'1234','sampler_seed':'1234'}})
         assert response.is_success,response.text
         assert owner.get('/api/cloud-generation/batches').json()['batches']==[]
-        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256']}).json()['job']
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).json()['job']
         assert job['metadata']['lyrics']=='Changed words' and job['parameters']['duration']==45
         digest=sha(RAW);assert pod.put('/api/cloud/objects/'+digest,content=RAW).is_success
         output={'source':{'sha256':digest,'size':len(RAW),'sample_rate':44100,'channels':2,'duration':45},
@@ -709,7 +709,7 @@ def test_pod_alignment_claim_and_asset_scope(cloud):
             pod.headers['Authorization']='Bearer '+credential['token']
             asset=run(core.one("SELECT source_asset FROM gbr_cloud_projects WHERE generation_id='generation'"))['source_asset']
             assert pod.get('/api/preparation/artifacts/'+asset).status_code==403
-            beat={'capabilities':['lyric_alignment','audio_render'],'memory_available_bytes':32*2**30,'scratch_available_bytes':32*2**30,
+            beat={'capabilities':['lyric_alignment','audio_render','release_tempo'],'tempo_render_version':2,'memory_available_bytes':32*2**30,'scratch_available_bytes':32*2**30,
                   'gpu':{'name':'A40','vram_bytes':48*2**30},'tools':{'GPU alignment':True}}
             assert pod.post('/api/cloud/heartbeat',json=beat).is_success
             task=pod.post('/api/cloud/claim',json={}).json()['task']
@@ -717,6 +717,28 @@ def test_pod_alignment_claim_and_asset_scope(cloud):
             assert pod.get('/api/preparation/artifacts/'+asset).is_success
             assert pod.post('/api/cloud/tasks/'+task['id']+'/fail',json={'lease':task['lease'],'error':'test'}).is_success
             assert pod.get('/api/preparation/artifacts/'+asset).status_code==403
-            assert pod.post('/api/cloud/claim',json={}).json()['task'] is None
-            assert run(core.task(preview['id']))['status']=='waiting'
+            run(core.db.batch([("UPDATE gbr_cloud_devices SET last_seen=0 WHERE name IN ('Dorne','Office')",())]))
+            assert pod.post('/api/cloud/claim',json={}).json()['task']['id']==preview['id']
+            assert run(core.task(preview['id']))['status']=='running'
             assert pod.get('/api/cloud/devices').status_code==403
+
+def test_worker_defaults_and_legacy_schema_fence(cloud):
+    core,_=cloud
+    owner,pod,_=make_clients(core)
+    with owner,pod:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        url='/api/cloud/worker-parameters'
+        data=owner.get(url).json()
+        data['jobs']['music_generation']['priority']=2
+        update={'revision':data['revision'],'jobs':data['jobs']}
+        assert owner.post('/api/cloud/admin/worker-parameters',json=update).is_success
+        assert owner.post('/api/cloud/admin/worker-parameters',json=update).status_code==409
+        assert owner.get(url).json()['jobs']['music_generation']['priority']==2
+        source=owner.post('/api/cloud-generation/inputs',json={'title':'Defaults test','caption':'Guitar','lyrics':'Verse','expected_revision':0,'parameters':{'sampler':'heun','scheduler':'karras'}}).json()
+        assert owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':source['id'],'revision':1}).is_success
+        worker={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
+        assert pod.post('/api/cloud-generation/claim',json=worker).json()['job'] is None
+        job=pod.post('/api/cloud-generation/claim',json={**worker,'parameter_schema':2}).json()['job']
+        assert job['parameters']['sampler']=='euler' and job['parameters']['scheduler']=='ddim_uniform'
+        assert job['parameters']['vae']=='auto' and job['model_catalogue']
+        assert run(core.one('SELECT priority FROM gbr_cloud_generation_queue WHERE run_id=?',(job['run_id'],)))['priority']==2

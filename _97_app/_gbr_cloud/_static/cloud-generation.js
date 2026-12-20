@@ -174,6 +174,12 @@ export function initHostedGeneration({send,toast=()=>{}}){
    const value=await send(url+'/batches');if(view!==version)return;
    q('hostedWorkers').textContent=value.online?value.online+' generation workers online':'No generation workers online · queued takes will wait';
    options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu])]);
+   for(const [field,inventoryKey] of [['sampler','samplers'],['scheduler','schedulers']]){
+    const select=queue.elements[field],prior=select.value,defaultOption=select.options[0].text;
+    const active=value.workers.filter(w=>w.online&&(!queue.elements.worker_id.value||w.id===queue.elements.worker_id.value));
+    const available=[...new Set(active.flatMap(w=>w[inventoryKey]||[]))].sort();
+    if(available.length){select.replaceChildren(new Option(defaultOption,''),...available.map(v=>new Option(v,v)));if(prior&&!available.includes(prior))select.add(new Option(prior+' (not reported)',prior));select.value=prior;}
+   }
    batchRows=value.batches.filter(r=>['queued','running'].includes(r.status));q('hostedCancelAllBatches').disabled=!batchRows.length;
   }finally{refreshing=false;}
  }
@@ -392,12 +398,12 @@ export function initHostedGeneration({send,toast=()=>{}}){
   },
   canLoadRecording(){
    if(queue.querySelector('[type=submit]').disabled)return false;
-   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input')].some(i=>!['repetitions','random_roots','random_captions'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
+   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input,.generation-parameters select')].some(i=>!['repetitions','random_roots','random_captions','caption_mode','order','worker_id'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
   },
   async loadRecording(data){
    recorded=data;pending=null;selected.clear();selectedCaptions.clear();
    queue.reset();queue.elements.caption_mode.value='all';queue.elements.caption_mode.onchange();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
-   for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key])queue.elements[key].value=String(value);
+   for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key]){const field=queue.elements[key];if(field.tagName==='SELECT'&&![...field.options].some(o=>o.value===String(value)))field.add(new Option(String(value)+' (recorded)',String(value)));field.value=String(value);}
    for(const id of ['hostedTrackSearch','hostedCaptionSearch','hostedTrackAge','hostedCaptionAge','hostedCaptionRoot','hostedCaptionSource'])q(id).value='';
    const input=inputs.find(r=>String(r.song_key)===String(data.song_key)&&String(r.variant_key)===String(data.variant_key)&&r.enabled!==false&&r.enabled!==0);
    if(input)selected.add(input.id);

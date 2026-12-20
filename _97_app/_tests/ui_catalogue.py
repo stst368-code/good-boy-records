@@ -63,7 +63,8 @@ with tempfile.TemporaryDirectory() as tmp:
   expect(page.locator('#hostedRecordedSource')).to_be_visible()
   top=page.locator('.generation-selectors').bounding_box();bottom=page.locator('.generation-bottom').bounding_box()
   assert top['y']+top['height']<=bottom['y']+1,(top,bottom)
-  page.locator('#cloudSiteTab').click()
+  page.locator('#cloudSettings').click()
+  page.locator('[data-settings=storage]').click()
   expect(page.locator('#siteSummary')).to_contain_text('Registered storage')
   expect(page.locator('#siteCategories')).to_contain_text('Original audio')
   assert not errors,errors

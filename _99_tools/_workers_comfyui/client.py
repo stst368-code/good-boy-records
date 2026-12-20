@@ -34,9 +34,9 @@ CHECKPOINT_ORDER={
 }
 
 
-def relevant_checkpoints(options):
+def relevant_checkpoints(options,rows=()):
     return [name for name in options if isinstance(name,str) and
-            'minimaxmusic3' in ''.join(c for c in Path(name.replace('\\','/')).name.casefold() if c.isalnum())]
+            ('minimaxmusic3' in ''.join(c for c in Path(name.replace('\\','/')).name.casefold() if c.isalnum()) or any(name==r['filename'] for r in rows))]
 
 
 def fallback_rank(name,label):
@@ -47,15 +47,21 @@ def fallback_rank(name,label):
     return 0
 
 
-def resolve(options,value,label,preferred=None,sizes=None):
+def resolve(options,value,label,preferred=None,sizes=None,rows=()):
     if value in options:return value
-    relevant=relevant_checkpoints(options)
+    relevant=relevant_checkpoints(options,rows)
     if value in (None,'','auto'):
         if not relevant:raise ValueError(label+': no MiniMax Music 3 checkpoint is available on this worker')
         sizes=sizes or {}
         if all(type(sizes.get(name)) is int and sizes[name]>0 for name in relevant):
             return max(relevant,key=lambda name:(sizes[name],fallback_rank(name,label),name))
+        declared={r['filename']:r.get('size_gb') for r in rows}
+        if all(declared.get(name) for name in relevant):
+            return max(relevant,key=lambda name:(declared[name],name))
         return max(relevant,key=lambda name:(fallback_rank(name,label),name==preferred,name))
+    matches=[r['filename'] for r in rows if str(value).casefold() in {a.casefold() for a in [r['filename'],*r['aliases']]} and r['filename'] in relevant]
+    if len(set(matches))==1:return matches[0]
+    if len(set(matches))>1:raise ValueError(label+': ambiguous configured alias')
     aliases={'bf16':['bf16','bfloat16'],'fp32':['fp32','float32'],'fp16':['fp16','float16'],'int8':['int8','q8'],'fp8':['fp8']}
     candidates=[name for name in relevant if any(alias in name.casefold() for alias in aliases.get(value,[value]))]
     if len(candidates)!=1:raise ValueError(f'{label}: choose an exact checkpoint filename; matches={candidates}')
@@ -148,8 +154,9 @@ class Client:
         vae_default=(vae_options[1].get('default') if len(vae_options)>1 and isinstance(vae_options[1],dict) else None) or graph['7']['inputs']['vae_name']
         p=job['parameters'];values={k:p[k] for k in ['caption','encoder_seed','duration','encoder_cfg','top_k','sampler_seed','sampler_steps','sampler_cfg','sampler','scheduler']}
         available={'text_encoder':choices('CLIPLoader','clip_name'),'dit':choices('UNETLoader','unet_name'),'vae':choices('VAELoader','vae_name')}
+        catalogue={role:[r for r in job.get('model_catalogue',[]) if r['role']==role] for role in available}
         sizes={}
-        automatic={role:relevant_checkpoints(names) for role,names in available.items() if p.get(role) in (None,'','auto')}
+        automatic={role:relevant_checkpoints(names,catalogue[role]) for role,names in available.items() if p.get(role) in (None,'','auto')}
         if automatic and inventory.get('capabilities',{}).get('checkpoint_sizes'):
             try:sizes=self.request('/gbr/model-sizes',automatic,timeout=15)
             except (HTTPError,URLError,ValueError,OSError):sizes={}
@@ -157,7 +164,7 @@ class Client:
         for role,label in [('text_encoder','text encoder'),('dit','DiT'),('vae','VAE')]:
             role_sizes=sizes.get(role)
             values[role]=resolve(available[role],p.get(role),label,vae_default if role=='vae' else None,
-                                 role_sizes if isinstance(role_sizes,dict) else None)
+                                 role_sizes if isinstance(role_sizes,dict) else None,catalogue[role])
         values.update(lyrics=job['lyrics'],output_prefix='gbr/'+job['attempt_id'])
         compiled=compile_workflow(graph,bindings,values,nodes)
         identity={k:values[k] for k in ['text_encoder','dit','vae']};identity.update(identity_kind='workflow-and-checkpoint-names',checkpoint_sha256=None,node_classes=compiled['node_classes'])

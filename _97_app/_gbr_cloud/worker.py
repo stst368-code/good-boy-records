@@ -95,7 +95,15 @@ def running_apps(period):
     return sorted(observed)
 
 
-def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
+@lru_cache(maxsize=4)
+def comfy_nodes(address,period):
+    try:
+        from .generation_worker import worker_modules
+        ComfyClient,_=worker_modules()
+        return ComfyClient(address).request('/object_info',timeout=5)
+    except (OSError,ValueError,RuntimeError):return {}
+
+def capabilities(directory,alignment=False,comfy=None,fallback_only=False,job_defaults=None):
     import psutil
     from _gbr_render_policy import RELEASE_TEMPO_VERSION
     ffmpeg=shutil.which('ffmpeg')
@@ -104,10 +112,23 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
     if alignment and alignment_python():supported.append('lyric_alignment')
     if audio and shutil.which('ffprobe') and importlib.util.find_spec('PIL'):supported.append('video_render')
     profile,comfy_gpu=hardware(comfy,int(time.monotonic()//30))
-    if comfy_gpu and 'video_render' in supported:supported.append('video_generate')
+    image_models=[]
+    if comfy_gpu:
+        from .worker_parameters import DEFAULTS
+        from .native_image import supported_models
+        jobs=job_defaults or DEFAULTS
+        inventory=comfy_nodes(comfy,int(time.monotonic()//30))
+        if 'video_render' in supported:
+            try:
+                from _gbr_preparation.video_workflow import compile_workflow
+                compile_workflow('crop.png','probe',512,512,5,0,'probe',inventory,jobs['video_generate']['models'])
+                supported.append('video_generate')
+            except (ValueError,OSError,KeyError):pass
+        image_models=supported_models(inventory,jobs['image_generate']['models'])
+        if image_models:supported.append('image_generate')
     try:battery=psutil.sensors_battery()
     except (OSError,NotImplementedError):battery=None
-    return {**profile,'running_apps':running_apps(int(time.monotonic()//15)),'tools':{'FFmpeg':bool(ffmpeg),'FFprobe':bool(shutil.which('ffprobe')),'NumPy':bool(importlib.util.find_spec('numpy')),'SoundFile':bool(importlib.util.find_spec('soundfile')),'Pillow':bool(importlib.util.find_spec('PIL')),'Alignment runtime':bool(alignment and alignment_python()),'ComfyUI GPU detected':comfy_gpu},'capabilities':supported,'memory_available_bytes':psutil.virtual_memory().available,
+    return {**profile,'running_apps':running_apps(int(time.monotonic()//15)),'tools':{'FFmpeg':bool(ffmpeg),'FFprobe':bool(shutil.which('ffprobe')),'NumPy':bool(importlib.util.find_spec('numpy')),'SoundFile':bool(importlib.util.find_spec('soundfile')),'Pillow':bool(importlib.util.find_spec('PIL')),'Alignment runtime':bool(alignment and alignment_python()),'ComfyUI GPU detected':comfy_gpu},'capabilities':supported,'image_models':image_models,'memory_available_bytes':psutil.virtual_memory().available,
             'scratch_available_bytes':shutil.disk_usage(directory).free,
             'on_battery':bool(battery and not battery.power_plugged),'busy':False,'fallback_only':fallback_only,
             'audio_realtime_factor':benchmark(directory) if audio else None,
@@ -117,12 +138,20 @@ def capabilities(directory,alignment=False,comfy=None,fallback_only=False):
 def execute(client,task,cache,stop=None,comfy=None,*,gpu_alignment=False):
     stop=stop or threading.Event();directory=Path(cache);directory.mkdir(parents=True,exist_ok=True)
     assets={a['id']:a for a in task['assets']}
+    if task['kind']=='image_generate':
+        from .native_image import execute as generate_image
+        with tempfile.TemporaryDirectory(prefix='.cloud-image-',dir=directory) as temporary:
+            started=time.monotonic();folder=Path(temporary)
+            result=generate_image(client,task,folder,directory,stop,comfy)
+            return upload_result(client,task,result,folder,started)
     source_id=task['source_asset'];source=client.download(assets[source_id],directory)
     project=task['recipe']['song_project']
     from _gbr_preparation.project_model import validate
     from _gbr_render_policy import requirements,assess
     validate(project,task['source']['duration'],project['words'])
-    advice=assess({**capabilities(directory,task['kind']=='lyric_alignment',comfy),'id':task.get('worker_id')},task['requirements'])
+    from .worker_parameters import DEFAULTS
+    jobs={**DEFAULTS,**({'video_generate':{'models':task['recipe'].get('model_catalogue',DEFAULTS['video_generate']['models'])}} if task['kind']=='video_clip' else {})}
+    advice=assess({**capabilities(directory,task['kind']=='lyric_alignment',comfy,job_defaults=jobs),'id':task.get('worker_id')},task['requirements'])
     if not advice['eligible']:raise ValueError('; '.join(advice['reasons']))
     recipe={**task['recipe'],'clips':{}}
     stems={}
@@ -218,12 +247,23 @@ def upload_result(client,task,result,folder,started):
     return client.request('/api/cloud/tasks/'+task['id']+'/complete',payload)
 
 
-def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None,agent_mode=None,alignment_only=False,gpu_alignment=False):
+_defaults_cache={}
+def worker_defaults(client):
+    from .worker_parameters import DEFAULTS
+    key=client.url if hasattr(client,'url') else str(client)
+    stamp=time.monotonic()
+    if key in _defaults_cache and stamp-_defaults_cache[key][0]<60:return _defaults_cache[key][1]
+    try:value=client.request('/api/cloud/worker-parameters')['jobs']
+    except (OSError,ValueError,RuntimeError,KeyError):value=_defaults_cache.get(key,(0,DEFAULTS))[1]
+    _defaults_cache[key]=(stamp,value);return value
+
+def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_only=False,externally_busy=None,agent_mode=None,alignment_only=False,gpu_alignment=False,allow_archive=True):
     stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
     client=Client.load(config)
     comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
     while not stop.is_set():
-        values=capabilities(cache,alignment,comfy,fallback_only)
+        jobs=worker_defaults(client)
+        values=capabilities(cache,alignment,comfy,fallback_only,jobs)
         values['tools']['GPU alignment']=bool(gpu_alignment and 'lyric_alignment' in values['capabilities'])
         if alignment_only:values['capabilities']=[cap for cap in values['capabilities'] if cap=='lyric_alignment']
         values['busy']=bool(externally_busy and externally_busy())
@@ -233,7 +273,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
         if not task:
             # Archive work is secondary to ordinary processing. A failed
             # archive must not stop an otherwise healthy Studio worker.
-            if not alignment_only and not values['busy'] and values.get('tools',{}).get('FFmpeg') and values.get('tools',{}).get('FFprobe'):
+            if allow_archive and not alignment_only and not values['busy'] and values.get('tools',{}).get('FFmpeg') and values.get('tools',{}).get('FFprobe'):
                 from .opus_worker import run_once
                 archive_stop=threading.Event()
                 def report_archive():

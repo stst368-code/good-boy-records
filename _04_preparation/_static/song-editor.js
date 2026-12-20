@@ -504,7 +504,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
     <fieldset class="song-emphasis"><legend>Word editor</legend>
      <div class="song-part-edit"><input data-word-parts="${esc(word.id)}" value="${esc(word.parts?.map(p=>p.text).join('|')||word.text)}" aria-label="Word text and emphasis splits" aria-describedby="songWordEditorHint" spellcheck="false" enterkeyhint="done"><button type="button" data-insert-split class="secondary" aria-label="Insert emphasis separator" title="Insert | at the text cursor">|</button></div>
      <p id="songWordEditorHint" class="song-hint">Edit the text or use | to split emphasis. Press Enter to apply.</p>
-     <div class="song-part-lengths">${(word.parts||[]).map((part,i)=>`<label>${esc(part.text)}<span class="song-percent-input"><input data-part-weight="${i}" type="number" min="1" max="${101-word.parts.length}" step="1" value="${partShares(word.parts)[i]}" aria-label="${esc(part.text)} share percent"><span>%</span></span><span class="song-part-emphasis-label">Emphasis</span><span class="song-percent-input"><input data-part-emphasis="${i}" type="number" min="0" max="200" step="1" value="${Math.round(part.emphasis??100)}" aria-label="${esc(part.text)} emphasis percent"><span>%</span></span></label>`).join('')}</div>
+     <div class="song-part-lengths">${(word.parts?.length?word.parts:[{text:word.text,start:0,end:1,emphasis:100}]).map((part,i)=>`<label>${esc(part.text)}<span class="song-percent-input"><input data-part-weight="${i}" type="number" min="1" max="${101-(word.parts?.length||1)}" step="1" value="${word.parts?.length?partShares(word.parts)[i]:100}" ${word.parts?.length>1?'':'disabled'} aria-label="${esc(part.text)} share percent"><span>%</span></span><span class="song-part-emphasis-label">Emphasis</span><span class="song-percent-input"><input data-part-emphasis="${i}" type="number" min="0" max="200" step="1" value="${Math.round(part.emphasis??100)}" aria-label="${esc(part.text)} emphasis percent"><span>%</span></span></label>`).join('')}</div>
      ${word.parts?.length>1?'<button data-object="clearParts" class="secondary">Whole word</button>':''}
      <output class="song-part-status" aria-live="polite"></output>
     </fieldset>
@@ -576,7 +576,8 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  q('songInspector').onchange=event=>{
   const field=event.target,key=field.dataset.key;
   if(selected?.kind==='word'&&field.hasAttribute('data-part-emphasis')){
-   mutate(()=>{const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id),part=word.parts?.[Number(field.dataset.partEmphasis)],value=Number(field.value);
+   mutate(()=>{const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id),value=Number(field.value);
+    word.parts||=[{text:word.text,start:0,end:1,emphasis:100}];const part=word.parts[Number(field.dataset.partEmphasis)];
     if(!part||!Number.isFinite(value)||value<0||value>200)throw Error('Use emphasis from 0 to 200 percent');
     part.emphasis=Math.round(value);word.edited=true;document.approved=false;});return;
   }
@@ -668,7 +669,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    if(text.length>200)throw Error('Use up to 200 characters per word.');
    const previous=word.parts;
    // Rewording the same parts keeps the exact timing and brightness of each part.
-   word.parts=labels.length===1?null:text!==word.text&&labels.length===previous?.length
+   word.parts=labels.length===1?(previous?.length?[{text,start:0,end:1,emphasis:Math.round(previous.reduce((sum,p)=>sum+(p.end-p.start)*(p.emphasis??100),0))}]:null):text!==word.text&&labels.length===previous?.length
     ?previous.map((part,i)=>({...part,text:labels[i]}))
     :wordParts(text,labels.join('|'),percentageShares(labels.map(label=>Array.from(label).length)),previous);
    word.text=text;word.edited=true;document.approved=false;
@@ -782,7 +783,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
     for(const item of document.words)if(wordIds().has(item.id)){item.backing=backing;item.vocal_override=true;item.vocal_lane=backing?'secondary':'primary';}
     document.approved=false;selected.id='source_'+word.id;
    }
-   if(action==='clearParts'){const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id);word.parts=null;word.edited=true;document.approved=false;}
+   if(action==='clearParts'){const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id);word.parts=[{text:word.text,start:0,end:1,emphasis:Math.round(word.parts.reduce((sum,p)=>sum+(p.end-p.start)*(p.emphasis??100),0))}];word.edited=true;document.approved=false;}
    if(action==='duplicate')selected.id=duplicate(document,selected.id);
    if(action==='remove'){
     const result=remove(document,selected.id,Number(q('songJoinFade').value));

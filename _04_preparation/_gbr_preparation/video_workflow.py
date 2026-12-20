@@ -7,7 +7,7 @@ from pathlib import Path
 WORKFLOW = Path(__file__).resolve().parents[1]/'_workflows/albumcoveranimator2.json'
 
 
-def compile_workflow(image, prompt, width, height, seconds, seed, prefix, inventory=None):
+def compile_workflow(image, prompt, width, height, seconds, seed, prefix, inventory=None,model_catalogue=()):
     if not 5 <= seconds <= 20:raise ValueError('Video clips must be 5–20 seconds')
     graph=json.loads(WORKFLOW.read_text(encoding='utf-8'))
     # Remove the dataset loader and preview nodes, which are UI-only outputs.
@@ -33,7 +33,9 @@ def compile_workflow(image, prompt, width, height, seconds, seed, prefix, invent
             for key,value in node['inputs'].items():
                 option=schema.get('required',{}).get(key,schema.get('optional',{}).get(key))
                 if option and isinstance(option[0],list) and not isinstance(value,list) and value not in option[0]:
-                    raise ValueError(f'ComfyUI {kind}: missing/unsupported {key}: {value}')
+                    candidates=[r['filename'] for r in model_catalogue if value in r.get('aliases',[]) and r['filename'] in option[0]]
+                    if len(set(candidates))==1:node['inputs'][key]=candidates[0]
+                    else:raise ValueError(f'ComfyUI {kind}: missing/unsupported {key}: {value}')
     return graph
 
 

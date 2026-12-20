@@ -96,11 +96,14 @@ export function initPlayground({send,toast}){
   const base=picks.get(baseline)?.record;difference.replaceChildren();if(!base)return;
   const chosen=[...picks.values()],h=el('div',null,'pg-selectbar');h.append(el('h2','Comparison'),labelled('Parameter differences only',changesOnly));difference.append(h);
   const table=el('table'),thead=table.createTHead().insertRow();thead.append(el('th','Parameter / measurement'));
-  for(const p of chosen)thead.append(el('th',(p.id===baseline?'Baseline · ':'')+title(p.record)));
+  for(const p of chosen){const th=el('th');const date=new Date(p.record.generated_at||NaN);th.append(el('div',Number.isFinite(+date)?date.toLocaleDateString():'Unknown date'),el('small',Number.isFinite(+date)?date.toLocaleTimeString():'—'));thead.append(th);}
   function group(name){const tr=table.insertRow(),th=el('th',name,'pg-section-heading');th.colSpan=chosen.length+1;tr.append(th);}
   function row(name,vals,formatter,colour){const tr=table.insertRow();tr.append(el('th',name));vals.forEach((v,i)=>{const td=el('td',formatter(v,i));if(colour&&v!=null){const c=colour(v,i);if(c)td.classList.add(c);}tr.append(td);});}
+  row('Baseline',chosen.map(p=>p.id===baseline),v=>v?'Yes':'No',v=>v?'pg-good':null);
+  for(const [k,name] of [['root','Root'],['caption','Caption']])row(name,chosen.map(p=>value(p.record,k)),v=>label(k,v),v=>key(v)!==key(value(base,k))?'pg-changed':null);
   group('Generation parameters');
   for(const [k,name] of Object.entries(fields)){
+   if(k==='root'||k==='caption')continue;
    const vals=chosen.map(p=>value(p.record,k)),reference=value(base,k);
    if(changesOnly.checked&&chosen.length>1&&vals.every(v=>v!=null&&key(v)===key(reference)))continue;
    row(name,vals,v=>label(k,v),v=>key(v)!==key(reference)?'pg-changed':null);

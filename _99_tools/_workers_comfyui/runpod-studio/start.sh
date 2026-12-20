@@ -14,9 +14,13 @@ models=/opt/ComfyUI/models
 if [[ ! -f "$models/diffusion_models/minimax_music3_dit_fp32.safetensors" ]]; then
   models="$work/models"
 fi
-bash "$dir/models.sh" "$models"
+models="${GBR_MODEL_DIR:-$models}"
+mkdir -p "$models"
+if [[ "${GBR_INSTALL_MUSIC_MODELS:-true}" == true ]]; then bash "$dir/models.sh" "$models"; fi
+mkdir -p "${models%/models}/custom_nodes/gbr_bridge"
+cp "$dir/../gbr_bridge.py" "${models%/models}/custom_nodes/gbr_bridge/__init__.py"
 # Restrict ComfyUI to loopback; Studio dispatches through this agent, not a public GPU endpoint.
-python /opt/ComfyUI/main.py --base-directory "${models%/models}" --listen 127.0.0.1 --port 8188 --disable-all-custom-nodes --disable-partner-nodes --preview-method none &
+python /opt/ComfyUI/main.py --base-directory "${models%/models}" --listen 127.0.0.1 --port 8188 --disable-all-custom-nodes --whitelist-custom-nodes gbr_bridge --disable-partner-nodes --preview-method none &
 comfy=$!
 trap 'kill "$comfy" "${agent:-}" 2>/dev/null || true' EXIT
 for i in $(seq 1 180); do

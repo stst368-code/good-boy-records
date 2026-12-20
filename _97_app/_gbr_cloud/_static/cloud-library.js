@@ -13,10 +13,11 @@ export function initLibrary({send,toast,openPreparation,remix}){
  <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label>Bookmarks<select id="libBookmarks"><option value="any">All recordings</option><option value="all">All users’ bookmarks</option><option value="mine">My bookmarks</option></select></label></div>
  <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select visible</button><button id="libClear">Clear selection</button><button data-bulk="reject">Reject selected</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
  <div id="libPlayer" class="library-player" hidden><button id="libPlay">Play</button><div><strong id="libNow"></strong><div class="library-wave"><canvas id="libWave"></canvas><input id="libSeek" type="range" min="0" max="1" step=".01" aria-label="Playback position"></div></div><output id="libTime">0:00</output></div><div id="libResults"></div><section id="libExceptionPage" class="library-exceptions" hidden>
- <div class="exception-toolbar"><label>Find exceptions<input type="search" id="exceptionSearch"></label><label>Issue<select id="exceptionFilter"><option value="">All issues</option></select></label><button id="exceptionSelect">Select visible</button><button id="exceptionClear">Clear selection</button><output id="exceptionCount"></output></div>
- <div class="exception-toolbar"><label>Assign parent and variant<select id="exceptionVariant"><option value="">Keep existing assignment</option></select></label><label>Assign caption<select id="exceptionCaption"><option value="">Keep existing caption</option></select></label><button class="primary" id="exceptionApply">Apply to selected</button><button id="exceptionMatches">Apply exact caption matches</button></div>
+ <div class="exception-toolbar"><label>Find track or issue<input type="search" id="exceptionSearch" placeholder="e.g. dont get lost"></label><label>Issue<select id="exceptionFilter"><option value="">All issues</option></select></label><button id="exceptionSelect">Select visible</button><button id="exceptionClear">Clear selection</button><output id="exceptionCount"></output></div>
+ <div class="exception-toolbar"><label>Find target song<input type="search" id="exceptionTargetSearch" placeholder="Filter target variants"></label><label>Assign parent and variant<select id="exceptionVariant"><option value="">Keep existing assignment</option></select></label><label>Assign caption<select id="exceptionCaption"><option value="">Keep existing caption</option></select></label><button class="primary" id="exceptionApply">Apply to selected</button><button id="exceptionMatches">Apply exact caption matches</button></div>
  <p id="exceptionStatus" role="status"></p><div id="exceptionRows"></div></section>`;
- const expanded=new Set(),detailsCache=new Map();
+ const expanded=new Set(),detailsCache=new Map(),exceptionExpanded=new Set();
+ const normalizeSearch=value=>String(value||'').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'').replace(/[’']/g,'').replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();
  const dateTime=value=>{const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'medium'}):value||'Date unavailable';};
  let account,exceptionMode=false,exceptionData=null,exceptionVisible=[],exceptionSelected=new Set(),exceptionBusy=false;
  let rows=[],visible=[],selection=new Set(),stack=[],ticket=0,playing=null,busy=false,wave=null,storageKey=null;
@@ -95,10 +96,10 @@ export function initLibrary({send,toast,openPreparation,remix}){
   q('libResults').replaceChildren(fragment);buttons();
  }
  function draw(){const canvas=q('libWave'),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.fillStyle='#162630';ctx.fillRect(0,0,w,h);const peaks=wave?.peaks||[];ctx.fillStyle='#77becb';for(let i=0;i<w&&peaks.length;i++){const p=peaks[Math.min(peaks.length-1,Math.floor(i/w*peaks.length))],v=Array.isArray(p)?Math.max(0,...p.flat().map(Math.abs)):Math.abs(p);ctx.fillRect(i,h/2-v*h/2,1,Math.max(1,v*h));} }
- async function playTrack(r){if(playing===r){audio.paused?await audio.play().catch(e=>toast(e.message)):audio.pause();return;}playing=r;wave=null;q('libPlayer').hidden=false;q('libNow').textContent=r.title+' · Variant '+r.variant_key;audio.src='/api'+path(r)+'/audio';draw();paint();audio.play().catch(e=>toast('Audio unavailable: '+e.message));try{const data=await send(path(r)+'/waveform');if(playing===r){wave=data;draw();}}catch{}}
+ async function playTrack(r){if(playing?.generation_id===r.generation_id){audio.paused?await audio.play().catch(e=>toast(e.message)):audio.pause();return;}playing=r;wave=null;q('libPlayer').hidden=false;q('libNow').textContent=r.title+' · Variant '+r.variant_key;audio.src='/api'+path(r)+'/audio';draw();if(!exceptionMode)paint();audio.play().catch(e=>toast('Audio unavailable: '+e.message));try{const data=await send(path(r)+'/waveform');if(playing===r){wave=data;draw();}}catch{}}
  q('libPlay').onclick=()=>playing&&playTrack(playing);q('libSeek').oninput=()=>{if(Number.isFinite(audio.duration))audio.currentTime=Number(q('libSeek').value);};
  audio.ontimeupdate=audio.onloadedmetadata=()=>{q('libSeek').max=Number.isFinite(audio.duration)?audio.duration:1;q('libSeek').value=audio.currentTime;q('libTime').textContent=time(audio.currentTime)+' / '+time(audio.duration);};
- for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{q('libPlay').textContent=audio.paused?'Play':'Pause';if(playing){const b=q('libResults').querySelector('[data-id="'+CSS.escape(playing.generation_id)+'"] .library-play');if(b)b.textContent=audio.paused?'Play':'Pause';}});
+ for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{q('libPlay').textContent=audio.paused?'Play':'Pause';if(playing){const b=q('libResults').querySelector('[data-id="'+CSS.escape(playing.generation_id)+'"] .library-play');if(b)b.textContent=audio.paused?'Play':'Pause';for(const p of root.querySelectorAll('.exception-play'))p.textContent=p.dataset.recording===playing.generation_id&&!audio.paused?'Pause':'Play';}});
  async function load(){
   const request=++ticket;status.textContent='Loading recordings…';
   const update=()=>{options('libRoot',[...new Set(rows.map(r=>r.cluster).filter(Boolean))].sort());options('libVariant',[...new Set(rows.map(r=>String(r.variant_key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})));paint();};
@@ -124,10 +125,37 @@ export function initLibrary({send,toast,openPreparation,remix}){
  async function change(items,target){if(busy||!items.length)return;const retract=items.filter(r=>state(r)==='published'&&target!=='published').length;if((items.length>1||retract)&&!confirm((retract?retract+' published recording(s) will be removed from the player. ':'')+'Change '+items.length+' recording(s)?'))return;busy=true;buttons();let actions=[],failed=[];for(const r of items){try{const result=await send(path(r)+'/library-status',{status:target,expected:{publication_status:r.publication_status,publication_revision:r.publication_revision??null,rejected:Number(!!r.rejected)}});actions.push(result.action);Object.assign(r,result);}catch(e){failed.push(r.title+': '+e.message);}}if(actions.length)stack.push(actions);remember();busy=false;status.textContent=actions.length+' changed'+(failed.length?' · '+failed.join('; '):'');paint();}
  q('libUndo').onclick=async()=>{if(busy||!stack.length)return;busy=true;buttons();const actions=stack.pop(),failed=[];for(const id of actions.slice().reverse()){try{const v=await send('/collaboration/library/undo/'+id,{});const r=rows.find(r=>r.generation_id===v.generation_id);if(r)Object.assign(r,v);}catch(e){failed.push(id);toast(e.message);}}if(failed.length)stack.push(failed);remember();busy=false;status.textContent=(actions.length-failed.length)+' restored'+(failed.length?' · '+failed.length+' could not be restored':'');paint();};
  for(const id of ['libSearch','libVariant','libRoot','libState','libFrom','libTo','libSort','libMin','libMax','libUnrated','libBookmarks'])q(id).oninput=()=>{if(Number(q('libMin').value)>Number(q('libMax').value)){if(id==='libMin')q('libMax').value=q('libMin').value;else q('libMin').value=q('libMax').value;}paint();};
+ let authoringRoots;
+ async function inspectException(r,panel){
+  panel.replaceChildren(el('p','subtle','Loading recorded source…'));
+  try{
+   const data=await details(r);if(!panel.isConnected)return;
+   const lyrics=el('section'),caption=el('section');lyrics.append(el('h3','','Original lyrics'),el('pre','',data.lyrics??'Original lyrics unavailable'));caption.append(el('h3','','Original caption'),el('pre','',data.caption||'Original caption unavailable'));
+   const layout=el('div','exception-source-grid');layout.append(lyrics,caption);panel.replaceChildren(layout);
+   const feedback=el('output');panel.append(feedback);
+   const parent=el('select');parent.append(new Option('Create new parent song',''));const unique=[...new Map(exceptionData.variants.map(v=>[v.song_id,v])).values()];
+   for(const p of unique)parent.add(new Option(p.title,p.song_id));if(unique.some(p=>p.song_id===r.song_key))parent.value=r.song_key;
+   const filter=el('input');filter.type='search';filter.placeholder='Find parent song';filter.oninput=()=>{const selected=parent.value;parent.replaceChildren(new Option('Create new parent song',''),...unique.filter(p=>normalizeSearch(p.title).includes(normalizeSearch(filter.value))).map(p=>new Option(p.title,p.song_id)));if([...parent.options].some(o=>o.value===selected))parent.value=selected;};
+   const title=el('input');title.value=data.title;title.placeholder='New song title';const variant=el('input');variant.placeholder='New variant name (optional)';const addLyrics=el('button','','Save as lyric variant & link');addLyrics.disabled=data.lyrics==null;
+   addLyrics.onclick=async()=>{if(!confirm('Create a new lyric variant from this recording and link this recording to it?'))return;addLyrics.disabled=true;try{const chosen=unique.find(p=>p.song_id===parent.value),next=chosen?String(Math.max(0,...exceptionData.variants.filter(v=>v.song_id===chosen.song_id).map(v=>Number(v.variant_id)||0))+1):'1';const result=await send('/cloud-generation/inputs',{title:chosen?.title||title.value,song_id:chosen?.song_id,variant_id:next,version_name:variant.value,lyrics:data.lyrics,caption:'',language:data.language||'en',expected_revision:0});
+    await send('/collaboration/library/exceptions',{ids:[r.generation_id],song_key:result.song_key,variant_key:result.variant_key});await audit();q('exceptionStatus').textContent='Lyric variant created and linked.';
+   }catch(e){feedback.textContent=e.message;addLyrics.disabled=false;}};
+   const controls=el('div','exception-import-controls');controls.append(filter,parent,title,variant,addLyrics);lyrics.append(controls);
+   const rootSelect=el('select');rootSelect.append(new Option('Choose genre root',''));const name=el('input');name.value=data.style||'';name.placeholder='Caption name';
+   const addCaption=el('button','','Save as caption & link');addCaption.disabled=!data.caption;caption.append(rootSelect,name,addCaption);
+   authoringRoots||=send('/writing/authoring').then(v=>v.clusters).catch(e=>{authoringRoots=null;throw e;});
+   const roots=await authoringRoots;rootSelect.append(...roots.map(v=>new Option(v,v)));if(roots.includes(data.cluster))rootSelect.value=data.cluster;
+   addCaption.onclick=async()=>{if(!rootSelect.value||!name.value.trim()){feedback.textContent='Choose a root and caption name';return;}if(!confirm('Save the recorded caption and link this recording to it?'))return;addCaption.disabled=true;try{const parsed=await send('/writing/caption-import',{root:rootSelect.value,text:data.caption});if(!parsed.recipe)throw Error('Caption root could not be resolved');const result=await send('/writing/caption-recipes',{request_id:crypto.randomUUID().replaceAll('-',''),version:name.value,recipe:parsed.recipe,edited_caption:data.caption});await send('/collaboration/library/exceptions',{ids:[r.generation_id],caption_id:result.id});await audit();q('exceptionStatus').textContent='Caption created and linked.';}catch(e){feedback.textContent=e.message;addCaption.disabled=false;}};
+  }catch(e){panel.replaceChildren(el('p','subtle',e.message));}
+ }
+ function targetVariants(){
+  if(!exceptionData)return;const select=q('exceptionVariant'),old=select.value,query=normalizeSearch(q('exceptionTargetSearch').value);
+  select.replaceChildren(new Option('Keep existing assignment',''),...exceptionData.variants.filter(r=>r.variant_id&&normalizeSearch(r.title+' '+(r.variant_name||'')).includes(query)).map(r=>new Option(r.title+' · '+(r.variant_name||'Variant '+r.variant_id),JSON.stringify([r.song_id,r.variant_id]))));if([...select.options].some(o=>o.value===old))select.value=old;
+ }
  function paintExceptions(){
   if(!exceptionData)return;
-  const query=q('exceptionSearch').value.toLowerCase(),filter=q('exceptionFilter').value;
-  exceptionVisible=exceptionData.issues.filter(r=>[r.catalogue_title,r.title,r.generation_id,r.song_key,r.variant_key,r.caption_id,...r.issues].join(' ').toLowerCase().includes(query)&&(!filter||r.issues.includes(filter)));
+  const query=normalizeSearch(q('exceptionSearch').value),filter=q('exceptionFilter').value;
+  exceptionVisible=exceptionData.issues.filter(r=>normalizeSearch([r.catalogue_title,r.title,r.generation_id,r.song_key,r.variant_key,r.caption_id,...r.issues].join(' ')).includes(query)&&(!filter||r.issues.includes(filter)));
   q('exceptionCount').textContent=exceptionVisible.length+' exceptions · '+exceptionSelected.size+' selected';
   q('exceptionApply').disabled=exceptionBusy||!exceptionSelected.size;
   q('exceptionMatches').disabled=exceptionBusy||!exceptionData.issues.some(r=>exceptionSelected.has(r.generation_id)&&r.suggested_caption_id);
@@ -136,7 +164,10 @@ export function initLibrary({send,toast,openPreparation,remix}){
    const title=el('div');title.append(el('strong','',r.catalogue_title||r.title),el('small','','Song '+r.song_key+' · '+(r.variant_name||r.variant_key||'No variant')));
    const flags=el('div');flags.append(el('strong','library-issue',r.issues.join(' · ')));if(r.suggested_caption_id){const c=exceptionData.captions.find(c=>c.id===r.suggested_caption_id);flags.append(el('small','','Exact caption: '+(c?.version||c?.style||r.suggested_caption_id)));}
    const action=el('button','','Select');action.onclick=()=>{exceptionSelected.clear();exceptionSelected.add(r.generation_id);if(r.suggested_caption_id)q('exceptionCaption').value=r.suggested_caption_id;paintExceptions();};
-   row.append(check,title,flags,action);
+   const play=el('button','exception-play',playing?.generation_id===r.generation_id&&!audio.paused?'Pause':'Play');play.dataset.recording=r.generation_id;play.onclick=()=>void playTrack(r);
+   const inspect=el('button','','Source / import'),panel=el('div','exception-source');panel.hidden=!exceptionExpanded.has(r.generation_id);
+   inspect.setAttribute('aria-expanded',String(!panel.hidden));inspect.onclick=()=>{panel.hidden=!panel.hidden;inspect.setAttribute('aria-expanded',String(!panel.hidden));if(panel.hidden)exceptionExpanded.delete(r.generation_id);else{exceptionExpanded.add(r.generation_id);void inspectException(r,panel);}};
+   row.append(check,title,flags,action,play,inspect,panel);if(!panel.hidden)void inspectException(r,panel);
    if(r.publication_status==='published'&&r.issues.some(i=>i.includes('artwork'))){const art=el('button','','Edit artwork');art.onclick=()=>openPreparation({published:r.generation_id});row.append(art);}
    return row;
   }));
@@ -146,16 +177,16 @@ export function initLibrary({send,toast,openPreparation,remix}){
   try{
    exceptionData=await send('/collaboration/library/exceptions');const current=q('exceptionFilter').value;
    q('exceptionFilter').replaceChildren(new Option('All issues',''),...[...new Set(exceptionData.issues.flatMap(r=>r.issues))].map(i=>new Option(i,i)));q('exceptionFilter').value=current;
-   q('exceptionVariant').replaceChildren(new Option('Keep existing assignment',''),...exceptionData.variants.filter(r=>r.variant_id).map(r=>new Option(r.title+' · '+(r.variant_name||'Variant '+r.variant_id),JSON.stringify([r.song_id,r.variant_id]))));
+   targetVariants();
    q('exceptionCaption').replaceChildren(new Option('Keep existing caption',''),...exceptionData.captions.map(r=>new Option(r.cluster+' / '+r.style+' · '+r.version,r.id)));
    exceptionSelected=new Set([...exceptionSelected].filter(id=>exceptionData.issues.some(r=>r.generation_id===id)));
    q('exceptionStatus').textContent='';paintExceptions();if(!exceptionMode)paint();
   }catch(e){q('exceptionStatus').textContent=e.message;toast(e.message);}
  }
  async function openExceptions(){exceptionMode=true;audio.pause();q('libRecordings').setAttribute('aria-pressed','false');q('libExceptions').setAttribute('aria-pressed','true');for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libPlayer'),q('libResults')])node.hidden=true;q('libExceptionPage').hidden=false;await audit();}
- q('libRecordings').onclick=()=>{exceptionMode=false;q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])node.hidden=false;void load();};
+ q('libRecordings').onclick=()=>{audio.pause();exceptionMode=false;q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])node.hidden=false;void load();};
  q('libExceptions').onclick=openExceptions;
- q('exceptionSearch').oninput=q('exceptionFilter').onchange=paintExceptions;
+ q('exceptionSearch').oninput=q('exceptionFilter').onchange=paintExceptions;q('exceptionTargetSearch').oninput=targetVariants;
  q('exceptionSelect').onclick=()=>{exceptionVisible.forEach(r=>exceptionSelected.add(r.generation_id));paintExceptions();};
  q('exceptionClear').onclick=()=>{exceptionSelected.clear();paintExceptions();};
  async function applyExceptions(exact=false){

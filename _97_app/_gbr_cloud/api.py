@@ -94,6 +94,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
                     permitted=(path in ('/api/cloud-generation/claim','/api/cloud-generation/inventory') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud-generation/jobs/[a-f0-9]+/(progress|complete|fail)',path) and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/objects/[a-f0-9]{64}',path) and request.method in ('GET','PUT')
+                        or path=='/api/cloud/worker-parameters' and request.method=='GET'
                         or path in ('/api/cloud/heartbeat','/api/cloud/claim') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/tasks/[a-zA-Z0-9_-]+/(progress|complete|fail)',path) and request.method=='POST'
                         or re.fullmatch(r'/api/preparation/artifacts/[a-zA-Z0-9_-]+',path) and request.method=='GET'
@@ -383,12 +384,24 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         await s.db.batch([('DELETE FROM gbr_cloud_uploads WHERE id=?',(identifier,))])
         return result
 
+    @app.get('/api/cloud/worker-parameters')
+    async def worker_parameters(request:Request):
+        if not (request.state.staff or request.state.device):raise HTTPException(403,'Studio staff or paired worker required')
+        from .worker_parameters import load,LABELS,ROLES,EDITABLE_MODELS
+        value=await load(studio(request))
+        return {**value,'labels':LABELS,'roles':{k:sorted(v) for k,v in ROLES.items()},'editable_models':sorted(EDITABLE_MODELS)}
+
+    @app.post('/api/cloud/admin/worker-parameters')
+    async def update_worker_parameters(request:Request):
+        from .worker_parameters import save
+        return await save(studio(request),await body(request,65536))
+
     @app.post('/api/cloud/heartbeat')
     async def heartbeat(request:Request):
         if not request.state.device:raise HTTPException(403,'Use a paired machine')
         s=studio(request);value=await body(request)
         if await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(request.state.device,)):
-            value['capabilities']=[cap for cap in value.get('capabilities',[]) if cap=='lyric_alignment']
+            value['capabilities']=[cap for cap in value.get('capabilities',[]) if cap in {'lyric_alignment','audio_render','release_tempo','video_render','video_generate','image_generate'}]
         return await s.heartbeat(request.state.device,value)
 
     @app.post('/api/cloud/claim')
@@ -626,10 +639,14 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if not asset:raise KeyError('Asset has not finished uploading')
         device=request.state.device
         if device and await s.one('SELECT 1 FROM gbr_cloud_runpod_devices WHERE device_id=?',(device,)):
-            if not await s.one("""SELECT 1 FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id
-                WHERE d.worker_id=? AND d.lease_until>? AND t.status='running' AND t.kind='lyric_alignment'
-                AND t.generation_id=?""",(device,time.time(),asset['generation_id'])):
-                raise HTTPException(403,'This pod has no active alignment lease for this recording')
+            active=await s.one("""SELECT t.id,t.generation_id FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id
+                WHERE d.worker_id=? AND d.lease_until>? AND t.status='running' AND t.kind IN ('lyric_alignment','mix_master','mix_preview','visuals','release_prepare','video_render','video_preview','video_export','video_import','video_clip','image_generate')
+                """,(device,time.time()))
+            permitted=bool(active and active['generation_id']==asset['generation_id'])
+            if active and asset['kind']=='sound_clip' and not permitted:
+                task=await s.task(active['id']);permitted=any(x['clip_id']==identifier for x in task['recipe']['song_project']['sounds'])
+            if not permitted:
+                raise HTTPException(403,'This pod has no active processing lease for this recording')
         start=0;end=asset['size_bytes']-1;status=200
         header=request.headers.get('range')
         if header:
@@ -764,11 +781,17 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def save_video(gid:str,request:Request):return await video(request).save(gid,await body(request))
     @app.get('/api/preparation/projects/{gid}/video/status')
     async def video_status(gid:str,request:Request):return {'jobs':await video(request).jobs(gid)}
+    @app.post('/api/preparation/projects/{gid}/image/generate')
+    async def generate_image(gid:str,request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio staff required')
+        value=await body(request)
+        return await studio(request).enqueue(gid,'image_generate',{'image':value,'target_device_id':value.get('worker_id')})
+
     @app.post('/api/preparation/projects/{gid}/video/generate')
     async def generate_video(gid:str,request:Request):
         value=await body(request);v=video(request);worker=value.get('worker_id')
         if value.get('prompt_reviewed') is not True:raise ValueError('Review the crop prompt first')
-        if not any(d['id']==worker and 'video_generate' in d.get('capabilities',[]) for d in await v.s.devices()):raise ValueError('Pair a machine configured with its existing ComfyUI address')
+        if worker and not any(d['id']==worker and 'video_generate' in d.get('capabilities',[]) for d in await v.s.devices()):raise ValueError('Pair a machine configured with its existing ComfyUI address')
         ids=value.get('zone_ids',[])
         if not isinstance(ids,list) or not 1<=len(ids)<=200:raise ValueError('Choose up to 200 zones')
         result=None

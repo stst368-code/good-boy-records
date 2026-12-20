@@ -2,13 +2,13 @@ import './generation-labels.js';
 const names=globalThis.GBRGenerationLabels;
 const capabilityColumns = [
  ['music_generation', 'Music'], ['audio_render', 'Audio render'], ['lyric_alignment', 'Align / stems'],
- ['video_render', 'Video render'], ['video_generate', 'Video generation'], ['recording_source', 'Recordings'],
+ ['image_generate','Image generation'], ['video_render', 'Video render'], ['video_generate', 'Video generation'], ['recording_source', 'Recordings'],
 ];
 const priorities = [[2,'Urgent'],[1,'High'],[0,'Normal'],[-1,'Low']];
 const jobLabels = {
  generation:'Music generation', generation_check:'Input check', lyric_alignment:'Lyric alignment / stems', capture_alignment:'Soundbite alignment',
  mix_master:'Mix master', mix_preview:'Mix preview', visuals:'Visual analysis', release_prepare:'Prepare release',
- release_publish:'Publish', release_metadata:'Release update', video_clip:'Generate video', video_render:'Render video',
+ image_generate:'Generate image', release_publish:'Publish', release_metadata:'Release update', video_clip:'Generate video', video_render:'Render video',
  video_export:'Export video', video_preview:'Video preview', video_import:'Import video',
 };
 const sourceLabels = {generation:'Generation',local:'Local processing',cloud:'Cloud processing'};

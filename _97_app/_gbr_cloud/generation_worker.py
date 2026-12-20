@@ -87,11 +87,14 @@ def execute(client,comfy,job,cache,stop):
     target={'backend':'comfyui','address':comfy.address}
     attempt={'protocol':1,'run_id':identifier,'attempt_id':job['attempt_id'],
              'parameters':{**job['parameters'],'caption':job['metadata']['caption']},
-             'lyrics':model_lyrics(job['metadata']['lyrics']),'workflow':job['workflow'],
+             'lyrics':model_lyrics(job['metadata']['lyrics']),'workflow':job['workflow'],'model_catalogue':job.get('model_catalogue',[]),
              'execution':{'conditioning':target,'diffusion':target}}
     monitor=threading.Thread(target=keep_lease,daemon=True)
     monitor.start()
     try:
+        from _gbr_generation.parameters import output_changes
+        from _gbr_generation.yaml_document import YamlDocument
+        output_changes(YamlDocument(job['yaml'].encode()),attempt['parameters'])
         result_file=directory/'result.json'
         comfy.progress=report
         comfy.cancelled=lambda:lost.is_set()
@@ -223,7 +226,7 @@ def run(config, cache, comfy_url=None, *, discover=None, once=False, stop=None, 
                         client.request('/api/cloud-generation/inventory',current)
                         last_status=current['status']
                     if current['status']=='ready':
-                        value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow,'gpu':report['gpu'][:240]})
+                        value=client.request('/api/cloud-generation/claim',{'workflow_sha256':workflow,'gpu':report['gpu'][:240],'parameter_schema':2})
                         delay=max(5,min(40,value.get('poll_after',15)))
                         if job := value.get('job'):
                             delay=5
@@ -255,9 +258,9 @@ def describe_inventory(system,nodes,workflow,gpu_available):
         value=nodes.get(node,{}).get('input',{}).get('required',{}).get(key,[[]])[0]
         return [v[:240] for v in value if isinstance(v,str)][:120] if isinstance(value,list) else []
     models={label:choices(node,key) for label,node,key in [
-        ('Text encoders','CLIPLoader','clip_name'),('Diffusion models','UNETLoader','unet_name'),('VAEs','VAELoader','vae_name')]}
+        ('Text encoders','CLIPLoader','clip_name'),('Diffusion models','UNETLoader','unet_name'),('VAEs','VAELoader','vae_name'),('Image checkpoints','CheckpointLoaderSimple','ckpt_name'),('Video LoRAs','LoraLoaderModelOnly','lora_name')]}
     missing=sorted({n['class_type'] for n in workflow['graph'].values()}-set(nodes))
-    missing_models=[label for label,values in models.items() if not any('minimax' in v.casefold() for v in values)]
+    missing_models=[label for label in ('Text encoders','Diffusion models','VAEs') if not any('minimax' in v.casefold() for v in models[label])]
     gpu=next((d.get('name') for d in system.get('devices',[]) if d.get('vram_total')),None) or 'No GPU'
     reason=[]
     if not gpu_available(system):reason.append('No compatible GPU detected')

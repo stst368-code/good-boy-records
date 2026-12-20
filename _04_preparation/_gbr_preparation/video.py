@@ -363,7 +363,7 @@ class VideoStudio:
         if not prompt_id:
             self.update(identifier,phase='Checking Wan workflow and models')
             inventory=client.request('/object_info')
-            graph=compile_workflow('crop.png',zone['prompt'],zone['w'],zone['h'],zone['seconds'],zone['seed'],'gbr-video/'+identifier,inventory)
+            graph=compile_workflow('crop.png',zone['prompt'],zone['w'],zone['h'],zone['seconds'],zone['seed'],'gbr-video/'+identifier,inventory,recipe.get('model_catalogue',()))
             with Image.open(artwork) as image:
                 cropped=image.convert('RGB').crop((zone['x'],zone['y'],zone['x']+zone['w'],zone['y']+zone['h']))
                 cropped=cropped.resize((graph['203:202']['inputs']['width'],graph['203:202']['inputs']['height']),Image.Resampling.LANCZOS)

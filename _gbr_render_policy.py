@@ -4,7 +4,7 @@ import math
 MIB=1024**2
 GIB=1024**3
 RELEASE_TEMPO_VERSION=2
-KINDS={'mix_preview','mix_master','visuals','lyric_alignment','release_prepare','video_render','video_preview','video_export','video_clip','video_import'}
+KINDS={'mix_preview','mix_master','visuals','lyric_alignment','release_prepare','video_render','video_preview','video_export','video_clip','video_import','image_generate'}
 
 
 def current_release_tempo(project,recipe):
@@ -41,13 +41,14 @@ def requirements(kind,project,source):
     tempo=kind in {'mix_preview','mix_master'} and bool(project.get('tempo'))
     copies=4+2*effects+2*bool(project.get('stem_task_id'))+4*tempo
     scratch=max(512*MIB,math.ceil((pcm*copies+int(source.get('size') or 0))*1.5))
-    capability='lyric_alignment' if kind=='lyric_alignment' else 'video_generate' if kind=='video_clip' else 'video_render' if kind.startswith('video_') else 'audio_render'
+    capability='image_generate' if kind=='image_generate' else 'lyric_alignment' if kind=='lyric_alignment' else 'video_generate' if kind=='video_clip' else 'video_render' if kind.startswith('video_') else 'audio_render'
     if capability=='lyric_alignment':memory=max(memory,8*GIB)
+    if capability=='image_generate':memory=max(memory,4*GIB)
     if capability=='video_render':memory=max(memory,2*GIB)
-    work_weight={'video_generate':16,'lyric_alignment':8,'video_render':4}.get(capability,1)
+    work_weight={'video_generate':16,'image_generate':4,'lyric_alignment':8,'video_render':4}.get(capability,1)
     return {'capability':capability,'memory_bytes':memory,'scratch_bytes':scratch,
             'recommended_memory_bytes':max(2*GIB,math.ceil(memory*1.5)),
-            'duration':rendered,'gpu_required':capability=='video_generate','estimate':True,
+            'duration':rendered,'gpu_required':capability in ('video_generate','image_generate'),'estimate':True,
             'work_units':rendered*(work_weight+convolutions+effects+tempo),
             **({'release_tempo':True,'tempo_render_version':RELEASE_TEMPO_VERSION} if tempo else {})}
 
@@ -57,6 +58,8 @@ def assess(device,required):
     if required.get('target_device_id') and required['target_device_id']!=device.get('id'):reasons.append('This request is assigned to a different machine')
     if required['capability'] not in device.get('capabilities',[]):
         reasons.append('This machine does not have the required processing tools')
+    if required.get('image_models') and not set(required['image_models']).intersection(device.get('image_models',[])):
+        reasons.append('Requested image checkpoint is not installed')
     if required.get('release_tempo') and ('release_tempo' not in device.get('capabilities',[])
         or device.get('tempo_render_version',0)<required.get('tempo_render_version',0)):
         reasons.append('Update this worker to render release speed effects')
@@ -87,7 +90,7 @@ def compute_factor(device, capability='audio_render'):
     ram=(device.get('ram_total_bytes') or 0)/GIB
     if capability=='lyric_alignment':
         return (((device.get('gpu') or {}).get('vram_bytes') or 0)/GIB*4 if device.get('tools',{}).get('GPU alignment') else 0)+cores+ram/16
-    if capability=='video_generate':
+    if capability in ('video_generate','image_generate'):
         return ((device.get('gpu') or {}).get('vram_bytes') or 0)/GIB*4+cores/4+speed/8
     if capability=='audio_render' and speed:
         return speed*4+cores/8+ram/64

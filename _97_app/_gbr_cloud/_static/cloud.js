@@ -69,7 +69,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSiteTab:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSettings:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review?.close();generation.close();library.close();bench.close();research?.close();prep?.close();historyEditor?.close();
@@ -106,7 +106,7 @@ function paintAccess(){
  q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
- for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudSiteTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
+ for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';
  q('cloudStoryInputs').hidden=session.role!=='owner';
  const syncRepair=q('cloudSyncRepair');
@@ -205,7 +205,7 @@ setupForm.onsubmit=async event=>{
   q('loginMessage').textContent='Password set. Sign in to Studio.';q('loginPassword').focus();
  }catch(error){q('accountSetupMessage').textContent=error.message;}
 };
-q('cloudTeamButton').onclick=()=>{q('cloudDeviceDialog').close();void team.open();};
+q('cloudTeamButton').onclick=()=>{void team.open();};
 q('cloudStoryInputs').onclick=async event=>{
  const button=event.currentTarget,status=q('cloudStoryStatus');button.disabled=true;status.textContent='Publishing…';
  try{const result=await send('/cloud/admin/stories/publish',{});status.textContent=`Updated ${result.updated} releases. ${result.remaining} await their source recording.`;}
@@ -226,6 +226,48 @@ q('cloudRosterTab').onclick=async()=>{
 q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}if(!q('cloudResearch').hidden)await research.open(session);}catch(error){toast(error.message);}};
 const site=q('cloudSite');
 site.innerHTML='<header class="library-heading"><h1>Site / Storage</h1><div class="actions"><button id="siteRefresh">Refresh</button><button id="siteScan">Scan R2 buckets</button><button id="siteOptimise">Queue eligible archives</button></div></header><div id="siteSummary" class="site-summary"></div><div class="site-grid"><section><h2>Registered media</h2><div id="siteCategories"></div></section><section><h2>Archive jobs</h2><div id="siteJobs"></div><p id="siteStatus" role="status"></p></section></div><section><h2>R2 object inventory</h2><p class="subtle">Includes unregistered objects, manifests and public media. Scan to calculate actual stored bytes.</p><div id="siteInventory" class="site-grid"></div></section><section><h2>Traffic</h2><p class="subtle">Cloudflare traffic analytics are not connected. Storage scans do not measure visits or bandwidth.</p></section>';
+const siteContent=document.createElement('section');siteContent.id='settingsStorage';siteContent.append(...site.childNodes);
+const general=q('cloudDeviceDialog');general.hidden=false;
+const settingsParams=document.createElement('section');settingsParams.id='settingsParams';settingsParams.hidden=true;
+const settingsHeader=document.createElement('div');settingsHeader.className='worker-global-tabs';settingsHeader.innerHTML='<button data-settings="general">General</button><button data-settings="storage">Site & storage</button><button data-settings="parameters">Worker Parameters</button>';
+site.append(settingsHeader,general,siteContent,settingsParams);
+let parameterState=null,parametersDirty=false;
+async function settingsTab(name){
+ for(const b of settingsHeader.querySelectorAll('button')){b.hidden=b.dataset.settings!=='general'&&!staff();b.setAttribute('aria-selected',String(b.dataset.settings===name));}
+ general.hidden=name!=='general';siteContent.hidden=name!=='storage';settingsParams.hidden=name!=='parameters';
+ if(name==='storage')await siteRefresh();
+ if(name==='parameters'&&!parameterState)await loadParameters();
+}
+async function loadParameters(){
+ parameterState=await send('/cloud/worker-parameters');parametersDirty=false;paintParameters();
+}
+function paintParameters(){
+ const {jobs,labels,roles,editable_models}=parameterState,owner=session.role==='owner';
+ settingsParams.innerHTML='<header class="library-heading"><h1>Worker Parameters</h1><div class="actions"><button data-reload>Reload</button><button data-save class="primary">Save parameters</button></div></header><p class="subtle">Defaults apply to newly queued jobs. Model filenames and aliases describe permitted compatible models; workers still need the files and workflow installed.</p><div class="worker-parameter-grid"></div><output role="status"></output>';
+ const grid=settingsParams.querySelector('.worker-parameter-grid'),status=settingsParams.querySelector('output');
+ const dirty=()=>{parametersDirty=true;status.textContent='Unsaved changes';};
+ for(const [kind,job] of Object.entries(jobs)){
+  const card=document.createElement('article');card.className='worker-parameter-card';card.innerHTML='<header><h2></h2><label>Default priority <select><option value="-1">Low</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option></select></label></header><table><thead><tr><th>Role</th><th>Model filename</th><th>Aliases</th><th>GB</th><th></th></tr></thead><tbody></tbody></table><button data-add>Add model</button>';
+  card.querySelector('h2').textContent=labels[kind];const priority=card.querySelector('select');priority.value=job.priority;priority.disabled=!owner||kind==='archive_optimisation';priority.onchange=()=>{job.priority=Number(priority.value);dirty();};
+  const editable=owner&&editable_models.includes(kind),tbody=card.querySelector('tbody');
+  for(const [i,model] of job.models.entries()){
+   const tr=document.createElement('tr');const role=document.createElement('select');role.append(...roles[kind].map(r=>new Option(r.replaceAll('_',' '),r)));role.value=model.role;
+   const filename=document.createElement('input');filename.value=model.filename;filename.setAttribute('aria-label','Model filename');
+   const aliases=document.createElement('input');aliases.value=model.aliases.join(', ');aliases.setAttribute('aria-label','Aliases');
+   const size=document.createElement('input');size.type='number';size.min='.001';size.step='any';size.value=model.size_gb??'';size.setAttribute('aria-label','Model size GB');
+   for(const input of [role,filename,aliases,size]){input.disabled=!editable;const td=document.createElement('td');td.append(input);tr.append(td);}
+   const td=document.createElement('td'),remove=document.createElement('button');remove.textContent='Remove';remove.disabled=!editable;remove.onclick=()=>{job.models.splice(i,1);paintParameters();dirty();};td.append(remove);tr.append(td);tbody.append(tr);
+   role.onchange=()=>{model.role=role.value;dirty();};filename.oninput=()=>{model.filename=filename.value;dirty();};aliases.oninput=()=>{model.aliases=aliases.value.split(',').map(s=>s.trim()).filter(Boolean);dirty();};size.oninput=()=>{model.size_gb=size.value===''?null:Number(size.value);dirty();};
+  }
+  const add=card.querySelector('[data-add]');add.hidden=!editable;add.onclick=()=>{job.models.push({role:roles[kind][0],filename:'',aliases:[],size_gb:null});paintParameters();dirty();};
+  if(!job.models.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent=kind==='archive_optimisation'?'Separate background archive queue; fixed normal priority.':editable_models.includes(kind)?'No models configured.':'Built-in tools; no checkpoints required.';tr.append(td);tbody.append(tr);}
+  grid.append(card);
+ }
+ const save=settingsParams.querySelector('[data-save]');save.hidden=!owner;save.onclick=async()=>{save.disabled=true;try{const r=await send('/cloud/admin/worker-parameters',{revision:parameterState.revision,jobs});parameterState={...parameterState,...r};parametersDirty=false;paintParameters();settingsParams.querySelector('output').textContent='Parameters saved';}catch(e){status.textContent=e.message;}finally{save.disabled=false;}};
+ settingsParams.querySelector('[data-reload]').onclick=()=>{if(!parametersDirty||confirm('Discard unsaved worker parameters?'))loadParameters().catch(e=>toast(e.message));};
+ if(parametersDirty)status.textContent='Unsaved changes';
+}
+settingsHeader.onclick=e=>{const b=e.target.closest('[data-settings]');if(b&&!b.hidden)settingsTab(b.dataset.settings).catch(e=>toast(e.message));};
 const bytes=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1000?(n/1000).toFixed(1)+' KB':n+' B';
 function siteRow(container,label,count,size,total){const line=document.createElement('div');line.className='site-storage-row';const name=document.createElement('strong');name.textContent=label;const info=document.createElement('span');info.textContent=count+' objects · '+bytes(size);const meter=document.createElement('div');meter.className='site-meter';const fill=document.createElement('i');fill.style.width=(total?100*size/total:0)+'%';meter.append(fill);line.append(name,info,meter);container.append(line);}
 async function siteRefresh(){
@@ -252,7 +294,7 @@ q('siteScan').onclick=async()=>{
 };
 q('siteRefresh').onclick=()=>siteRefresh().catch(e=>toast(e.message));
 q('siteOptimise').onclick=async()=>{if(!confirm('Queue unprotected FLAC rejects eligible for Opus conversion? The verified originals will be retired only after conversion.'))return;try{const r=await send('/site/archive-optimisation',{});q('siteStatus').textContent=r.queued+' archive jobs queued';await siteRefresh();}catch(e){toast(e.message);}};
-q('cloudSiteTab').onclick=async()=>{try{if(!staff())return;view('cloudSiteTab');await siteRefresh();}catch(e){toast(e.message);}};
+q('cloudSettings').onclick=async()=>{try{view('cloudSettings');await settingsTab('general');}catch(e){toast(e.message);}};
 
 q('cloudHistoryTab').onclick=async()=>{
  try {
@@ -262,7 +304,7 @@ q('cloudHistoryTab').onclick=async()=>{
   if(!q('cloudHistory').hidden)await historyEditor.open();
  } catch(error) { toast(error.message); }
 };
-q('desktopTab').onclick=()=>{try{q('cloudDeviceDialog').close();view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
+q('desktopTab').onclick=()=>{try{view('desktopTab');desktop.open();}catch(error){toast(error.message);}};
 q('preparationTab').onclick=()=>showPreparation().catch(e=>toast(e.message));
 q('publishedTab').onclick=()=>showPreparation({library:true}).catch(e=>toast(e.message));
 async function devices(){
@@ -274,8 +316,9 @@ function paintDevices(rows){
  q('cloudDevices').innerHTML=rows.filter(d=>d.online||!isPod(d)).map(d=>`<article class="cloud-device"><strong>${esc(d.name)}</strong><p>${d.online?(d.busy?'Processing':'Ready'):'Offline'} · ${esc((d.capabilities||[]).join(', ')||'Awaiting capability report')}${d.fallback_only?' · Fallback only':''}</p><button data-revoke="${esc(d.id)}">Revoke access</button></article>`).join('')||'<p>No paired machines.</p>';
  for(const button of q('cloudDevices').querySelectorAll('[data-revoke]'))button.onclick=async()=>{await send('/cloud/admin/devices/'+button.dataset.revoke+'/revoke',{});await devices();};
 }
-q('cloudSettings').onclick=()=>q('cloudDeviceDialog').showModal();
-q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>q('cloudDeviceDialog').close();
+
+q('cloudDeviceDialog').querySelector('[data-close]').onclick=()=>showReview().catch(e=>toast(e.message));
+//
 q('cloudLegacyWorkers').onchange=()=>cloudWorkers.refresh();
 q('cloudWorkersRefresh').onclick=()=>cloudWorkers.refresh();
 q('cloudWorkerTimings').onclick=async()=>{
@@ -289,7 +332,7 @@ q('cloudWorkerTimings').onclick=async()=>{
  }catch(error){status.textContent=error.message;}
 };
 
-q('cloudOfflineDownload').onclick=()=>{q('cloudDeviceDialog').close();q('offlineDownload').click();};
+q('cloudOfflineDownload').onclick=()=>{q('offlineDownload').click();};
 q('cloudPair').onclick=async()=>{try{const value=await send('/cloud/admin/pair',{});q('cloudPairCode').textContent='Pairing code: '+value.code+' · expires in 10 minutes';q('cloudPairCommand').textContent=`Windows (desktop):\npy -3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --render\npy -3 _97_app/run_gbr.py cloud-agent install\npy -3 _97_app/run_gbr.py cloud-agent start\n\nOR Linux (RunPod, from its own GBR checkout):\npython3 _97_app/run_gbr.py cloud-connect "${location.origin}" --code ${value.code} --name RunPod-\$RUNPOD_POD_ID\npython3 _97_app/run_gbr.py cloud-generation-worker --comfy-url http://127.0.0.1:8188`; }catch(error){toast(error.message);}};
 q('cloudLogout').onclick=async()=>{try{await send('/cloud/logout',{});session=null;await clearOffline();location.reload();}catch(error){toast(error.message);}};
 q('offlineDownload').onclick=async()=>{

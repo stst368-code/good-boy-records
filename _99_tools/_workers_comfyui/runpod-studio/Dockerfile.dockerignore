@@ -14,6 +14,8 @@
 !_04_preparation/
 !_04_preparation/_gbr_preparation/
 !_04_preparation/_gbr_preparation/**
+!_04_preparation/_workflows/
+!_04_preparation/_workflows/albumcoveranimator2.json
 !_98_database/
 !_98_database/_gbr_database/
 !_98_database/_gbr_database/**

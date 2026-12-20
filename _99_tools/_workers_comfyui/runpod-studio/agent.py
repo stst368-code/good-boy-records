@@ -1,4 +1,4 @@
-"""Each pod registers a unique restricted identity, then claims music jobs."""
+"""Each pod registers a unique restricted identity, then claims compatible Studio jobs."""
 import json
 import os
 from pathlib import Path
@@ -29,10 +29,10 @@ stop=threading.Event()
 def processing():
     while not stop.is_set():
         try:
-            worker.run(path,cache/'alignment',alignment=True,alignment_only=True,gpu_alignment=True,
+            worker.run(path,cache/'processing',alignment=True,allow_archive=False,gpu_alignment=True,
                        comfy='http://127.0.0.1:8188',stop=stop,once=True)
         except (OSError,ValueError,RuntimeError) as exc:
-            logging.warning('Alignment worker: %s',exc)
+            logging.warning('Processing worker: %s',exc)
         stop.wait(8)
 thread=threading.Thread(target=processing,daemon=True)
 thread.start()

@@ -331,6 +331,16 @@ class CloudStudio:
                 if not isinstance(body['stems_only'],bool):raise ValueError('Invalid separation mode')
                 if body['stems_only']:body.update(refine=False,vocals_only=False)
         required=requirements(kind,project['project'],json.loads(head['source_json']))
+        from .worker_parameters import load
+        default=(await load(self))['jobs'][required['capability']]
+        required['priority']=job_priority(body['priority']) if 'priority' in body else default['priority']
+        if kind in ('video_clip','image_generate'):
+            body={**body,'model_catalogue':default['models']}
+        if kind=='image_generate':
+            from .worker_parameters import validate_image
+            body['image']=validate_image(body.get('image',{}),default['models'])
+            required['image_models']=body['image']['models']
+
         if kind=='mix_preview':
             required['work_units']*=min(1,body.get('seconds',30)/required['duration'])
         if kind=='lyric_alignment' and body.get('stems_only'):
@@ -344,7 +354,7 @@ class CloudStudio:
         saved=await self.task(revision)
         recipe['clip_hashes']=saved['recipe'].get('clip_hashes',{})
         identifier=uuid.uuid4().hex;created=now();encoded,ref=await self.encoded_recipe(recipe)
-        identity=[gid,kind,revision,{k:v for k,v in body.items() if k not in {'pickup','allow_low_power','force'}}]
+        identity=[gid,kind,revision,{k:v for k,v in body.items() if k not in {'pickup','allow_low_power','force','priority'}}]
         if recipe.get('tempo_render_version'):identity.append(recipe['tempo_render_version'])
         fingerprint=sha(canonical(identity).encode())
         existing=await self.one("SELECT id,status FROM processing_tasks WHERE generation_id=? AND fingerprint=? AND status IN ('waiting','queued','running')",(gid,fingerprint))
@@ -402,7 +412,7 @@ class CloudStudio:
         if set(body)!={'enabled','capabilities'} or type(body['enabled']) is not bool:
             raise ValueError('Choose enabled status and allowed capabilities')
         caps=body['capabilities']
-        supported={'music_generation','audio_render','lyric_alignment','video_render','video_generate','recording_source'}
+        supported={'music_generation','audio_render','lyric_alignment','video_render','video_generate','image_generate','recording_source'}
         if caps is not None and (not isinstance(caps,list) or any(not isinstance(c,str) or c not in supported for c in caps)):
             raise ValueError('Invalid allowed capabilities')
         if not await self.one('SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0',(identifier,)):
@@ -413,9 +423,9 @@ class CloudStudio:
 
     async def heartbeat(self,identifier,body):
         allowed={'capabilities','memory_available_bytes','scratch_available_bytes','audio_realtime_factor',
-                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version','tools','running_apps','agent_mode'}
+                 'on_battery','busy','cpu_name','cpu_cores','ram_total_bytes','gpu','fallback_only','tempo_render_version','tools','running_apps','agent_mode','image_models'}
         values={k:v for k,v in body.items() if k in allowed}
-        if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
+        if not isinstance(values.get('capabilities'),list) or any(v not in {'audio_render','release_tempo','lyric_alignment','video_render','video_generate','image_generate'} for v in values['capabilities']):raise ValueError('Invalid worker capabilities')
         for name in ['memory_available_bytes','scratch_available_bytes','cpu_cores','ram_total_bytes']:
             if name in values and (type(values[name]) is not int or not 0<=values[name]<=2**55):raise ValueError('Invalid worker resources')
         if 'tempo_render_version' in values and (type(values['tempo_render_version']) is not int or not 1<=values['tempo_render_version']<=100):
@@ -437,6 +447,7 @@ class CloudStudio:
         if 'running_apps' in values and (not isinstance(values['running_apps'],list) or any(v not in ('FFmpeg','Demucs','WhisperX','ComfyUI') for v in values['running_apps'])):raise ValueError('Invalid running application report')
         if 'tools' in values:
             if not isinstance(values['tools'],dict) or len(canonical(values['tools']))>4000 or any(type(v) is not bool for v in values['tools'].values()):raise ValueError('Invalid processing tool report')
+        if 'image_models' in values and (not isinstance(values['image_models'],list) or len(values['image_models'])>60 or any(not isinstance(x,str) or len(x)>240 for x in values['image_models'])):raise ValueError('Invalid image models')
         values['capabilities']=sorted(set(values['capabilities']))
         await self.db.batch([('UPDATE gbr_cloud_devices SET capabilities_json=?,last_seen=? WHERE id=? AND revoked=0',(canonical(values),time.time(),identifier))])
         return {'accepted':True}
@@ -810,7 +821,7 @@ class CloudStudio:
         if not isinstance(assets,list) or not 1<=len(assets)<=20:raise ValueError('Invalid processing outputs')
         expected={'mix_master':{'master_candidate'},'mix_preview':{'preview_audio'},'visuals':{'visual_features'},
                   'lyric_alignment':{'lyric_alignment'},'release_prepare':{'release_asset'},'video_render':{'video_render'},
-                  'video_clip':{'video_clip'},'video_import':{'video_clip'},'video_preview':{'video_preview'},'video_export':{'video_export'}}[task['kind']]
+                  'image_generate':{'cover_artwork'},'video_clip':{'video_clip'},'video_import':{'video_clip'},'video_preview':{'video_preview'},'video_export':{'video_export'}}[task['kind']]
         if task['kind']=='lyric_alignment' and task['recipe'].get('stems_only'):expected|={'stem_vocals','stem_accompaniment'}
         if not expected<={a['kind'] for a in assets}:raise ValueError('Missing required processing output')
         allowed=expected|{'project_lyrics','project_visuals','project_lighting','stem_vocals','stem_accompaniment'}
@@ -819,6 +830,11 @@ class CloudStudio:
             if asset['kind'] not in allowed:raise ValueError('Unexpected processing output')
             obj=await self.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(asset['sha256'],))
             if not obj or obj['size_bytes']!=asset['size']:raise ValueError('Output upload has not verified')
+            if asset['kind']=='cover_artwork' and task['kind']=='image_generate':
+                from .images import dimensions
+                if obj['size_bytes']>14*1024**2 or obj['mime']!='image/png':raise ValueError('Generated cover must be a PNG up to 14 MiB')
+                width,height=dimensions(await self.bucket.read(obj['key'],14*1024**2))
+                asset={**asset,'metadata':{**asset.get('metadata',{}),'width':width,'height':height}}
             if asset['kind']=='video_clip':
                 info=asset.get('metadata',{}).get('video',{})
                 from _gbr_preparation.project_model import number

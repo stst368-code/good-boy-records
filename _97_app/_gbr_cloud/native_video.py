@@ -37,7 +37,7 @@ def execute(client,task,assets,folder,cache,stop,comfy=None):
         processor.prep=SimpleNamespace(artifact=asset)
         processor.db=SimpleNamespace(one=lambda *args:{'telemetry_json':json.dumps(state)})
         processor.stopped=stop;processor.update=progress
-        output=processor.generate_clip(task,{**recipe,'address':comfy},folder,stop)
+        output=processor.generate_clip(task,{**recipe,'address':comfy,'model_catalogue':task['recipe'].get('model_catalogue',[])},folder,stop)
         metadata={'video':video_render.probe(output)};kind='video_clip'
     else:
         project=validate(recipe['project'],recipe['artwork_width'],recipe['artwork_height'],recipe['duration'])

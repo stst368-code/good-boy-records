@@ -79,6 +79,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     revision=value.get('revision') if snapshot is None else None
     caption_selection=value.get('caption_selection')
     hash_parts=[name,value.get('input'),revision,repetitions,controls,worker,snapshot]
+    if 'priority' in value:hash_parts.append({'priority':job_priority(value['priority'])})
     if caption_selection:hash_parts.append(caption_selection)
     if value.get('lyrics_recording'):hash_parts.append({'lyrics_recording':value['lyrics_recording']})
     if bench is not None:hash_parts.append(bench)
@@ -140,13 +141,18 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
     key=current['song_key'];variant=current['variant_key']
     title=incoming['metadata']['title'];stamp=now()
     workflow=music_workflow()
+    from .worker_parameters import load
+    defaults=(await load(studio))['jobs']['music_generation']
+    priority=job_priority(value['priority']) if 'priority' in value else defaults['priority']
     effective={**DEFAULTS,**incoming['parameters'],**controls}
     # Blank checkpoint selections mean per-worker discovery, not the frozen
     # checkpoint from an unrelated historical lyric set. Remix sends explicit values.
     for role in ('dit','text_encoder','vae'):
         effective[role]=controls.get(role) or 'auto'
+    for role in ('sampler','scheduler'):
+        effective[role]=controls.get(role) or DEFAULTS[role]
     source=incoming['yaml'].encode();source_id=sha(source)
-    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow})
+    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':defaults['models']})
     raw_params=canonical(effective)
     jobs=[]
     for index in range(repetitions):
@@ -187,8 +193,8 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
              (identifier,source_id,key,variant,title,incoming['metadata']['cluster'],incoming['metadata']['style'],
               workflow['sha256'],raw_params,raw_params,stamp,plan)),
             *([("INSERT INTO gbr_catalogue_run_captions SELECT id,? FROM generation_runs WHERE batch_id=?",(incoming['caption_selection']['id'],identifier))] if incoming.get('caption_selection') else []),
-            ("""INSERT INTO gbr_cloud_generation_queue(run_id,batch_id,ordinal)
-                SELECT json_extract(value,'$.id'),?,key FROM json_each(?)""",(identifier,plan)),
+            ("""INSERT INTO gbr_cloud_generation_queue(run_id,batch_id,ordinal,priority)
+                SELECT json_extract(value,'$.id'),?,key,? FROM json_each(?)""",(identifier,priority,plan)),
             ('DELETE FROM gbr_cloud_guards',()),
         ])
     except Exception as error:
@@ -201,13 +207,19 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None):
 
 
 async def workers(studio):
-    return await studio.db.all("""SELECT d.id,d.name,w.gpu,w.workflow_sha256,w.last_seen>? AS online,
+    rows=await studio.db.all("""SELECT d.id,d.name,w.gpu,w.workflow_sha256,w.last_seen>? AS online,inv.inventory_json,
         EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
             WHERE q.worker_id=d.id AND q.lease_until>? AND r.status='running') busy
         FROM gbr_cloud_generation_workers w JOIN gbr_cloud_devices d ON d.id=w.device_id
+        LEFT JOIN gbr_cloud_worker_inventory inv ON inv.device_id=d.id
         WHERE d.revoked=0 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=d.id AND
           (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value='music_generation'))))
         ORDER BY online DESC,d.name""",(time.time()-WORKER_ONLINE,time.time()))
+    for row in rows:
+        inventory=json.loads(row.pop('inventory_json') or '{}')
+        row['samplers']=inventory.get('samplers',[])
+        row['schedulers']=inventory.get('schedulers',[])
+    return rows
 
 
 async def queue_rows(studio,devices):
@@ -320,6 +332,12 @@ async def claim(studio,device,value):
     if not isinstance(reported,str) or not HEX256.fullmatch(reported) or not isinstance(gpu,str) or not 1<=len(gpu)<=240:
         raise ValueError('A ComfyUI GPU and compatible workflow are required')
     stamp=time.time()
+    # Older images accepted the job but could not serialize the VAE field
+    # after diffusion. Fail closed before taking a generation lease.
+    if value.get('parameter_schema')!=2:
+        await studio.db.batch([("UPDATE gbr_cloud_generation_workers SET last_seen=0 WHERE device_id=? AND last_seen>0",(device,)),
+            ("UPDATE gbr_cloud_worker_inventory SET inventory_json=json_set(inventory_json,'$.status','incompatible','$.reason','Update GBR worker: VAE-safe parameter schema required') WHERE device_id=? AND json_extract(inventory_json,'$.status')<>'incompatible'",(device,))])
+        return {'job':None,'poll_after':40,'reason':'Update the GBR worker image: VAE-safe parameter schema required'}
     # An empty queue must not run the six-statement claim transaction per poll.
     pending=await studio.one("""SELECT 1 FROM generation_runs r JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
         WHERE r.status='queued' AND r.template_sha256=? UNION ALL
@@ -423,6 +441,8 @@ async def complete(studio,gid,device,token,value):
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
+    for role in ('dit','text_encoder','vae'):
+        if models.get(role):metadata[role]=models[role]
     normalize_genres(metadata)
     yaml=value.get('completed_yaml')
     if not isinstance(yaml,str) or len(yaml.encode())>200*1024:
