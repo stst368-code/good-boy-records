@@ -189,3 +189,75 @@ def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=F
                 rows.append(values);size+=length
             if rows:flush()
     return report
+
+
+def audit_decisions(client,database,preview):
+    """Read actual decision differences via existing fingerprint endpoint.
+
+    No cloud deployment or writes needed. The previous report identifies
+    identity conflicts; publication status probes deliberately exclude dates.
+    """
+    import sqlite3
+    from collections import Counter
+
+    path=Path(database).resolve(strict=True)
+    previous=json.loads(Path(preview).read_bytes())
+    if previous.get('applied') or not previous.get('decisions_only'):
+        raise ValueError('Use the original read-only decisions-only preview')
+    result={'read_only':True,'publishing':[], 'missing_bookmarks':[], 'identity_differences':[]}
+    route='/api/cloud/ledger/reconcile'
+
+    def probes(table,records):
+        for start in range(0,len(records),24):
+            batch=records[start:start+24]
+            payload=[{'key':identity,'columns':list(values),'fingerprint':fingerprint(values,{})}
+                     for identity,values in batch]
+            replies=client.request(route,{'table':table,'rows':payload,'probe':True})['rows']
+            if len(replies)!=len(batch) or any(r['key']!=identity for r,(identity,_) in zip(replies,batch)):
+                raise ValueError('Unexpected ledger comparison response')
+            for (identity,values),reply in zip(batch,replies):
+                yield identity,values,reply['status']
+
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as conn:
+        conn.row_factory=sqlite3.Row
+        conn.execute('BEGIN')
+        rows=[dict(r) for r in conn.execute('SELECT generation_id,status,updated_at FROM publishing_selection ORDER BY generation_id')]
+        by_id={r['generation_id']:r for r in rows}
+        initial=[([r['generation_id']],{'generation_id':r['generation_id'],'status':r['status']}) for r in rows]
+        previous_conflicts={x['key'][0] for x in previous['conflicts'] if x['table']=='publishing_selection'}
+        changed=[]
+        for identity,values,state in probes('publishing_selection',initial):
+            gid=identity[0];local=by_id[gid]
+            if state=='missing':result['publishing'].append({**local,'cloud_status':None,'difference':'missing_row'})
+            elif state=='conflict':changed.append(local)
+            elif gid in previous_conflicts:
+                result['publishing'].append({**local,'cloud_status':local['status'],'difference':'non_status_fields'})
+        allowed={'not_selected','rejected','selected','published','withdrawn'}|{r['status'] for r in rows}
+        candidates=[([r['generation_id']],{'generation_id':r['generation_id'],'status':status})
+                    for r in changed for status in sorted(allowed-{r['status']})]
+        cloud={}
+        for identity,values,state in probes('publishing_selection',candidates):
+            if state=='same':cloud[identity[0]]=values['status']
+        result['publishing'].extend({**r,'cloud_status':cloud.get(r['generation_id']),
+                                     'difference':'status_changed' if r['generation_id'] in cloud else 'status_unverified'} for r in changed)
+        bookmarks=[dict(r) for r in conn.execute('SELECT generation_id,reviewer_id,created_at,updated_at FROM bookmarks')]
+        lookup={(r['generation_id'],r['reviewer_id']):r for r in bookmarks}
+        for identity,_,state in probes('bookmarks',[([r['generation_id'],r['reviewer_id']],
+                     {k:r[k] for k in ('generation_id','reviewer_id')}) for r in bookmarks]):
+            if state=='missing':result['missing_bookmarks'].append(lookup[tuple(identity)])
+        for table,fields in [('audio',('pcm_sha256','duration','sample_rate','channels')),
+                             ('generations',('audio_id','song_id','metadata_key'))]:
+            pairs=[]
+            for entry in previous['conflicts']:
+                if entry['table']!=table:continue
+                identity=entry['key']
+                row=conn.execute('SELECT id,'+','.join(fields)+' FROM '+table+' WHERE id=?',identity).fetchone()
+                if row:pairs.append((identity,dict(row)))
+            for identity,values,state in probes(table,pairs):
+                if state!='same':result['identity_differences'].append({'table':table,'key':identity,'status':state,'local':values})
+    result['summary']={'publishing_differences':dict(Counter(r['difference'] for r in result['publishing'])),
+                       'missing_publication_statuses':dict(Counter(r['status'] for r in result['publishing'] if r['difference']=='missing_row')),
+                       'status_transitions':dict(Counter(r['status']+' -> '+str(r['cloud_status']) for r in result['publishing'] if r['difference']=='status_changed')),
+                       'missing_bookmarks':len(result['missing_bookmarks']),
+                       'identity_differences':dict(Counter(r['table'] for r in result['identity_differences']))}
+    return result

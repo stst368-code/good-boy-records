@@ -146,3 +146,34 @@ def test_rejected_archive_only_selects_current_rejections():
     assert not eligible({**row,'publication_status':'not_selected','rejected':False},cutoff,rejected_only=True)
     assert not eligible({**row,'released_audio':True},cutoff,rejected_only=True)
     assert not eligible({**row,'bookmarked':True},cutoff,rejected_only=True)
+
+
+def test_decision_audit_ignores_dates_and_probes_cloud_status(tmp_path):
+    import sqlite3
+    from types import SimpleNamespace
+    from _gbr_cloud.ledger_reconcile import audit_decisions,fingerprint
+
+    database=tmp_path/'local.sqlite3'
+    with sqlite3.connect(database) as conn:
+        conn.executescript("""
+        CREATE TABLE publishing_selection(generation_id TEXT PRIMARY KEY,status TEXT,updated_at TEXT);
+        INSERT INTO publishing_selection VALUES('a','rejected','2025-01-01'),('b','selected','2025-01-01'),('c','rejected','2025-01-01');
+        CREATE TABLE bookmarks(generation_id TEXT,reviewer_id TEXT,created_at TEXT,updated_at TEXT);
+        INSERT INTO bookmarks VALUES('a','r','2025-01-01','2025-01-01');
+        """)
+    previous=tmp_path/'preview.json'
+    previous.write_text(json.dumps({'applied':False,'decisions_only':True,'conflicts':[
+        {'table':'publishing_selection','key':['a']},{'table':'publishing_selection','key':['b']}]}),encoding='utf-16')
+    cloud={'publishing_selection':{('a',):{'generation_id':'a','status':'published'},('b',):{'generation_id':'b','status':'selected'}},'bookmarks':{}}
+    def request(endpoint,payload):
+        assert payload['probe'] and not payload.get('apply')
+        result=[]
+        for item in payload['rows']:
+            row=cloud[payload['table']].get(tuple(item['key']))
+            status='missing' if row is None else 'same' if fingerprint({k:row[k] for k in item['columns']},{})==item['fingerprint'] else 'conflict'
+            result.append({'key':item['key'],'status':status})
+        return {'rows':result}
+    report=audit_decisions(SimpleNamespace(request=request),database,previous)
+    assert report['summary']['publishing_differences']=={'missing_row':1,'non_status_fields':1,'status_changed':1}
+    assert report['summary']['status_transitions']=={'rejected -> published':1}
+    assert report['summary']['missing_bookmarks']==1
