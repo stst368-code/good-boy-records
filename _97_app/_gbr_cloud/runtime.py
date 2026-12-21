@@ -1,33 +1,14 @@
 """Thin Workers bindings. Imported only inside the Cloudflare Python runtime."""
 import hashlib
-import time
 
 
 def py(value):return value.to_py() if hasattr(value,'to_py') else value
 
 
-# Per-isolate safety valve: a D1 overload response stops this isolate from
-# immediately feeding more work into the same database. It is not a global quota.
-_busy_until=0.0
-_overloads=[]
-
-
-def check_capacity():
-    if time.monotonic()<_busy_until:
-        raise RuntimeError('D1 database overloaded — cooldown active')
-
-
-def mark_overload(error):
-    global _busy_until
-    message=str(error).lower()
-    # A request's own resource exhaustion is not evidence the database is overloaded.
-    if 'overloaded' in message and 'cooldown active' not in message:
-        stamp=time.monotonic()
-        _overloads[:]=[t for t in _overloads if stamp-t<5]+[stamp]
-        if len(_overloads)>=3:
-            _busy_until=stamp+1
-            _overloads.clear()
-
+# D1 is itself the capacity authority. Never reject a healthy request just
+# because an unrelated request on this isolate received an overload response.
+# In particular, .all() is also used by INSERT/UPDATE ... RETURNING, so do not
+# automatically repeat arbitrary SQL on a transport failure.
 
 class Database:
     def __init__(self,binding):self.binding=binding
@@ -36,24 +17,14 @@ class Database:
         values=[str(v) if type(v) is int and abs(v)>2**53-1 else v for v in args]
         return self.binding.prepare(sql).bind(*[bytes(v) if isinstance(v,bytearray) else v for v in values])
     async def all(self,sql,args=()):
-        check_capacity()
-        try:
-            response=await self.prepare(sql,args).all()
-            if not response.success:raise RuntimeError(str(response.error))
-            return py(response.results)
-        except Exception as error:
-            mark_overload(error)
-            raise
+        response=await self.prepare(sql,args).all()
+        if not response.success:raise RuntimeError(str(response.error))
+        return py(response.results)
     async def batch(self,statements):
         # The Workers SDK unwraps prepared statements. Pre-converting this list
         # creates borrowed Python proxies which expire before D1 consumes them.
-        check_capacity()
-        try:
-            response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
-            return py(response)
-        except Exception as error:
-            mark_overload(error)
-            raise
+        response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
+        return py(response)
 
 
 class Objects:

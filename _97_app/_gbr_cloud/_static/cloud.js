@@ -19,15 +19,25 @@ const pendingReads=new Map();
 function send(path,body){
  if(body!==undefined)return requestAPI(path,body);
  if(pendingReads.has(path))return pendingReads.get(path);
- const promise=(async()=>{try{return await requestAPI(path,body);}catch(error){
-  if(path.startsWith('/research')||![429,503].includes(error.status)||!error.retryAfter||error.retryAfter>5)throw error;
-  await new Promise(resolve=>setTimeout(resolve,error.retryAfter*1000));return requestAPI(path,body);
- }})().finally(()=>{if(pendingReads.get(path)===promise)pendingReads.delete(path);});
+ const promise=(async()=>{
+  for(let attempt=0;;attempt++){
+   try{return await requestAPI(path,body);}
+   catch(error){
+    // Research uses its own adaptive page size and retry policy.
+    if(path.startsWith('/research')||attempt>=3||!(error.network||[429,502,503,504,520,522,524].includes(error.status)))throw error;
+    const delay=(error.retryAfter||[0.4,1,2.5][attempt])*1000;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(delay,10000)+Math.random()*150));
+   }
+  }
+ })().finally(()=>{if(pendingReads.get(path)===promise)pendingReads.delete(path);});
  pendingReads.set(path,promise);return promise;
 }
 async function requestAPI(path,body){
 
- const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ let response;
+ try{response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});}
+ catch(cause){const error=Error('Connection to Studio interrupted: '+path.split('?')[0],{cause});error.network=true;throw error;}
+
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
  if(!response.ok){
   const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;error.retryAfter=Number(response.headers.get('Retry-After'))||0;
@@ -135,7 +145,7 @@ const team=initTeam({send,toast});
 const generation=initHostedGeneration({send,toast});
 const library=initLibrary({send,toast,openPreparation:showPreparation,remix:async data=>{
  if(!generation.canLoadRecording())return;
- view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecording(data);
+ view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecordings(data);
 }});
 const bench=initBench({send,toast,push:async(kind,meta,trial)=>{view('cloudWritingTab');await generation.openWriting();await generation.benchDraft(kind,meta,trial);}});
 async function generationPanel(panel){
@@ -284,7 +294,12 @@ function paintParameters(){
  for(const [kind,job] of Object.entries(jobs)){
   const card=document.createElement('article');card.className='worker-parameter-card';card.innerHTML='<header><h2></h2><label>Default priority <select><option value="-1">Low</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option></select></label></header><table><thead><tr><th>Role</th><th>Model filename</th><th>Aliases</th><th>GB</th><th></th></tr></thead><tbody></tbody></table><button data-add>Add model</button>';
   card.querySelector('h2').textContent=labels[kind];const priority=card.querySelector('select');priority.value=job.priority;priority.disabled=!owner||kind==='archive_optimisation';priority.onchange=()=>{job.priority=Number(priority.value);dirty();};
-  const setting=document.createElement('div');setting.className='actions';setting.innerHTML='<strong>Job settings</strong>';setting.append(card.querySelector('header label'));card.querySelector('header').after(setting);
+  const setting=document.createElement('div');setting.className='actions';setting.innerHTML='<strong>Job settings</strong>';const priorityLabel=card.querySelector('header label');setting.append(priorityLabel);card.querySelector('header').after(setting);
+  if(kind==='music_generation'){
+   priorityLabel.firstChild.textContent='Studio priority ';
+   const lab=priorityLabel.cloneNode(true),select=lab.querySelector('select');lab.firstChild.textContent='Lab / Test Bench priority ';select.value=job.lab_priority??1;select.disabled=!owner;
+   select.onchange=()=>{job.lab_priority=Number(select.value);dirty();};setting.append(lab);
+  }
   if(kind==='music_generation'){const label=document.createElement('label');label.textContent='Maximum takes per submission ';const input=document.createElement('input');input.type='number';input.min=1;input.max=10000;input.value=job.max_submission??500;input.disabled=!owner;input.onchange=()=>{job.max_submission=Number(input.value);dirty();};label.append(input);setting.append(label);}
   const editable=owner&&editable_models.includes(kind),tbody=card.querySelector('tbody');
   for(const [i,model] of job.models.entries()){

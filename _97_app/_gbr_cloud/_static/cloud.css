@@ -304,7 +304,14 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 /* A dedicated grid row for each area, including a zero-height source row
    when Remix is inactive. The parameter row cannot cover either picker. */
 #hostedQueueForm{display:grid;grid-template-rows:auto minmax(280px,1fr) auto;flex:1 1 0;min-height:0;overflow:visible}
-#hostedQueueForm .generation-recorded-source{grid-row:1}
+#hostedQueueForm .generation-source-area{grid-row:1;min-width:0}
+.generation-remix-list:not([hidden]){padding:10px 12px;background:#182832;border-bottom:1px solid #485c65}
+.generation-remix-list header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.generation-remix-list header button{margin-left:auto}
+#hostedRemixCards{display:flex;gap:8px;overflow:auto;max-height:140px}
+#hostedRemixCards button{flex:0 0 auto;min-width:150px;max-width:260px;text-align:left;padding:8px 12px}
+#hostedRemixCards button strong,#hostedRemixCards button small{display:block}
+#hostedRemixCards button[aria-pressed="true"]{border-color:#e6bc70;background:#443923;color:#f5d899}
 #hostedQueueForm .generation-selectors{grid-row:2;min-height:0}
 #hostedQueueForm .generation-bottom{grid-row:3}
 @media(max-width:850px){#hostedQueueForm{display:flex;flex:0 0 auto}#hostedQueueForm .generation-selectors{min-height:0}}

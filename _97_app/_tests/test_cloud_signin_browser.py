@@ -164,3 +164,94 @@ def test_playground_recovers_missing_waveform_and_compares_measurements(cloud,tm
             assert not errors,errors
             browser.close()
     finally:server.should_exit=True;thread.join(timeout=10)
+
+
+def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
+    executable=os.environ.get('GBR_TEST_BROWSER')
+    if not executable:pytest.skip('Set GBR_TEST_BROWSER for browser regression')
+    from fastapi.responses import FileResponse,Response
+    from playwright.sync_api import sync_playwright,expect
+    import uvicorn
+    core,_=cloud
+    public=build(tmp_path/'build')/'public'
+
+    async def assets(path):
+        file=(public/path).resolve()
+        return FileResponse(file) if file.is_relative_to(public.resolve()) and file.is_file() else Response(status_code=404)
+
+    app=create_app(core.db,core.bucket,secret='ui-test',password=password_hash('ui-test-password-only'),assets=assets,public=Bucket())
+    sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='error'))
+    thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()
+    try:
+        deadline=time.monotonic()+15
+        while not server.started and time.monotonic()<deadline:time.sleep(.05)
+        assert server.started
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+            page=browser.new_page(viewport={'width':1440,'height':900},service_workers='block')
+            errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+            rows=[{'generation_id':f'fixture-{i:08d}','song_key':str(i),'variant_key':'1','title':f'Song {i}', 'style':'Rock','cluster':'Rock','created_at':'2026-12-20','parent_exists':True,'variant_exists':True,'caption_id':'rock','duration':60} for i in range(1,25)]
+            inputs=[{'id':'input-'+r['song_key'],'song_key':r['song_key'],'variant_key':'1','title':r['title'],'revision':1,'updated_at':'2026-12-20'} for r in rows]
+            submissions=[];reads=[]
+            def records(route):
+                reads.append(route.request.url)
+                route.fulfill(json={'takes':rows,'next_before':None})
+            def details(route):
+                gid=route.request.url.split('/')[-2]
+                row=next(r for r in rows if r['generation_id']==gid)
+                route.fulfill(json={**row,'parameters':{'sampler_steps':35,'sampler_seed':str(int(row['song_key'])+100),'encoder_seed':'999999999999999999','dit':'old_dit','vae':'old_vae','text_encoder':'old_encoder','sampler':'euler','scheduler':'ddim_uniform'},'caption':'Recorded caption','lyrics':'Recorded lyrics','warnings':[],'missing':[]})
+            def batches(route):
+                if route.request.method=='POST':
+                    submissions.append(route.request.post_data_json);route.fulfill(json={'id':submissions[-1]['id']})
+                else:route.fulfill(json={'batches':[],'workers':[],'online':0,'max_submission':500})
+            page.route('**/api/collaboration/library/index',lambda route:route.fulfill(json={'more':False}))
+            page.route('**/api/collaboration/takes?queue=all&library=true*',records)
+            page.route('**/api/collaboration/takes/*/generation-settings',details)
+            page.route('**/api/cloud-generation/inputs',lambda route:route.fulfill(json={'inputs':inputs}))
+            page.route('**/api/writing/caption-library',lambda route:route.fulfill(json={'captions':[]}))
+            page.route('**/api/cloud-generation/batches',batches)
+            page.goto(f'http://127.0.0.1:{port}/');page.locator('#loginPassword').fill('ui-test-password-only');page.get_by_role('button',name='Sign in',exact=True).click()
+            page.locator('#cloudLibraryTab').click()
+            expect(page.locator('.library-take')).to_have_count(24)
+            page.locator('#libSearch').fill('Song')
+            first=page.locator('.library-take[data-id="fixture-00000020"] input[type=checkbox]')
+            second=page.locator('.library-take[data-id="fixture-00000021"] input[type=checkbox]')
+            first.check();second.check()
+            assert len(reads)==1
+            # Trigger the toolbar from a scrolled position without autoscroll.
+            page.evaluate('window.scrollTo(0,500)')
+            before=page.evaluate('window.scrollY')
+            page.locator('#libRemixSelected').evaluate('(button)=>button.click()')
+            expect(page.locator('#hostedRemixCards button')).to_have_count(2)
+            form=page.locator('#hostedQueueForm')
+            for name in ['dit','vae','text_encoder']:expect(form.locator(f'[name={name}]')).to_have_value('')
+            expect(form.locator('[name=sampler_seed]')).to_have_value('120')
+            form.locator('[name=sampler_steps]').fill('42')
+            page.locator('#hostedRemixCards button').nth(1).click()
+            expect(form.locator('[name=sampler_steps]')).to_have_value('35')
+            expect(form.locator('[name=sampler_seed]')).to_have_value('121')
+            page.locator('#hostedRemixCards button').first.click()
+            expect(form.locator('[name=sampler_steps]')).to_have_value('42')
+            form.locator('[type=submit]').click()
+            expect(form.locator('[name=sampler_seed]')).to_have_value('121')
+            assert len(submissions)==1
+            assert submissions[0]['input']=='input-20'
+            assert submissions[0]['parameters']['sampler_steps']=='42'
+            assert not {'dit','vae','text_encoder'}&submissions[0]['parameters'].keys()
+            assert submissions[0]['caption_selection']=={'recording':'fixture-00000020'}
+            form.locator('[type=submit]').click()
+            expect(page.locator('#hostedRemixList')).to_be_hidden()
+            assert len(submissions)==2
+            assert submissions[1]['input']=='input-21'
+            assert submissions[1]['caption_selection']=={'recording':'fixture-00000021'}
+            page.locator('#cloudLibraryTab').click()
+            expect(page.locator('#libSearch')).to_have_value('Song')
+            expect(first).to_be_checked();expect(second).to_be_checked()
+            assert len(reads)==1
+            page.wait_for_function('(before)=>Math.abs(window.scrollY-before)<4',arg=before)
+            assert not errors,errors
+            browser.close()
+    finally:
+        server.should_exit=True
+        thread.join(timeout=10)

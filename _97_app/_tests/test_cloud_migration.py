@@ -612,6 +612,34 @@ def test_test_bench_uses_same_queue_without_polluting_review(cloud):
         assert owner.get('/api/collaboration/takes?queue=all').json()['takes']==[]
 
 
+def test_studio_and_lab_priority_are_independent(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        url='/api/cloud/worker-parameters'
+        data=owner.get(url).json()
+        # Existing installations without a Lab priority get the higher default.
+        data['jobs']['music_generation'].pop('lab_priority',None)
+        assert owner.post('/api/cloud/admin/worker-parameters',json={'revision':data['revision'],'jobs':data['jobs']}).is_success
+        data=owner.get(url).json()
+        assert data['jobs']['music_generation']['lab_priority']==1
+        data['jobs']['music_generation'].update(priority=-1,lab_priority=2)
+        assert owner.post('/api/cloud/admin/worker-parameters',json={'revision':data['revision'],'jobs':data['jobs']}).is_success
+        base={'title':'Priority fixture','lyrics':'Original words','caption':'Dry guitar','cluster':'Rock','style':'Rock'}
+        saved=owner.post('/api/cloud-generation/inputs',json={**base,'expected_revision':0}).json()
+        batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':1})
+        assert batch.is_success,batch.text
+        trial=uuid.uuid4().hex
+        response=owner.post('/api/cloud-generation/bench',json={'id':trial,'input':saved['id'],'revision':1,'baseline':base,'edited':{**base,'lyrics':'Lab priority'},'parameters':{'duration':45}})
+        assert response.is_success,response.text
+        rows=run(core.db.all('SELECT priority FROM gbr_cloud_generation_queue ORDER BY priority DESC'))
+        assert [r['priority'] for r in rows]==[2,-1]
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).json()['job']
+        assert job['metadata']['lyrics']=='Lab priority'
+        assert run(core.one('SELECT priority FROM gbr_cloud_generation_queue WHERE run_id=?',(job['run_id'],)))['priority']==2
+
+
 def test_library_status_and_undo(cloud):
     core,_=cloud
     owner,pod,spare=make_clients(core)

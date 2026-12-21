@@ -20,6 +20,8 @@ def row(role,filename,aliases=(),size_gb=None):
 
 DEFAULTS={kind:{'priority':0,'models':[]} for kind in LABELS}
 DEFAULTS['music_generation']['max_submission']=500
+# Test Bench/Lab jobs jump ahead of ordinary queued Studio jobs by default.
+DEFAULTS['music_generation']['lab_priority']=1
 DEFAULTS['music_generation']['models']=[
     row('dit','minimax_music3_dit_fp32.safetensors',['fp32','float32'],9.828),
     row('dit','minimax_music3_dit_fp16.safetensors',['fp16','float16']),
@@ -45,7 +47,7 @@ def validate(value):
     if not isinstance(value,dict) or set(value)!=set(LABELS):raise ValueError('Provide all job types')
     result={}
     for kind,entry in value.items():
-        if not isinstance(entry,dict) or not {'priority','models'}<=set(entry) or set(entry)-({'priority','models','max_submission'} if kind=='music_generation' else {'priority','models'}):raise ValueError('Invalid worker parameters')
+        if not isinstance(entry,dict) or not {'priority','models'}<=set(entry) or set(entry)-({'priority','models','max_submission','lab_priority'} if kind=='music_generation' else {'priority','models'}):raise ValueError('Invalid worker parameters')
         priority=job_priority(entry['priority']);models=entry['models']
         if not isinstance(models,list) or len(models)>60:raise ValueError('Use up to 60 models per job type')
         if kind not in EDITABLE_MODELS and models!=DEFAULTS[kind]['models']:raise ValueError('This job uses its built-in processing runtime')
@@ -66,6 +68,7 @@ def validate(value):
             limit=entry.get('max_submission',500)
             if type(limit) is not int or not 1<=limit<=10000:raise ValueError('Music submission limit must be 1–10000')
             result[kind]['max_submission']=limit
+            result[kind]['lab_priority']=job_priority(entry.get('lab_priority',DEFAULTS[kind]['lab_priority']))
     if len(canonical(result))>48000:raise ValueError('Worker parameter catalogue exceeds 48 KB')
     return result
 

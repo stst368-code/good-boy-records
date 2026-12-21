@@ -11,7 +11,7 @@ export function initLibrary({send,toast,openPreparation,remix}){
  root.innerHTML=`<header class="library-heading"><h1>Library</h1><div class="actions"><button id="libRecordings" aria-pressed="true">Recordings</button><button id="libExceptions" aria-pressed="false">Exceptions</button><button id="libRefresh">Refresh</button></div></header>
  <div class="library-filters"><label>Track / style / UID<input type="search" id="libSearch" placeholder="Search library"></label><label>Variant<select id="libVariant"><option value="">All variants</option></select></label><label>Root<select id="libRoot"><option value="">All roots</option></select></label><label>Status<select id="libState"><option value="">All statuses</option><option value="reviewed">Reviewed reference</option><option value="unreviewed">Unreviewed</option><option value="approved">Approved</option><option value="published">Published</option></select></label><label>From<input type="date" id="libFrom"></label><label>To<input type="date" id="libTo"></label><label>Order<select id="libSort"><option value="title">Track A–Z</option><option value="title-desc">Track Z–A</option><option value="new">Newest</option><option value="old">Oldest</option><option value="score">Highest score</option></select></label>
  <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label>Bookmarks<select id="libBookmarks"><option value="any">All recordings</option><option value="all">All users’ bookmarks</option><option value="mine">My bookmarks</option></select></label></div>
- <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select visible</button><button id="libClear">Clear selection</button><button data-bulk="unflagged">Remove publish flags</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
+ <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select visible</button><button id="libClear">Clear selection</button><button id="libRemixSelected" disabled>Remix selected</button><button data-bulk="unflagged">Remove publish flags</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
  <div id="libPlayer" class="library-player" hidden><button id="libPlay">Play</button><div><strong id="libNow"></strong><div class="library-wave"><canvas id="libWave"></canvas><input id="libSeek" type="range" min="0" max="1" step=".01" aria-label="Playback position"></div></div><output id="libTime">0:00</output></div><div id="libResults"></div><section id="libExceptionPage" class="library-exceptions" hidden>
  <div class="exception-toolbar"><label>Find track or issue<input type="search" id="exceptionSearch" placeholder="e.g. dont get lost"></label><label>Issue<select id="exceptionFilter"><option value="">All issues</option></select></label><button id="exceptionSelect">Select visible</button><button id="exceptionClear">Clear selection</button><output id="exceptionCount"></output></div>
  <div class="exception-toolbar"><label>Find target song<input type="search" id="exceptionTargetSearch" placeholder="Filter target variants"></label><label>Assign parent<select id="exceptionParent"><option value="">Keep existing parent</option></select></label><label>Assign variant<select id="exceptionVariant"><option value="">Keep existing assignment</option></select></label><label>Assign caption<select id="exceptionCaption"><option value="">Keep existing caption</option></select></label><button class="primary" id="exceptionApply">Apply to selected</button><button id="exceptionMatches">Apply exact caption matches</button><button id="exceptionRecover">Recover original lyrics and captions</button></div>
@@ -21,11 +21,12 @@ export function initLibrary({send,toast,openPreparation,remix}){
  const dateTime=value=>{const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'medium'}):value||'Date unavailable';};
  let account,exceptionMode=false,exceptionData=null,exceptionVisible=[],exceptionSelected=new Set(),exceptionBusy=false;
  let rows=[],visible=[],selection=new Set(),stack=[],ticket=0,playing=null,busy=false,wave=null,storageKey=null;
+ let remixLoading=false,loaded=false,indexed=false,loadCursor=null,loadPages=0,scrollPosition=0;
  const remember=()=>{try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stack));}catch{}};
  const audio=new Audio();audio.preload='metadata';
  const status=q('libStatus'),path=r=>'/collaboration/takes/'+encodeURIComponent(r.generation_id);
  function options(id,values){const node=q(id),old=node.value;node.replaceChildren(new Option(id==='libRoot'?'All roots':'All variants',''),...values.map(v=>new Option(v,v)));if(values.includes(old))node.value=old;}
- function buttons(){q('libCount').textContent=visible.length+' of '+rows.length+' recordings · '+selection.size+' selected';q('libUndo').disabled=busy||!stack.length;root.querySelectorAll('[data-bulk]').forEach(b=>b.disabled=busy||!selection.size);}
+ function buttons(){q('libCount').textContent=visible.length+' of '+rows.length+' recordings · '+selection.size+' selected';q('libUndo').disabled=busy||!stack.length;q('libRemixSelected').disabled=busy||remixLoading||!selection.size;root.querySelectorAll('[data-bulk]').forEach(b=>b.disabled=busy||!selection.size);}
  const labels={model:'Model',dit:'DiT checkpoint',text_encoder:'Text encoder',vae:'VAE',duration:'Target duration (s)',sampler_steps:'Steps',encoder_cfg:'Encoder CFG',top_k:'Top K',sampler_cfg:'Sampler CFG',encoder_seed:'Encoder seed',sampler_seed:'Sampler seed',sampler:'Sampler',scheduler:'Scheduler',gpu_name:'GPU',usable_vram_bytes:'Usable VRAM',vram_total:'VRAM',ram_total_bytes:'RAM',execution_mode:'Execution',revision:'Model revision',checkpoint_sha256:'Checkpoint hashes'};
  const display=v=>v==null||v===''?'Not recorded':typeof v==='object'?JSON.stringify(v):String(v);
  function detailTable(title,values){
@@ -88,7 +89,7 @@ export function initLibrary({send,toast,openPreparation,remix}){
     const actions=el('div','library-detail-actions'),toggle=el('button','','Generation details'),remixButton=el('button','','Remix'),panel=el('div','library-generation-details');
     panel.hidden=!expanded.has(r.generation_id);toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);
     toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);if(panel.hidden)expanded.delete(r.generation_id);else{expanded.add(r.generation_id);void showDetails(r,panel);}};
-    remixButton.onclick=async()=>{remixButton.disabled=true;try{await remix(await details(r));}catch(e){toast(e.message);}finally{remixButton.disabled=false;}};
+    remixButton.onclick=async()=>{remixButton.disabled=true;try{await remixRows([r]);}finally{remixButton.disabled=false;}};
     actions.append(toggle,remixButton);card.append(actions,panel);grid.append(card);if(!panel.hidden)void showDetails(r,panel);
    }fragment.append(section);
   }
@@ -100,26 +101,38 @@ export function initLibrary({send,toast,openPreparation,remix}){
  q('libPlay').onclick=()=>playing&&playTrack(playing);q('libSeek').oninput=()=>{if(Number.isFinite(audio.duration))audio.currentTime=Number(q('libSeek').value);};
  audio.ontimeupdate=audio.onloadedmetadata=()=>{q('libSeek').max=Number.isFinite(audio.duration)?audio.duration:1;q('libSeek').value=audio.currentTime;q('libTime').textContent=time(audio.currentTime)+' / '+time(audio.duration);};
  for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{q('libPlay').textContent=audio.paused?'Play':'Pause';if(playing){const b=q('libResults').querySelector('[data-id="'+CSS.escape(playing.generation_id)+'"] .library-play');if(b)b.textContent=audio.paused?'Play':'Pause';for(const p of root.querySelectorAll('.exception-play'))p.textContent=p.dataset.recording===playing.generation_id&&!audio.paused?'Pause':'Play';}});
- async function load(){
+ async function remixRows(items){
+  if(remixLoading||!items.length)return;
+  remixLoading=true;buttons();const request=ticket;
+  try{
+   const data=[];
+   for(const [i,r] of items.entries()){
+    status.textContent='Loading remix '+(i+1)+' / '+items.length;
+    data.push(await details(r));
+    if(root.hidden||request!==ticket)return;
+   }
+   status.textContent='';await remix(data);
+  }catch(e){status.textContent=e.message;toast(e.message);}
+  finally{remixLoading=false;buttons();}
+ }
+ q('libRemixSelected').onclick=()=>remixRows(rows.filter(r=>selection.has(r.generation_id)));
+ async function load({resume=false}={}){
   const request=++ticket;status.textContent='Loading recordings…';
   const update=()=>{options('libRoot',[...new Set(rows.map(r=>r.cluster).filter(Boolean))].sort());options('libVariant',[...new Set(rows.map(r=>String(r.variant_key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})));paint();};
+  if(!resume){rows=[];loadCursor=null;loadPages=0;loaded=false;}
   try{
-   let next=null,all=[],pages=0;
-   do{
-    let p;
-    for(let retry=0;;retry++){
-     try{p=await send('/collaboration/takes?queue=all&library=true'+(next===null?'':'&before='+next));break;}
-     catch(e){if(request!==ticket)return;if(![429,503].includes(e.status)||retry>=2)throw e;
-      status.textContent='Database busy — resuming shortly ('+all.length+' loaded)';await new Promise(r=>setTimeout(r,3000*(retry+1)));if(request!==ticket)return;}
-    }
+   if(!loaded)do{
+    const p=await send('/collaboration/takes?queue=all&library=true'+(loadCursor===null?'':'&before='+loadCursor));
     if(request!==ticket)return;
-    all.push(...p.takes);next=p.next_before;pages++;
-    if(pages===1||next===null||pages%10===0||q('libSearch').value.trim()){rows=all.slice();update();}
-    status.textContent=next===null?'':all.length+' recordings loaded — continuing…';
-    if(next!==null)await new Promise(r=>setTimeout(r,250));
+    rows.push(...p.takes);loadCursor=p.next_before;loadPages++;loaded=loadCursor===null;
+    if(loadPages===1||loaded||loadPages%10===0||q('libSearch').value.trim())update();
+    status.textContent=loaded?'':rows.length+' recordings loaded — continuing…';
+    if(!loaded)await new Promise(r=>setTimeout(r,250));
     if(request!==ticket)return;
-   }while(next!==null);
-  }catch(e){if(request===ticket)status.textContent=e.message;}
+   }while(!loaded);
+   if(loaded){const ids=new Set(rows.map(r=>r.generation_id));selection=new Set([...selection].filter(id=>ids.has(id)));}
+   update();
+  }catch(e){if(request===ticket){update();status.textContent=e.message;}}
  }
 
  async function change(items,target){if(busy||!items.length)return;const retract=items.filter(r=>state(r)==='published'&&target!=='published').length;if((items.length>1||retract)&&!confirm((retract?retract+' published recording(s) will be removed from the player. ':'')+'Change '+items.length+' recording(s)?'))return;busy=true;buttons();let actions=[],failed=[];for(const r of items){try{const result=await send(path(r)+'/library-status',{status:target,expected:{publication_status:r.publication_status,publication_revision:r.publication_revision??null,rejected:Number(!!r.rejected)}});actions.push(result.action);Object.assign(r,result);}catch(e){failed.push(r.title+': '+e.message);}}if(actions.length)stack.push(actions);remember();busy=false;status.textContent=actions.length+' changed'+(failed.length?' · '+failed.join('; '):'');paint();}
@@ -222,5 +235,27 @@ export function initLibrary({send,toast,openPreparation,remix}){
  };
  q('exceptionApply').onclick=()=>applyExceptions();q('exceptionMatches').onclick=()=>applyExceptions(true);
  q('libRefresh').onclick=()=>{detailsCache.clear();return exceptionMode?audit():load();};q('libAll').onclick=()=>{visible.forEach(r=>selection.add(r.generation_id));paint();};q('libClear').onclick=()=>{selection.clear();paint();};root.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>change(rows.filter(r=>selection.has(r.generation_id)),b.dataset.bulk));
- return {async open(profile){account=profile;storageKey='gbr:library-undo:'+profile.login;try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}let indexed;do{indexed=await send('/collaboration/library/index',{});}while(indexed.more);await load();if(exceptionMode)await audit();},close(){ticket++;audio.pause();}};
+ return {
+  async open(profile){
+   const same=account?.login===profile.login&&account?.role===profile.role;
+   account=profile;storageKey='gbr:library-undo:'+profile.login;
+   if(!same){
+    rows=[];visible=[];selection.clear();expanded.clear();detailsCache.clear();indexed=false;loaded=false;loadCursor=null;loadPages=0;scrollPosition=0;
+    try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}
+   }
+   const restore=()=>requestAnimationFrame(()=>{if(!root.hidden)window.scrollTo(0,scrollPosition);});
+   if(same&&rows.length){paint();restore();}
+   const request=++ticket;
+   if(!indexed){
+    let result;do{result=await send('/collaboration/library/index',{});if(request!==ticket)return;}while(result.more);
+    indexed=true;
+   }
+   if(!loaded)await load({resume:true});
+   if(root.hidden)return;
+   if(exceptionMode)await audit();
+   else if(same&&loaded)status.textContent='Library retained · Refresh to check for new recordings';
+   restore();
+  },
+  close(){if(!root.hidden)scrollPosition=window.scrollY;ticket++;audio.pause();}
+ };
 }

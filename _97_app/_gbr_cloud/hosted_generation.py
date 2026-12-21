@@ -152,7 +152,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
     workflow=music_workflow()
     from .worker_parameters import load
     defaults=(await load(studio))['jobs']['music_generation']
-    priority=job_priority(value['priority']) if 'priority' in value else defaults['priority']
+    priority=job_priority(value['priority']) if 'priority' in value else defaults['lab_priority' if bench is not None else 'priority']
     effective={**DEFAULTS,**incoming['parameters'],**controls}
     # Blank checkpoint selections mean per-worker discovery, not the frozen
     # checkpoint from an unrelated historical lyric set. Remix sends explicit values.

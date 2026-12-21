@@ -39,6 +39,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
   button.onpointermove=event=>{x=event.clientX;y=event.clientY;};
   button.onpointerleave=hide;button.onpointerdown=hide;
  }
+ const autoCheckpoints=new Set(['dit','vae','text_encoder']);
+ let remixDrafts=[],remixIndex=-1,remixSwitching=false;
  let recorded=null, captions=[],visibleTracks=[],visibleCaptions=[],captionVersionRequest=0;
  const age=(value,days)=>!days||value&&Date.now()-value<=Number(days)*86400000;
  const stamp=row=>Date.parse(row.updated_at)||0;
@@ -238,6 +240,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   const captionChoices=recordedCaption()?[{recording:recorded.generation_id}]:selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
   if(order==='caption')captionChoices.sort((a,b)=>titleCompare(a?.id||'',b?.id||''));
   if(values.caption_mode==='untested'){
+   if(remixIndex>=0)throw Error('Finish or clear the remix drafts before starting a continuous plan');
    if(!selectedCaptions.size||recordedCaption()||recorded&&q('hostedRecordedLyrics').checked)throw Error('Select saved lyric and caption variants, not frozen remix sources');
    if(combos.length!==1||repetitions!==1)throw Error('Untested pairs uses one generation per pair. Choose a single set of parameters and one repetition.');
    if(!confirm('Continuously test only unseen pairs from '+chosen.length+' lyric variants and '+captionChoices.length+' caption variants? Stop the plan at any time in Job scheduler.'))return;
@@ -252,7 +255,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   let payloads=pending?.signature===signature?pending.payloads:chosen.flatMap(input=>luckyChoices(values,captionChoices,true).flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
   if(order==='caption'&&pending?.signature!==signature)payloads.sort((a,b)=>titleCompare(a.caption_selection?.id||'',b.caption_selection?.id||''));
   const total=payloads.reduce((n,p)=>n+p.repetitions,0);
-  if(recorded){const blanks=(recorded.missing||[]).filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use automatic worker checkpoint selection or saved defaults for these fields?'))return;}
+  if(recorded){const blanks=(recorded.missing||[]).filter(k=>!autoCheckpoints.has(k)&&!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use automatic worker checkpoint selection or saved defaults for these fields?'))return;}
   if(total>maxSubmission)throw Error('Choose no more than '+maxSubmission+' takes per submission');
 
   if(pending?.signature!==signature){
@@ -271,8 +274,15 @@ export function initHostedGeneration({send,toast=()=>{}}){
     pending.done=i+1;message.textContent=queued()+' / '+total+' takes queued.';
    }
   }catch(error){throw Error(queued()+' / '+total+' takes queued. '+error.message+' Retry unchanged settings to resume without duplicates.');}
+  const completed=total+' takes queued.';
   pending=null;
-  await refresh();
+  if(remixIndex>=0){
+   remixDrafts[remixIndex].done=true;
+   const next=remixDrafts.findIndex(item=>!item.done);
+   if(next>=0){await activateRemix(next);message.textContent=completed+' Next remix ready.';}
+   else{remixIndex=-1;remixDrafts=[];recorded=null;q('hostedRecordedSource').hidden=true;q('hostedRecordedCaption').checked=false;q('hostedRecordedLyrics').checked=false;selected.clear();selectedCaptions.clear();paintTracks();paintCaptions();count();paintRemixes();message.textContent=completed+' All remix drafts submitted.';}
+  }
+  try{await refresh();}catch(error){toast('Queued successfully. Worker status refresh failed: '+error.message);}
  });
  const revisionSelect=q('hostedWritingRevision');
  const snapshot=()=>JSON.stringify(fields());
@@ -373,6 +383,64 @@ export function initHostedGeneration({send,toast=()=>{}}){
  }
  q('hostedRecordedCaption').onchange=()=>{if(recordedCaption())selectedCaptions.clear();paintCaptions();void captionVersions();};
  q('hostedClearRecorded').onclick=()=>{recorded=null;q('hostedRecordedSource').hidden=true;q('hostedRecordedCaption').checked=false;q('hostedRecordedLyrics').checked=false;count();};
+ async function loadRecording(data){
+   recorded=data;pending=null;selected.clear();selectedCaptions.clear();
+   queue.reset();queue.elements.caption_mode.value='all';queue.elements.caption_mode.onchange();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
+   for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key]&&!autoCheckpoints.has(key)&&value!=null){const field=queue.elements[key];if(field.tagName==='SELECT'&&![...field.options].some(o=>o.value===String(value)))field.add(new Option(String(value)+' (recorded)',String(value)));field.value=String(value);}
+   for(const id of ['hostedTrackSearch','hostedCaptionSearch','hostedTrackAge','hostedCaptionAge','hostedCaptionRoot','hostedCaptionSource'])q(id).value='';
+   const input=inputs.find(r=>String(r.song_key)===String(data.song_key)&&String(r.variant_key)===String(data.variant_key)&&r.enabled!==false&&r.enabled!==0);
+   if(input)selected.add(input.id);
+   q('hostedRecordedSource').hidden=false;
+   q('hostedRecordedTitle').textContent=data.title+' · Variant '+data.variant_key+' · '+[data.cluster,data.style].filter(Boolean).join(' / ');
+   q('hostedRecordedLyrics').checked=!!input&&data.lyrics!==null;
+   q('hostedRecordedLyrics').disabled=!input||data.lyrics===null;
+   q('hostedRecordedCaption').checked=!!data.caption.trim()&&data.caption_enabled!==false;
+   q('hostedRecordedCaption').disabled=!data.caption.trim()||data.caption_enabled===false;
+   q('hostedRecordedWarnings').textContent=[...(data.warnings||[]),...(!input?['Original lyric variant is unavailable or disabled. Select another variant.']:data.lyrics===null?['Recorded lyrics unavailable; using the current lyric revision.']:[])].join(' ');
+   message.textContent='';paintTracks();paintCaptions();await captionVersions();count();
+   for(const [id,key] of [['hostedTrackTable',input?.id]])if(key)q(id).querySelector('[data-id="'+CSS.escape(key)+'"]')?.scrollIntoView({block:'nearest'});
+ }
+
+ function snapshotRemix(){
+  if(remixIndex<0||remixDrafts[remixIndex].done)return;
+  remixDrafts[remixIndex].draft={values:Object.fromEntries(new FormData(queue)),selected:[...selected],captions:[...selectedCaptions],revision:q('hostedCaptionRevision').value,recorded:!!recorded,lyrics:q('hostedRecordedLyrics').checked,caption:q('hostedRecordedCaption').checked,pending};
+ }
+ function paintRemixes(){
+  const list=q('hostedRemixList');list.hidden=!remixDrafts.length;
+  const remaining=remixDrafts.filter(row=>!row.done).length;
+  q('hostedRemixCount').textContent=remaining+' remix drafts remaining';
+  const cards=q('hostedRemixCards');cards.replaceChildren();
+  for(const [i,item] of remixDrafts.entries()){
+   const button=document.createElement('button');button.type='button';button.disabled=item.done||remixSwitching;button.setAttribute('aria-pressed',String(i===remixIndex));
+   const title=document.createElement('strong'),detail=document.createElement('small');title.textContent=item.data.title+' · Variant '+item.data.variant_key;detail.textContent=item.done?'Queued':(item.data.style||'Recorded caption')+' · '+item.data.generation_id.slice(0,8);
+   button.append(title,detail);button.onclick=()=>{if(!queue.querySelector('[type=submit]').disabled)activateRemix(i).catch(e=>toast(e.message));};cards.append(button);
+  }
+ }
+ async function activateRemix(index){
+  if(remixSwitching||index===remixIndex||!remixDrafts[index]||remixDrafts[index].done)return;
+  snapshotRemix();remixSwitching=true;remixIndex=index;paintRemixes();
+  const submit=queue.querySelector('[type=submit]'),wasDisabled=submit.disabled;submit.disabled=true;
+  try{
+   const item=remixDrafts[index];await loadRecording(item.data);
+   const draft=item.draft;
+   if(draft){
+    for(const [key,value] of Object.entries(draft.values))if(queue.elements[key]){const field=queue.elements[key];if(field.tagName==='SELECT'&&![...field.options].some(o=>o.value===value))field.add(new Option(value+' (saved draft)',value));field.value=value;}
+    selected.clear();for(const id of draft.selected)if(inputs.some(r=>r.id===id&&r.enabled!==false&&r.enabled!==0))selected.add(id);
+    selectedCaptions.clear();for(const id of draft.captions)if(captions.some(r=>r.id===id&&r.enabled!==false&&r.enabled!==0))selectedCaptions.add(id);
+    if(!draft.recorded){recorded=null;q('hostedRecordedSource').hidden=true;}
+    q('hostedRecordedLyrics').checked=!!recorded&&draft.lyrics;q('hostedRecordedCaption').checked=!!recorded&&draft.caption;
+    pending=draft.pending;queue.elements.caption_mode.onchange();paintTracks();paintCaptions();await captionVersions();
+    if([...q('hostedCaptionRevision').options].some(o=>o.value===draft.revision))q('hostedCaptionRevision').value=draft.revision;
+    count();
+   }
+  }finally{remixSwitching=false;submit.disabled=wasDisabled;paintRemixes();}
+ }
+ q('hostedClearRemixes').onclick=()=>{
+  if(queue.querySelector('[type=submit]').disabled||!confirm('Discard remaining remix drafts? Already queued jobs will not be cancelled.'))return;
+  remixDrafts=[];remixIndex=-1;pending=null;recorded=null;
+  q('hostedRecordedSource').hidden=true;q('hostedRecordedCaption').checked=false;q('hostedRecordedLyrics').checked=false;
+  queue.reset();selected.clear();selectedCaptions.clear();queue.elements.caption_mode.onchange();paintTracks();paintCaptions();void captionVersions();count();paintRemixes();
+ };
  writingBaseline=snapshot();updateWritingState();
  return {
   async openWriting(){
@@ -407,24 +475,11 @@ export function initHostedGeneration({send,toast=()=>{}}){
   },
   canLoadRecording(){
    if(queue.querySelector('[type=submit]').disabled)return false;
-   return !(selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input,.generation-parameters select')].some(i=>!['repetitions','random_roots','random_captions','caption_mode','order','worker_id'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
+   return !(remixDrafts.some(item=>!item.done)||selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input,.generation-parameters select')].some(i=>!['repetitions','random_roots','random_captions','caption_mode','order','worker_id'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
   },
-  async loadRecording(data){
-   recorded=data;pending=null;selected.clear();selectedCaptions.clear();
-   queue.reset();queue.elements.caption_mode.value='all';queue.elements.caption_mode.onchange();queue.elements.worker_id.value='';queue.elements.repetitions.value='1';
-   for(const [key,value] of Object.entries(data.parameters))if(queue.elements[key]){const field=queue.elements[key];if(field.tagName==='SELECT'&&![...field.options].some(o=>o.value===String(value)))field.add(new Option(String(value)+' (recorded)',String(value)));field.value=String(value);}
-   for(const id of ['hostedTrackSearch','hostedCaptionSearch','hostedTrackAge','hostedCaptionAge','hostedCaptionRoot','hostedCaptionSource'])q(id).value='';
-   const input=inputs.find(r=>String(r.song_key)===String(data.song_key)&&String(r.variant_key)===String(data.variant_key)&&r.enabled!==false&&r.enabled!==0);
-   if(input)selected.add(input.id);
-   q('hostedRecordedSource').hidden=false;
-   q('hostedRecordedTitle').textContent=data.title+' · Variant '+data.variant_key+' · '+[data.cluster,data.style].filter(Boolean).join(' / ');
-   q('hostedRecordedLyrics').checked=!!input&&data.lyrics!==null;
-   q('hostedRecordedLyrics').disabled=!input||data.lyrics===null;
-   q('hostedRecordedCaption').checked=!!data.caption.trim()&&data.caption_enabled!==false;
-   q('hostedRecordedCaption').disabled=!data.caption.trim()||data.caption_enabled===false;
-   q('hostedRecordedWarnings').textContent=[...(data.warnings||[]),...(!input?['Original lyric variant is unavailable or disabled. Select another variant.']:data.lyrics===null?['Recorded lyrics unavailable; using the current lyric revision.']:[])].join(' ');
-   message.textContent='';paintTracks();paintCaptions();await captionVersions();count();
-   for(const [id,key] of [['hostedTrackTable',input?.id]])if(key)q(id).querySelector('[data-id="'+CSS.escape(key)+'"]')?.scrollIntoView({block:'nearest'});
+  async loadRecordings(data){
+   remixDrafts=data.map(row=>({data:row,done:false,draft:null}));remixIndex=-1;
+   await activateRemix(0);
   },
   async open(profile){
    account=profile;
