@@ -484,6 +484,7 @@ async def complete(studio,gid,device,token,value):
                'song_id':row['song_id'],'variant_id':row['variant_id'],'style':metadata['style'],
                'cluster':metadata['cluster'],'cloud_review':True}
     payload=initial_bundle(recording,source_info,metadata,yaml,waveform)
+    if value.get('audio_analysis') is not None:payload['audio_analysis']=value['audio_analysis']
     yaml_raw=yaml.encode();checksum=sha(yaml_raw);name=generation[:20]+'.flac'
     payload['records']=[
         {'table':'songs','values':{'id':song,'title':row['title'],'genre':metadata['style'] or 'Genre unspecified','cluster':metadata['cluster']}},

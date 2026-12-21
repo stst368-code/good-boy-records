@@ -42,7 +42,13 @@ def test_cloud_archive_preserves_metadata_and_checks_protection(tmp_path,media):
             assert host.post(url,json=value).status_code==409
             assert 'source' in core.bucket.files
             run(core.db.batch([("DELETE FROM gbr_cloud_review_queue WHERE username='esther'",())]))
+            assert host.post(url,json=value).status_code==409
+            assert 'source' in core.bucket.files
+            from _gbr_cloud.signal_worker import analyse
+            source=tmp_path/'original.flac';source.write_bytes(raw)
+            value['audio_analysis']=analyse(source,sha(raw))
             res=host.post(url,json=value);assert res.status_code==200,res.text
+            assert run(core.one("SELECT version FROM gbr_cloud_audio_analysis WHERE audio_id='audio'"))
             assert res.json()['encoding']=='opus'
             assert 'source' not in core.bucket.files
             assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(sha(raw),)))

@@ -215,6 +215,8 @@ async def project(studio,*,private=False,after=None,page_size=PAGE):
         analysis=await db.all("""SELECT a.audio_id,a.metrics_json,a.rowid rid FROM analyses a WHERE a.audio_id IN (SELECT value FROM json_each(?))
             AND a.rowid=(SELECT b.rowid FROM analyses b WHERE b.audio_id=a.audio_id ORDER BY b.created_at DESC,b.rowid DESC LIMIT 1)""",(ids,))
         await hydrate_fields(studio,'analyses',analysis,('metrics_json',));by_analysis={a['audio_id']:obj(a['metrics_json']) for a in analysis}
+        signals=await db.all('SELECT audio_id,metrics_json FROM gbr_cloud_audio_analysis WHERE audio_id IN (SELECT value FROM json_each(?))',(ids,))
+        by_analysis.update({a['audio_id']:obj(a['metrics_json']) for a in signals})
         defect_rows=[]
         for table in ('review_defects','gbr_cloud_review_defects'):
             if table in tables:
@@ -317,7 +319,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     signature=None
     if only_changed:
         tables={r['name'] for r in await studio.db.all("SELECT name FROM sqlite_master WHERE type='table'")}
-        tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
+        tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','gbr_cloud_audio_analysis','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
         # rowid catches inserts; selected timestamps catch in-place changes.
         parts=[]
         for table in tracked:
@@ -504,6 +506,12 @@ async def playground_recordings(s,song,variant,cursor):
 
 
 async def playground_analysis(s,gid):
+    signal=await s.one('''SELECT x.* FROM generations g JOIN gbr_cloud_audio_analysis x ON x.audio_id=g.audio_id WHERE g.id=?''',(gid,))
+    if signal:
+        metrics=obj(signal['metrics_json'])
+        return {'metrics':{k:metrics[k] for k in ANALYSIS_FIELDS if number(metrics.get(k))},
+                'events':json.loads(signal['events_json']),'signature':obj(signal['signature_json']),
+                'provenance':{k:signal[k] for k in ('source_sha256','version','codec')}}
     row=await s.one("""SELECT a.rowid rid,a.id,a.metrics_json FROM generations g
         JOIN analyses a ON a.audio_id=g.audio_id WHERE g.id=? ORDER BY a.created_at DESC,a.rowid DESC LIMIT 1""",(gid,))
     if not row:return {'metrics':{},'events':[]}

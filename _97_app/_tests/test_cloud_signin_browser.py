@@ -204,6 +204,25 @@ def test_playground_recovers_missing_waveform_and_compares_measurements(cloud,tm
             expect(table).not_to_contain_text('cudaMallocAsync')
             expect(table.locator('tr').filter(has_text='Clipped samples').locator('.pg-bad')).to_have_text('2')
             page.wait_for_function("""()=>{const c=document.querySelector('.pg-wave canvas');if(!c?.width)return false;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===130&&d[i+1]===186&&d[i+2]===197)return true;return false;}""",timeout=10000)
+            result=page.evaluate("""async()=>{
+                const {baselineDifferences,decodeSignature}=await import('/research-playground.js');
+                const a=new Uint8Array(75),b=new Uint8Array(50);
+                for(let i=0;i<75;i+=25)a[i]=85;
+                for(let i=0;i<50;i+=25)b[i]=85;
+                a[26]=255;b[27]=255;
+                const base={duration:2,signature:b},track={duration:3,signature:a};
+                const full=baselineDifferences(track,base);
+                const same=baselineDifferences(base,base);
+                const envelope=baselineDifferences({duration:2,peaks:[.2,.9]}, {duration:2,peaks:[.2,.2]});
+                return {full,same,envelope,decoded:decodeSignature({step:1,stride:25,data:btoa(String.fromCharCode(...b))}).length};
+            }""")
+            assert result['full']['method']=='signal'
+            assert result['full']['windows'][0]['score']==0
+            assert result['full']['windows'][1]['score']>.65
+            assert result['full']['tail']=={'start':2,'end':3}
+            assert result['same']['windows']==[]
+            assert result['envelope']['windows'][1]['score']>.28
+            assert result['decoded']==50
             assert not errors,errors
             browser.close()
     finally:server.should_exit=True;thread.join(timeout=10)

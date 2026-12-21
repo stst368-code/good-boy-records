@@ -77,7 +77,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','exception_recovery.py','identity_sql.py','agent_settings.py','research.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','exception_recovery.py','identity_sql.py','agent_settings.py','research.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -295,6 +295,18 @@ def main(command,arguments):
         try:bridge.sync_once(force=args.include_waiting)
         finally:app.state.service.close();app.state.publisher.close()
         status=bridge.status();print(json.dumps(status));return int(bool(status.get('error')))
+    if command=='cloud-audio-analysis':
+        parser=argparse.ArgumentParser(description='Analyse Dorne original FLACs and import measurements only. Read-only on local audio and database; resumable from D1.')
+        parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
+        parser.add_argument('--limit',type=int,help='Check at most this many unique originals')
+        args=parser.parse_args(arguments)
+        if args.limit is not None and args.limit<=0:parser.error('Choose a positive limit')
+        sys.path[:0]=[str(ROOT/'_03_review/_generation_review'),str(ROOT/'_04_preparation')]
+        from _gbr_cloud.signal_worker import backfill
+        from _gbr_cloud.client import Client
+        result=backfill(args.database,Client.load(DEVICE),limit=args.limit)
+        print(json.dumps(result,indent=2))
+        return int(bool(result['errors'] or result['not_in_cloud']))
     if command=='cloud-archive':
         parser=argparse.ArgumentParser(description='Inventory lossless archives or copy them to private R2. Local originals remain on the worker.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')

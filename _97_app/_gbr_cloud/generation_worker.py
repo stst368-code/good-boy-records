@@ -43,6 +43,15 @@ def output_payload(job,attempt,result,directory,client):
     marker=publish_bundle(directory,run,state,result,source,job['attempt_id'],'Europe/London')
     path=output/'take.flac'
     pcm,info=audio_identity(path)
+    analysis=None
+    try:
+        from .signal_worker import analyse
+        from .signal_analysis import clean
+        analysis=clean(analyse(path,marker['files']['take.flac']),{**info,'sha256':marker['files']['take.flac']})
+    except Exception as error:
+        # Never lose a successful generation because optional CPU analysis
+        # failed. The cloud background queue retries from the original FLAC.
+        LOG.warning('Original audio analysis deferred: %s',error)
     uploaded=client.upload(path)
     if uploaded['sha256']!=marker['files']['take.flac']:
         raise ValueError('Uploaded take differs from the verified Comfy output')
@@ -55,7 +64,7 @@ def output_payload(job,attempt,result,directory,client):
                 elapsed=item.get('duration_seconds')
     return {'source':{**uploaded,**info},'pcm_sha256':pcm,'models':result['models'],
             'hardware':result['hardware'],'waveform':source_waveform(path,uploaded['sha256']),
-            'completed_yaml':(output/'take.yaml').read_bytes().decode('utf-8-sig'),'compute_seconds':elapsed}
+            'audio_analysis':analysis,'completed_yaml':(output/'take.yaml').read_bytes().decode('utf-8-sig'),'compute_seconds':elapsed}
 
 
 def execute(client,comfy,job,cache,stop):

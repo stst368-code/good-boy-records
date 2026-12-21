@@ -266,6 +266,7 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
     stop=stop or threading.Event();Path(cache).mkdir(parents=True,exist_ok=True)
     client=Client.load(config)
     comfy=comfy or json.loads(Path(config).read_text(encoding='utf-8')).get('comfy_url')
+    signal_due=0
     while not stop.is_set():
         jobs=worker_defaults(client)
         values=capabilities(cache,alignment,comfy,fallback_only,jobs)
@@ -286,7 +287,15 @@ def run(config,cache,*,alignment=False,once=False,stop=None,comfy=None,fallback_
                         try:client.request('/api/cloud/heartbeat',{**values,'busy':True})
                         except (OSError,CloudError):pass
                 reporter=threading.Thread(target=report_archive,daemon=True);reporter.start()
-                try:run_once(client,Path(cache)/'archive')
+                try:
+                    try:archived=run_once(client,Path(cache)/'archive')
+                    except CloudError as error:
+                        if error.status not in (403,404):raise
+                        archived=False
+                    if not archived and time.monotonic()>=signal_due:
+                        signal_due=time.monotonic()+60
+                        from .signal_worker import run_once as analyse_once
+                        if analyse_once(client,Path(cache)/'signal'):signal_due=0
                 except (OSError,ValueError,RuntimeError) as error:
                     if not isinstance(error,CloudError) or error.status not in (403,404):print('Archive optimisation: '+str(error),file=sys.stderr,flush=True)
                 finally:archive_stop.set();reporter.join(timeout=2)

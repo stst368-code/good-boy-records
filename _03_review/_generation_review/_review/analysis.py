@@ -47,7 +47,7 @@ def loudness(energies, channels):
     return integrated, short.tolist(), lra
 
 
-def measure(path, folder, sensitivity="balanced"):
+def measure(path, folder, sensitivity="balanced", *, preview_files=True):
     folder.mkdir(parents=True, exist_ok=True)
     info = sf.info(path)
     sr, channels, frames = info.samplerate, info.channels, info.frames
@@ -154,18 +154,19 @@ def measure(path, folder, sensitivity="balanced"):
         "limitations": ["True peak is a 4x polyphase estimate, not a certified broadcast meter.",
                          "Structural and defect events are heuristics; intentional music can trigger them.",
                          "Spectral preview covers 30 Hz to min(20 kHz, source Nyquist); original playback is unaltered."]}
-    spect = np.array(spectrum).T
-    low, high = np.percentile(spect, [10, 99])
-    norm = np.clip((spect - low) / max(high - low, 1), 0, 1)
-    # Dark background, warm gold highlights, no external charting dependency.
-    rgb = np.stack([18 + norm * 225, 23 + norm * 145, 29 + norm * 30], axis=2).astype(np.uint8)
-    image = Image.fromarray(rgb[::-1], "RGB")
-    if image.width > 1600:
-        image = image.resize((1600, 72), Image.Resampling.BOX)
-    image.resize((image.width, 180), Image.Resampling.NEAREST).save(folder / "spectrogram.png")
+    if preview_files:
+        spect = np.array(spectrum).T
+        low, high = np.percentile(spect, [10, 99])
+        norm = np.clip((spect - low) / max(high - low, 1), 0, 1)
+        # Dark background, warm gold highlights, no external charting dependency.
+        rgb = np.stack([18 + norm * 225, 23 + norm * 145, 29 + norm * 30], axis=2).astype(np.uint8)
+        image = Image.fromarray(rgb[::-1], "RGB")
+        if image.width > 1600:
+            image = image.resize((1600, 72), Image.Resampling.BOX)
+        image.resize((image.width, 180), Image.Resampling.NEAREST).save(folder / "spectrogram.png")
     preview = {"duration": info.duration, "channels": channels, "waveform": np.round(peaks, 5).T.tolist(),
                "features": features, "frequency_axis": {"min_hz": 30, "max_hz": spectral_max, "scale": "log"}}
-    atomic_text(folder / "preview.json", dumps(preview))
+    if preview_files:atomic_text(folder / "preview.json", dumps(preview))
     return metrics, events, preview
 
 

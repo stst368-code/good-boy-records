@@ -16,6 +16,12 @@ class Default(asgi.entrypoint(app)):
         except Exception:
             local=datetime.now(timezone.utc)
         try:
+            from _gbr_cloud.signal_analysis import schedule as queue_signal
+            await queue_signal(studio)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Audio analysis scheduler failed; archive and research continue')
+        try:
             await schedule(studio,midnight=local.hour==0)
             await cleanup_alignment_stems(studio)
             await cleanup(studio)

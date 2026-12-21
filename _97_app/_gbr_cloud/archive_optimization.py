@@ -91,8 +91,10 @@ async def claim(s,device):
           WHERE generation_id=? AND state='queued'""",(device,lease,time.time()+3600,gid))])
         held=await s.one("SELECT lease FROM gbr_archive_jobs WHERE generation_id=?",(gid,))
         if held and held['lease']==lease:
+            from .signal_analysis import VERSION
+            measured=await s.one('SELECT 1 FROM generations g JOIN gbr_cloud_audio_analysis x ON x.audio_id=g.audio_id WHERE g.id=? AND x.version=?',(gid,VERSION))
             return {'generation_id':gid,'lease':lease,'sha256':row['sha256'],'size':row['size_bytes'],
-                    'duration':json.loads(row['source_json'])['duration']}
+                    'duration':json.loads(row['source_json'])['duration'],'analysis_needed':not measured}
     return None
 
 async def locked(s,gid,device,lease):
@@ -178,6 +180,14 @@ async def save(s,gid,value,device,*,local=False):
     elif row['mime'] not in ('audio/flac','audio/x-flac') or row['sha256']!=digest:
         raise Conflict('Cloud source changed during conversion')
     if value.get('original_sha256')!=digest:raise Conflict('Original checksum differs')
+    signal=[]
+    if not local:
+        from .signal_analysis import VERSION,statement
+        if value.get('audio_analysis') is not None:
+            signal.append(statement(gid,value['audio_analysis'],original))
+        elif not await s.one('SELECT 1 FROM generations g JOIN gbr_cloud_audio_analysis x ON x.audio_id=g.audio_id WHERE g.id=? AND x.version=?',(gid,VERSION)):
+            raise Conflict('Original FLAC needs analysis before cloud compression. Update the processing worker.')
+
     obj_digest=value.get('object_sha256','')
     if not isinstance(obj_digest,str) or not HEX256.fullmatch(obj_digest):raise ValueError('Invalid Opus checksum')
     obj=await s.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(obj_digest,))
@@ -209,6 +219,7 @@ async def save(s,gid,value,device,*,local=False):
     try:
         await s.db.batch([
          ('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS('+gate+') THEN 1 ELSE 0 END',args),
+         *signal,
          ('INSERT INTO gbr_recording_opus VALUES(?,?,?,?,?,?,?)',(gid,digest,raw_size,obj_digest,ref,duration,now())),
          ("UPDATE gbr_cloud_projects SET source_asset='',manifest_key=? WHERE generation_id=?",(ref,gid)),
          ('DELETE FROM gbr_cloud_assets WHERE id=? AND generation_id=? AND kind=?',(row['source_asset'],gid,'source_audio')),

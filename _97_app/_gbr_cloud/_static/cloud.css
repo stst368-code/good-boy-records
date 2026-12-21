@@ -530,3 +530,11 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
  #cloudCaptionDesigner.cd-browsing .cd-head{min-height:0}
  #cloudCaptionDesigner .caption-matrix-cells{grid-template-columns:1fr}
 }
+
+.pg-overlay-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:6px 9px;border:1px solid #35434e;background:#19252f;border-radius:4px;font-size:12px}
+.pg-overlay-controls[hidden]{display:none}
+.pg-overlay-controls label{display:flex;align-items:center;gap:7px;margin:0;white-space:nowrap}
+.pg-overlay-controls select{min-height:32px;width:auto}
+.pg-overlay-controls input[type=checkbox]{width:18px;height:18px;flex:none}
+.pg-overlay-legend{color:#dabe94;margin-left:auto}
+.pg-diff-label{display:block;color:#e5bd83;font-size:11px;line-height:1.3}

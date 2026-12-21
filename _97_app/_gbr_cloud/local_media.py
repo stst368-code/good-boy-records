@@ -35,7 +35,7 @@ def clean_text(value,limit):
     return str(value or '')[:limit]
 
 
-def inventory(db):
+def inventory(db, *, flac_only=False):
     from _review.metadata_identity import worker_intermediate
 
     registered=db.all("""SELECT audio_id,path,sha256,size,mtime_ns FROM media_files
@@ -45,7 +45,7 @@ def inventory(db):
     paths={}
     for row in [*archives,*registered]:
         path=Path(row['path'])
-        if row['audio_id'] in paths or worker_intermediate(path) or not path.is_file():
+        if row['audio_id'] in paths or worker_intermediate(path) or not path.is_file() or (flac_only and path.suffix.casefold()!='.flac'):
             continue
         paths[row['audio_id']]=(path,registry.get(row['path']))
     for row in db.all(CATALOGUE_SQL):

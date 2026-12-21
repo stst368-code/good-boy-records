@@ -86,6 +86,12 @@ def upload_pending(db,client,root,stop):
             if 'cloud_staging' not in info:
                 if digest(path)!=row['sha256']:raise ValueError('The staged FLAC changed after generation')
                 payload=bundle(path,row)
+                try:
+                    from .signal_worker import analyse
+                    from .signal_analysis import clean
+                    payload['audio_analysis']=clean(analyse(path,row['sha256']),payload['source'])
+                except Exception as error:
+                    print('Original audio analysis deferred: '+str(error),flush=True)
                 uploaded=client.upload(path)
                 if uploaded!={'sha256':row['sha256'],'size':row['size_bytes']}:
                     raise ValueError('The uploaded FLAC does not match the generation ledger')

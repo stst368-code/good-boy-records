@@ -2,7 +2,7 @@ FROM runpod/pytorch:2.1.0-cu1290-torch2130-ubuntu2404
 ARG COMFYUI_VERSION=v0.45.0
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ffmpeg libsndfile1 util-linux fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "${COMFYUI_VERSION}" https://github.com/Comfy-Org/ComfyUI.git /opt/ComfyUI && python -m pip install --no-cache-dir -r /opt/ComfyUI/requirements.txt
-RUN python -m pip install --no-cache-dir fastapi pydantic PyYAML mutagen soundfile numpy requests psutil cmudict pyphen Pillow
+RUN python -m pip install --no-cache-dir fastapi pydantic PyYAML mutagen soundfile numpy requests psutil cmudict pyphen Pillow scipy pyloudnorm
 WORKDIR /opt/gbr
 # Only source trees; no database, recordings, runtime credentials or local configs.
 COPY _gbr_*.py ./

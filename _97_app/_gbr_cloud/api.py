@@ -94,6 +94,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
                     permitted=(path in ('/api/cloud-generation/claim','/api/cloud-generation/inventory') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud-generation/jobs/[a-f0-9]+/(progress|complete|fail)',path) and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/objects/[a-f0-9]{64}',path) and request.method in ('GET','PUT')
+                        or path=='/api/audio-analysis/claim' and request.method=='POST'
+                        or re.fullmatch(r'/api/audio-analysis/jobs/[A-Za-z0-9_.-]+/(source|complete|fail)',path) and (request.method=='GET' if path.endswith('/source') else request.method=='POST')
                         or path=='/api/cloud/worker-parameters' and request.method=='GET'
                         or path in ('/api/cloud/heartbeat','/api/cloud/claim') and request.method=='POST'
                         or re.fullmatch(r'/api/cloud/tasks/[a-zA-Z0-9_-]+/(progress|complete|fail)',path) and request.method=='POST'
@@ -686,6 +688,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'_01_writing'))
     from .hosted_writing import router as writing_router,import_desktop
     app.include_router(writing_router(studio,body))
+    from .signal_analysis import router as signal_router
+    app.include_router(signal_router(studio,body))
     from .research import router as research_router
     app.include_router(research_router(studio,body))
     @app.post('/api/writing/desktop-seed')

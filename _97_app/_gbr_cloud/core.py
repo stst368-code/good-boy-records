@@ -731,7 +731,7 @@ class CloudStudio:
             if not uploaded or uploaded['size_bytes']!=asset['size']:raise ValueError('An asset upload has not verified')
         song=body['song'];clean=validate(song['project'],source['duration'],song['project']['words'])
         song={**song,'project':clean}
-        manifest={k:v for k,v in body.items() if k not in {'records','assets','expected_head_id'}}
+        manifest={k:v for k,v in body.items() if k not in {'records','assets','expected_head_id','audio_analysis'}}
         manifest['song']=song
         recording=dict(manifest['recording'])
         if bookmark:recording['bookmarked']=True
@@ -771,11 +771,15 @@ class CloudStudio:
             statements.append(('INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json',
                                (asset['id'],None if asset['kind']=='sound_clip' else gid,asset['kind'],asset['sha256'],metadata)))
         for offset in range(0,len(statements),60):await checked_batch(statements[offset:offset+60])
+        signal=[]
+        if body.get('audio_analysis') is not None:
+            from .signal_analysis import statement
+            signal.append(statement(gid,body['audio_analysis'],source))
         stamp=now()
         statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
                     ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_asset=excluded.source_asset,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
                      (gid,source['sha256'],source_id,canonical({**source,'recording':recording}),head,canonical(ref),stamp)),
-                    *finish]
+                    *signal,*finish]
         if not existing and not bookmark and select:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
         if gate is None:statements.append(('DELETE FROM gbr_cloud_guards',()))
         try:await checked_batch(statements)

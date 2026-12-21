@@ -53,7 +53,7 @@ def main(argv=None):
             raise SystemExit(str(exc)) from exc
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Device commands: setup-generation, doctor-generation, setup-runpod, doctor-runpod, test-generation, init-db, migrate, check-references, plan-r2, check-comfy, doctor-processing, setup-processing, processing-worker, cleanup-generations, inspect-database, repair-database, prepare-d1, verify-d1, audit-legacy-import. "
-        "Cloud commands: cloud-deploy, cloud-connect, cloud-sync, cloud-worker, cloud-generation-worker, cloud-agent, cloud-archive, cloud-reconcile, cloud-build. "
+        "Cloud commands: cloud-deploy, cloud-connect, cloud-sync, cloud-worker, cloud-generation-worker, cloud-agent, cloud-archive, cloud-audio-analysis, cloud-reconcile, cloud-build. "
         "Use COMMAND --help for options. init-db creates an empty DB; migrate imports existing history."))
     parser.add_argument("--config", type=Path, default=REVIEW_ROOT / "config.json")
     parser.add_argument("--database", type=Path, default=ROOT / "_98_database" / "gbr.sqlite3")

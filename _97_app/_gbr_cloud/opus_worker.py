@@ -52,10 +52,14 @@ def run_once(client,cache):
                     if received>job['size']:raise ValueError('Downloaded source exceeds declared size')
                     checker.update(block);output.write(block)
             if received!=job['size'] or checker.hexdigest()!=job['sha256']:raise ValueError('Downloaded original failed verification')
+            analysis=None
+            if job.get('analysis_needed'):
+                from .signal_worker import analyse
+                analysis=analyse(source,job['sha256'])
             actual=encode_opus(source,target,job['duration'])
             uploaded=client.upload(target)
             client.request(url+'/complete',{'lease':job['lease'],'original_sha256':job['sha256'],
-                                             'object_sha256':uploaded['sha256'],'duration':actual})
+                                             'object_sha256':uploaded['sha256'],'duration':actual,'audio_analysis':analysis})
         return True
     except Exception as error:
         try:client.request(url+'/fail',{'lease':job['lease'],'error':str(error)})

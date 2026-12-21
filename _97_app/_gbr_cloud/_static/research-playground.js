@@ -34,6 +34,46 @@ async function recoverWave(url,signal){
   for(let i=0;i<data.length;i++){const bin=Math.min(bins-1,Math.floor(i*bins/data.length));peaks[bin]=Math.max(peaks[bin],Math.abs(data[i]));}}
  return Array.from(peaks);
 }
+// Compare on the shared absolute-time axis, not normalised track length.
+// Feature differences describe sound, never subjective quality or sample identity.
+export function decodeSignature(value){
+ if(value?.step!==1||value.stride!==25||typeof value.data!=='string')return null;
+ try{const bytes=Uint8Array.from(atob(value.data),c=>c.charCodeAt(0));return bytes.length&&bytes.length%25===0?bytes:null;}catch{return null;}
+}
+function amplitude(v){return Array.isArray(v)?Math.max(0,...v.flat().map(Math.abs)):Math.abs(v);}
+function envelope(p,t){
+ if(!p.peaks?.length||!p.duration)return null;
+ const left=Math.min(p.peaks.length-1,Math.floor(t/p.duration*p.peaks.length)),right=Math.min(p.peaks.length,Math.max(left+1,Math.ceil((t+1)/p.duration*p.peaks.length)));
+ let energy=0,n=0;
+ for(let i=left;i<right;i++){const a=amplitude(p.peaks[i]);if(Number.isFinite(a)){energy+=a*a;n++;}}
+ return n?Math.sqrt(energy/n):null;
+}
+export function baselineDifferences(track,base){
+ if(!base||track===base||!track.duration||!base.duration)return {method:'none',windows:[]};
+ const analysed=track.signature&&base.signature,method=analysed?'signal':'envelope';
+ const shared=Math.min(track.duration,base.duration),windows=[];
+ for(let t=0;t<shared;t++){
+  let score=null;
+  if(analysed){
+   const i=t*25,a=track.signature,b=base.signature;
+   if(i+24<a.length&&i+24<b.length){
+    const level=Math.min(1,Math.abs(a[i]-b[i])/24);
+    let spectrum=0,pitch=0;
+    for(let j=1;j<=12;j++)spectrum+=((a[i+j]-b[i+j])/255)**2;
+    for(let j=13;j<=24;j++)pitch+=((a[i+j]-b[i+j])/255)**2;
+    // Ignore spectral instability in two nearly silent windows.
+    const audible=Math.max(0,Math.min(1,(Math.max(a[i],b[i])-40)/20));
+    score=Math.min(1,Math.max(level,.76*audible*Math.sqrt(spectrum/2),.76*audible*Math.sqrt(pitch/2)));
+   }
+  }
+  if(!analysed){
+   const a=envelope(track,t),b=envelope(base,t);
+   if(a!=null&&b!=null)score=Math.min(1,Math.abs(20*Math.log10((a+.005)/(b+.005)))/24);
+  }
+  if(score!=null)windows.push({start:t,end:Math.min(t+1,shared),score});
+ }
+ return {method:windows.length?method:'none',windows,tail:track.duration===base.duration?null:{start:shared,end:Math.max(track.duration,base.duration)}};
+}
 export function initPlayground({send,toast}){
  const root=el('div',null,'research-playground'),song=el('select'),variant=el('select'),catalogueSearch=el('input'),status=el('span','','subtle'),filterGrid=el('div',null,'pg-filters'),results=el('div',null,'pg-results'),stack=el('div',null,'pg-stack'),difference=el('div',null,'pg-difference'),selectCount=el('span','','subtle');
  const play=button('▶ Play',toggle),seek=el('input'),clock=el('strong','0:00.0 / 0:00.0'),loop=el('input'),changesOnly=el('input'),lock=el('select'),volume=el('input');
@@ -44,11 +84,16 @@ export function initPlayground({send,toast}){
  const waveCache=new Map();
  const start=button('Set loop start',()=>{loopStart=position;updateLoop();}),end=button('Set loop end',()=>{loopEnd=position;updateLoop();}),loopLabel=el('small','');
  const ruler=el('div',null,'pg-ruler'),ticks=el('div',null,'pg-ticks');ruler.append(el('span','Shared time'),ticks);
+ const overlay=el('div',null,'pg-overlay-controls'),highlight=el('input'),sensitivity=el('select');
+ highlight.type='checkbox';highlight.checked=true;sensitivity.append(new Option('Low','0.50'),new Option('Medium','0.28',false,true),new Option('High','0.14'));
+ const legend=el('span','Amber → red: increasing difference · Hatched: different duration · Purple: analysis events','pg-overlay-legend');
+ overlay.append(labelled('Highlight baseline differences',highlight),labelled('Sensitivity',sensitivity),legend);
+ highlight.onchange=sensitivity.onchange=()=>redraw();
  const controls=el('div',null,'pg-transport');controls.append(clock,play,seek,labelled('Loop',loop),start,end,loopLabel,labelled('Volume',volume));
  const top=el('div',null,'pg-top');top.append(labelled('Find song',catalogueSearch),labelled('Song',song),labelled('Variant',variant),button('Refresh',async()=>{loaded=false;await open();if(song.value&&variant.value)await loadRows();}),status);
  const filters=el('section',null,'research-panel');filters.append(el('h2','Comparison candidates'),filterGrid);
  const selectBar=el('div',null,'pg-selectbar');selectBar.append(labelled('Match known baseline except',lock),button('Clear filters',()=>{Object.values(filterInputs).forEach(s=>s.value='');lock.value='';paintResults();}),button('Add first 10 matches',()=>{for(const r of matching())if(picks.size<10&&!picks.has(r.id))add(r);}),button('Clear comparison',clear),selectCount);
- filters.append(selectBar,results);root.append(top,filters,ruler,stack,difference,controls);
+ filters.append(selectBar,results);root.append(top,filters,overlay,ruler,stack,difference,controls);
  lock.append(new Option('No parameter lock',''),...Object.entries(fields).map(([k,v])=>new Option(v,k)));lock.onchange=paintResults;
  const total=()=>Math.max(0,...[...picks.values()].map(p=>p.duration||0));
  const playable=p=>p?.audio.getAttribute('src')&&!p.audioFailed;
@@ -87,12 +132,34 @@ export function initPlayground({send,toast}){
   const c=p.canvas,dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;
   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);const ctx=c.getContext('2d');ctx.scale(dpr,dpr);ctx.fillStyle='#172730';ctx.fillRect(0,0,w,h);
   const duration=total()||1,actualWidth=w*p.duration/duration,peaks=p.peaks||[];
-  ctx.strokeStyle='#334852';ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.stroke();ctx.fillStyle='#82bac5';
-  for(let x=0;x<actualWidth&&peaks.length;x++){const v=peaks[Math.min(peaks.length-1,Math.floor(x/actualWidth*peaks.length))],a=Array.isArray(v)?Math.max(0,...v.flat().map(Math.abs)):Math.abs(v);if(Number.isFinite(a))ctx.fillRect(x,h/2-Math.min(1,a)*h/2,1,Math.max(1,Math.min(1,a)*h));}
-  for(const event of p.events||[]){ctx.fillStyle='#f2ad5260';ctx.fillRect(w*event.start/duration,0,Math.max(2,w*(event.end-event.start)/duration),h);}
+  const baselineTrack=picks.get(baseline),diff=baselineDifferences(p,baselineTrack),threshold=Number(sensitivity.value);
+  const on=highlight.checked&&p.id!==baseline;
+  const visible=on?diff.windows.filter(v=>v.score>=threshold):[];
+  for(const v of visible){
+   const strength=Math.max(0,Math.min(1,(v.score-threshold)/(1-threshold)));
+   ctx.fillStyle='rgba(255,'+Math.round(181-100*strength)+',55,'+(.18+.35*strength)+')';
+   ctx.fillRect(w*v.start/duration,0,Math.max(1,w*(v.end-v.start)/duration),h);
+  }
+  ctx.strokeStyle='#334852';ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.stroke();
+  for(let x=0;x<actualWidth&&peaks.length;x++){
+   const v=peaks[Math.min(peaks.length-1,Math.floor(x/actualWidth*peaks.length))],a=amplitude(v);
+   const bin=diff.windows[Math.floor(x/w*duration)];
+   ctx.fillStyle=on&&bin?.score>=threshold?(bin.score>=.65?'#ff7959':'#f4c27b'):'#82bac5';
+   if(Number.isFinite(a))ctx.fillRect(x,h/2-Math.min(1,a)*h/2,1,Math.max(1,Math.min(1,a)*h));
+  }
   ctx.fillStyle='#10192090';ctx.fillRect(actualWidth,0,w-actualWidth,h);
+  if(on&&diff.tail){const left=w*diff.tail.start/duration,right=w*diff.tail.end/duration;
+   ctx.save();ctx.beginPath();ctx.rect(left,0,right-left,h);ctx.clip();ctx.fillStyle='#9e8b602b';ctx.fillRect(left,0,right-left,h);ctx.strokeStyle='#e7bb7770';ctx.lineWidth=1;
+   for(let x=left-h;x<right;x+=8){ctx.beginPath();ctx.moveTo(x,h);ctx.lineTo(x+h,0);ctx.stroke();}ctx.restore();
+  }
+  // Event markers intentionally use a different colour and a short top strip.
+  for(const event of p.events||[]){ctx.fillStyle='#b7a0ec';ctx.fillRect(w*event.start/duration,0,Math.max(2,w*(event.end-event.start)/duration),4);}
+  if(p.diffLabel){
+   const changed=visible.reduce((sum,v)=>sum+v.end-v.start,0),shared=Math.min(p.duration,baselineTrack?.duration||0);
+   p.diffLabel.textContent=p.id===baseline?'Baseline':!on?'':diff.method==='none'?'Comparison unavailable':(diff.method==='signal'?'Signal':'Envelope only')+' · '+Math.round(changed/Math.max(shared,.001)*100)+'% of shared time highlighted';
+  }
  }
- function redraw(){const duration=total();ruler.hidden=!picks.size;ticks.replaceChildren(...Array.from({length:6},(_,i)=>el('span',time(duration*i/5))));for(const p of picks.values())renderWave(p);updateClock();}
+ function redraw(){const duration=total();ruler.hidden=overlay.hidden=!picks.size;ticks.replaceChildren(...Array.from({length:6},(_,i)=>el('span',time(duration*i/5))));for(const p of picks.values())renderWave(p);updateClock();}
  const resize=new ResizeObserver(redraw);resize.observe(stack);
  function comparison(){
   const base=picks.get(baseline)?.record;difference.replaceChildren();if(!base)return;
@@ -120,6 +187,7 @@ export function initPlayground({send,toast}){
   for(const [k,name] of Object.entries(marks))row(name+' / 5',chosen.map(p=>p.record.ratings?.[k]),fmt,score);
   row('Reviews',chosen.map(p=>p.record.review_count),fmt);
   group('Automated audio analysis');
+  row('Analysis source',chosen.map(p=>p.provenance?.codec==='flac'?'Original FLAC':Object.keys(p.measurements).some(k=>!['envelope_peak','quiet_envelope'].includes(k))?'Legacy analysis':'Not measured'),v=>v);
   for(const [k,name] of Object.entries(metrics)){
    const vals=chosen.map(p=>p.measurements?.[k]??null);
    // Only numerical quality checks with unambiguous interpretation are coloured.
@@ -128,16 +196,16 @@ export function initPlayground({send,toast}){
   }
   const wrap=el('div',null,'research-scroll');wrap.append(table);difference.append(wrap,el('p','Ratings: green ≥ 4, amber ≥ 2.5, red below 2.5. Clipped samples and true peaks above 0 dBTP are flagged. Other measures describe sound, not quality. — = not measured.','subtle'));
  }changesOnly.onchange=comparison;
- function setBaseline(id){baseline=id;for(const p of picks.values())p.base.classList.toggle('primary',p.id===id);comparison();paintResults();}
+ function setBaseline(id){baseline=id;for(const p of picks.values())p.base.classList.toggle('primary',p.id===id);comparison();paintResults();redraw();}
  function remove(id){const p=picks.get(id);if(!p)return;p.abort?.abort();p.audio.pause();p.audio.removeAttribute('src');p.audio.load();p.row.remove();picks.delete(id);if(active===id){active=null;if(picks.size)select(picks.keys().next().value);}if(baseline===id)baseline=picks.keys().next().value||null;if(!picks.size)pause();position=Math.min(position,total());if(baseline)setBaseline(baseline);else comparison();redraw();paintResults();}
  function clear(){pause();for(const id of [...picks.keys()])remove(id);position=loopStart=loopEnd=0;active=baseline=null;updateClock();}
  function add(record){
   if(variant.value==='__unassigned__'){toast('Assign the recording to a verified song variant in Library before comparing.');return;}if(picks.size>=10||picks.has(record.id))return;if(running)pause();
   const id=record.id,row=el('article',null,'pg-track'),info=el('div',null,'pg-track-info'),head=el('div',null,'pg-wave-head'),wave=el('button',null,'pg-wave'),canvas=el('canvas'),cursor=el('div',null,'pg-cursor'),analysis=el('div',null,'pg-analysis'),message=el('small','Loading waveform…','subtle'),audio=new Audio();
-  const base=button('Baseline',()=>setBaseline(id)),removeBtn=button('Remove',()=>remove(id));info.append(el('strong',title(record)),el('small',[labels.gpu(record.gpu)||'Unknown GPU',time(record.duration||0)].join(' · ')),base,removeBtn);
+  const base=button('Baseline',()=>setBaseline(id)),removeBtn=button('Remove',()=>remove(id)),diffLabel=el('small','','pg-diff-label');info.append(el('strong',title(record)),el('small',[labels.gpu(record.gpu)||'Unknown GPU',time(record.duration||0)].join(' · ')),base,removeBtn,diffLabel);
   wave.type='button';wave.append(canvas,cursor);wave.setAttribute('aria-label','Listen to '+title(record)+'; click to seek');wave.onpointerenter=()=>select(id);wave.onfocus=()=>select(id);wave.onclick=e=>{select(id);if(e.detail){const rect=wave.getBoundingClientRect();seekTo((e.clientX-rect.left)/rect.width*total());}};
   head.append(info,wave);analysis.append(message);row.append(head,analysis);stack.append(row);
-  const p={id,record,row,canvas,cursor,wave,audio,duration:record.duration||0,base,message,measurements:{},abort:new AbortController()};picks.set(id,p);audio.muted=true;audio.volume=Number(volume.value);audio.preload='none';
+  const p={id,record,row,canvas,cursor,wave,audio,duration:record.duration||0,base,message,diffLabel,measurements:{},abort:new AbortController()};picks.set(id,p);audio.muted=true;audio.volume=Number(volume.value);audio.preload='none';
   audio.onloadedmetadata=()=>{if(!picks.has(id))return;if(Number.isFinite(audio.duration)&&audio.duration>0)p.duration=audio.duration;align(p,true);redraw();comparison();};
   audio.onended=()=>{if(active===id&&position<p.duration)position=p.duration;};
   audio.onerror=()=>{p.audioFailed=true;message.textContent='Audio unavailable — check its source worker or archive';if(active===id&&running)pause();updateClock();};
@@ -163,11 +231,11 @@ export function initPlayground({send,toast}){
    if(p.peaks?.length){
     const peaks=p.peaks.map(v=>Array.isArray(v)?Math.max(0,...v.flat().map(Math.abs)):Math.abs(v)).filter(Number.isFinite);
     if(peaks.length){p.measurements.envelope_peak=100*peaks.reduce((a,b)=>Math.max(a,b),0);p.measurements.quiet_envelope=100*peaks.filter(v=>v<.01).length/peaks.length;}
-    renderWave(p);comparison();
+    redraw();comparison();
    }
    if(picks.get(id)!==p)return;
-   try{const a=await send('/research/playground/analysis/'+encodeURIComponent(id));if(picks.get(id)!==p)return;p.events=a.events||[];Object.assign(p.measurements,a.metrics);
-    if(p.events.length){const b=el('select');b.append(new Option('Jump to analysis event ('+p.events.length+')',''),...p.events.map((v,i)=>new Option(time(v.start)+' · '+v.type,String(i))));b.onchange=()=>{if(b.value!==''){select(id);seekTo(p.events[Number(b.value)].start);}};analysis.append(b);}renderWave(p);comparison();
+   try{const a=await send('/research/playground/analysis/'+encodeURIComponent(id));if(picks.get(id)!==p)return;p.events=a.events||[];p.signature=decodeSignature(a.signature);p.provenance=a.provenance;Object.assign(p.measurements,a.metrics);
+    if(p.events.length){const b=el('select');b.append(new Option('Jump to analysis event ('+p.events.length+')',''),...p.events.map((v,i)=>new Option(time(v.start)+' · '+v.type,String(i))));b.onchange=()=>{if(b.value!==''){select(id);seekTo(p.events[Number(b.value)].start);}};analysis.append(b);}redraw();comparison();
    }catch(e){analysis.append(el('small','Analysis unavailable'));}
 
   });

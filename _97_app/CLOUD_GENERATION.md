@@ -299,3 +299,38 @@ using Timeline tools or Track & release below it. Retirement is a staff-only
 action in Artwork & release: it removes the exact verified entry from its current
 website catalogue and preserves assets, reviews and the private project. Releases
 with missing publication identities or active publication work are refused.
+
+### Original FLAC analysis and Playground comparison
+
+After deploying the current Studio schema, Dorne can independently run a
+read-only, resumable analysis of the originals already indexed by the local
+catalogue (the same archive/media registry used by `cloud-archive --cloud-migrate`):
+
+```powershell
+py -3 -m pip install numpy scipy soundfile pyloudnorm Pillow
+py -3 _97_app/run_gbr.py cloud-audio-analysis
+```
+
+Use `--limit 10` for a small trial. No FLAC is moved, rewritten, deleted or sent
+to R2 by this command. D1 receives only versioned metrics, a compact per-second
+spectral/pitch/loudness signature and bounded event data. The original file
+checksum and PCM identity must match a D1 recording, even if its generation ID
+was reconciled. Acknowledged analysis is skipped on subsequent runs; repeat
+after migration if originals were not yet in D1. Conflicts are reported rather
+than updating recording identity, review decisions, or publication flags.
+
+New hosted generations analyse the verified FLAC on the generating worker.
+Older workers and interrupted imports can be recovered by the bounded periodic
+cloud queue when an original is in R2. Updated processing workers analyse
+before retiring any unmeasured cloud FLAC during Opus conversion. Restart
+existing workers after updating their dependencies and use the rebuilt worker
+image on new pods. Archived local originals remain available for the backfill.
+No measurements are invented for audio which no longer exists.
+
+Playground compares selected tracks against the chosen baseline at shared
+absolute playback times, not rescaled positions. Amber/red areas represent
+estimated differences in one-second loudness, spectral energy and chroma;
+hatching identifies different lengths. Purple markers identify independent
+analysis events. The adjustable overlay uses waveform envelopes when a full
+signature is missing. It is a sound-similarity aid, not sample-accurate
+subtraction or an automatic quality rating.
