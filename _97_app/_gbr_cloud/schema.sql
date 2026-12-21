@@ -289,3 +289,28 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_pending_publish (
  generation_id TEXT PRIMARY KEY REFERENCES gbr_cloud_review_takes(generation_id),
  username TEXT NOT NULL, created_at TEXT NOT NULL
 );
+
+-- Persistent untested-pair runs. The worker's normal pull loop feeds this
+-- queue only when there is no ordinary music work waiting for that worker.
+CREATE TABLE IF NOT EXISTS gbr_cloud_pair_plans (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL, member_revision INTEGER NOT NULL,
+ created_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('staging','active','cancelled','done')),
+ payload_key TEXT NOT NULL, total INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_pair_items (
+ plan_id TEXT NOT NULL REFERENCES gbr_cloud_pair_plans(id), ordinal INTEGER NOT NULL,
+ song_key TEXT NOT NULL, variant_key TEXT NOT NULL, caption_id TEXT NOT NULL,
+ input_id TEXT NOT NULL, input_revision INTEGER NOT NULL, caption_revision TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','reserved','submitted','skipped','failed')),
+ batch_id TEXT NOT NULL UNIQUE, worker_id TEXT, lease_until REAL, error TEXT,
+ PRIMARY KEY(plan_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS idx_pair_pending ON gbr_cloud_pair_items(state,plan_id,ordinal);
+CREATE INDEX IF NOT EXISTS idx_pair_identity ON gbr_cloud_pair_items(song_key,variant_key,caption_id,state);
+
+CREATE TABLE IF NOT EXISTS gbr_cloud_run_affinity (
+ run_id TEXT PRIMARY KEY REFERENCES generation_runs(id), score REAL NOT NULL,
+ details_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cloud_run_pair ON generation_runs(song_id,variant_id,template_id,status);

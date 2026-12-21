@@ -86,7 +86,7 @@ def test_local_review_without_a_cloud_original_and_with_either_worker(cloud):
         assert owner.post(prefix+'/review',json=score).json()['revision']==1
         assert run(core.one('SELECT composition FROM reviews WHERE generation_id=?',(gid,)))=={'composition':4}
         assert owner.post(prefix+'/review',json=score).status_code==409
-        assert owner.post(prefix+'/queue',json={'field':'rejected','enabled':True}).status_code==200
+        assert owner.post(prefix+'/queue',json={'field':'rejected','enabled':True}).status_code==400
         run(core.db.batch([('UPDATE gbr_source_workers SET last_seen=0',())]))
         assert owner.head(prefix+'/audio').status_code==503
         assert second.post('/api/local-media/poll',json={}).status_code==200
@@ -618,9 +618,9 @@ def test_library_status_and_undo(cloud):
         row=owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes'][0]
         expected={k:row[k] for k in ('publication_status','publication_revision','rejected')}
         url='/api/collaboration/takes/generation/library-status'
-        rejected=owner.post(url,json={'status':'reject','expected':expected})
+        rejected=owner.post(url,json={'status':'unflagged','expected':expected})
         assert rejected.is_success,rejected.text
-        assert rejected.json()['rejected']==1
+        assert rejected.json()['rejected']==0
         assert run(core.projects())['projects']==[]
         assert owner.post(url,json={'status':'approved','expected':expected}).status_code==409
         restored=owner.post('/api/collaboration/library/undo/'+rejected.json()['action'],json={})
@@ -628,7 +628,7 @@ def test_library_status_and_undo(cloud):
         assert restored.json()['publication_status']=='selected' and restored.json()['rejected']==0
         assert len(run(core.projects())['projects'])==1
         expected={k:restored.json()[k] for k in ('publication_status','publication_revision','rejected')}
-        rejected=owner.post(url,json={'status':'reject','expected':expected}).json()
+        rejected=owner.post(url,json={'status':'unflagged','expected':expected}).json()
         expected={k:rejected[k] for k in ('publication_status','publication_revision','rejected')}
         for choice in ('approved','published'):
             assert owner.post(url,json={'status':choice,'expected':expected}).status_code==400
@@ -754,10 +754,38 @@ def test_review_track_picker_only_includes_pending_tracks(cloud):
         review='/api/collaboration/takes'
         score=dict.fromkeys(('audio_quality','composition','consistency','realism'),4)
         assert owner.post(review+'/completed/review',json=score).status_code==200
-        assert owner.post(review+'/rejected/queue',json={'field':'rejected','enabled':True}).status_code==200
+        assert owner.post(review+'/rejected/queue',json={'field':'skipped','enabled':True}).status_code==200
         reply=owner.get(review,params={'queue':'unreviewed'}).json()
         assert {t['id'] for t in reply['tracks']}=={'11'}
         assert {t['generation_id'] for t in reply['takes']}=={'pending'}
         assert owner.post(review+'/pending/review',json=score).status_code==200
         assert owner.get(review,params={'queue':'unreviewed'}).json()['tracks']==[]
         assert {'11','12','13'}<={t['id'] for t in owner.get(review).json()['tracks']}
+
+
+def test_untested_pair_plan_is_persistent_and_fenced(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        saved=owner.post('/api/cloud-generation/inputs',json={'title':'Pair test','lyrics':'Verse','expected_revision':0}).json()
+        captions=owner.get('/api/writing/caption-library').json()['captions']
+        docs=[owner.get('/api/writing/caption-library/'+c['id']).json() for c in captions[:2]]
+        choices=[{'id':doc['id'],'revision':doc['revision']} for doc in docs]
+        existing=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':saved['revision'],'caption_selection':choices[0]})
+        assert existing.is_success,existing.text
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
+        ordinary=pod.post('/api/cloud-generation/claim',json=work).json()['job']
+        assert ordinary
+        pid=uuid.uuid4().hex
+        start=owner.post('/api/cloud-generation/pair-plans',json={'id':pid,'inputs':[{'id':saved['id'],'revision':saved['revision']}],'captions':choices,'parameters':{}})
+        assert start.is_success,start.text
+        next_job=spare.post('/api/cloud-generation/claim',json=work)
+        assert next_job.is_success,next_job.text
+        assert next_job.json()['job'] is not None,repr(run(core.db.all('SELECT state,error,worker_id,caption_id FROM gbr_cloud_pair_items')))
+        assert next_job.json()['job']['caption_selection']==choices[1]
+        assert pod.post('/api/cloud-generation/claim',json=work).json()['job'] is None
+        plan=owner.get('/api/cloud-generation/pair-plans').json()['plans'][0]
+        assert plan['skipped']==1 and plan['active']==1
+        assert owner.post('/api/cloud-generation/pair-plans/'+pid+'/cancel',json={}).is_success
+        assert owner.get('/api/cloud-generation/pair-plans').json()['plans'][0]['state']=='cancelled'

@@ -13,5 +13,5 @@ def joins(g='g', c='c', m='m', take='t'):
     LEFT JOIN catalogue_songs identity_song ON identity_song.song_id={song}
     LEFT JOIN catalogue_variants identity_variant ON identity_variant.song_id=identity_song.song_id AND identity_variant.variant_id={variant}
     LEFT JOIN gbr_catalogue_caption_identity identity_caption ON identity_caption.caption_id={caption}"""
-    fields=dict(catalogue_title='identity_song.title',variant_key=variant,variant_name="json_extract(CASE WHEN json_valid(identity_variant.metadata_json) THEN identity_variant.metadata_json ELSE '{}' END,'$.version_name')",caption_id=caption,caption_root='identity_caption.root',caption_style='identity_caption.style',parent_exists='(identity_song.song_id IS NOT NULL)',variant_exists='(identity_variant.variant_id IS NOT NULL)')
+    fields=dict(song_key=song,caption_version='identity_caption.version',catalogue_title='identity_song.title',variant_key=variant,variant_name="json_extract(CASE WHEN json_valid(identity_variant.metadata_json) THEN identity_variant.metadata_json ELSE '{}' END,'$.version_name')",caption_id=caption,caption_root='identity_caption.root',caption_style='identity_caption.style',parent_exists='(identity_song.song_id IS NOT NULL)',variant_exists='(identity_variant.variant_id IS NOT NULL)')
     return sql,fields

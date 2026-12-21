@@ -69,7 +69,7 @@ async function flush(){
  })();
  try{await flushing;}finally{flushing=null;}
 }
-const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSettings:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog'};
+const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSettings:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog',schedulerButton:'cloudScheduler'};
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review?.close();generation.close();library.close();bench.close();research?.close();prep?.close();historyEditor?.close();
@@ -107,7 +107,7 @@ function paintAccess(){
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
- q('cloudTeamButton').hidden=session.role!=='owner';
+ q('cloudTeamButton').hidden=session.role!=='owner';q('schedulerButton').hidden=!staff();
  q('cloudStoryInputs').hidden=session.role!=='owner';
  const syncRepair=q('cloudSyncRepair');
  if(syncRepair)syncRepair.hidden=session.role!=='owner';
@@ -145,7 +145,7 @@ async function generationPanel(panel){
 q('generationStudio').onclick=()=>generationPanel('studio').catch(e=>toast(e.message));
 q('generationBench').onclick=()=>generationPanel('bench').catch(e=>toast(e.message));
 for(const button of document.querySelectorAll('[data-generation-overview]'))button.onclick=()=>generationPanel('overview');
-q('generationManageJobs').onclick=()=>q('workersButton').click();
+q('generationManageJobs').onclick=()=>q('schedulerButton').click();
 q('cloudLibraryTab').onclick=async()=>{try{view('cloudLibraryTab');await library.open(session);}catch(e){toast(e.message);}};
 
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
@@ -155,7 +155,7 @@ function workerTab(id){
 }
 workerTabs.forEach(tab=>{tab.onclick=()=>workerTab(tab.getAttribute('aria-controls'));});
 const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
- showJobs:()=>workerTab('cloudWorkerJobs'),
+ showJobs:()=>showScheduler('active'),
  async load(automatic){
   if(!q('cloudLegacyWorkers').checked)return loadWorkerSources({cloud:cloudWorkerQueue(send)});
   const desktopWorkerQueue=send('/controller/status').then(async ({online,snapshot})=>{
@@ -170,7 +170,7 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
   else if(result.failed.includes('generation'))result.failed.push('local');
   return result;
  },
- liveOnly:true, autoRefresh:()=>!q('cloudWorkersDialog').hidden,
+ liveOnly:true, autoRefresh:()=>!q('cloudWorkersDialog').hidden||!q('cloudScheduler').hidden,
  agentConfig:(worker,changes)=>send('/cloud/devices/'+encodeURIComponent(worker.id)+'/agent-settings',changes),
  policy:(worker,changes)=>send('/cloud/devices/'+encodeURIComponent(worker.id)+'/policy',changes),
  cancel:(job)=>job.source==='cloud'?send('/cloud/tasks/'+encodeURIComponent(job.id)+'/cancel',{}):
@@ -180,7 +180,22 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
 });
 const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=>{
   return (await send('/cloud/devices')).devices;
- },open:async()=>{view('workersButton');workerTab('cloudWorkerJobs');await cloudWorkers.refresh();}});
+ },open:async()=>{view('workersButton');workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
+async function showScheduler(mode='active'){
+ view('schedulerButton');
+ const panel=q('cloudWorkerJobs'),repeat=q('cloudRepeatPlans');q('cloudScheduler').append(panel);
+ for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.setAttribute('aria-pressed',String(b.dataset.scheduler===mode));
+ panel.hidden=mode==='repeat';repeat.hidden=mode!=='repeat';
+ if(mode!=='repeat'){await cloudWorkers.refresh();const filter=panel.querySelector('select[aria-label="Job status"]');if(filter){filter.value=mode==='active'?'active':'history';filter.dispatchEvent(new Event('change'));}return;}
+ const {plans}=await send('/cloud-generation/pair-plans');repeat.replaceChildren();
+ const refresh=document.createElement('button');refresh.textContent='Refresh repeat tasks';refresh.onclick=()=>showScheduler('repeat').catch(e=>toast(e.message));repeat.append(refresh);
+ for(const plan of plans){const row=document.createElement('article');row.className='cloud-device';const title=document.createElement('strong');title.textContent='Untested pairs · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
+ const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);
+ if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;await send('/cloud-generation/pair-plans/'+plan.id+'/cancel',{});await showScheduler('repeat');};row.append(stop);}repeat.append(row);}
+ if(!plans.length)repeat.append(document.createTextNode('No repeat tasks.'));
+}
+q('schedulerButton').onclick=()=>showScheduler().catch(e=>toast(e.message));
+for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.onclick=()=>showScheduler(b.dataset.scheduler).catch(e=>toast(e.message));
 q('loginForm').onsubmit=async event=>{
  event.preventDefault();
  const button=q('loginForm').querySelector('button[type=submit]');
@@ -249,6 +264,8 @@ function paintParameters(){
  for(const [kind,job] of Object.entries(jobs)){
   const card=document.createElement('article');card.className='worker-parameter-card';card.innerHTML='<header><h2></h2><label>Default priority <select><option value="-1">Low</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option></select></label></header><table><thead><tr><th>Role</th><th>Model filename</th><th>Aliases</th><th>GB</th><th></th></tr></thead><tbody></tbody></table><button data-add>Add model</button>';
   card.querySelector('h2').textContent=labels[kind];const priority=card.querySelector('select');priority.value=job.priority;priority.disabled=!owner||kind==='archive_optimisation';priority.onchange=()=>{job.priority=Number(priority.value);dirty();};
+  const setting=document.createElement('div');setting.className='actions';setting.innerHTML='<strong>Job settings</strong>';setting.append(card.querySelector('header label'));card.querySelector('header').after(setting);
+  if(kind==='music_generation'){const label=document.createElement('label');label.textContent='Maximum takes per submission ';const input=document.createElement('input');input.type='number';input.min=1;input.max=10000;input.value=job.max_submission??500;input.disabled=!owner;input.onchange=()=>{job.max_submission=Number(input.value);dirty();};label.append(input);setting.append(label);}
   const editable=owner&&editable_models.includes(kind),tbody=card.querySelector('tbody');
   for(const [i,model] of job.models.entries()){
    const tr=document.createElement('tr');const role=document.createElement('select');role.append(...roles[kind].map(r=>new Option(r.replaceAll('_',' '),r)));role.value=model.role;
@@ -293,7 +310,7 @@ q('siteScan').onclick=async()=>{
  }q('siteStatus').textContent='R2 inventory complete.';}catch(e){q('siteStatus').textContent=e.message;}finally{scanning=false;q('siteScan').disabled=false;}
 };
 q('siteRefresh').onclick=()=>siteRefresh().catch(e=>toast(e.message));
-q('siteOptimise').onclick=async()=>{if(!confirm('Queue unprotected FLAC rejects eligible for Opus conversion? The verified originals will be retired only after conversion.'))return;try{const r=await send('/site/archive-optimisation',{});q('siteStatus').textContent=r.queued+' archive jobs queued';await siteRefresh();}catch(e){toast(e.message);}};
+q('siteOptimise').onclick=async()=>{if(!confirm('Queue fully reviewed, unprotected FLAC references eligible for Opus conversion? The verified originals will be retired only after conversion.'))return;try{const r=await send('/site/archive-optimisation',{});q('siteStatus').textContent=r.queued+' archive jobs queued';await siteRefresh();}catch(e){toast(e.message);}};
 q('cloudSettings').onclick=async()=>{try{view('cloudSettings');await settingsTab('general');}catch(e){toast(e.message);}};
 
 q('cloudHistoryTab').onclick=async()=>{

@@ -91,7 +91,7 @@ def document(state,identifier,revision=None):
     if record:
         current=record['current'];revision=revision or current;entry=record['versions'].get(revision)
         if not entry:raise KeyError('Caption version not found')
-        return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],
+        return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],'sample_affinity':(entry.get('designer') or {}).get('sample_affinity'),
                 'settings':imported_settings(entry['caption']),'designer':entry.get('designer') if (entry.get('designer') or {}).get('recipe',{}).get('root',record['root'])==row['cluster'] else None,'note':entry.get('note',''),
                 'desktop_notes':entry.get('desktop_notes',[]),
                 'metadata':{'cluster':row['cluster'],'version':row['version'],'source':'custom','style':state.get('identities',{}).get(identifier,{}).get('style') or ', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},

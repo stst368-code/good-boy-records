@@ -318,5 +318,6 @@ def render(folder, recipe, edited_caption=None):
         fields = split_caption(caption)
     if len(caption) > 200000:
         raise ValueError('Caption exceeds 200,000 characters')
-    return {'recipe': recipe.model_dump(mode='json'), 'selected': selected, 'caption': caption,
+    from .caption_components import sample_affinity
+    return {'sample_affinity':sample_affinity(folder,recipe.root,caption),'recipe': recipe.model_dump(mode='json'), 'selected': selected, 'caption': caption,
             'fields': fields, 'word_count': len(caption.split()), 'empty': [k for k in fields if not fields[k]]}

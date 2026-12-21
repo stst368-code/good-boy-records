@@ -19,7 +19,7 @@ def check_capacity():
 def mark_overload(error):
     global _busy_until
     if 'overloaded' in str(error).lower() or 'too many resources consumed' in str(error).lower():
-        _busy_until=time.monotonic()+15
+        _busy_until=time.monotonic()+3
 
 
 class Database:

@@ -12,15 +12,12 @@ from .core import Conflict, now
 from .recording_sources import paired, HEX256
 from .history import staff_only
 
-# Reject only explicit dispositions, never merely unrated/old media. Every alias
-# of the recording is checked for any user's bookmark or publication protection.
+from .review_ledger import FULL_RATING_SQL, SCORES
+
+# A completed review and absence of any preservation intent define a reference.
+# Scores and historical rejection decisions do not determine retention.
 ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published','withdrawn')
- AND coalesce(d.rejected,1)=1
- AND (p.status='rejected' OR coalesce(d.rejected, CASE WHEN EXISTS(
-  SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=g.id AND q.rejected=1
- ) OR EXISTS(SELECT 1 FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id AND
-    json_extract(CASE WHEN json_valid(r.flags_json) THEN r.flags_json ELSE '{}' END,'$.rejected')=1) THEN 1 ELSE 0 END)=1)
- AND NOT EXISTS(SELECT 1 FROM generations alias
+ AND """+FULL_RATING_SQL+""" AND NOT EXISTS(SELECT 1 FROM generations alias
    LEFT JOIN publishing_selection ap ON ap.generation_id=alias.id
    LEFT JOIN gbr_cloud_projects ac ON ac.generation_id=alias.id
    WHERE (alias.audio_id=g.audio_id OR alias.id IN (SELECT generation_id FROM gbr_cloud_projects WHERE source_sha256=c.source_sha256 AND source_sha256<>''))
@@ -39,21 +36,22 @@ BASE = """ FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
 SOURCE = """ LEFT JOIN gbr_cloud_assets a ON a.id=c.source_asset
  LEFT JOIN gbr_recording_archives ar ON ar.generation_id=g.id AND ar.encoding='original'
  LEFT JOIN gbr_cloud_objects o ON o.sha256=coalesce(a.sha256,ar.object_sha256) """
-# Historical reviews have their own dated rejection evidence. Only use the
-# current review revision and never infer a rejection date from generation age.
-REJECTION_DATE = """CASE WHEN p.status='rejected' THEN p.updated_at
- WHEN d.rejected IS NOT NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=g.id AND q.rejected=1) THEN NULL
- ELSE (SELECT max(r.created_at) FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id
-  AND json_extract(CASE WHEN json_valid(r.flags_json) THEN r.flags_json ELSE '{}' END,'$.rejected')=1)
- END"""
+# Start the grace period at the most recent completed review (or publication
+# disposition change). Never infer a review date from the age of the audio.
+REVIEW_DATE = """(SELECT max(stamp) FROM (
+ SELECT max(r.created_at) stamp FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id
+ AND """+" AND ".join(f"typeof(r.{k})='integer' AND r.{k} BETWEEN 0 AND 5" for k in SCORES)+"""
+ UNION ALL SELECT max(r.updated_at) FROM gbr_cloud_take_reviews r WHERE r.generation_id=g.id
+ AND """+" AND ".join(f"json_type(r.review_json,'$.{k}')='integer' AND json_extract(r.review_json,'$.{k}') BETWEEN 0 AND 5" for k in SCORES)+"""
+ UNION ALL SELECT p.updated_at))"""
 SOURCE_FIELDS = """g.id generation_id,c.source_json,c.source_sha256,c.source_asset,c.manifest_key,
- ar.manifest_key archive_manifest,ar.object_sha256 old_archive,o.key,o.sha256,o.mime,o.size_bytes,("""+REJECTION_DATE+""") updated_at"""
+ ar.manifest_key archive_manifest,ar.object_sha256 old_archive,o.key,o.sha256,o.mime,o.size_bytes,("""+REVIEW_DATE+""") updated_at"""
 MATCH = "g.id=? AND ("+ELIGIBLE+")"
 
 async def eligible(s,gid):
     return await s.one('SELECT '+SOURCE_FIELDS+BASE+SOURCE+' WHERE '+MATCH,(gid,))
 
-def old_rejection(row):
+def old_review(row):
     if not row or not row.get('updated_at'):return False
     try:
         stamp=datetime.fromisoformat(row['updated_at'].replace('Z','+00:00'))
@@ -71,9 +69,7 @@ async def schedule(s, *, midnight=False):
     # publication revision supplies a reliable historical rejection date.
     await s.db.batch([
       ("DELETE FROM gbr_archive_jobs WHERE state IN ('observed','queued','failed') AND generation_id NOT IN (SELECT g.id"+BASE+" WHERE "+ELIGIBLE+")",()),
-      ("INSERT OR IGNORE INTO gbr_archive_jobs(generation_id,observed_at,state) SELECT g.id,coalesce(CAST(strftime('%s',("+REJECTION_DATE+")) AS REAL),?),'observed'"+BASE+SOURCE+" WHERE "+ELIGIBLE+" AND o.mime IN ('audio/flac','audio/x-flac')",(stamp,)),
-      ('''UPDATE gbr_archive_jobs SET observed_at=CAST(strftime('%s',(SELECT p.updated_at FROM publishing_selection p WHERE p.generation_id=gbr_archive_jobs.generation_id)) AS REAL),state='observed',lease=NULL,lease_until=NULL,worker_id=NULL
-          WHERE state IN ('observed','queued','failed','running') AND EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=gbr_archive_jobs.generation_id AND CAST(strftime('%s',p.updated_at) AS REAL)>gbr_archive_jobs.observed_at)''',()),
+      ("INSERT OR IGNORE INTO gbr_archive_jobs(generation_id,observed_at,state) SELECT g.id,coalesce(CAST(strftime('%s',("+REVIEW_DATE+")) AS REAL),?),'observed'"+BASE+SOURCE+" WHERE "+ELIGIBLE+" AND o.mime IN ('audio/flac','audio/x-flac')",(stamp,)),
       ("UPDATE gbr_archive_jobs SET state='queued',worker_id=NULL,lease=NULL,lease_until=NULL WHERE state='running' AND lease_until<?",(stamp,)),
     ])
     if midnight:
@@ -88,7 +84,7 @@ async def claim(s,device):
     candidates=await s.db.all("SELECT generation_id FROM gbr_archive_jobs WHERE state='queued' ORDER BY observed_at LIMIT 20")
     for item in candidates:
         gid=item['generation_id'];row=await eligible(s,gid)
-        if not row or row['mime'] not in ('audio/flac','audio/x-flac'):
+        if not row or not old_review(row) or row['mime'] not in ('audio/flac','audio/x-flac'):
             await s.db.batch([("DELETE FROM gbr_archive_jobs WHERE generation_id=? AND state='queued'",(gid,))]);continue
         lease=uuid.uuid4().hex
         await s.db.batch([("""UPDATE gbr_archive_jobs SET state='running',worker_id=?,lease=?,lease_until=?
@@ -172,10 +168,10 @@ async def save(s,gid,value,device,*,local=False):
         return {'archived':True,'original_sha256':existing['original_sha256'],'stored_bytes':existing['size_bytes'],'encoding':'opus'}
     if not local:await locked(s,gid,device,value.get('lease'))
     row=await eligible(s,gid)
-    if not row:raise Conflict('Take is no longer an eligible, unprotected reject')
+    if not row or not old_review(row):raise Conflict('Take is no longer an eligible, fully reviewed reference')
     original=json.loads(row['source_json']);raw_size=original['size'];digest=row['source_sha256']
     if local:
-        if not old_rejection(row):raise Conflict('The cloud rejection is less than 24 hours old or has no verified date')
+        if not old_review(row):raise Conflict('The completed cloud review is less than 24 hours old or has no verified date')
         source=await s.one('SELECT * FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,device))
         if not source or source['sha256']!=digest or source['mime'] not in ('audio/flac','audio/x-flac'):
             raise Conflict('Register the matching FLAC on this worker first')
@@ -206,9 +202,9 @@ async def save(s,gid,value,device,*,local=False):
     gate="SELECT 1"+BASE+SOURCE+" WHERE "+MATCH+" AND c.source_sha256=? AND c.source_asset=? AND c.manifest_key=?"
     args=(gid,digest,row['source_asset'],row['manifest_key'])
     if local:
-        gate+=" AND ("+REJECTION_DATE+")=?";args+=(row['updated_at'],)
+        gate+=" AND ("+REVIEW_DATE+")=?";args+=(row['updated_at'],)
     else:
-        gate+=" AND EXISTS(SELECT 1 FROM gbr_archive_jobs j WHERE j.generation_id=g.id AND j.state='running' AND j.worker_id=? AND j.lease=? AND j.lease_until>? AND j.observed_at<=? AND (p.updated_at IS NULL OR CAST(strftime('%s',p.updated_at) AS REAL)<=?))"
+        gate+=" AND EXISTS(SELECT 1 FROM gbr_archive_jobs j WHERE j.generation_id=g.id AND j.state='running' AND j.worker_id=? AND j.lease=? AND j.lease_until>? AND j.observed_at<=? AND CAST(strftime('%s',("+REVIEW_DATE+")) AS REAL)<=?)"
         args+= (device,value['lease'],time.time(),time.time()-86400,time.time()-86400)
     try:
         await s.db.batch([
@@ -235,26 +231,11 @@ def router(studio,body):
         if not await s.one('SELECT 1 FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,device)):raise HTTPException(404,'Register the original first')
         row=await opus_entry(s,gid)
         candidate=await eligible(s,gid)
-        return {'archived':bool(row),'eligible':old_rejection(candidate),'rejected_unprotected':bool(candidate),'stored_bytes':row['size_bytes'] if row else None}
+        return {'archived':bool(row),'eligible':old_review(candidate),'reference_unprotected':bool(candidate),'rejected_unprotected':bool(candidate),'stored_bytes':row['size_bytes'] if row else None}
     @routes.post('/api/local-media/opus/{gid}/legacy')
     async def legacy(gid:str,request:Request):
-        # Historic local decisions may fill a genuinely absent cloud decision,
-        # but never override any existing cloud review, flag or disposition.
-        s=studio(request);device=paired(request);value=await body(request)
-        stamp=value.get('rejected_at')
-        if not isinstance(stamp,str) or not old_rejection({'updated_at':stamp}):return {'imported':False}
-        await s.db.batch([('''INSERT OR IGNORE INTO publishing_selection(generation_id,status,updated_at)
-          SELECT r.generation_id,'rejected',? FROM gbr_recording_sources r JOIN generations g ON g.id=r.generation_id
-          JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
-          WHERE r.generation_id=? AND r.device_id=? AND t.shared=0
-          AND NOT EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=g.id)
-          AND NOT EXISTS(SELECT 1 FROM reviews v WHERE v.audio_id=g.audio_id)
-          AND NOT EXISTS(SELECT 1 FROM gbr_cloud_take_reviews v WHERE v.generation_id=g.id)
-          AND NOT EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=g.id)
-          AND NOT EXISTS(SELECT 1 FROM gbr_cloud_library_dispositions d WHERE d.generation_id=g.id)
-          AND NOT EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE f.generation_id=g.id)
-          AND NOT EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=g.id)''',(stamp,gid,device))])
-        return {'imported':old_rejection(await eligible(s,gid))}
+        paired(request)
+        return {'imported':False}
     @routes.post('/api/local-media/opus/{gid}')
     async def local_finish(gid:str,request:Request):
         return await save(studio(request),gid,await body(request),paired(request),local=True)

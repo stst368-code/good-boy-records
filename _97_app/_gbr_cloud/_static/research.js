@@ -40,7 +40,7 @@ function dailyChart(rows){
  const chart=el('div',null,'research-chart');for(const d of data){const bar=el('div',null,'research-day'),fill=el('div');fill.style.height=(100*d.n/max)+'%';fill.style.background=d.rating==null?'#65727f':`hsl(${d.rating*24} 58% 48%)`;bar.title=d.name+' · '+d.n+' recordings · quality '+fmt(d.rating);bar.append(fill,el('small',d.name.slice(5)));chart.append(bar);}return chart;
 }
 export function initResearch({root,send,toast}){
- let data=null,account=null,active='Playground',sortRows=[],request=0,loading=false;
+ let loadError='',data=null,account=null,active='Playground',sortRows=[],request=0,loading=false;
  const playground=initPlayground({send,toast});
  const header=el('header',null,'research-header'),title=el('h1','Research');
  const controls=el('div',null,'research-controls'),refresh=el('button','Refresh D1 data'),publish=el('button','Publish public snapshot','primary'),state=el('span','', 'subtle');
@@ -66,14 +66,15 @@ export function initResearch({root,send,toast}){
   const isPlayground=active==='Playground';
   controls.hidden=filters.hidden=isPlayground;
   if(isPlayground){if(!body.contains(playground.root))body.replaceChildren(playground.root);void playground.open();return;}
-  if(!data){body.replaceChildren(el('p','Loading research data…','subtle'));return;}
+  if(!data){body.replaceChildren(el('p',loadError||'Loading research data…','subtle'));return;}
   const rows=selected(),summary=groups(rows,()=>['All'])[0],rated=rows.filter(r=>finite(r.quality_score));
   const cards=el('div',null,'research-kpis');
-  for(const [label,value] of [['Recordings',fmt(rows.length,0)],['Reviewed',fmt(rated.length,0)],['Mean quality',fmt(summary?.rating)],['Rejected',fmt(summary?.rejected,0)],['Audio duration',seconds(rows.reduce((s,r)=>s+(r.duration||0),0))],['Published',fmt(rows.filter(r=>r.published).length,0)]]){
+  for(const [label,value] of [['Recordings',fmt(rows.length,0)],['Reviewed',fmt(rated.length,0)],['Mean quality',fmt(summary?.rating)],['Rated · not published',fmt(rows.filter(r=>finite(r.quality_score)&&!r.published).length,0)],['Audio duration',seconds(rows.reduce((s,r)=>s+(r.duration||0),0))],['Published',fmt(rows.filter(r=>r.published).length,0)]]){
    const card=el('div',null,'research-stat');card.append(el('span',label),el('strong',value));cards.append(card);
   }body.replaceChildren(cards);
   const by=(title,keys,columns=cols)=>section(title,table(groups(rows,keys).sort((a,b)=>b.n-a.n||a.name.localeCompare(b.name)),columns));
   if(active==='Overview'){
+   if(data.inventory)body.append(section('Recording ledger and media registration',table(Object.entries(data.inventory),[{label:'Measure',value:r=>r[0].replaceAll('_',' ')},{label:'Count',value:r=>r[1],format:v=>fmt(v,0)}])));
    body.append(section('Generation timeline · colour by mean rating',dailyChart(rows)),by('Genre roots',r=>[r.cluster]),by('Caption source',r=>[r.caption_source]));
    if(data.runs?.length)body.append(section('Generation ledger · all dates',table(data.runs,[{label:'Status',value:r=>r.status},{label:'Runs',value:r=>r.count}])));
   }else if(active==='Hardware & cost'){
@@ -86,7 +87,7 @@ export function initResearch({root,send,toast}){
    body.append(by('Rating distribution',r=>[finite(r.quality_score)?(Math.floor(r.quality_score*2)/2).toFixed(1)+'–'+Math.min(5,Math.floor(r.quality_score*2)/2+.5).toFixed(1):'Unrated']),
     by('Quality by genre',r=>[r.cluster],[...cols.slice(0,4),...['Audio quality','Composition','Consistency','Realism'].map((label,i)=>({label,value:r=>r.metrics[i],format:fmt}))]));
   }else if(active==='Caption components'){
-   body.append(el('p','Positive vocabulary matches in frozen generation captions. These are descriptive associations, not causal effects; use sample size and root filters.','subtle'),by('Recognised caption components',r=>r.components||[]));
+   body.append(el('p','Positive vocabulary matches in frozen generation captions. These are descriptive associations, not causal effects; use sample size and root filters.','subtle'),by('Recognised caption components',r=>r.components||[]),by('Official sample affinity vs review rating',r=>[finite(r.sample_affinity)?Math.floor(r.sample_affinity/10)*10+'–'+Math.min(100,Math.floor(r.sample_affinity/10)*10+10):'Not measured']));
   }else if(active==='Song lineage'){
    body.append(by('Song / variant',r=>[(r.title||'Untitled')+' · variant '+(r.variant_id||'unknown')]),section('Generation chronology',table([...rows].sort((a,b)=>(b.lineage?.overall||0)-(a.lineage?.overall||0)),[
     {label:'Track',value:r=>r.title},{label:'Style',value:r=>r.version},{label:'Date',value:date},...['overall','song','variant','cluster','style'].map(k=>({label:k,value:r=>r.lineage?.[k]})),{label:'Rating',value:r=>r.quality_score,format:fmt}])));
@@ -96,11 +97,13 @@ export function initResearch({root,send,toast}){
  }
  async function load(){
   const token=++request;loading=true;refresh.disabled=true;publish.disabled=true;state.textContent='Reading D1 ledger…';
-  try{const next=await send('/research');if(token!==request)return;data=next;
+  try{loadError='';let cursor='',next=null;do{let page;for(let retry=0;;retry++){try{page=await send('/research?cursor='+encodeURIComponent(cursor));break;}catch(e){if(retry>=3||![429,503].includes(e.status))throw e;await new Promise(r=>setTimeout(r,3000*(retry+1)));}}if(token!==request)return;if(!next)next=page;else next.generations.push(...page.generations);cursor=page.next_cursor;state.textContent='Reading '+next.generations.length+' recordings…';}while(cursor);
+   next.count=next.generations.length;next.review_count=next.generations.reduce((n,r)=>n+(r.review_count||0),0);
+   const counts=new Map();for(const r of [...next.generations].sort((a,b)=>String(a.generation_timestamp||'').localeCompare(String(b.generation_timestamp||''))||a.id.localeCompare(b.id))){r.lineage={};for(const [k,v] of Object.entries({overall:'all',song:r.song_id,variant:r.song_id+'|'+r.variant_id,cluster:r.cluster,style:r.cluster+'|'+r.version})){if(v==null)continue;const key=k+'|'+v,n=(counts.get(key)||0)+1;counts.set(key,n);r.lineage[k]=n;}}data=next;
    const previous=rootFilter.value;rootFilter.replaceChildren(new Option('All roots',''),...[...new Set(data.generations.map(r=>r.cluster).filter(Boolean))].sort().map(v=>new Option(v,v)));rootFilter.value=previous;
    state.textContent=data.published_snapshot?`Public snapshot: ${data.published_snapshot.recordings} recordings · ${String(data.published_snapshot.generated_at).slice(0,10)}`:'No public research snapshot found';
    paint();
-  }catch(error){state.textContent=error.message;toast(error.message);}
+  }catch(error){loadError=error.message;state.textContent=error.message;if(!data&&active!=='Playground')paint();toast(error.message);}
   finally{if(token===request){loading=false;refresh.disabled=false;publish.disabled=!data||account?.role!=='owner';}}
  }
  refresh.onclick=load;

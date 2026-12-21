@@ -129,9 +129,9 @@ def components(caption):
     return [kind+': '+label for kind,label in sorted(found)]
 
 
-async def project(studio,*,private=False):
+async def project(studio,*,private=False,after=None):
     """One recording per PCM identity; bulk queries per cursor page, no local SQLite."""
-    db=studio.db;output=[];cursor='';hidden_count=0;lineage_rows=[];receipts=[]
+    db=studio.db;output=[];cursor=after or '';hidden_count=0;lineage_rows=[];receipts=[]
     hidden_prefixes=set();hidden_releases=set()
     if studio.public:
         hidden_path,_=destination('hidden')
@@ -189,6 +189,7 @@ async def project(studio,*,private=False):
             FROM generation_runs WHERE id IN (SELECT value FROM json_each(?))""",(run_ids,))
         await hydrate_fields(studio,'generation_runs',runs,('effective_json','requested_json'))
         by_run={r['id']:r for r in runs}
+        affinities={r['run_id']:r['score'] for r in await db.all('SELECT run_id,score FROM gbr_cloud_run_affinity WHERE run_id IN (SELECT value FROM json_each(?))',(run_ids,))}
         artifacts=bucket(await db.all("SELECT run_id,metadata_json FROM generation_artifacts WHERE kind='audio' AND run_id IN (SELECT value FROM json_each(?))",(run_ids,)),'run_id')
         attempts=await db.all("""SELECT a.id,a.run_id,a.status,a.execution_mode,a.actual_models_json,a.started_at,a.completed_at,
             w.gpu_name,w.usable_vram_bytes,w.hardware_json,w.environment_json FROM generation_attempts a
@@ -258,7 +259,7 @@ async def project(studio,*,private=False):
                    'reviewer_key':sha(r['reviewer_id'].encode())[:16],'reviewed_at':r['created_at'],'revision':r['assessment_revision'],
                    'metrics':{k:r[k] for k in METRICS},'tags_recorded':bool(r['tags_recorded']),
                    'tags':[{k:t[k] for k in ('tag_id','polarity')} for t in tags[r['id']]]} for r in current],
-                 'caption_source':source,'template_id':(run or {}).get('template_id'),'encoding_cache':execution.get('encoding_cache'),
+                 'caption_source':source,'sample_affinity':affinities.get((run or {}).get('id')),'template_id':(run or {}).get('template_id'),'encoding_cache':execution.get('encoding_cache'),
                  'cache_status':cache_status,'memory_profile':execution.get('memory_profile'),
                  'gpu_name':actual.get('gpu_name') or (g['hardware'] if private else None),'usable_vram_bytes':actual.get('usable_vram_bytes'),
                  'execution_mode':actual.get('execution_mode'),'wall_seconds':actual.get('wall_seconds'),'compute_seconds':actual.get('compute_seconds'),
@@ -281,6 +282,7 @@ async def project(studio,*,private=False):
             lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
                                  'recording_id':aid,'song_key':g['song_id'],'style':row['version'],'indexed_at':g['created_at']})
             output.append(row)
+        if after is not None:break
     stamp=now()
     ranks=rank_history(lineage_rows,scope='synced',through=stamp[:10])
     if private:
@@ -290,6 +292,7 @@ async def project(studio,*,private=False):
             'count':len(output),'review_count':sum(r['review_count'] for r in output),'generations':output,
             'tag_definitions':await db.all('SELECT id,category,label,active FROM review_tag_definitions ORDER BY category_order,sort_order,id')}
     if private:result['hidden_count']=hidden_count
+    if after is not None:result['next_cursor']=cursor if audios and len(audios)==PAGE else None
     return result,lineage_rows,ranks,receipts
 
 
@@ -337,36 +340,35 @@ def playground_controls(row,run,attempt):
     return result
 
 
-# Review registration is not a prerequisite for historical research. Resolve the
-# identity from explicit assignments, source metadata, or an unambiguous run.
-# A genuinely unknown variant is kept in its own group, never guessed as v1.
-PLAYGROUND_IDENTITY="""WITH identities AS (
- SELECT g.id,g.audio_id,g.song_id internal_song,s.title ledger_title,
- CAST(coalesce(nullif(CASE WHEN t.song_key NOT LIKE 'local-%' THEN t.song_key END,''),
-  nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),''),
-  nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_id'),''),
-  nullif(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id'),''),
-  (SELECT CASE WHEN count(DISTINCT r.song_id)=1 THEN min(r.song_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=g.id),
-  (SELECT song_id FROM catalogue_songs WHERE song_id=g.song_id),t.song_key,'local-'||g.song_id) AS TEXT) song_key,
- CAST(coalesce(nullif(x.variant_key,''),
-  nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.variant_id'),''),
-  nullif(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.variant_id'),''),
-  (SELECT CASE WHEN count(DISTINCT r.variant_id)=1 THEN min(r.variant_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=g.id),'__unassigned__') AS TEXT) variant_key
- FROM generations g JOIN songs s ON s.id=g.song_id
- LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
- LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
- LEFT JOIN generation_metadata m ON m.generation_id=g.id
- LEFT JOIN gbr_catalogue_recording_assignments x ON x.generation_id=g.id
-)"""
+# Use exactly the same identity resolution as Library. Only actual playable
+# recordings are offered; historical rows remain in the research projection.
+from .identity_sql import joins
+from .recording_sources import SOURCE_ONLINE
+import time
 
+identity_join,identity_fields=joins()
+MEDIA_STATE="""CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_assets ca JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE ca.id=c.source_asset)
+ OR EXISTS(SELECT 1 FROM gbr_recording_archives ar JOIN gbr_cloud_objects co ON co.sha256=ar.object_sha256 WHERE ar.generation_id=g.id)
+ OR EXISTS(SELECT 1 FROM gbr_recording_opus op JOIN gbr_cloud_objects co ON co.sha256=op.object_sha256 WHERE op.generation_id=g.id)
+ OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset AND ca.sha256=cp.source_sha256 JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=c.source_sha256 AND cp.source_sha256<>'' AND cp.manifest_key<>'') THEN 'cloud'
+ WHEN EXISTS(SELECT 1 FROM gbr_recording_sources z JOIN gbr_source_workers w USING(device_id) JOIN gbr_cloud_devices d ON d.id=z.device_id WHERE z.generation_id=g.id AND w.last_seen>? AND d.revoked=0) THEN 'local'
+ ELSE 'unavailable' END"""
+PLAYGROUND_IDENTITY=f"""WITH identities AS (
+ SELECT g.id,g.audio_id,s.title ledger_title,{identity_fields['song_key']} song_key,
+ coalesce({identity_fields['variant_key']},'__unassigned__') variant_key,{MEDIA_STATE} media_state
+ FROM generations g JOIN songs s ON s.id=g.song_id
+ JOIN gbr_cloud_projects c ON c.generation_id=g.id
+ LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
+ LEFT JOIN generation_metadata m ON m.generation_id=g.id
+ {identity_join}
+)"""
 
 async def playground_catalogue_rows(s):
     return await s.db.all(PLAYGROUND_IDENTITY+""", groups AS (
       SELECT song_key,variant_key,max(ledger_title) ledger_title,count(*) recording_count
-      FROM identities GROUP BY song_key,variant_key
+      FROM identities WHERE media_state<>'unavailable' GROUP BY song_key,variant_key
     ), choices AS (
-      SELECT song_id song_key,variant_id variant_key FROM catalogue_variants
-      UNION SELECT song_key,variant_key FROM groups
+      SELECT song_key,variant_key FROM groups
     )
     SELECT k.song_key song_id,k.variant_key variant_id,coalesce(cs.title,g.ledger_title,k.song_key) title,
       CASE WHEN k.variant_key='__unassigned__' THEN 'Unassigned variant'
@@ -375,7 +377,7 @@ async def playground_catalogue_rows(s):
     FROM choices k LEFT JOIN groups g USING(song_key,variant_key)
     LEFT JOIN catalogue_songs cs ON cs.song_id=k.song_key
     LEFT JOIN catalogue_variants cv ON cv.song_id=k.song_key AND cv.variant_id=k.variant_key
-    ORDER BY title,variant_id""")
+    ORDER BY title,variant_id""",(time.time()-SOURCE_ONLINE,))
 
 
 async def playground_recordings(s,song,variant,cursor):
@@ -388,19 +390,18 @@ async def playground_recordings(s,song,variant,cursor):
         {fields['caption_id']} caption_id,
         coalesce((SELECT manifest_key FROM gbr_recording_opus WHERE generation_id=g.id),
           (SELECT manifest_key FROM gbr_recording_archives WHERE generation_id=g.id)) archive_manifest,
-        CASE WHEN coalesce(c.source_asset,'')<>'' OR EXISTS(SELECT 1 FROM gbr_recording_archives z WHERE z.generation_id=g.id)
-          OR EXISTS(SELECT 1 FROM gbr_recording_opus z WHERE z.generation_id=g.id)
-          OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset AND ca.sha256=cp.source_sha256 JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=c.source_sha256 AND cp.source_sha256<>'' AND cp.source_asset<>'') THEN 'cloud'
-          WHEN EXISTS(SELECT 1 FROM gbr_recording_sources z WHERE z.generation_id=g.id) THEN 'local'
-          ELSE 'unavailable' END media_state
+        i.media_state,
+        {fields['caption_version']} caption_version,
+        coalesce(nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style'),''),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),s.genre) recording_style,
+        coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster'),s.cluster) recording_root
         FROM identities i JOIN generations g ON g.id=i.id
         JOIN audio a ON a.id=g.audio_id JOIN songs s ON s.id=g.song_id
         LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
         LEFT JOIN generation_metadata m ON m.generation_id=g.id
         LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
         {sql}
-        WHERE i.song_key=? AND i.variant_key=? AND i.id>?
-        ORDER BY i.id LIMIT ?""",(song,variant,cursor,PLAYGROUND_PAGE))
+        WHERE i.song_key=? AND i.variant_key=? AND i.id>? AND i.media_state<>'unavailable'
+        ORDER BY i.id LIMIT ?""",(time.time()-SOURCE_ONLINE,song,variant,cursor,PLAYGROUND_PAGE))
     if not rows:
         if not cursor and not await s.one('SELECT 1 FROM catalogue_variants WHERE song_id=? AND variant_id=?',(song,variant)):
             raise HTTPException(404,'Choose an existing song and variant')
@@ -463,7 +464,7 @@ async def playground_recordings(s,song,variant,cursor):
             if legacy is not None:elapsed,basis=legacy,'Legacy recorded duration'
         result.append({'id':row['id'],'generated_at':row['generated_at'],'duration':row['audio_duration'],
             'media_state':row['media_state'],'generation_seconds':elapsed,'timing_basis':basis,
-            'root':row['caption_root'] or row['cluster'],'caption':row['caption_style'] or row['genre'],'caption_id':row['caption_id'],
+            'root':row['caption_root'] or row['recording_root'],'caption':row['caption_style'] or row['recording_style'],'caption_id':row['caption_id'],'caption_variant':row['caption_version'],
             'parameters':playground_controls(row,run,attempt),
             'gpu':attempt.get('gpu_name') or obj(meta.get('hardware')).get('gpu_name') or hardware.get('gpu_name') or (row['hardware'] if not hardware else None),
             'review_count':review.get('review_count',0),'ratings':{k:review.get(k) for k in METRICS},
@@ -498,9 +499,17 @@ def router(studio,body):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await playground_analysis(studio(request),gid)
     @routes.get('')
-    async def research(request:Request):
+    async def research(request:Request,cursor:str|None=None):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
-        s=studio(request);payload,_,_,_=await project(s,private=True)
+        s=studio(request);payload,_,_,_=await project(s,private=True,after=cursor)
+        if cursor in (None,''):
+            payload['inventory']=await s.one("""SELECT
+                (SELECT count(*) FROM generations) generations,
+                (SELECT count(*) FROM audio) audio_identities,
+                (SELECT count(DISTINCT generation_id) FROM gbr_cloud_projects c WHERE c.source_asset<>'' OR EXISTS(SELECT 1 FROM gbr_recording_archives a WHERE a.generation_id=c.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus o WHERE o.generation_id=c.generation_id)) cloud_recordings,
+                (SELECT count(DISTINCT generation_id) FROM gbr_recording_sources) registered_local_recordings,
+                (SELECT count(*) FROM media_files) indexed_file_records,
+                (SELECT count(*) FROM generations g WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_projects c WHERE c.generation_id=g.id AND c.source_asset<>'') AND NOT EXISTS(SELECT 1 FROM gbr_recording_archives a WHERE a.generation_id=g.id) AND NOT EXISTS(SELECT 1 FROM gbr_recording_opus o WHERE o.generation_id=g.id) AND NOT EXISTS(SELECT 1 FROM gbr_recording_sources r WHERE r.generation_id=g.id)) no_direct_media_registration""")
         payload['runs']=await s.db.all('SELECT status,count(*) count FROM generation_runs GROUP BY status')
         raw,_=await s.public.read_version(POINTER,MAX_JSON) if s.public else (None,None)
         snapshot=obj(raw.decode() if raw else None)

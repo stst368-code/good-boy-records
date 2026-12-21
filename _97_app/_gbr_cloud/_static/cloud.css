@@ -404,3 +404,5 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .exception-import-controls button{grid-column:1/-1}
 .exception-source-grid input,.exception-source-grid select{width:100%;min-width:0;margin:3px 0}
 @media(max-width:800px){.exception-row{grid-template-columns:auto 1fr 1fr}.exception-source-grid{grid-template-columns:1fr}}
+
+.pg-results{display:block;max-height:300px}.pg-candidate-group{display:grid;grid-template-columns:minmax(150px,22%) minmax(0,1fr);gap:8px;padding:5px;border-bottom:1px solid #34444f;align-items:start}.pg-candidate-group>strong{padding:8px}.pg-candidate-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px}.pg-candidate{min-height:48px;padding:7px}

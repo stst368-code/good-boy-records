@@ -110,7 +110,7 @@ export function initCloudReview({send,api}){
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.style||take.cluster||'Recording';
    const stamp=document.createElement('p');
    stamp.textContent=[take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
-     take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.rejected?'Rejected':take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
+     take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);groups.get(take.song_key+'|'+take.variant_key).lastChild.append(row);
   });
@@ -136,7 +136,7 @@ export function initCloudReview({send,api}){
   q('reviewHandle').hidden=true;
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
-  q('skip').hidden=q('bookmarkFlag').hidden=q('rejectFlag').hidden=!can('review');
+  q('skip').hidden=q('bookmarkFlag').hidden=!can('review');q('rejectFlag').hidden=true;
   q('skip').textContent=take.skipped?'Return to queue':'Skip';
   q('bookmarkFlag').setAttribute('aria-pressed',String(Boolean(take.bookmarked)));
   q('rejectFlag').setAttribute('aria-pressed',String(Boolean(take.rejected)));
@@ -240,7 +240,7 @@ export function initCloudReview({send,api}){
   status.textContent='Review saved.';
  }
  q('submitReview').onclick=action(()=>save(false));
- for(const [id,field,movesQueue] of [['bookmarkFlag','bookmarked',false],['rejectFlag','rejected',true],['skip','skipped',true]]){
+ for(const [id,field,movesQueue] of [['bookmarkFlag','bookmarked',false],['skip','skipped',true]]){
   q(id).onclick=action(async()=>{
    const take=selected;
    const changed=await send(takePath(take,'queue'),{field,enabled:!take[field]});

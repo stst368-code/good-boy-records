@@ -45,7 +45,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
       <details id="captionComponents" class="generation-panel" open><summary>Component library</summary></details>
       <div><p id="cdCompatibility" role="status"></p><div id="captionSections" class="cd-flow"></div></div>
       <aside id="cdPreview" class="generation-panel cd-preview">
-        <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output><button id="cdImport">Paste / Import</button></div><div class="cd-actions"><button id="cdUndoImport" hidden>Undo import</button><button id="cdOriginalImport" hidden>View original pasted caption</button></div>
+        <div class="writing-heading"><h3>Live caption</h3><output id="cdCount"></output><output id="cdAffinity" title="Official positive vocabulary and component co-occurrence (not predicted quality)"></output><button id="cdImport">Paste / Import</button></div><div class="cd-actions"><button id="cdUndoImport" hidden>Undo import</button><button id="cdOriginalImport" hidden>View original pasted caption</button></div>
         <div id="cdRevision" hidden>
           <label>Version<select id="captionLibraryRevision"></select></label>
           <details><summary>Version note</summary><textarea aria-label="Version note" id="captionLibraryNote" rows="3" maxlength="2000"></textarea><button id="captionNoteSave">Save note</button><div id="captionDesktopNotes" hidden></div></details>
@@ -96,7 +96,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     const text=full.value;
     $('cdRecover').hidden=valid||pending||!opened||!text.trim();
     $('cdCount').textContent=(text.match(/\S+/g)||[]).length+' words';
-    const manual=rendered!==null&&text!==rendered;
+    const manual=rendered!==null&&text!==rendered;$('cdAffinity').hidden=manual;
     useRender.hidden=!manual&&conflict.hidden;
     save.disabled=revise.disabled=busy||!valid||pending||!conflict.hidden||!text.trim();
     revise.hidden=!opened||official;
@@ -187,7 +187,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         if(merged===null||!conflict.hidden){
           conflict.hidden=false;conflict.querySelector('textarea').value=next;
         }else if(merged!==full.value)full.value=merged;
-        rendered=next;valid=true;showContext(data.context);
+        rendered=next;valid=true;showContext(data.context);$('cdAffinity').textContent=data.sample_affinity?'Sample affinity '+data.sample_affinity.score+'/100':'';
       }catch(e){
         if(id!==previewId)return;
         valid=false;state.textContent=readable(e.message);

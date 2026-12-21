@@ -274,3 +274,33 @@ if __name__ == '__main__':
     args = parser.parse_args()
     for result in export(args.references, args.output):
         print(result['root'], result['indexed'], result['review'])
+
+
+def sample_affinity(folder, root, caption):
+    """Descriptive vocabulary/co-occurrence score, not a quality prediction.
+
+    Each recognized positive component receives official support; each pair
+    receives the overlap coefficient (co-occurrences / rarer component count).
+    Unseen recognized terms and unseen pairs score zero. Arbitrary prose is
+    outside the fixed vocabulary, not treated as a negative match.
+    """
+    try:
+        data=library(folder,root,'official')
+    except ValueError:
+        return None
+    templates=data['templates']
+    if not templates:return None
+    evidence={(v['kind'],normal(v['label'])):{t for t,_,_ in v['evidence']} for v in data['components'].values()}
+    selected=set()
+    for field,value in split_caption(caption).items():
+        for sentence in SENTENCE.split(value):
+            selected.update((kind,normal(label)) for kind,label,suspect in terms(field,sentence) if not suspect)
+    if not selected:return None
+    sets=[evidence.get(k,set()) for k in sorted(selected)]
+    support=sum(bool(v) for v in sets)/len(sets)
+    pairs=[len(left&right)/min(len(left),len(right)) if left and right else 0 for i,left in enumerate(sets) for right in sets[i+1:]]
+    coherence=sum(pairs)/len(pairs) if pairs else None
+    score=100*(support if coherence is None else (support+coherence)/2)
+    corpus=sha256(json.dumps(sorted((k,v['revision']) for k,v in templates.items())).encode()).hexdigest()
+    return {'score':round(score,2),'coverage':round(100*support,2),'cooccurrence':round(100*coherence,2) if coherence is not None else None,
+            'components':len(sets),'matched':sum(bool(v) for v in sets),'samples':len(templates),'algorithm':'official-affinity-v1','corpus':corpus}

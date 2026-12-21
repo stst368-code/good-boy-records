@@ -172,6 +172,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(refreshing)return;const view=version;refreshing=true;
   try{
    const value=await send(url+'/batches');if(view!==version)return;
+   maxSubmission=value.max_submission??500;updatePlan();
    q('hostedWorkers').textContent=value.online?value.online+' generation workers online':'No generation workers online · queued takes will wait';
    options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu])]);
    for(const [field,inventoryKey] of [['sampler','samplers'],['scheduler','schedulers']]){
@@ -195,13 +196,14 @@ export function initHostedGeneration({send,toast=()=>{}}){
   };
  }
  const numeric={duration:[false,false],sampler_steps:[true,false],encoder_cfg:[false,false],top_k:[true,false],sampler_cfg:[false,false],encoder_seed:[true,true],sampler_seed:[true,true]};
- function parameterCombos(values,max=500){
+ let maxSubmission=500;
+ function parameterCombos(values,max=maxSubmission){
   let combos=[{}];
   for(const key of [...Object.keys(numeric),'sampler','scheduler','dit','text_encoder','model','vae']){
    if(!values[key]?.trim())continue;
    const vals=numeric[key]?expression(values[key],...numeric[key]).values:values[key].split(',').map(v=>v.trim());
    if(!vals.length||vals.some(v=>!v))throw Error('Enter explicit '+key+' values or leave blank');
-   if(combos.length*vals.length>max)throw Error('Choose no more than 500 takes per submission');
+   if(combos.length*vals.length>max)throw Error('Choose no more than '+maxSubmission+' takes per submission');
    combos=combos.flatMap(c=>vals.map(v=>({...c,[key]:v})));
   }return combos;
  }
@@ -216,7 +218,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   return sample(groups,roots).flatMap(group=>sample(group,per));
  }
  function updatePlan(){
-  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*(values.caption_mode==='random'?luckyChoices(values,[...selectedCaptions].map(id=>({id}))).length:Math.max(1,selectedCaptions.size+Number(!!recordedCaption())))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=n+' takes'+(n>500?' · maximum 500':'');}
+  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*(values.caption_mode==='random'?luckyChoices(values,[...selectedCaptions].map(id=>({id}))).length:Math.max(1,selectedCaptions.size+Number(!!recordedCaption())))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=values.caption_mode==='untested'?n+' candidate combinations · tested pairs skipped':n+' takes'+(n>maxSubmission?' · maximum '+maxSubmission:'');}
   catch{q('hostedPlanCount').textContent='Check parameters';}
  }
  queue.addEventListener('input',updatePlan);
@@ -235,8 +237,15 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(order==='album')chosen.sort((a,b)=>titleCompare(a.album_name||'',b.album_name||'')||(Number(a.album_position)||Infinity)-(Number(b.album_position)||Infinity)||titleOrder(a,b));
   const captionChoices=recordedCaption()?[{recording:recorded.generation_id}]:selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
   if(order==='caption')captionChoices.sort((a,b)=>titleCompare(a?.id||'',b?.id||''));
+  if(values.caption_mode==='untested'){
+   if(!selectedCaptions.size||recordedCaption()||recorded&&q('hostedRecordedLyrics').checked)throw Error('Select saved lyric and caption variants, not frozen remix sources');
+   if(combos.length!==1||repetitions!==1)throw Error('Untested pairs uses one generation per pair. Choose a single set of parameters and one repetition.');
+   if(!confirm('Continuously test only unseen pairs from '+chosen.length+' lyric variants and '+captionChoices.length+' caption variants? Stop the plan at any time in Job scheduler.'))return;
+   const result=await send(url+'/pair-plans',{id:crypto.randomUUID().replaceAll('-',''),inputs:chosen.map(r=>({id:r.id,revision:r.revision})),captions:captionChoices,parameters:combos[0]});
+   message.textContent='Untested-pair plan created · '+(result.candidates??'')+' candidate pairs. Manage it in Job scheduler.';return;
+  }
   const perTrack=values.caption_mode==='random'?luckyChoices(values,captionChoices).length:captionChoices.length;
-  if(chosen.length*combos.length*perTrack*repetitions>500)throw Error('Choose no more than 500 takes per submission');
+  if(chosen.length*combos.length*perTrack*repetitions>maxSubmission)throw Error('Choose no more than '+maxSubmission+' takes per submission');
   const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{}),
    ...(recorded&&q('hostedRecordedLyrics').checked&&String(input.song_key)===String(recorded.song_key)&&String(input.variant_key)===String(recorded.variant_key)?{lyrics_recording:recorded.generation_id}:{})});
   const signature=JSON.stringify([values,chosen.map(r=>[r.id,r.revision]),captionChoices,recorded?.generation_id,q('hostedRecordedLyrics').checked]);
@@ -244,7 +253,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(order==='caption'&&pending?.signature!==signature)payloads.sort((a,b)=>titleCompare(a.caption_selection?.id||'',b.caption_selection?.id||''));
   const total=payloads.reduce((n,p)=>n+p.repetitions,0);
   if(recorded){const blanks=(recorded.missing||[]).filter(k=>!values[k]?.trim());if(blanks.length&&!confirm('Original values are unavailable for '+blanks.join(', ')+'. Use automatic worker checkpoint selection or saved defaults for these fields?'))return;}
-  if(total>500)throw Error('Choose no more than 500 takes per submission');
+  if(total>maxSubmission)throw Error('Choose no more than '+maxSubmission+' takes per submission');
 
   if(pending?.signature!==signature){
    if(order==='shuffle'){

@@ -91,11 +91,6 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                         url='/api/local-media/opus/'+gid
                         if compress:
                             status=client.request(url)
-                            if not status['eligible'] and not status['archived']:
-                                decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
-                                if decision:
-                                    client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
-                                    status=client.request(url)
                             compress=status['eligible'] and not status['archived']
                         else:
                             status={}
@@ -106,7 +101,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                                 from _gbr_preparation.waveform import source_waveform
                                 if client.request(wave_url,source_waveform(file,checksum)).get('updated'):result['waveforms_backfilled']+=1
                             continue
-                        if status.get('rejected_unprotected') and not compress:
+                        if status.get('reference_unprotected',status.get('rejected_unprotected')) and not compress:
                             # Wait for a verified rejection date rather than
                             # uploading a lossless original during the grace period.
                             result['deferred_rejects']+=1
@@ -123,7 +118,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                             result['archived']+=1
                         elif compress:
                             result['deferred_rejects']+=1
-                            result['errors'].append({'generation_id':gid,'error':'Verified rejection but original generation YAML is missing; original not uploaded'})
+                            result['errors'].append({'generation_id':gid,'error':'Fully reviewed reference but original generation YAML is missing; original not uploaded'})
                             continue
                         else:
                             uploaded=client.upload(file)
@@ -136,11 +131,6 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                         continue
                     url='/api/local-media/'+('opus/' if opus else 'archive/')+gid
                     status=client.request(url)
-                    if opus and not status['eligible'] and not status['archived']:
-                        decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
-                        if decision:
-                            client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
-                            status=client.request(url)
                     if status['archived']:
                         result['archived']+=1
                         continue

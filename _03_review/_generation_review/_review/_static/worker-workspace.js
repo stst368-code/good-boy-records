@@ -58,7 +58,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const refreshButton=button('Refresh jobs',()=>refresh());toolbar.append(filter,refreshButton);
  const search=element('input');search.type='search';search.placeholder='Search jobs';search.setAttribute('aria-label','Search jobs');
  const stateFilter=element('select');stateFilter.setAttribute('aria-label','Job status');
- stateFilter.append(new Option('Active + recent outcomes',''),new Option('Active only','active'),new Option('Running','running'),new Option('Waiting','waiting'),new Option('Failed','failed'),new Option('Completed','succeeded'),new Option('Cancelled','cancelled'));
+ stateFilter.append(new Option('Active + recent outcomes',''),new Option('Active only','active'),new Option('Historical outcomes','history'),new Option('Running','running'),new Option('Waiting','waiting'),new Option('Failed','failed'),new Option('Completed','succeeded'),new Option('Cancelled','cancelled'));
  toolbar.append(search,stateFilter);
  const targets=element('div');targets.className='worker-drop-targets';
  const list=element('div');list.className='worker-workspace-scroll';list.tabIndex=0;
@@ -215,7 +215,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   if(chosen&&!workers.some(w=>w.key===chosen))chosen='';
   filter.replaceChildren(new Option('All workers',''),...workers.map(w=>new Option(w.name,w.key)));filter.value=chosen;
   const visible=jobs.filter(job=>(!chosen||job.workerKey===chosen||(!job.workerKey&&job.options.some(o=>workerKey(job.source,o.id)===chosen)))&&
-   (!stateFilter.value||(stateFilter.value==='active'? !terminal(job.status):stateFilter.value==='running'?running(job.status):stateFilter.value==='waiting'?waiting(job.status):job.status===stateFilter.value))&&
+   (!stateFilter.value||(stateFilter.value==='active'? !terminal(job.status):stateFilter.value==='history'?terminal(job.status):stateFilter.value==='running'?running(job.status):stateFilter.value==='waiting'?waiting(job.status):job.status===stateFilter.value))&&
    (!search.value||[job.title,jobLabel(job.kind),job.status,job.id,job.batch_id,job.cluster,job.style,job.error].join(' ').toLowerCase().includes(search.value.toLowerCase())));
   const counts=['waiting','running','failed','succeeded','cancelled'].map(status=>jobs.filter(j=>status==='waiting'?waiting(j.status):status==='running'?running(j.status):j.status===status).length);
   freshness.textContent=(staleSources.length?'Queue refresh failed — showing last confirmed data where available; affected actions disabled. ':'')+counts[0]+' waiting · '+counts[1]+' running · '+counts[2]+' failed · '+counts[3]+' completed · '+counts[4]+' cancelled'+(historyLimit?' (latest '+historyLimit+' finished generations max)':'')+' · '+visible.length+' shown';

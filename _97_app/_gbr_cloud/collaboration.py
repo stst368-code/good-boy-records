@@ -18,8 +18,7 @@ from .review_ledger import FULL_RATING_SQL, SCORES, bookmark_statements, require
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
 LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
-REVIEW_VISIBLE = """(t.shared=1 OR NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed
-    WHERE dismissed.audio_id=g.audio_id))"""
+REVIEW_VISIBLE = """(EXISTS(SELECT 1 FROM gbr_cloud_projects media_c WHERE media_c.generation_id=g.id AND (media_c.source_asset<>'' OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=media_c.source_sha256 AND cp.source_sha256<>''))) OR EXISTS(SELECT 1 FROM gbr_recording_sources source WHERE source.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_archives ar WHERE ar.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_opus op WHERE op.generation_id=g.id)) AND (t.shared=1 OR NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed WHERE dismissed.audio_id=g.audio_id))"""
 R2_SOURCE_COPY = """gbr_cloud_projects copy
     JOIN gbr_cloud_assets asset ON asset.id=copy.source_asset AND asset.sha256=copy.source_sha256
     JOIN gbr_cloud_objects object ON object.sha256=asset.sha256
@@ -354,7 +353,7 @@ def router(studio,body,media):
         s=studio(request);profile=member(request,'review');await shared_take(s,profile,gid)
         value=await body(request,2048)
         field=value.get('field');enabled=value.get('enabled')
-        if field not in ('bookmarked','skipped','rejected') or type(enabled) is not bool:
+        if field not in ('bookmarked','skipped') or type(enabled) is not bool:
             raise ValueError('Choose a review queue action')
         extra=bookmark_statements(gid,profile,enabled) if field=='bookmarked' else []
         if field=='rejected' and enabled and allowed(profile,'publish'):extra.append(('DELETE FROM gbr_cloud_pending_publish WHERE generation_id=?',(gid,)))
@@ -420,11 +419,11 @@ def router(studio,body,media):
     async def library_status(gid:str,request:Request):
         profile=curator(request);s=studio(request);await shared_take(s,profile,gid)
         value=await body(request,4096);choice=value.get('status')
-        if choice not in ('reject','approved','published'):raise ValueError('Choose Reject, Approved or Published')
+        if choice not in ('unflagged','approved','published'):raise ValueError('Choose Unflagged, Approved or Published')
         expected=value.get('expected')
         if not isinstance(expected,dict):raise ValueError('Supply the displayed recording status')
-        target='not_selected' if choice=='reject' else 'published' if choice=='published' and expected.get('publication_status')=='published' else 'selected'
-        return await change_library(s,gid,profile['username'],expected,target,choice=='reject',action=uuid.uuid4().hex)
+        target='not_selected' if choice=='unflagged' else 'published' if choice=='published' and expected.get('publication_status')=='published' else 'selected'
+        return await change_library(s,gid,profile['username'],expected,target,False,action=uuid.uuid4().hex)
 
     @routes.post('/library/undo/{identifier}')
     async def undo_library(identifier:str,request:Request):

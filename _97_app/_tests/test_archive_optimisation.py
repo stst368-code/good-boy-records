@@ -27,7 +27,8 @@ def test_cloud_archive_preserves_metadata_and_checks_protection(tmp_path,media):
         with owner,host,second:
             assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
             run(core.db.batch([("INSERT INTO gbr_cloud_review_takes VALUES('generation','1',0,'2025-01-01')",()),
-                ("UPDATE publishing_selection SET status='rejected',updated_at='2025-01-01' WHERE generation_id='generation'",())]))
+                ("INSERT INTO gbr_cloud_take_reviews VALUES('generation','simon',?,1,'2025-01-01')",('{\"audio_quality\":5,\"composition\":5,\"consistency\":5,\"realism\":5}',)),
+                ("UPDATE publishing_selection SET status='not_selected',updated_at='2025-01-01' WHERE generation_id='generation'",())]))
             run(schedule(core,midnight=True))
             job=host.post('/api/archive-optimisation/claim',json={}).json()['task']
             assert job['generation_id']=='generation'
@@ -63,7 +64,7 @@ def test_local_opus_archive_never_uploads_original(cloud,media):
         register(host,take);gid=take['generation_id']
         url='/api/local-media/opus/'+gid
         assert not host.get(url).json()['eligible']
-        run(core.db.batch([("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES(?,'rejected','2025-01-01')",(gid,))]))
+        run(core.db.batch([("INSERT INTO gbr_cloud_take_reviews VALUES(?,'simon',?,1,'2025-01-01')",(gid,'{\"audio_quality\":5,\"composition\":5,\"consistency\":5,\"realism\":5}'))]))
         assert host.get(url).json()['eligible']
         digest=sha(opus)
         assert host.put('/api/cloud/objects/'+digest,content=opus,headers={'Content-Type':'audio/ogg'}).status_code==200
@@ -85,7 +86,8 @@ def test_legacy_review_date_allows_local_conversion_without_publish_row(cloud):
         score=dict.fromkeys(('audio_quality','composition','consistency','realism'),2)
         assert owner.post('/api/collaboration/takes/'+gid+'/review',json=score).status_code==200
         run(core.db.batch([("UPDATE reviews SET flags_json='{\"rejected\":true}',created_at='2025-01-01' WHERE generation_id=?",(gid,)),
-                           ("DELETE FROM publishing_selection WHERE generation_id=?",(gid,))]))
+                           ("UPDATE gbr_cloud_take_reviews SET updated_at='2025-01-01' WHERE generation_id=?",(gid,)),
+                               ("DELETE FROM publishing_selection WHERE generation_id=?",(gid,))]))
         status=host.get('/api/local-media/opus/'+gid).json()
         assert status['eligible'] and status['rejected_unprotected']
 
@@ -110,3 +112,20 @@ def test_unused_alignment_stems_are_retired_but_timing_and_bookmarks_survive(clo
         assert run(cleanup_alignment_stems(core))==2
         assert 'stem_vocals' not in core.bucket.files and 'stem_accompaniment' not in core.bucket.files
         assert 'lyric_alignment' in core.bucket.files
+
+
+def test_reference_policy_requires_complete_old_review_and_preserves_flags(cloud):
+    core,_=cloud;owner,host,_=make_clients(core)
+    with owner,host:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        take={**laptop_take('reference-policy'),'mime':'audio/flac','original_filename':'track.flac'}
+        register(host,take);gid=take['generation_id'];url='/api/local-media/opus/'+gid
+        assert not host.get(url).json()['reference_unprotected']
+        path='/api/collaboration/takes/'+gid
+        assert owner.post(path+'/review',json=dict.fromkeys(('audio_quality','composition','consistency','realism'),5)).is_success
+        assert host.get(url).json()['reference_unprotected'] and not host.get(url).json()['eligible']
+        run(core.db.batch([("UPDATE reviews SET created_at='2025-01-01' WHERE generation_id=?",(gid,)),
+            ("UPDATE gbr_cloud_take_reviews SET updated_at='2025-01-01' WHERE generation_id=?",(gid,))]))
+        assert host.get(url).json()['eligible']
+        assert owner.post(path+'/queue',json={'field':'bookmarked','enabled':True}).is_success
+        assert not host.get(url).json()['eligible']

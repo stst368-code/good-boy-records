@@ -118,13 +118,14 @@ def test_playground_scope_and_seed_precision(cloud):
         assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
         catalogue=owner.get('/api/research/playground/catalogue')
         assert catalogue.is_success,catalogue.text
-        assert {v['variant_id'] for v in catalogue.json()['variants'] if v['song_id']=='play-song'}=={'1','2'}
+        assert {v['variant_id'] for v in catalogue.json()['variants'] if v['song_id']=='play-song'}=={'1'}
         response=owner.get(path,params={'song':'play-song','variant':'1'})
         assert response.is_success,response.text
         rows=response.json()['recordings']
         assert len(rows)==1 and rows[0]['id']=='generation'
         assert rows[0]['parameters']['sampler_seed']=='18446744073709551615'
         assert rows[0]['parameters']['sampler_steps']==35
+        assert owner.get('/api/research?cursor=').is_success
         assert rows[0]['parameters']['encoder_seed'] is None
         assert rows[0]['rating'] is None
         assert owner.get(path,params={'song':'play-song','variant':'2'}).json()['recordings']==[]
@@ -148,13 +149,12 @@ def test_playground_reads_unindexed_legacy_records_and_reports_missing_media(clo
     with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
         assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
         groups=owner.get('/api/research/playground/catalogue').json()['variants']
-        assert next(r for r in groups if r['song_id']=='legacy-song')['recording_count']==2
+        assert next(r for r in groups if r['song_id']=='legacy-song')['recording_count']==1
         rows=owner.get('/api/research/playground/recordings',params={'song':'legacy-song','variant':'2'}).json()['recordings']
         by_id={r['id']:r for r in rows}
         assert by_id['generation']['generation_seconds']==187.5
         assert by_id['generation']['media_state']=='cloud'
-        assert by_id['ledger-only']['media_state']=='unavailable'
-        assert by_id['ledger-only']['generation_seconds'] is None
+        assert 'ledger-only' not in by_id
         assert owner.get('/api/collaboration/takes/generation/audio').is_success
         assert owner.get('/api/collaboration/takes/generation/waveform').json()['peaks']
         assert not run(core.one("SELECT 1 FROM gbr_cloud_review_takes WHERE generation_id='generation'"))
