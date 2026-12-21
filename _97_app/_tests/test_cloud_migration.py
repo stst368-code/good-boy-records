@@ -513,6 +513,9 @@ def test_cloud_writing_revisions_and_independent_caption(cloud):
         job=pod.post('/api/cloud-generation/claim',json={'gpu':'QA GPU','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).json()['job']
         assert job['metadata']['caption']==original['caption']
         assert job['metadata']['lyrics']=='New lyrics'
+        assert job['metadata']['caption_template_id']==caption_id
+        assert 'caption_template_id: '+json.dumps(caption_id) in job['yaml']
+        assert run(core.one('SELECT caption_id FROM gbr_catalogue_run_captions WHERE run_id=?',(job['run_id'],)))=={'caption_id':caption_id}
 
 
 def test_dedicated_runpod_credentials_are_scoped(cloud):
@@ -789,3 +792,19 @@ def test_untested_pair_plan_is_persistent_and_fenced(cloud):
         assert plan['skipped']==1 and plan['active']==1
         assert owner.post('/api/cloud-generation/pair-plans/'+pid+'/cancel',json={}).is_success
         assert owner.get('/api/cloud-generation/pair-plans').json()['plans'][0]['state']=='cancelled'
+
+def test_repair_recent_caption_link_uses_exact_catalogue_text(cloud,monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/'_01_writing'))
+    from _gbr_cloud.catalogue_management import caption_index,repair_caption_links
+    from _gbr_cloud.hosted_writing import stored,document
+    core,_=cloud
+    state,_=run(stored(core))
+    catalogue,index=caption_index(state)
+    identifier=next(iter(next(v for v in index.values() if len(v)==1)))
+    caption=document(state,identifier)['caption']
+    # The original file metadata was saved without a caption ID.
+    run(core.db.batch([("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status) VALUES(?,?,'{}','valid')",('generation',json.dumps({'caption':caption}))) ]))
+    report=run(repair_caption_links(core))
+    assert report['checked']==1 and report['linked']==1
+    assert run(core.one("SELECT caption_id FROM gbr_catalogue_recordings WHERE generation_id='generation'"))=={'caption_id':identifier}
+    assert run(core.one("SELECT parsed_json FROM generation_metadata WHERE generation_id='generation'"))=={'parsed_json':json.dumps({'caption':caption})}

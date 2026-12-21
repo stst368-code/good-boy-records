@@ -2,6 +2,8 @@
 import base64
 from contextlib import closing
 import json
+import sys
+import time
 from pathlib import Path
 
 from .codec import canonical, pack, sha
@@ -68,7 +70,7 @@ async def compare(studio,table,rows,apply,probe=False):
     if not keys:raise ValueError('This ledger table has no stable primary key')
     where=' AND '.join(quote(k)+' IS ?' for k in keys)
     skip=LOCAL_FIELDS.get(table,{})
-    results=[]
+    results=[];prepared=[]
     for row in rows:
         if not isinstance(row,dict):raise ValueError('Invalid ledger record')
         if probe:
@@ -86,13 +88,30 @@ async def compare(studio,table,rows,apply,probe=False):
             values={k:decoded(v) for k,v in row.items()}
             identity=[values[k] for k in keys]
             checksum=fingerprint(values,skip)
+        prepared.append((values,identity,checksum))
+    # Compare in bounded SQL batches rather than two D1 round trips per record.
+    selected=list(dict.fromkeys(k for values,_,_ in prepared for k in values))
+    current_by_index={};refs_by_id={}
+    chunk_size=min(24,80//(len(keys)+1))
+    for start in range(0,len(prepared),chunk_size):
+        chunk=prepared[start:start+chunk_size]
+        names=['ordinal',*['k'+str(i) for i in range(len(keys))]]
+        params=[v for i,(_,identity,_) in enumerate(chunk,start) for v in (i,*identity)]
+        placeholders=','.join('('+','.join('?' for _ in names)+')' for _ in chunk)
+        match=' AND '.join('t.'+quote(k)+' IS q.k'+str(i) for i,k in enumerate(keys))
+        fields=','.join('t.'+quote(k) for k in selected)
+        found=await studio.db.all('WITH q('+','.join(names)+') AS (VALUES '+placeholders+') SELECT q.ordinal AS __gbr_index,t.rowid AS __gbr_rowid,'+fields+' FROM q JOIN '+quote(table)+' t ON '+match,params)
+        for current in found:current_by_index[current.pop('__gbr_index')]=current
+        ids=list({current['__gbr_rowid'] for current in found})
+        if ids:
+            for ref in await studio.db.all('SELECT row_id,column_name,reference_json FROM _gbr_payload_refs WHERE table_name=? AND row_id IN (SELECT value FROM json_each(?))',(table,canonical(ids))):
+                refs_by_id.setdefault(ref['row_id'],{})[ref['column_name']]=json.loads(ref['reference_json'])
+    for index,(values,identity,checksum) in enumerate(prepared):
         field_sql=','.join(map(quote,values))
-        current=await studio.one('SELECT rowid AS __gbr_rowid,'+field_sql+' FROM '+quote(table)+' WHERE '+where,identity)
+        current=current_by_index.get(index)
         if current is not None:
-            rid=current.pop('__gbr_rowid')
-            refs={r['column_name']:json.loads(r['reference_json']) for r in await studio.db.all(
-                'SELECT column_name,reference_json FROM _gbr_payload_refs WHERE table_name=? AND row_id=?',(table,rid))}
-            state='same' if checksum==fingerprint(current,skip,refs) else 'conflict'
+            refs=refs_by_id.get(current['__gbr_rowid'],{})
+            state='same' if checksum==fingerprint({k:current[k] for k in values},skip,refs) else 'conflict'
             results.append({'key':identity,'status':state})
             continue
         if not apply:
@@ -136,8 +155,8 @@ def router(studio,body):
     async def reconcile(request:Request):
         paired(request);value=await body(request)
         table=value.get('table');rows=value.get('rows')
-        if not isinstance(table,str) or table not in TABLES or not isinstance(rows,list) or not 1<=len(rows)<=24:
-            raise ValueError('Send up to 24 records from a supported history table')
+        if not isinstance(table,str) or table not in TABLES or not isinstance(rows,list) or not 1<=len(rows)<=(24 if value.get('apply') else 72):
+            raise ValueError('Send up to 72 comparison records or 24 import records from a supported history table')
         if type(value.get('apply',False)) is not bool or (value.get('apply') and value.get('probe')):
             raise ValueError('Specify a history comparison or an additive import')
         return await compare(studio(request),table,rows,value.get('apply',False),value.get('probe',False) is True)
@@ -145,20 +164,35 @@ def router(studio,body):
     return routes
 
 
-def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=False):
+def probe_request(client,route,payload):
+    for retry in range(4):
+        try:return client.request(route,payload)['rows']
+        except Exception as error:
+            if getattr(error,"status",None) not in (429,500,502,503,504):raise
+            if retry==1 and len(payload['rows'])>1:
+                # Resource-limit failures can be specific to this batch, not D1 as a whole.
+                mid=len(payload['rows'])//2
+                return probe_request(client,route,{**payload,'rows':payload['rows'][:mid]})+probe_request(client,route,{**payload,'rows':payload['rows'][mid:]})
+            if retry==3:raise
+            time.sleep(2**retry)
+
+
+def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=False,checkpoint=None):
     import sqlite3
     from _gbr_database.d1_export import table_order
     from _gbr_payloads import PayloadStore, restore_audit
 
     database=Path(database).resolve(strict=True)
     store=PayloadStore.for_database(database)
-    report={'applied':apply,'decisions_only':decisions_only,'tables':{},'conflicts':[]}
+    report={'applied':apply,'decisions_only':decisions_only,'complete':False,'tables':{},'conflicts':[]}
+    if checkpoint:checkpoint(report)
     with closing(sqlite3.connect(database.as_uri()+'?mode=ro',uri=True)) as conn:
         conn.row_factory=sqlite3.Row;conn.execute('BEGIN')
         for table in table_order(conn):
             if table not in (DECISION_TABLES if decisions_only else TABLES):continue
             counts=dict.fromkeys(['same','missing','imported','conflict'],0)
             report['tables'][table]=counts
+            print('Comparing '+table,file=sys.stderr,flush=True)
             query='SELECT * FROM '+quote(table)+' ORDER BY rowid'
             if limit is not None:query+=' LIMIT '+str(limit)
             rows=[];size=0
@@ -170,7 +204,14 @@ def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=F
                 probes=[{'key':[row[k] for k in keys],'columns':list(row),
                          'fingerprint':fingerprint({k:decoded(v) for k,v in row.items()},LOCAL_FIELDS.get(table,{}))}
                         for row in rows]
-                results=client.request(route,{'table':table,'rows':probes,'probe':True})['rows']
+                try:
+                    results=probe_request(client,route,{'table':table,'rows':probes,'probe':True})
+                    if len(results)!=len(probes) or any(r['key']!=p['key'] for r,p in zip(results,probes)):
+                        raise ValueError('Unexpected ledger comparison response')
+                except Exception as error:
+                    report['error']={'table':table,'first_key':probes[0]['key'],'message':str(error)}
+                    if checkpoint:checkpoint(report)
+                    raise
                 if apply:
                     positions=[i for i,row in enumerate(results) if row['status']=='missing']
                     if positions:
@@ -180,14 +221,17 @@ def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=F
                     counts[row['status']]+=1
                     if row['status']=='conflict' and (decisions_only or len(report['conflicts'])<100):
                         report['conflicts'].append({'table':table,**row})
+                if checkpoint:checkpoint(report)
 
             for row in conn.execute(query):
                 values={key:encoded(restore_audit(value,store)) for key,value in dict(row).items()}
                 length=len(canonical(values).encode())
-                if rows and (len(rows)>=24 or size+length>8*1024**2):
+                if rows and (len(rows)>=(24 if apply else 72) or size+length>8*1024**2):
                     flush();rows=[];size=0
                 rows.append(values);size+=length
             if rows:flush()
+    report['complete']=limit is None
+    if checkpoint:checkpoint(report)
     return report
 
 
@@ -202,17 +246,17 @@ def audit_decisions(client,database,preview):
 
     path=Path(database).resolve(strict=True)
     previous=json.loads(Path(preview).read_bytes())
-    if previous.get('applied') or not previous.get('decisions_only'):
+    if previous.get('applied') or not previous.get('decisions_only') or previous.get('complete') is False:
         raise ValueError('Use the original read-only decisions-only preview')
     result={'read_only':True,'publishing':[], 'missing_bookmarks':[], 'identity_differences':[]}
     route='/api/cloud/ledger/reconcile'
 
     def probes(table,records):
-        for start in range(0,len(records),24):
-            batch=records[start:start+24]
+        for start in range(0,len(records),72):
+            batch=records[start:start+72]
             payload=[{'key':identity,'columns':list(values),'fingerprint':fingerprint(values,{})}
                      for identity,values in batch]
-            replies=client.request(route,{'table':table,'rows':payload,'probe':True})['rows']
+            replies=probe_request(client,route,{'table':table,'rows':payload,'probe':True})
             if len(replies)!=len(batch) or any(r['key']!=identity for r,(identity,_) in zip(replies,batch)):
                 raise ValueError('Unexpected ledger comparison response')
             for (identity,values),reply in zip(batch,replies):

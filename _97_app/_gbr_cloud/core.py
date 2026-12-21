@@ -225,7 +225,7 @@ class CloudStudio:
         rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
-            EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
+            EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,g.generation_timestamp,g.created_at,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
             ,(SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) published_artwork_url
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name

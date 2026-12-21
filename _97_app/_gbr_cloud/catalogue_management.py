@@ -65,6 +65,67 @@ async def caption_matches(s,state,*,include_missing=False):
         if len(page)<150:break
     return catalogue,rows
 
+async def repair_caption_links(s,limit=50):
+    """Bounded, resumable linking pass. Never infer a caption from a style name."""
+    from .hosted_writing import stored
+    from .codec import get_json,unpack
+    from .identity_sql import joins
+    key='gbr/studio/maintenance/caption-link-cursor.json'
+    raw,etag=await s.bucket.read_version(key,4096)
+    cursor=json.loads(raw) if raw else {}
+    # Start at the newest generations so recent Studio output is repaired first.
+    date=cursor.get('date','9999');gid=cursor.get('id','')
+    join,fields=joins()
+    rows=await s.db.all(f"""SELECT g.id,coalesce(g.generation_timestamp,g.created_at) created_at,{fields['caption_id']} caption_id,
+        json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.caption') caption_text,
+        refs.reference_json caption_ref,
+        (SELECT CASE WHEN count(DISTINCT b.payload_key)=1 THEN min(b.payload_key) END
+         FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
+         JOIN gbr_cloud_generation_batches b ON b.id=r.batch_id WHERE l.review_generation_id=g.id) frozen_ref
+        FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
+        LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
+        LEFT JOIN generation_metadata m ON m.generation_id=g.id {join}
+        LEFT JOIN _gbr_payload_refs refs ON refs.table_name='generation_metadata' AND refs.row_id=m.rowid AND refs.column_name='parsed_json'
+        WHERE identity_caption.caption_id IS NULL AND (coalesce(g.generation_timestamp,g.created_at)<? OR (coalesce(g.generation_timestamp,g.created_at)=? AND g.id>?))
+        ORDER BY coalesce(g.generation_timestamp,g.created_at) DESC,g.id LIMIT ?""",(date,date,gid,max(1,min(50,limit))))
+    if not rows:
+        await s.bucket.compare_put(key,b'{}',etag)
+        return {'checked':0,'linked':0}
+    state,_=await stored(s);catalogue,index=caption_index(state)
+    statements=[];linked=0;cache={}
+    for row in rows:
+        cid=row['caption_id'] if row['caption_id'] in catalogue else None
+        ref=row['frozen_ref']
+        if not cid and ref:
+            if ref not in cache:
+                try:cache[ref]=(await get_json(s.bucket,json.loads(ref))).get('caption_selection',{}).get('id')
+                except (KeyError,ValueError,OSError):cache[ref]=None
+            if cache[ref] in catalogue:cid=cache[ref]
+        if not cid:
+            caption=row['caption_text']
+            if not caption and row['caption_ref']:
+                try:
+                    packed=json.loads(row['caption_ref'])
+                    caption=json.loads(unpack(await s.bucket.read(packed['key'],MAX_JSON),packed)).get('caption')
+                except (KeyError,ValueError,OSError):pass
+            matches=index.get(sha(' '.join(caption.split()).encode()),set()) if isinstance(caption,str) else set()
+            if len(matches)==1:cid=next(iter(matches))
+        if not cid:continue
+        info=catalogue[cid]
+        statements.append(('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',
+            (cid,info['cluster'],info['style'],info['version'])))
+        if row['caption_id']!=cid:
+            statements.append(("""INSERT INTO gbr_catalogue_recording_assignments(generation_id,caption_id) VALUES(?,?)
+              ON CONFLICT(generation_id) DO UPDATE SET caption_id=excluded.caption_id
+              WHERE gbr_catalogue_recording_assignments.caption_id IS NULL""",(row['id'],cid)))
+        linked+=1
+    # Small writes; no existing explicit assignments are overwritten.
+    for start in range(0,len(statements),40):await s.db.batch(statements[start:start+40])
+    last=rows[-1]
+    await s.bucket.compare_put(key,canonical({'date':last['created_at'],'id':last['id']}).encode(),etag)
+    return {'checked':len(rows),'linked':linked}
+
+
 async def rename_caption(s,identifier,root,style,version):
     from .hosted_writing import stored,document
     from _gbr_genre_roots import canonical_root

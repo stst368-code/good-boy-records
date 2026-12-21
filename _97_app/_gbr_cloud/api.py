@@ -143,7 +143,7 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         reference=uuid.uuid4().hex[:12]
         logging.getLogger(__name__).error("Studio error %s %s %s",reference,request.method,request.url.path,exc_info=error)
         if 'overloaded' in str(error).lower() or 'too many resources consumed' in str(error).lower():
-            return JSONResponse({'detail':f'Studio database busy; retry in 3 seconds [{reference}]'},status_code=503,headers={'Retry-After':'3'})
+            return JSONResponse({'detail':f'Studio request temporarily limited; retry in 1 second [{reference}]'},status_code=503,headers={'Retry-After':'1'})
         return JSONResponse({'detail':f'Studio request failed (500): {request.url.path} [{reference}]'},status_code=500)
 
     @app.get('/api/cloud/health')

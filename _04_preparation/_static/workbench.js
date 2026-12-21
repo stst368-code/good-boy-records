@@ -75,7 +75,7 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  art.setAttribute('aria-label','Artwork and release settings');art.innerHTML='<img alt="" hidden><span>GBR</span>';
  heading.prepend(art);
  const projectBar=find('.prep-project-bar');projectBar.classList.add('workbench-recording');
- heading.insertBefore(projectBar,heading.querySelector('.song-save'));
+ root.insertBefore(projectBar,find('#prepNotice'));
  const pageHeading=find('.prep-page-heading');pageHeading.querySelector('h1').classList.add('workbench-sr');
  heading.append(pageHeading.querySelector('.prep-header-actions'));
  root.insertBefore(heading,find('#prepNotice'));

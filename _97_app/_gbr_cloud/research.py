@@ -1,6 +1,7 @@
 """D1-native research projection. Only explicitly allowlisted fields leave Studio."""
 from collections import defaultdict
 import json
+import time
 import math
 from pathlib import PureWindowsPath
 
@@ -129,7 +130,7 @@ def components(caption):
     return [kind+': '+label for kind,label in sorted(found)]
 
 
-async def project(studio,*,private=False,after=None):
+async def project(studio,*,private=False,after=None,page_size=PAGE):
     """One recording per PCM identity; bulk queries per cursor page, no local SQLite."""
     db=studio.db;output=[];cursor=after or '';hidden_count=0;lineage_rows=[];receipts=[]
     hidden_prefixes=set();hidden_releases=set()
@@ -142,7 +143,7 @@ async def project(studio,*,private=False,after=None):
             if track.get('release_id'):hidden_releases.add(track['release_id'])
     tables={r['name'] for r in await db.all("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
     while True:
-        audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,PAGE))
+        audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,page_size))
         if not audios:break
         cursor=audios[-1]['id'];ids=canonical([a['id'] for a in audios])
         generations=await db.all("""SELECT g.id,g.audio_id,g.song_id,g.generation_timestamp,g.original_filename,g.created_at,
@@ -151,10 +152,22 @@ async def project(studio,*,private=False,after=None):
             p.status publishing_status FROM generations g JOIN songs s ON s.id=g.song_id
             LEFT JOIN generation_metadata m ON m.generation_id=g.id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             WHERE g.audio_id IN (SELECT value FROM json_each(?)) ORDER BY g.created_at,g.id""",(ids,))
-        if not generations:continue
+        if not generations:
+            if after is not None:break
+            continue
         await hydrate_fields(studio,'generation_metadata',generations,('parsed_json','embedded_json'))
         by_audio=bucket(generations,'audio_id');gids=canonical([g['id'] for g in generations])
-        identities={r['generation_id']:r for r in await db.all('SELECT * FROM gbr_catalogue_recordings WHERE generation_id IN (SELECT value FROM json_each(?))',(gids,))} if 'gbr_catalogue_recordings' in tables else {}
+        identities={}
+        if 'gbr_catalogue_recordings' in tables:
+            from .identity_sql import joins
+            join,identity=joins()
+            fields=('song_key','variant_key','caption_id','caption_root','caption_style','catalogue_title','caption_version')
+            projection=','.join(identity[k]+' AS '+k for k in fields)
+            identities={r['generation_id']:r for r in await db.all(f'''SELECT g.id generation_id,{projection}
+                FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
+                LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
+                LEFT JOIN generation_metadata m ON m.generation_id=g.id {join}
+                WHERE g.id IN (SELECT value FROM json_each(?))''',(gids,))}
         reviews=await db.all("""SELECT id,generation_id,audio_id,reviewer_id,created_at,assessment_revision,tags_recorded,
             audio_quality,composition,consistency,realism,revision FROM latest_reviewer_reviews
             WHERE audio_id IN (SELECT value FROM json_each(?)) ORDER BY revision,id""",(ids,))
@@ -292,7 +305,7 @@ async def project(studio,*,private=False,after=None):
             'count':len(output),'review_count':sum(r['review_count'] for r in output),'generations':output,
             'tag_definitions':await db.all('SELECT id,category,label,active FROM review_tag_definitions ORDER BY category_order,sort_order,id')}
     if private:result['hidden_count']=hidden_count
-    if after is not None:result['next_cursor']=cursor if audios and len(audios)==PAGE else None
+    if after is not None:result['next_cursor']=cursor if audios and len(audios)==page_size else None
     return result,lineage_rows,ranks,receipts
 
 
@@ -300,12 +313,31 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     if not studio.public:raise ValueError('Public research storage is unavailable')
     old,etag=await studio.public.read_version(POINTER,MAX_JSON)
     previous=obj(old.decode() if old else None)
+    # A scheduled no-change run must not rescan/hydrate the complete ledger.
+    signature=None
+    if only_changed:
+        tables={r['name'] for r in await studio.db.all("SELECT name FROM sqlite_master WHERE type='table'")}
+        tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
+        # rowid catches inserts; selected timestamps catch in-place changes.
+        parts=[]
+        for table in tracked:
+            if table not in tables:continue
+            columns={r['name'] for r in await studio.db.all('PRAGMA table_info('+table+')')}
+            stamps=[c for c in ('updated_at','created_at','completed_at','revision') if c in columns]
+            where=" WHERE action<>'public_research_published'" if table=='review_history' else ''
+            parts.append(await studio.one("SELECT count(*) n,max(rowid) last"+''.join(',max('+c+') '+c for c in stamps)+' FROM '+table+where))
+        signature=sha(canonical(parts).encode())
+        if previous.get('ledger_signature')==signature and time.time()-previous.get('ledger_checked_at',0)<3600:return previous
     payload,rows,ranks,receipts=await project(studio)
     if not payload['count']:raise ValueError('No eligible D1 recordings to publish')
     if not allow_smaller and payload['count']<previous.get('recordings',0):
         raise Conflict('D1 research has fewer recordings than the published snapshot. Finish historical reconciliation or explicitly confirm the smaller snapshot.')
     data_hash=sha(canonical({k:v for k,v in payload.items() if k!='generated_at'}).encode())
-    if only_changed and previous.get('data_sha256')==data_hash:return previous
+    if only_changed and previous.get('data_sha256')==data_hash:
+        checked={**previous,'ledger_signature':signature,'ledger_checked_at':time.time()}
+        if not await studio.public.compare_put(POINTER,(canonical(checked)+'\n').encode(),etag):
+            raise Conflict('Another research snapshot was published. Refresh and retry.')
+        return checked
     raw=(canonical(payload)+'\n').encode();digest=sha(raw);key='gbr/v2/research/'+digest+'.json'
     # Map only actual public catalogue entries. A hidden alias never enters rows.
     path,_=destination('public');catalogue,_=await studio.public.read_version(path,MAX_JSON)
@@ -313,7 +345,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     by_gen={gid:r['id'] for r in payload['generations'] for gid in r['generation_ids']}
     resolved=[{'recording_id':by_gen[r['generation_id']],'release_id':r['release_id']} for r in receipts if r['generation_id'] in by_gen]
     manifest={'format':'gbr-public-research-v1','url':PUBLIC_BASE+'/'+key,'sha256':digest,'recordings':payload['count'],
-              'generated_at':payload['generated_at'],'data_sha256':data_hash,'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
+              'generated_at':payload['generated_at'],'data_sha256':data_hash,'ledger_signature':signature,'ledger_checked_at':time.time(),'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
     await studio.public.put(key,raw,'application/json')
     if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):
         raise Conflict('Another research snapshot was published. Refresh and retry.')
@@ -344,7 +376,6 @@ def playground_controls(row,run,attempt):
 # recordings are offered; historical rows remain in the research projection.
 from .identity_sql import joins
 from .recording_sources import SOURCE_ONLINE
-import time
 
 identity_join,identity_fields=joins()
 MEDIA_STATE="""CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_assets ca JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE ca.id=c.source_asset)
@@ -499,9 +530,9 @@ def router(studio,body):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await playground_analysis(studio(request),gid)
     @routes.get('')
-    async def research(request:Request,cursor:str|None=None):
+    async def research(request:Request,cursor:str|None=None,limit:int=40):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
-        s=studio(request);payload,_,_,_=await project(s,private=True,after=cursor)
+        s=studio(request);payload,_,_,_=await project(s,private=True,after=cursor or '',page_size=max(5,min(80,limit)))
         if cursor in (None,''):
             payload['inventory']=await s.one("""SELECT
                 (SELECT count(*) FROM generations) generations,
@@ -510,10 +541,10 @@ def router(studio,body):
                 (SELECT count(DISTINCT generation_id) FROM gbr_recording_sources) registered_local_recordings,
                 (SELECT count(*) FROM media_files) indexed_file_records,
                 (SELECT count(*) FROM generations g WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_projects c WHERE c.generation_id=g.id AND c.source_asset<>'') AND NOT EXISTS(SELECT 1 FROM gbr_recording_archives a WHERE a.generation_id=g.id) AND NOT EXISTS(SELECT 1 FROM gbr_recording_opus o WHERE o.generation_id=g.id) AND NOT EXISTS(SELECT 1 FROM gbr_recording_sources r WHERE r.generation_id=g.id)) no_direct_media_registration""")
-        payload['runs']=await s.db.all('SELECT status,count(*) count FROM generation_runs GROUP BY status')
-        raw,_=await s.public.read_version(POINTER,MAX_JSON) if s.public else (None,None)
-        snapshot=obj(raw.decode() if raw else None)
-        payload['published_snapshot']={k:snapshot.get(k) for k in ('recordings','generated_at','url')} if snapshot else None
+            payload['runs']=await s.db.all('SELECT status,count(*) count FROM generation_runs GROUP BY status')
+            raw,_=await s.public.read_version(POINTER,MAX_JSON) if s.public else (None,None)
+            snapshot=obj(raw.decode() if raw else None)
+            payload['published_snapshot']={k:snapshot.get(k) for k in ('recordings','generated_at','url')} if snapshot else None
         return payload
     @routes.post('/publish')
     async def publish_snapshot(request:Request):

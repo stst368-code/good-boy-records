@@ -15,15 +15,22 @@ const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
 function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
 function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
-let databaseCooldown=0;
-async function send(path,body){
- if(Date.now()<databaseCooldown){const error=Error('Studio database busy; retry shortly');error.status=503;throw error;}
+const pendingReads=new Map();
+function send(path,body){
+ if(body!==undefined)return requestAPI(path,body);
+ if(pendingReads.has(path))return pendingReads.get(path);
+ const promise=(async()=>{try{return await requestAPI(path,body);}catch(error){
+  if(path.startsWith('/research')||![429,503].includes(error.status)||!error.retryAfter||error.retryAfter>5)throw error;
+  await new Promise(resolve=>setTimeout(resolve,error.retryAfter*1000));return requestAPI(path,body);
+ }})().finally(()=>{if(pendingReads.get(path)===promise)pendingReads.delete(path);});
+ pendingReads.set(path,promise);return promise;
+}
+async function requestAPI(path,body){
 
  const response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
  if(!response.ok){
-  if(response.status===503||response.status===429)databaseCooldown=Date.now()+Math.max(15,Number(response.headers.get('Retry-After'))||15)*1000;
-  const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;
+  const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;error.retryAfter=Number(response.headers.get('Retry-After'))||0;
   if(error.status===401&&session&&navigator.onLine&&path!=='/cloud/login')lockSession();
   throw error;
  }
@@ -181,19 +188,32 @@ const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPa
 const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=>{
   return (await send('/cloud/devices')).devices;
  },open:async()=>{view('workersButton');workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
-async function showScheduler(mode='active'){
- view('schedulerButton');
- const panel=q('cloudWorkerJobs'),repeat=q('cloudRepeatPlans');q('cloudScheduler').append(panel);
- for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.setAttribute('aria-pressed',String(b.dataset.scheduler===mode));
- panel.hidden=mode==='repeat';repeat.hidden=mode!=='repeat';
- if(mode!=='repeat'){await cloudWorkers.refresh();const filter=panel.querySelector('select[aria-label="Job status"]');if(filter){filter.value=mode==='active'?'active':'history';filter.dispatchEvent(new Event('change'));}return;}
- const {plans}=await send('/cloud-generation/pair-plans');repeat.replaceChildren();
- const refresh=document.createElement('button');refresh.textContent='Refresh repeat tasks';refresh.onclick=()=>showScheduler('repeat').catch(e=>toast(e.message));repeat.append(refresh);
- for(const plan of plans){const row=document.createElement('article');row.className='cloud-device';const title=document.createElement('strong');title.textContent='Untested pairs · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
- const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);
- if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;await send('/cloud-generation/pair-plans/'+plan.id+'/cancel',{});await showScheduler('repeat');};row.append(stop);}repeat.append(row);}
- if(!plans.length)repeat.append(document.createTextNode('No repeat tasks.'));
+let schedulerMode='active',repeatLoading=false;
+async function refreshRepeatPlans(){
+ if(repeatLoading||q('cloudScheduler').hidden||document.hidden)return;
+ repeatLoading=true;const repeat=q('cloudRepeatPlans');
+ try{
+  const {plans}=await send('/cloud-generation/pair-plans');
+  const heading=document.createElement('h2');heading.textContent='Repeat tasks';
+  const grid=document.createElement('div');grid.className='repeat-plan-grid';
+  for(const plan of plans.filter(p=>schedulerMode==='active'?p.state==='active':p.state!=='active')){
+   const row=document.createElement('article');row.className='cloud-device';
+   const title=document.createElement('strong');title.textContent='Untested pairs · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
+   const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);
+   if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;try{await send('/cloud-generation/pair-plans/'+plan.id+'/cancel',{});await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);}catch(e){toast(e.message);}};row.append(stop);}grid.append(row);
+  }
+  if(!grid.children.length)grid.textContent=schedulerMode==='active'?'No active repeat tasks.':'No historical repeat tasks.';
+  repeat.replaceChildren(heading,grid);
+ }catch(e){repeat.textContent='Repeat tasks: '+e.message;}finally{repeatLoading=false;}
 }
+async function showScheduler(mode='active'){
+ view('schedulerButton');schedulerMode=mode;
+ const panel=q('cloudWorkerJobs');q('cloudScheduler').append(panel);panel.hidden=false;
+ for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.setAttribute('aria-pressed',String(b.dataset.scheduler===mode));
+ await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);
+ const filter=panel.querySelector('select[aria-label="Job status"]');if(filter){filter.value=mode==='active'?'active':'history';filter.dispatchEvent(new Event('change'));}
+}
+setInterval(refreshRepeatPlans,15000);
 q('schedulerButton').onclick=()=>showScheduler().catch(e=>toast(e.message));
 for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.onclick=()=>showScheduler(b.dataset.scheduler).catch(e=>toast(e.message));
 q('loginForm').onsubmit=async event=>{

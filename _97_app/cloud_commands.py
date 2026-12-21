@@ -321,6 +321,7 @@ def main(command,arguments):
         parser.add_argument('--limit',type=int,help='Compare only the first N rows per table')
         parser.add_argument('--apply',action='store_true',help='Import missing history while preserving existing D1 records')
         parser.add_argument('--decisions-only',action='store_true',help='Reconcile recording identities, reviews, bookmarks and publishing decisions first; skip bulky analysis history')
+        parser.add_argument('--report',type=Path,help='Write a UTF-8 JSON report atomically, retaining partial reconciliation progress on failure')
         parser.add_argument('--decision-audit',type=Path,help='Compare only status and identity fields using a prior reconciliation preview; never writes')
         args=parser.parse_args(arguments)
         if args.decision_audit and (args.apply or args.limit):parser.error('Decision audit is read-only and must be complete')
@@ -328,10 +329,24 @@ def main(command,arguments):
         sys.path[:0]=[str(ROOT/'_98_database'),str(ROOT/'_03_review/_generation_review')]
         from _gbr_cloud.client import Client
         from _gbr_cloud.ledger_reconcile import reconcile_snapshot,audit_decisions
+        def save_report(report):
+            if args.report:
+                temp=args.report.with_name(args.report.name+'.tmp')
+                temp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                temp.replace(args.report)
         if args.decision_audit:
-            print(json.dumps(audit_decisions(Client.load(DEVICE),args.database,args.decision_audit),ensure_ascii=False,indent=2))
-            return 0
-        result=reconcile_snapshot(Client.load(DEVICE),args.database,apply=args.apply,limit=args.limit,decisions_only=args.decisions_only)
+            try:result=audit_decisions(Client.load(DEVICE),args.database,args.decision_audit)
+            except Exception as error:
+                result={'complete':False,'error':str(error)};save_report(result)
+                print(json.dumps(result,ensure_ascii=False,indent=2));return 1
+            result['complete']=True;save_report(result)
+            print(json.dumps(result,ensure_ascii=False,indent=2));return 0
+        try:
+            result=reconcile_snapshot(Client.load(DEVICE),args.database,apply=args.apply,limit=args.limit,decisions_only=args.decisions_only,checkpoint=save_report if args.report else None)
+        except Exception as error:
+            result={'complete':False,'error':str(error)}
+            if args.report and args.report.exists():result=json.loads(args.report.read_bytes()) | {'complete':False,'failure':str(error)}
+            save_report(result);print(json.dumps(result,ensure_ascii=False,indent=2));return 1
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return int(bool(result['conflicts']))
     raise ValueError('Unknown cloud command')

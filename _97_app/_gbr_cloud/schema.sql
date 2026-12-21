@@ -314,3 +314,8 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_run_affinity (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cloud_run_pair ON generation_runs(song_id,variant_id,template_id,status);
+
+
+-- Research file-lineage joins must seek by the current page's file digests.
+CREATE INDEX IF NOT EXISTS idx_cloud_artifact_digest ON generation_artifacts(sha256,size_bytes,kind);
+CREATE INDEX IF NOT EXISTS idx_cloud_media_digest ON media_files(sha256,size,audio_id);

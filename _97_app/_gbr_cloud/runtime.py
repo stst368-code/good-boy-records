@@ -9,6 +9,7 @@ def py(value):return value.to_py() if hasattr(value,'to_py') else value
 # Per-isolate safety valve: a D1 overload response stops this isolate from
 # immediately feeding more work into the same database. It is not a global quota.
 _busy_until=0.0
+_overloads=[]
 
 
 def check_capacity():
@@ -18,8 +19,14 @@ def check_capacity():
 
 def mark_overload(error):
     global _busy_until
-    if 'overloaded' in str(error).lower() or 'too many resources consumed' in str(error).lower():
-        _busy_until=time.monotonic()+3
+    message=str(error).lower()
+    # A request's own resource exhaustion is not evidence the database is overloaded.
+    if 'overloaded' in message and 'cooldown active' not in message:
+        stamp=time.monotonic()
+        _overloads[:]=[t for t in _overloads if stamp-t<5]+[stamp]
+        if len(_overloads)>=3:
+            _busy_until=stamp+1
+            _overloads.clear()
 
 
 class Database:

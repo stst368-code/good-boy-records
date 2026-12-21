@@ -115,6 +115,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         incoming=recipe({'metadata':{**incoming['metadata'],**bench['edited']},'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
         if not 30<=controls.get('duration',0)<=60:raise ValueError('Test Bench duration must be 30–60 seconds')
     affinity=None
+    caption_identity=None
     if caption_selection:
         if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select independent captions')
         from .hosted_inputs import recipe
@@ -129,6 +130,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             from .hosted_writing import stored,document
             state,_=await stored(studio)
             caption=document(state,caption_selection['id'],caption_selection['revision'])
+            caption_identity=caption['metadata']
             if caption['metadata'].get('source')=='custom':
                 affinity=caption.get('sample_affinity')
                 if not affinity:
@@ -158,6 +160,14 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         effective[role]=controls.get(role) or 'auto'
     for role in ('sampler','scheduler'):
         effective[role]=controls.get(role) or DEFAULTS[role]
+    selection=incoming.get('caption_selection') or {}
+    if selection.get('id'):
+        # Store the ID/revision in the frozen source YAML as well as lineage.
+        incoming['metadata']['caption_template_id']=selection['id']
+        incoming['yaml']+='caption_template_id: '+json.dumps(selection['id'])+'\n'
+        if selection.get('revision'):
+            incoming['metadata']['caption_revision']=selection['revision']
+            incoming['yaml']+='caption_revision: '+json.dumps(selection['revision'])+'\n'
     source=incoming['yaml'].encode();source_id=sha(source)
     ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':defaults['models']})
     raw_params=canonical(effective)
@@ -200,6 +210,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
                 ?,json_extract(value,'$.id') FROM json_each(?)""",
              (identifier,source_id,key,variant,title,incoming['metadata']['cluster'],incoming['metadata']['style'],
               workflow['sha256'],raw_params,raw_params,stamp,plan)),
+            *([("INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)",(selection['id'],caption_identity['cluster'],caption_identity['style'],caption_identity['version']))] if caption_identity else []),
             *([("INSERT INTO gbr_catalogue_run_captions SELECT id,? FROM generation_runs WHERE batch_id=?",(incoming['caption_selection']['id'],identifier))] if incoming.get('caption_selection') else []),
             ("""INSERT INTO gbr_cloud_generation_queue(run_id,batch_id,ordinal,priority)
                 SELECT json_extract(value,'$.id'),?,key,? FROM json_each(?)""",(identifier,priority,plan)),
@@ -455,6 +466,10 @@ async def complete(studio,gid,device,token,value):
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
+    selection=frozen.get('caption_selection') or {}
+    if selection.get('id'):
+        metadata['caption_template_id']=selection['id']
+        if selection.get('revision'):metadata['caption_revision']=selection['revision']
     for role in ('dit','text_encoder','vae'):
         if models.get(role):metadata[role]=models[role]
     normalize_genres(metadata)
@@ -500,6 +515,7 @@ async def complete(studio,gid,device,token,value):
          (artifact,gid,digest,'r2://gbr-studio-data/'+obj['key'],size,
           canonical({'attempt_id':row['attempt_id'],'cloud_generation_id':generation}))),
         ('INSERT OR IGNORE INTO generation_output_links VALUES(?,?,?)',(gid,generation,artifact)),
+        *([('INSERT OR IGNORE INTO gbr_catalogue_run_captions VALUES(?,?)',(gid,selection['id']))] if selection.get('id') else []),
         ("UPDATE generation_attempts SET status='succeeded',completed_at=?,actual_models_json=? WHERE id=?",
          (stamp,canonical(models),row['attempt_id'])),
         *timing,

@@ -56,7 +56,7 @@ assert archive_recordings(database,rejected_only=True)['estimated_archive_bytes'
 
 def compare(endpoint, payload):
     assert payload['probe'] and endpoint == '/api/cloud/ledger/reconcile'
-    return {'rows': [{'status': 'same'} for _ in payload['rows']]}
+    return {'rows': [{'key':row['key'],'status': 'same'} for row in payload['rows']]}
 
 assert not reconcile_snapshot(SimpleNamespace(request=compare), database, limit=1)['conflicts']
 """
