@@ -1,3 +1,4 @@
+import {renderMatrix} from '/static/catalogue-table.js';
 import '/static/generation-labels.js';
 const labels=globalThis.GBRGenerationLabels;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -174,8 +175,10 @@ export function initPlayground({send,toast}){
  function matching(){const base=picks.get(baseline)?.record;return rows.filter(r=>Object.entries(filterInputs).every(([k,s])=>!s.value||key(value(r,k))===s.value)&&(!lock.value||!base||Object.keys(fields).every(k=>k===lock.value||(value(base,k)==null||key(value(base,k))===key(value(r,k))))));}
  function paintResults(){
   const matches=matching();selectCount.textContent=picks.size+' / 10 selected · '+matches.length+' of '+rows.length+' matching';
-  const grouped=new Map();for(const r of matches){const key=[r.root||'Unknown root',r.caption||'Unknown caption'].join(' · ');if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(r);}
-  results.replaceChildren(...[...grouped].map(([key,items])=>{const row=el('div',null,'pg-candidate-group'),tiles=el('div',null,'pg-candidate-tiles');row.append(el('strong',key),tiles);for(const r of items){const b=button('',()=>picks.has(r.id)?remove(r.id):add(r));b.className='pg-candidate';b.setAttribute('aria-pressed',String(picks.has(r.id)));b.disabled=variant.value==='__unassigned__'||!picks.has(r.id)&&picks.size>=10;b.append(el('strong',displayDate(r.generated_at)),el('small',r.caption_variant||'Unlinked caption variant'));tiles.append(b);}return row;}));if(!matches.length)results.append(el('p',rows.length?'No matching recordings':'Choose a song and variant'));
+  renderMatrix(results,matches,{levels:[{key:r=>r.root,title:r=>r.root||'Unknown root'},{key:r=>r.caption,title:r=>r.caption||'Unknown caption'}],leafClass:'pg-candidate-tiles',empty:rows.length?'No matching recordings':'Choose a song and variant',leaf:r=>{
+   const b=button('',()=>picks.has(r.id)?remove(r.id):add(r));b.className='pg-candidate';b.setAttribute('aria-pressed',String(picks.has(r.id)));b.disabled=variant.value==='__unassigned__'||!picks.has(r.id)&&picks.size>=10;b.append(el('strong',displayDate(r.generated_at)),el('small',r.caption_variant||'Unlinked caption variant'));return b;
+  }});
+
  }
  function buildFilters(){filterGrid.replaceChildren();filterInputs={};for(const [k,name] of Object.entries(fields)){const s=el('select'),values=[...new Map(rows.map(r=>[key(value(r,k)),value(r,k)])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),undefined,{numeric:true}));options(s,values.map(([k,v])=>[k,label(k,v)]),'Any');s.onchange=paintResults;filterInputs[k]=s;filterGrid.append(labelled(name,s));}paintResults();}
  function songs(){const q=catalogueSearch.value.trim().toLowerCase(),previous=song.value,groups=new Map();for(const v of catalogue.filter(v=>v.title.toLowerCase().includes(q))){const row=groups.get(v.song_id)||{title:v.title,count:0};row.count+=v.recording_count||0;groups.set(v.song_id,row);}options(song,[...groups].map(([id,v])=>[id,v.title+' · '+v.count+' recordings']),'Choose song');if(previous&&previous!==song.value)variants();}

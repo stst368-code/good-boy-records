@@ -1,3 +1,4 @@
+import {renderMatrix} from '/static/catalogue-table.js';
 import '/static/generation-labels.js';
 const names=globalThis.GBRGenerationLabels;
 import {showDownloads} from '/static/track-downloads.js';
@@ -65,10 +66,9 @@ export function initLibrary({send,toast,openPreparation,remix}){
   const groups=new Map();
   for(const r of visible){const key=r.song_key+'|'+r.variant_key;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}
   const sorted=[...groups.values()].sort((a,b)=>(order==='new'||order==='old')?String(b[0].created_at).localeCompare(String(a[0].created_at))*(order==='old'?-1:1):order==='score'?Math.max(...b.map(r=>average(r)??-1))-Math.max(...a.map(r=>average(r)??-1)):a[0].title.localeCompare(b[0].title,undefined,{numeric:true})*(order==='title-desc'?-1:1)||String(a[0].variant_key).localeCompare(String(b[0].variant_key),undefined,{numeric:true}));
-  const fragment=document.createDocumentFragment();
-  for(const group of sorted){
-   const section=el('section','library-group'),head=el('h2','',group[0].title+' · '+(group[0].variant_name||'Variant '+group[0].variant_key)+' · '+group.length+' takes'),grid=el('div','library-grid');section.append(head,grid);
-   for(const r of group){
+  renderMatrix(q('libResults'),sorted.flat(),{levels:[
+   {key:r=>r.song_key,title:r=>r.title},{key:r=>r.variant_key,title:r=>r.variant_name||'Variant '+(r.variant_key||'1')}
+  ],leafClass:'library-grid',empty:'No recordings match these filters.',leaf:r=>{
     const card=el('article','library-take');card.dataset.id=r.generation_id;card.classList.toggle('current',playing===r);
     const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' '+dateTime(r.created_at));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
     const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));await load();}catch(e){toast(e.message);}};
@@ -90,11 +90,8 @@ export function initLibrary({send,toast,openPreparation,remix}){
     panel.hidden=!expanded.has(r.generation_id);toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);
     toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);if(panel.hidden)expanded.delete(r.generation_id);else{expanded.add(r.generation_id);void showDetails(r,panel);}};
     remixButton.onclick=async()=>{remixButton.disabled=true;try{await remixRows([r]);}finally{remixButton.disabled=false;}};
-    actions.append(toggle,remixButton);card.append(actions,panel);grid.append(card);if(!panel.hidden)void showDetails(r,panel);
-   }fragment.append(section);
-  }
-  if(!visible.length)fragment.append(el('p','subtle','No recordings match these filters.'));
-  q('libResults').replaceChildren(fragment);buttons();
+    actions.append(toggle,remixButton);card.append(actions,panel);if(!panel.hidden)void showDetails(r,panel);return card;
+  }});buttons();
  }
  function draw(){const canvas=q('libWave'),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.fillStyle='#162630';ctx.fillRect(0,0,w,h);const peaks=wave?.peaks||[];ctx.fillStyle='#77becb';for(let i=0;i<w&&peaks.length;i++){const p=peaks[Math.min(peaks.length-1,Math.floor(i/w*peaks.length))],v=Array.isArray(p)?Math.max(0,...p.flat().map(Math.abs)):Math.abs(p);ctx.fillRect(i,h/2-v*h/2,1,Math.max(1,v*h));} }
  async function playTrack(r){if(playing?.generation_id===r.generation_id){audio.paused?await audio.play().catch(e=>toast(e.message)):audio.pause();return;}playing=r;wave=null;q('libPlayer').hidden=false;q('libNow').textContent=r.title+' · Variant '+r.variant_key;audio.src='/api'+path(r)+'/audio';draw();if(!exceptionMode)paint();audio.play().catch(e=>toast('Audio unavailable: '+e.message));try{const data=await send(path(r)+'/waveform');if(playing===r){wave=data;draw();}}catch{}}

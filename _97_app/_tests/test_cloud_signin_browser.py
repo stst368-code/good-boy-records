@@ -61,18 +61,61 @@ def test_cold_signin_and_review_transport(cloud,tmp_path,width):
                 with page.expect_response(lambda r:r.url.endswith('/api/cloud/login') and r.status==200,timeout=10000):
                     page.get_by_role('button',name='Sign in',exact=True).click()
                 expect(page.locator('#cloudLogin')).to_be_hidden()
+                if width<600:page.locator('#cloudNavToggle').click()
                 expect(page.locator('#cloudReviewTab')).to_be_visible()
                 page.locator('#cloudReviewTab').click()
+                if width<600:expect(page.locator('#cloudPrimaryNav')).to_be_hidden()
                 expect(page.locator('#cloudReview')).to_be_visible()
                 expect(page.locator('.cloud-review-transport #reviewPlay')).to_have_count(1)
                 expect(page.locator('.cloud-review-transport #submitReview')).to_have_count(1)
                 expect(page.locator('.cloud-review-transport #reviewDownload')).to_have_count(1)
+                expect(page.locator('#selectRange,#nextPoint,#ratingReminder')).to_have_count(0)
+                expect(page.locator('#back')).to_have_text('Previous')
+                expect(page.locator('#reason')).to_have_attribute('placeholder','Optional Comment')
                 assert not errors,errors
                 page.reload()
                 expect(page.locator('#cloudLogin')).to_be_hidden(timeout=10000)
+                if width<600:page.locator('#cloudNavToggle').click()
                 expect(page.locator('#cloudReviewTab')).to_be_visible()
                 assert not errors,errors
                 if width==1440:
+                    # Exercise the actual Writing API and browser against saved
+                    # inputs, rather than relying on mocked empty catalogues.
+                    def post(path,value):
+                        response=page.evaluate('''async ({path,value})=>{
+                            const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify(value)});
+                            return {ok:r.ok,data:await r.json()};
+                        }''',{'path':path,'value':value})
+                        assert response['ok'],response['data']
+                        return response['data']
+                    path='/api/cloud-generation/inputs'
+                    enabled=post(path,{'title':'Enabled fixture song','lyrics':'Saved lyric text','caption':'Caption','expected_revision':0})
+                    disabled=post(path,{'title':'Disabled fixture song','lyrics':'Disabled lyric text','caption':'Caption','expected_revision':0})
+                    post('/api/cloud-generation/availability',{'kind':'lyrics','id':disabled['id'],'enabled':False})
+                    page.locator('#cloudWritingTab').click()
+                    page.locator('#writingLyricsTab').click()
+                    expect(page.locator('#hostedWritingLibraryPane')).to_be_hidden()
+                    page.locator('#hostedWritingLibraryToggle').click()
+                    expect(page.locator('#hostedWritingLibrary .matrix-heading')).to_contain_text('Enabled fixture song')
+                    expect(page.locator('#hostedWritingLibrary')).not_to_contain_text('Disabled fixture song')
+                    page.locator('#hostedShowDisabled').check()
+                    expect(page.locator('#hostedWritingLibrary')).to_contain_text('Disabled fixture song')
+                    page.locator('#hostedWritingLibrary button[data-id="'+enabled['id']+'"]').click()
+                    expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('Saved lyric text')
+                    expect(page.locator('#hostedWritingLibraryPane')).to_be_hidden()
+                    page.locator('#hostedWritingForm textarea[name=lyrics]').fill('Unsaved draft remains')
+                    page.locator('#writingCaptionsTab').click()
+                    expect(page.locator('#cdLibrary')).to_be_visible()
+                    expect(page.locator('#captionLibraryTree .matrix-level-1 .matrix-heading').first).to_be_visible(timeout=20000)
+                    page.screenshot(path=str(tmp_path/'caption-browser.png'))
+                    page.locator('#captionLibraryTree .caption-availability-item button[data-id]').first.click()
+                    expect(page.locator('#cdLibrary')).to_be_hidden(timeout=20000)
+                    expect(page.locator('#captionCluster')).not_to_have_value('')
+                    page.locator('#cdBrowse').click()
+                    expect(page.locator('#cdLibrary')).to_be_visible()
+                    page.locator('#writingLyricsTab').click()
+                    expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('Unsaved draft remains')
+                    assert not errors,errors
                     # Simulate a faulty optional workspace module. The owner
                     # must still be able to authenticate and navigate elsewhere.
                     isolated=browser.new_context(service_workers='block').new_page()

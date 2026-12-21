@@ -419,3 +419,114 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #cloudRepeatPlans{display:grid;gap:8px;margin:12px 0 18px}
 #cloudRepeatPlans .repeat-plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:8px}
 #cloudRepeatPlans .repeat-plan-grid article{min-width:0}
+
+/* Studio shell: compact flat tabs; the complete navigation is a tap-open
+   grid on narrow screens instead of a horizontally scrolling strip. */
+.cloud-nav{gap:6px;padding:4px 12px;min-height:46px;align-items:center;flex-wrap:nowrap;z-index:100}
+.cloud-brand{font-size:14px;flex:none}.cloud-brand span{margin-left:4px}
+.cloud-nav nav{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px;overflow:visible;width:auto}
+.cloud-nav nav button,.cloud-nav #activityButton{background:transparent;border:1px solid transparent;border-bottom:2px solid transparent;border-radius:3px;min-height:36px;font-size:13px;padding:5px 8px;white-space:nowrap;line-height:1.2}
+.cloud-nav nav button:hover,.cloud-nav #activityButton:hover{background:#24303a;border-color:transparent}
+.cloud-nav nav button[aria-current=page]{color:#f2ce84;background:#312b21;border-bottom-color:#e6bd70}
+.cloud-nav button[hidden]{display:none!important}
+#cloudNavToggle{display:none}
+#cloudNetwork:empty{display:none}
+@media(max-width:1100px){
+ .cloud-nav{padding:5px 8px;gap:8px;min-height:48px}
+ #cloudNavToggle{display:block;flex:1 1 auto;min-width:0;text-align:center;background:#202c35;border:1px solid #3a4a55;border-radius:4px;min-height:38px;padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;color:#eac27a}
+ .cloud-nav nav{display:none;position:absolute;left:0;right:0;top:100%;background:#16212a;border-bottom:1px solid #52616c;padding:8px;box-shadow:0 12px 24px #0007;max-height:calc(100dvh - 60px);overflow:auto}
+ .cloud-nav nav[data-open=true]{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:5px;align-items:stretch}
+ .cloud-nav nav button{min-height:44px;text-align:left;padding:8px;white-space:normal;background:#1d2a34;border:1px solid #31414c;border-radius:4px;font-size:13px;line-height:1.2}
+ .cloud-nav #cloudSettings,.cloud-nav #preparationTab{font-size:13px;width:auto;min-width:0;padding:8px}
+ .cloud-nav #cloudSettings::after,.cloud-nav #preparationTab::after{content:none}
+ #cloudNetwork{width:auto;order:0;max-width:80px;max-height:32px;overflow:hidden}
+ .cloud-nav #offlineDownload:not([hidden]){display:block}
+}
+@media(max-width:380px){.cloud-brand{font-size:13px}.cloud-brand span{display:none}.cloud-nav #activityButton{font-size:12px;padding:5px}}
+
+/* One compact, sticky hierarchy for catalogue / recording browsers.
+   A second heading sticks immediately beneath its parent without losing
+   context when the scroll position advances into another group. */
+.gbr-matrix{--matrix-top:0px;--matrix-row:30px;display:block!important;min-width:0}
+.gbr-matrix .matrix-group{min-width:0;position:relative;margin:0}
+.gbr-matrix .matrix-heading{position:sticky;top:var(--matrix-top);z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;height:var(--matrix-row);box-sizing:border-box;padding:3px 9px;background:#25343e;border-top:1px solid #3b4c58;border-bottom:1px solid #3b4c58;color:#f0d3a0;font-size:13px;line-height:1.25}
+.gbr-matrix .matrix-heading strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650;min-width:0}
+.gbr-matrix .matrix-heading small{font-size:11px;color:#b4c2cc;white-space:nowrap}
+.gbr-matrix .matrix-level-1>.matrix-heading{top:calc(var(--matrix-top) + var(--matrix-row));z-index:2;background:#1c2933;color:#d5e0e6;padding-left:19px;border-top:0}
+.gbr-matrix .matrix-cells{display:grid;gap:5px;padding:5px 4px 8px;min-width:0;align-items:stretch}
+.gbr-matrix .matrix-empty{padding:12px;color:#a6b4bf}
+.gbr-matrix .matrix-cells>button{min-width:0;white-space:normal}
+#libResults.gbr-matrix{--matrix-top:var(--studio-nav-height,46px)}
+#libPlayer:not([hidden])~#libResults.gbr-matrix{--matrix-top:calc(var(--studio-nav-height,46px) + 70px)}
+#libPlayer{top:var(--studio-nav-height,46px)}
+#libResults .library-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,425px),1fr));gap:7px}
+#libResults .library-take:not(.expanded){content-visibility:auto;contain-intrinsic-size:auto 205px}
+#queueList.gbr-matrix .review-take-grid{grid-template-columns:minmax(0,1fr);padding:4px 2px 6px}
+#queueList.gbr-matrix .matrix-heading{font-size:12px}
+#queueList.gbr-matrix .listen-row{border-radius:4px;min-height:46px}
+#prepProjectCards.gbr-matrix .matrix-cells{grid-template-columns:1fr;padding:3px 2px 6px}
+#preparationView.timeline-workbench #prepTrackSidebar .prep-project-cards.gbr-matrix button{min-height:46px;border-radius:4px;font-size:12px}
+.pg-results.gbr-matrix{max-height:300px}
+.pg-results .pg-candidate-tiles{grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:5px}
+
+/* Review metadata gets the entire first row; navigation sits beside title. */
+#cloudReview #reviewView .review-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin-bottom:9px;align-items:center}
+#cloudReview .track-heading:not([hidden]),#cloudReview .track-heading>div{display:contents}
+#cloudReview .review-title-meta{grid-column:1/-1;grid-row:1;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 9px;min-width:0}
+#cloudReview .review-title-meta .genre{margin:0;font-size:12px}
+#cloudReview .review-generation-uid{font:10px/1.4 ui-monospace,monospace;color:#a6b4bf;white-space:nowrap;overflow:auto;max-width:100%;user-select:all}
+#cloudReview #trackTitle{grid-row:2;grid-column:1;min-width:0;margin:0;overflow-wrap:anywhere}
+#cloudReview .review-navigation{grid-row:2;grid-column:2;margin:0;align-self:center}
+#cloudReview .review-navigation #back{display:inline-flex;align-items:center;justify-content:center}
+#cloudReview #correctionBadge{grid-row:3;grid-column:1/-1;justify-self:start}
+#cloudReview #reviewCard .reason-field textarea{margin:0}
+@media(min-width:760px){#cloudReview #reviewCard>.ratings{padding-top:0;margin-top:0}}
+@media(max-width:600px){#cloudReview #trackTitle{font-size:20px}#cloudReview .review-navigation button{padding-inline:8px;font-size:12px}#cloudReview .review-generation-uid{font-size:9px}}
+
+/* Tight writing / generation edge tabs and collapsible catalogue browsers. */
+#cloudWriting,#cloudGeneration{padding:5px 8px;min-height:380px;height:calc(100dvh - var(--studio-nav-height,46px) - env(safe-area-inset-bottom))}
+.writing-deck{gap:5px}
+.writing-pane{border-radius:5px}
+.writing-pane-content{padding:9px;gap:8px}
+.writing-deck:not([data-panel=overview]) .writing-door{background:#1b2933;padding:4px;border-radius:0;justify-content:flex-start;padding-top:14px}
+.writing-deck:not([data-panel=overview]) .writing-door-title{font-size:14px;letter-spacing:.025em}
+.writing-deck[data-panel=lyrics] .writing-pane-captions,.writing-deck[data-panel=captions] .writing-pane-lyrics,#generationDeck[data-panel=studio] .generation-pane-bench,#generationDeck[data-panel=bench] .generation-pane-studio{flex:0 0 34px}
+.writing-workspace-header h1{font-size:21px}
+.writing-workspace-actions{gap:5px}
+.writing-workspace-actions button,.writing-workspace-header>button{border-radius:4px;padding:6px 9px;min-height:36px;font-size:13px}
+.workspace-tab,#cloudCaptionDesigner #cdBrowse{border-bottom:2px solid #dfbc75;border-radius:3px;color:#efca85}
+.writing-lyrics-layout[data-library-open=false]{grid-template-columns:minmax(0,1fr)}
+.writing-lyrics-layout[data-library-open=true]{grid-template-columns:minmax(245px,29%) minmax(0,1fr);gap:8px}
+.writing-song-library,.writing-song-meta,.writing-editor-main{padding:9px;border-radius:5px}
+.writing-lyric-form{gap:8px}
+.writing-song-library{gap:7px}
+.writing-library-heading h2{font-size:16px}
+.matrix-check{display:flex!important;align-items:center;gap:7px;font-size:13px;white-space:nowrap;margin:0}
+.matrix-check input[type=checkbox]{width:18px!important;height:18px!important;min-height:18px!important;flex:none}
+.writing-library-grid .writing-matrix-cells{grid-template-columns:1fr}
+.writing-library-item,.caption-availability-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:stretch}
+.writing-library-grid .writing-library-item button:first-child,.caption-availability-item>button:first-child{min-height:39px;padding:6px 8px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:2px;text-align:left;border-radius:3px;font-size:13px}
+.writing-library-grid .writing-library-item .availability-switch,.caption-availability-item .availability-switch{min-height:39px;padding:4px 7px;border-radius:3px;font-size:11px}
+#cloudCaptionDesigner.cd-browsing{display:flex;flex:1 1 auto;min-height:0;flex-direction:column}
+#cloudCaptionDesigner.cd-browsing .cd-head{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:8px;margin:0;border-radius:5px}
+#cloudCaptionDesigner.cd-browsing .cd-work,#cloudCaptionDesigner.cd-browsing .cd-jump,#cloudCaptionDesigner.cd-browsing #cdHint,#cloudCaptionDesigner.cd-browsing .cd-setup>label:not(:nth-child(2)){display:none!important}
+#cloudCaptionDesigner.cd-browsing .cd-setup{display:flex;margin:4px 0;flex:none}
+#cloudCaptionDesigner.cd-browsing .cd-setup>label{display:flex;align-items:center;gap:8px}
+#cloudCaptionDesigner.cd-browsing .cd-setup select{width:auto;min-width:125px}
+#cloudCaptionDesigner.cd-browsing #cdLibrary:not([hidden]){display:flex;flex:1 1 auto;min-height:0;flex-direction:column;margin:4px 0 0}
+#cloudCaptionDesigner .matrix-browser-filters{display:flex;align-items:end;gap:10px;flex-wrap:wrap;flex:none}
+#cloudCaptionDesigner .matrix-browser-filters>label:first-child{flex:1 1 200px}
+#cloudCaptionDesigner #captionLibraryTree.gbr-matrix{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;margin:7px 0 0}
+#cloudCaptionDesigner .caption-matrix-cells{grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr))}
+#cloudCaptionDesigner .caption-matrix-cells small{font-size:11px;color:#a9b7c3}
+#cloudCaptionDesigner .caption-availability-item button[aria-current=true]{border-color:#e5b968;color:#ffe2a0}
+@media(max-width:850px){
+ #cloudWriting,#cloudGeneration{padding:4px}
+ .writing-deck[data-panel=lyrics] .writing-pane-captions,.writing-deck[data-panel=captions] .writing-pane-lyrics,#generationDeck[data-panel=studio] .generation-pane-bench,#generationDeck[data-panel=bench] .generation-pane-studio{flex-basis:32px}
+ .writing-deck:not([data-panel=overview]) .writing-door{justify-content:center;padding:3px}
+ .writing-lyrics-layout[data-library-open=true]{grid-template-columns:1fr}
+ .writing-song-library{height:min(44dvh,370px)}
+ #cloudCaptionDesigner.cd-browsing{min-height:0}
+ #cloudCaptionDesigner.cd-browsing .cd-head{min-height:0}
+ #cloudCaptionDesigner .caption-matrix-cells{grid-template-columns:1fr}
+}

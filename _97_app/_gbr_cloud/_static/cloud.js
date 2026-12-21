@@ -87,13 +87,21 @@ async function flush(){
  try{await flushing;}finally{flushing=null;}
 }
 const tabViews={cloudReviewTab:'cloudReview',cloudLibraryTab:'cloudLibrary',cloudGenerationTab:'cloudGeneration',cloudWritingTab:'cloudWriting',preparationTab:'preparationView',publishedTab:'preparationView',cloudHistoryTab:'cloudHistory',cloudResearchTab:'cloudResearch',cloudSettings:'cloudSite',cloudRosterTab:'cloudRoster',desktopTab:'cloudDesktop',workersButton:'cloudWorkersDialog',schedulerButton:'cloudScheduler'};
+const navToggle=q('cloudNavToggle'),primaryNav=q('cloudPrimaryNav');
+function navOpen(open){navToggle.setAttribute('aria-expanded',String(open));primaryNav.dataset.open=String(open);}
+navToggle.onclick=()=>navOpen(navToggle.getAttribute('aria-expanded')!=='true');
+primaryNav.addEventListener('click',event=>{if(event.target.closest('button'))navOpen(false);});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&navToggle.getAttribute('aria-expanded')==='true'){navOpen(false);navToggle.focus();}});
+document.addEventListener('pointerdown',event=>{if(!event.target.closest('.cloud-nav'))navOpen(false);});
+const studioNav=document.querySelector('.cloud-nav');
+if(globalThis.ResizeObserver)new ResizeObserver(()=>document.documentElement.style.setProperty('--studio-nav-height',studioNav.getBoundingClientRect().height+'px')).observe(studioNav);
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review?.close();generation.close();library.close();bench.close();research?.close();prep?.close();historyEditor?.close();
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
- q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');
+ q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');navToggle.textContent=q(tab).textContent.trim()+' ▾';navOpen(false);
 }
 async function showPreparation(options={}){
  const published=Boolean(options.published||options.library);
@@ -119,7 +127,7 @@ function lockSession(){
  session=null;void clearOffline();location.reload();
 }
 function paintAccess(){
- q('cloudLogin').hidden=true;q('cloudReviewTab').hidden=false;
+ q('cloudLogin').hidden=true;navToggle.hidden=false;q('cloudReviewTab').hidden=false;
  q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;

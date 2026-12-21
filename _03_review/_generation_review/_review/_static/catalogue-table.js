@@ -100,3 +100,41 @@ export function catalogueTable({root,label='Catalogue',selection=null,onChange=(
   return {render(value,{reveal=false,sort:sortBy,direction:sortDirection}={}){if(sortBy){sort=sortBy;direction=sortDirection??1;}const reload=[];if(children)for(const row of value){const before=rows.find(r=>r.id===row.id);if(before&&(before.version_key!==row.version_key||before.version_count!==row.version_count)){childCache.delete(row.id);if(openedLeaves.has(row.id))reload.push(row);}}rows=value;page=0;if(reveal)for(const r of rows)opened.add(String(r.parent_id||r.song_id||r.parent_title||r.title||r.id));paint();for(const row of reload)fetchChildren(row);},sync,
     expand(id){opened.add(String(id));paint();}};
 }
+
+// An always-open matrix. Parent headings stay visible until their own group
+// scrolls out; sorting/filtering remains the responsibility of each workspace.
+export function renderMatrix(root,rows,{levels=[],leaf,leafClass='',empty='No matching items.',preserveScroll=true}={}){
+  const scroll=root.scrollTop,fragment=document.createDocumentFragment();
+  root.classList.add('gbr-matrix');
+  function branch(parent,items,depth){
+    if(depth===levels.length){
+      const cells=node('div',null,'matrix-cells '+leafClass);
+      for(const row of items)cells.append(leaf(row));
+      parent.append(cells);return;
+    }
+    const level=levels[depth],groups=new Map();
+    for(const row of items){
+      const key=String(level.key(row)??''),title=String(level.title(row)||'Unassigned');
+      if(!groups.has(key))groups.set(key,{title,rows:[]});
+      groups.get(key).rows.push(row);
+    }
+    for(const {title,rows:members} of groups.values()){
+      const section=node('section',null,'matrix-group matrix-level-'+depth);
+      const header=node('header',null,'matrix-heading');
+      header.append(node('strong',title),node('small',String(members.length)));
+      header.title=title;section.append(header);branch(section,members,depth+1);parent.append(section);
+    }
+  }
+  if(rows.length)branch(fragment,rows,0);else fragment.append(node('p',empty,'matrix-empty'));
+  root.replaceChildren(fragment);
+  if(preserveScroll)root.scrollTop=scroll;
+}
+
+// Shorten only a repeated leading group name, not the saved caption identity.
+export function captionTileTitle(title,group){
+ const original=String(title||'').trim(),prefix=String(group||'').trim();
+ if(!prefix)return original;
+ const tokens=prefix.split(/[\s_-]+/).map(t=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&'));
+ const match=original.match(new RegExp('^'+tokens.join('[\\s_-]+')+'[\\s_–—:-]+','i'));
+ return match&&original.slice(match[0].length).trim()||original;
+}

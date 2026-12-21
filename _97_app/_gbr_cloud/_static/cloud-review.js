@@ -1,3 +1,4 @@
+import {renderMatrix} from '/static/catalogue-table.js';
 import {showDownloads} from '/static/track-downloads.js';
 import {mountReviewRatings,REVIEW_SCORES as SCORES} from '/static/review-ratings.js';
 import {initDefectReview} from '/static/defect-review.js';
@@ -43,7 +44,13 @@ export function initCloudReview({send,api}){
  q('reviewView').append(captionPanel);
  const feedback=document.createElement('section');feedback.id='reviewFeedbackList';
  feedback.setAttribute('aria-label','Team feedback');feedback.hidden=true;q('reviewView').append(feedback);
- q('captureButton').hidden=true;q('rescanEmpty').hidden=true;q('spectralToggle').hidden=true;
+ q('captureButton').hidden=true;q('rescanEmpty').hidden=true;
+ root.querySelector('.wave-tools').remove();
+ q('waveform').setAttribute('aria-label','Recording waveform. Tap to seek.');
+ q('back').textContent='Previous';q('back').className=q('skip').className;
+ const uid=document.createElement('span');uid.id='reviewGenerationUid';uid.className='review-generation-uid';
+ const meta=document.createElement('div');meta.className='review-title-meta';q('trackGenre').before(meta);meta.append(q('trackGenre'),uid);
+ const comment=q('reason');q('reasonWrap').replaceChildren(comment);comment.placeholder='Optional Comment';comment.setAttribute('aria-label','Optional Comment');
  q('changeUser').onclick=()=>q('cloudSettings').click();
  const time=document.createElement('output');time.id='reviewTime';time.className='subtle';
  q('modeDescription').replaceWith(time);
@@ -63,6 +70,7 @@ export function initCloudReview({send,api}){
   paintScores();
   if(!selected.review&&q('autoSubmit').checked&&complete())void action(()=>save(true))();
  });
+ q('ratingReminder')?.remove();
  const defectReview=initDefectReview({
   api:(path,value)=>send(path.replace('/tracks/','/collaboration/takes/'),value),
   reviewer:()=>profile?.username,time:()=>audio.currentTime,canMark:()=>Boolean(selected&&audio.readyState>=1),seek:playback.seek
@@ -93,9 +101,9 @@ export function initCloudReview({send,api}){
  }
  for(const event of ['play','pause','ended'])audio.addEventListener(event,paintQueuePlayback);
  function list(){
-  const groups=new Map();
-  for(const take of takes){const key=take.song_key+'|'+take.variant_key;if(!groups.has(key)){const group=document.createElement('section');group.className='review-take-group';const heading=document.createElement('h3');heading.textContent=take.title+' · '+(take.variant_name||'Variant '+(take.variant_key||'1'));group.append(heading);const grid=document.createElement('div');grid.className='review-take-grid';group.append(grid);groups.set(key,group);}}
-  takes.forEach((take,index)=>{
+  renderMatrix(q('queueList'),takes,{levels:[
+   {key:r=>r.song_key,title:r=>r.title},{key:r=>r.variant_key,title:r=>r.variant_name||'Variant '+(r.variant_key||'1')}
+  ],leafClass:'review-take-grid',leaf:take=>{
    const row=document.createElement('article');row.className='listen-row';row.dataset.reviewId=take.generation_id;
    const play=document.createElement('button');play.type='button';play.className='listen-play';
    const icon=document.createElement('span');icon.className='play-symbol';icon.setAttribute('aria-hidden','true');play.append(icon);
@@ -112,9 +120,8 @@ export function initCloudReview({send,api}){
    stamp.textContent=[take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
-   row.append(play,detail);groups.get(take.song_key+'|'+take.variant_key).lastChild.append(row);
-  });
-  q('queueList').replaceChildren(...groups.values());
+   row.append(play,detail);return row;
+  }});
   paintQueuePlayback();
   q('moreQueue').hidden=true;
   q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
@@ -122,8 +129,8 @@ export function initCloudReview({send,api}){
  function actions(){
   if(!selected)return;
   const take=selected;
-  q('trackGenre').textContent=[take.cluster,take.style,audioTime(take.duration),take.generation_id].filter(Boolean).join(' · ');
-  q('trackGenre').title='Generation UID: '+take.generation_id;
+  q('trackGenre').textContent=[take.cluster,take.style].filter(Boolean).join(' · ');
+  uid.textContent=take.generation_id;uid.title='Generation UID: '+take.generation_id;
   q('viewReviews').hidden=!staff();
   archiveButton.hidden=profile?.role!=='owner'||take.publish_pending||take.shared||take.publication_status!=='not_selected'||
     take.source_availability!=='cloud'||Boolean(take.archived)||!(take.review||take.rejected)||Boolean(take.bookmarked);

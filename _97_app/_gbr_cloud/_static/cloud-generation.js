@@ -1,15 +1,9 @@
+import {renderMatrix,captionTileTitle} from '/static/catalogue-table.js';
 import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
 import {writingCensorship} from './writing-censorship.js';
-// Shorten only a repeated leading group name, not the saved caption identity.
-export function captionTileTitle(title,group){
- const original=String(title||'').trim(),prefix=String(group||'').trim();
- if(!prefix)return original;
- const tokens=prefix.split(/[\s_-]+/).map(t=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&'));
- const match=original.match(new RegExp('^'+tokens.join('[\\s_-]+')+'[\\s_–—:-]+','i'));
- return match&&original.slice(match[0].length).trim()||original;
-}
+export {captionTileTitle};
 export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
@@ -140,22 +134,28 @@ export function initHostedGeneration({send,toast=()=>{}}){
  function paintWritingLibrary(){
   const query=q('hostedWritingSearch').value.trim().toLowerCase(),sort=q('hostedWritingSort').value;
   const tokens=query.split(/\s+/).filter(Boolean);
-  const rows=inputs.filter(r=>age(stamp(r),q('hostedWritingAge').value)&&tokens.every(token=>[r.title,r.version_name,r.variant_key,r.song_key].join(' ').toLowerCase().replaceAll('-',' ').includes(token.replaceAll('-',' ')))).sort((a,b)=>sort==='title'?titleCompare(displayTitle(a),displayTitle(b))||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(displayTitle(a),displayTitle(b)));
-  const list=q('hostedWritingLibrary'),fragment=document.createDocumentFragment(),scroll=list.scrollTop;
+  const rows=inputs.filter(r=>(q('hostedShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&age(stamp(r),q('hostedWritingAge').value)&&tokens.every(token=>[r.title,r.version_name,r.variant_key,r.song_key].join(' ').toLowerCase().replaceAll('-',' ').includes(token.replaceAll('-',' ')))).sort((a,b)=>sort==='title'?titleCompare(displayTitle(a),displayTitle(b))||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(displayTitle(a),displayTitle(b)));
+  const list=q('hostedWritingLibrary');
   q('hostedWritingCount').textContent=rows.length+' / '+inputs.length;
-  for(const row of rows){
+  renderMatrix(list,rows,{levels:[{key:r=>r.song_key,title:displayTitle}],leafClass:'writing-matrix-cells',empty:libraryReady?'No matching lyric sets.':'Loading lyric library…',leaf:row=>{
    const button=document.createElement('button');button.type='button';button.dataset.id=row.id;button.setAttribute('aria-current',String(editing?.id===row.id));
-   const title=document.createElement('strong');title.textContent=displayTitle(row).replaceAll('-',' ');
-   const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+(row.version_name?' · '+row.version_name:'')+' · v'+row.revision;
+   const title=document.createElement('strong');title.textContent=row.version_name||'Variant '+row.variant_key;
+   const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+' · v'+row.revision;
    button.append(title,detail);button.onclick=()=>void loadSong(row.id);
    const wrapper=document.createElement('div');wrapper.className='writing-library-item';wrapper.dataset.disabled=String(row.enabled===0||row.enabled===false);
-   const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=wrapper.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-label',toggle.textContent+' for generation: '+row.title+' variant '+row.variant_key);toggle.setAttribute('aria-pressed',String(wrapper.dataset.disabled!=='true'));toggle.onclick=()=>availability(row,'lyrics',toggle);wrapper.append(button,toggle);fragment.append(wrapper);
-  }
-  if(!rows.length){const p=document.createElement('p');p.textContent=libraryReady?'No matching lyric sets.':'Loading lyric library…';fragment.append(p);}
-  list.replaceChildren(fragment);list.scrollTop=scroll;
+   const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=wrapper.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-label',toggle.textContent+' for generation: '+row.title+' variant '+row.variant_key);toggle.setAttribute('aria-pressed',String(wrapper.dataset.disabled!=='true'));toggle.onclick=()=>availability(row,'lyrics',toggle);wrapper.append(button,toggle);return wrapper;
+  }});
  }
+ function toggleSongLibrary(open){
+  const pane=q('hostedWritingLibraryPane'),tab=q('hostedWritingLibraryToggle');pane.hidden=!open;
+  pane.closest('.writing-lyrics-layout').dataset.libraryOpen=String(open);tab.setAttribute('aria-expanded',String(open));tab.textContent=open?'Song library ▾':'Song library ▸';
+  if(open)paintWritingLibrary();
+ }
+ q('hostedWritingLibraryToggle').onclick=()=>toggleSongLibrary(q('hostedWritingLibraryPane').hidden);
+ q('hostedShowDisabled').onchange=paintWritingLibrary;
  q('hostedWritingSearch').oninput=paintWritingLibrary;
  q('hostedWritingSort').onchange=q('hostedWritingAge').onchange=paintWritingLibrary;
+ let captionBrowserStarted=false;
  function selectWritingPanel(panel){
   q('writingDeck').dataset.panel=panel;
   for(const [key,tab,content] of [['lyrics','writingLyricsTab','hostedWriting'],['captions','writingCaptionsTab','writingCaptions']]){
@@ -163,7 +163,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    q(content).hidden=!active;
   }
   if(panel==='lyrics')paintWritingLibrary();
-  if(panel==='captions'&&!authoringReady)void loadAuthoring();
+  if(panel==='captions'){if(!authoringReady)void loadAuthoring();if(designer&&!captionBrowserStarted){captionBrowserStarted=true;void designer.browse(true);}}
  }
  q('writingLyricsTab').onclick=()=>selectWritingPanel('lyrics');
  q('writingCaptionsTab').onclick=()=>selectWritingPanel('captions');
@@ -319,7 +319,8 @@ export function initHostedGeneration({send,toast=()=>{}}){
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
  }
  async function loadSong(id,revision=null){
-  if(writingSaving||(!revision&&editing?.id===id&&!writingLoading&&(!editing.viewed_revision||editing.viewed_revision===editing.revision)))return;
+  if(writingSaving)return;
+  if(!revision&&editing?.id===id&&!writingLoading&&(!editing.viewed_revision||editing.viewed_revision===editing.revision)){toggleSongLibrary(false);return;}
   if(!mayReplace()){revisionSelect.value=String(editing?.viewed_revision||editing?.revision||'');return;}
   const request=++writingRequest;writingLoading=true;lockWriting();writingStatus.textContent='Opening saved lyrics…';
   try{
@@ -328,7 +329,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(request!==writingRequest)return;
    loadFields(value);editing=value;installVersions(history,value.viewed_revision||value.revision);writingBaseline=snapshot();
    writingStatus.textContent=revision?'Viewing revision '+value.viewed_revision+'; saving creates a new revision.':'';
-   paintWritingLibrary();
+   paintWritingLibrary();toggleSongLibrary(false);
   }catch(error){if(request===writingRequest){writingStatus.textContent='Could not open lyrics: '+error.message;revisionSelect.value=String(editing?.viewed_revision||editing?.revision||'');}}
   finally{if(request===writingRequest){writingLoading=false;lockWriting();}}
  }
@@ -447,7 +448,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
     censor=writingCensorship(writing.elements.lyrics,q('writingCensorPanel'),{api:send,toast,changed:updateWritingState});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,matrixBrowser:true,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false||row.enabled===0}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
    }
    // Fetch separately: a failed caption or roster request must not prevent
    // opening a saved lyric set. Do not reconstruct either editor on tab switch.

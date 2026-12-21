@@ -1,4 +1,4 @@
-import {catalogueTable} from '/static/catalogue-table.js';
+import {catalogueTable,renderMatrix,captionTileTitle} from '/static/catalogue-table.js';
 import {captionImporter} from './caption-import.js';
 import {componentBrowser} from './caption-components.js';
 import {paintCards,insertComponent,paintCompatibility} from './caption-cards.js';
@@ -23,7 +23,7 @@ export function mergePreview(previous,edited,next){
   return lines.join('\n');
 }
 
-export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability,onIdentity}){
+export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability,onIdentity,matrixBrowser=false}){
   panel.innerHTML=`
     <div class="generation-panel cd-head">
       <div class="writing-heading"><h2>Caption designer</h2>
@@ -34,7 +34,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         <label>Version name<input id="captionVersion" placeholder="Optional" maxlength="500" disabled></label>
       </div>
       <p id="cdHint" class="subtle">Choose a root to lock the genre and load its components, or open an existing caption.</p>
-      <div id="cdLibrary" hidden><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><div id="captionLibraryTree"></div></div>
+      <div id="cdLibrary" hidden><div class="matrix-browser-filters"><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><label class="matrix-check" id="captionDisabledFilter" hidden><input id="captionShowDisabled" type="checkbox"> Show Disabled</label></div><div id="captionLibraryTree"></div></div>
     </div>
     <nav class="cd-jump" aria-label="Caption workspace" hidden>
       <button data-jump="captionComponents">Components</button>
@@ -75,6 +75,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
   const library=$('cdLibrary'),search=$('captionLibrarySearch'),note=$('captionLibraryNote'),save=$('captionSave'),revise=$('captionSaveRevision');
   const conflict=$('cdConflict'),useRender=$('cdResetText');
   for(const button of panel.querySelectorAll('button'))button.type='button';
+  if(matrixBrowser){$('captionDisabledFilter').hidden=false;$('cdBrowse').textContent='Caption library ▸';}
   let recipe=blank(''),opened=null,options,rows=null,choices=[],known={},requestId,dirty=false,busy=false;
   let previewId=0,paletteId=0,libraryId=0,timer,rendered=null,valid=false,pending=false;
   let context=null,neighborKey=null,takeSequence=0,undoImport=null;
@@ -198,7 +199,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     undoImport=null;
     ++previewId;clearTimeout(timer);
     opened=data;dirty=false;requestId=null;rendered=null;valid=false;pending=false;
-    conflict.hidden=true;status.textContent='';state.textContent='';library.hidden=true;
+    conflict.hidden=true;status.textContent='';state.textContent='';setLibrary(false);
     showContext(null);
     known={...data?.designer?.selected};
     recipe=data?.designer?.recipe??{...blank(name),...(data?{source_text:data.caption,...data.settings}:{})};
@@ -243,6 +244,19 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     }});
   function showRows(){
     const q=search.value.trim().toLowerCase();
+    if(matrixBrowser){
+      const visible=(rows||[]).filter(r=>($('captionShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q)).sort((a,b)=>a.cluster.localeCompare(b.cluster)||a.style.localeCompare(b.style)||String(a.version||'').localeCompare(String(b.version||''),undefined,{numeric:true}));
+      renderMatrix($('captionLibraryTree'),visible,{levels:[{key:r=>r.cluster,title:r=>r.cluster},{key:r=>r.style,title:r=>r.style}],leafClass:'caption-matrix-cells',empty:rows?'No matching captions.':'Loading captions…',leaf:row=>{
+        const item=document.createElement('div');item.className='caption-availability-item';item.dataset.disabled=String(row.enabled===false||row.enabled===0);
+        const openButton=document.createElement('button');openButton.type='button';openButton.dataset.id=row.id;
+        const title=document.createElement('strong'),meta=document.createElement('small');
+        title.textContent=captionTileTitle(captionTileTitle(row.version||row.style,row.style),row.cluster);openButton.title=row.version||row.style;meta.textContent=row.source+' · '+row.version_count+' revision'+(row.version_count===1?'':'s');
+        openButton.append(title,meta);openButton.setAttribute('aria-current',String(opened?.id===row.id));openButton.onclick=()=>open(row.id);
+        const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=item.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(item.dataset.disabled!=='true'));toggle.setAttribute('aria-label',toggle.textContent+' '+row.style+' '+row.version);
+        toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();}catch(e){report(e.message);}finally{toggle.disabled=false;}};
+        item.append(openButton,toggle);return item;
+      }});return;
+    }
     if(onAvailability){
       const list=$('captionLibraryTree'),grouped=new Map();
       for(const r of (rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))){
@@ -286,12 +300,23 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     if(recipe.root){draw();palette(true);preview(true);}else full.disabled=false;
     update();
   };
-  $('cdBrowse').onclick=async()=>{
-    library.hidden=!library.hidden;if(library.hidden)return;
-    const id=++libraryId;search.focus();
+  function setLibrary(visible){
+    library.hidden=!visible;
+    if(matrixBrowser){
+      panel.classList.toggle('cd-browsing',visible);$('cdBrowse').textContent=visible?'Caption library ▾':'Caption library ▸';
+      $('cdBrowse').setAttribute('aria-expanded',String(visible));$('cdBrowse').setAttribute('aria-controls','cdLibrary');
+    }
+  }
+  async function browse(visible=library.hidden){
+    setLibrary(visible);if(!visible)return;
+    if(matrixBrowser&&rows){showRows();return;}
+    const id=++libraryId;if(!matrixBrowser)search.focus();
+    if(matrixBrowser)showRows();
     try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;showRows();}}
-    catch(e){report(e.message);}
-  };
+    catch(e){report(e.message);if(matrixBrowser)$('captionLibraryTree').textContent='Could not load captions. Close and reopen the library to retry.';}
+  }
+  $('cdBrowse').onclick=()=>browse();
+  if(matrixBrowser)$('captionShowDisabled').onchange=showRows;
   search.oninput=showRows;
   history.onchange=()=>open(opened.id,history.value);
   root.onchange=()=>{if(!recipe.root&&root.value)start(root.value);};
@@ -359,5 +384,5 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     }catch(e){report(e.message);}finally{lock(false);}
   }
   save.onclick=()=>persist(false);revise.onclick=()=>persist(true);
-  return {configure,open,importText:text=>importer.open(text)};
+  return {configure,open,browse,importText:text=>importer.open(text)};
 }
