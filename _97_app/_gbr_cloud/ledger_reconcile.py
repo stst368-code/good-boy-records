@@ -14,6 +14,7 @@ TABLES=frozenset({
     'analyses','audio_events','segments','legacy_import_sources','legacy_generation_jobs',
     'legacy_generation_timings','legacy_generation_hardware','legacy_output_links',
 })
+DECISION_TABLES=frozenset({'songs','audio','generations','generation_metadata','reviewers','assessments','reviews','bookmarks','publishing_selection','catalogue_songs','catalogue_variants'})
 LOCAL_FIELDS={
     'audio':{'archive_path':None,'archive_stem':None,'archive_bucket':None},
     'generations':{'original_directory':'Paired worker'},
@@ -144,18 +145,18 @@ def router(studio,body):
     return routes
 
 
-def reconcile_snapshot(client,database,*,apply=False,limit=None):
+def reconcile_snapshot(client,database,*,apply=False,limit=None,decisions_only=False):
     import sqlite3
     from _gbr_database.d1_export import table_order
     from _gbr_payloads import PayloadStore, restore_audit
 
     database=Path(database).resolve(strict=True)
     store=PayloadStore.for_database(database)
-    report={'applied':apply,'tables':{},'conflicts':[]}
+    report={'applied':apply,'decisions_only':decisions_only,'tables':{},'conflicts':[]}
     with closing(sqlite3.connect(database.as_uri()+'?mode=ro',uri=True)) as conn:
         conn.row_factory=sqlite3.Row;conn.execute('BEGIN')
         for table in table_order(conn):
-            if table not in TABLES:continue
+            if table not in (DECISION_TABLES if decisions_only else TABLES):continue
             counts=dict.fromkeys(['same','missing','imported','conflict'],0)
             report['tables'][table]=counts
             query='SELECT * FROM '+quote(table)+' ORDER BY rowid'
@@ -177,7 +178,7 @@ def reconcile_snapshot(client,database,*,apply=False,limit=None):
                         for index,value in zip(positions,inserted):results[index]=value
                 for row in results:
                     counts[row['status']]+=1
-                    if row['status']=='conflict' and len(report['conflicts'])<100:
+                    if row['status']=='conflict' and (decisions_only or len(report['conflicts'])<100):
                         report['conflicts'].append({'table':table,**row})
 
             for row in conn.execute(query):

@@ -28,9 +28,9 @@ class ReadOnlyCatalogue:
 
 
 def eligible(row,cutoff,*,rejected_only=False):
-    if row['publication_status'] in ('selected','published') or row['bookmarked'] or row.get('released_audio'):
+    if row['publication_status'] in ('selected','published','withdrawn') or row['bookmarked'] or row.get('released_audio'):
         return False
-    if rejected_only:return row['publication_status']=='rejected'
+    if rejected_only:return row['publication_status']=='rejected' or bool(row['rejected'])
     if row['rejected']:
         return True
     try:
@@ -54,7 +54,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
     cutoff=datetime.now(timezone.utc)-timedelta(days=older_days)
     path=Path(database).resolve(strict=True)
     result={'dry_run':client is None,'encoding':'opus-160k' if opus else 'lossless','older_than_days':older_days,'rejected_only':rejected_only,'eligible_takes':0,'unavailable_takes':0,
-            'protected_in_cloud':0,'already_in_cloud':0,'waveforms_backfilled':0,'originals_uploaded':0,'non_flac_takes':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
+            'protected_in_cloud':0,'deferred_rejects':0,'already_in_cloud':0,'waveforms_backfilled':0,'originals_uploaded':0,'non_flac_takes':0,'original_bytes':0,'unique_original_bytes':0,'unique_compressible_bytes':0,'archived':0,
             'archive_bytes':0,'sample_original_bytes':0,'sample_archive_bytes':0,'sample_restore_seconds':0.,
             'sample_count':0,'errors':[]}
     originals=set();stored=set();samples_remaining=samples
@@ -86,24 +86,31 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                     indexed=client.request('/api/local-media/catalogue',{'takes':[source]})
                     if indexed['conflicts']:raise ValueError(indexed['conflicts'][0]['error'])
                     if migrate:
-                        status=client.request('/api/local-media/archive/'+gid)
-                        if status['archived'] or status['cloud_ready']:
+                        existing=client.request('/api/local-media/archive/'+gid)
+                        compress=file.suffix.casefold()=='.flac'
+                        url='/api/local-media/opus/'+gid
+                        if compress:
+                            status=client.request(url)
+                            if not status['eligible'] and not status['archived']:
+                                decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
+                                if decision:
+                                    client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
+                                    status=client.request(url)
+                            compress=status['eligible'] and not status['archived']
+                        else:
+                            status={}
+                        if (existing['archived'] or existing['cloud_ready']) and not compress:
                             result['already_in_cloud']+=1
                             wave_url='/api/local-media/migrate/'+gid+'/waveform'
                             if client.request(wave_url)['needed']:
                                 from _gbr_preparation.waveform import source_waveform
                                 if client.request(wave_url,source_waveform(file,checksum)).get('updated'):result['waveforms_backfilled']+=1
                             continue
-                        compress=file.suffix.casefold()=='.flac' and eligible(row,cutoff,rejected_only=True)
-                        url='/api/local-media/opus/'+gid
-                        if compress:
-                            status=client.request(url)
-                            if not status['eligible']:
-                                decision=db.one("SELECT updated_at FROM publishing_selection WHERE generation_id=? AND status='rejected'",(gid,))
-                                if decision:
-                                    client.request(url+'/legacy',{'rejected_at':decision['updated_at']})
-                                    status=client.request(url)
-                            compress=status['eligible']
+                        if status.get('rejected_unprotected') and not compress:
+                            # Wait for a verified rejection date rather than
+                            # uploading a lossless original during the grace period.
+                            result['deferred_rejects']+=1
+                            continue
                         from _gbr_preparation.waveform import source_waveform
                         manifest=source_bundle(db,row,source,source_waveform(file,checksum))
                         if compress and manifest.get('yaml',{}).get('yaml'):
@@ -114,6 +121,10 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                             saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':'opus','manifest':manifest,'original_sha256':checksum,'duration':actual})
                             if not saved['archived'] or saved['original_sha256']!=checksum:raise ValueError('Cloud did not confirm Opus archive')
                             result['archived']+=1
+                        elif compress:
+                            result['deferred_rejects']+=1
+                            result['errors'].append({'generation_id':gid,'error':'Verified rejection but original generation YAML is missing; original not uploaded'})
+                            continue
                         else:
                             uploaded=client.upload(file)
                             if uploaded['sha256']!=checksum:raise ValueError('Local original changed')

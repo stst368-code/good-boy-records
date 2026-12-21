@@ -25,7 +25,7 @@ CATALOGUE_SQL="""SELECT g.id generation_id,g.audio_id,g.song_id,g.metadata_key,g
        EXISTS(SELECT 1 FROM generations public JOIN publishing_selection publication ON publication.generation_id=public.id
               WHERE public.audio_id=g.audio_id AND publication.status='published') released_audio,
        EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=g.id) bookmarked,
-       EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id AND json_extract(r.flags_json,'$.rejected')=1) rejected
+       EXISTS(SELECT 1 FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id AND json_extract(CASE WHEN json_valid(r.flags_json) THEN r.flags_json ELSE '{}' END,'$.rejected')=1) rejected
        FROM generations g JOIN songs s ON s.id=g.song_id JOIN audio a ON a.id=g.audio_id
        LEFT JOIN generation_metadata m ON m.generation_id=g.id
        LEFT JOIN publishing_selection p ON p.generation_id=g.id ORDER BY g.rowid DESC"""

@@ -742,3 +742,22 @@ def test_worker_defaults_and_legacy_schema_fence(cloud):
         assert job['parameters']['sampler']=='euler' and job['parameters']['scheduler']=='ddim_uniform'
         assert job['parameters']['vae']=='auto' and job['model_catalogue']
         assert run(core.one('SELECT priority FROM gbr_cloud_generation_queue WHERE run_id=?',(job['run_id'],)))['priority']==2
+
+
+def test_review_track_picker_only_includes_pending_tracks(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        for gid,key in [('pending','11'),('completed','12'),('rejected','13')]:
+            register(host,{**laptop_take(gid),'song_key':key})
+        review='/api/collaboration/takes'
+        score=dict.fromkeys(('audio_quality','composition','consistency','realism'),4)
+        assert owner.post(review+'/completed/review',json=score).status_code==200
+        assert owner.post(review+'/rejected/queue',json={'field':'rejected','enabled':True}).status_code==200
+        reply=owner.get(review,params={'queue':'unreviewed'}).json()
+        assert {t['id'] for t in reply['tracks']}=={'11'}
+        assert {t['generation_id'] for t in reply['takes']}=={'pending'}
+        assert owner.post(review+'/pending/review',json=score).status_code==200
+        assert owner.get(review,params={'queue':'unreviewed'}).json()['tracks']==[]
+        assert {'11','12','13'}<={t['id'] for t in owner.get(review).json()['tracks']}

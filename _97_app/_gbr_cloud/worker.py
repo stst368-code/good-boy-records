@@ -238,6 +238,11 @@ def upload_result(client,task,result,folder,started):
     compute_seconds=round(time.monotonic()-started,3)
     assets=[]
     for item in [{'output':result['output'],'artifact_kind':result['artifact_kind'],'metadata':result.get('metadata',{})},*result.get('additional_outputs',[])]:
+        # Ordinary alignment uses stems as local scratch files. A user who
+        # needs separate tracks for the mixer can explicitly run Demucs-only.
+        if (task['kind']=='lyric_alignment' and not task['recipe'].get('stems_only')
+                and item['artifact_kind'] in ('stem_vocals','stem_accompaniment')):
+            continue
         path=Path(item['output']).resolve()
         if not path.is_file() or not path.is_relative_to(Path(folder).resolve()):raise ValueError('Processor returned an invalid output')
         uploaded=client.upload(path)

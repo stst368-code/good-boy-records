@@ -73,3 +73,40 @@ def test_local_opus_archive_never_uploads_original(cloud,media):
         assert not run(core.one('SELECT 1 FROM gbr_cloud_objects WHERE sha256=?',(sha(raw),)))
         assert owner.get('/api/collaboration/takes/'+gid+'/audio').content==opus
         assert owner.get('/api/collaboration/takes/'+gid+'/waveform').status_code==200
+
+
+def test_legacy_review_date_allows_local_conversion_without_publish_row(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
+        take={**laptop_take('historic-reject'),'mime':'audio/flac','original_filename':'take.flac'}
+        register(host,take);gid=take['generation_id']
+        score=dict.fromkeys(('audio_quality','composition','consistency','realism'),2)
+        assert owner.post('/api/collaboration/takes/'+gid+'/review',json=score).status_code==200
+        run(core.db.batch([("UPDATE reviews SET flags_json='{\"rejected\":true}',created_at='2025-01-01' WHERE generation_id=?",(gid,)),
+                           ("DELETE FROM publishing_selection WHERE generation_id=?",(gid,))]))
+        status=host.get('/api/local-media/opus/'+gid).json()
+        assert status['eligible'] and status['rejected_unprotected']
+
+
+def test_unused_alignment_stems_are_retired_but_timing_and_bookmarks_survive(cloud):
+    from _gbr_cloud.archive_optimization import cleanup_alignment_stems
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        take=laptop_take('unused-stems');register(host,take);gid=take['generation_id']
+        task='completed-alignment'
+        run(core.db.batch([("INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at,completed_at) VALUES(?,?,'lyric_alignment','done',?,'{}',?,'2025-01-01','2025-01-01')",(task,gid,task,take['sha256']))]))
+        for kind,raw,mime in [('stem_vocals',b'voice','audio/wav'),('stem_accompaniment',b'music','audio/wav'),('lyric_alignment',b'{}','application/json')]:
+            digest=sha(raw)
+            run(core.bucket.put(kind,raw,mime));run(core.register_object(digest,kind,len(raw),mime))
+            meta='{"processing_task_id":"'+task+'"}'
+            run(core.db.batch([("INSERT INTO gbr_cloud_assets VALUES(?,?,?,?,?)",(kind,gid,kind,digest,meta)),
+                               ("INSERT INTO generation_artifacts VALUES(?,NULL,?,?,?,?,NULL,?)",(kind,kind,digest,kind,len(raw),meta))]))
+        run(core.db.batch([("INSERT INTO gbr_cloud_review_queue(generation_id,username,bookmarked) VALUES(?,'esther',1)",(gid,))]))
+        assert run(cleanup_alignment_stems(core))==0
+        run(core.db.batch([("DELETE FROM gbr_cloud_review_queue WHERE generation_id=?",(gid,))]))
+        assert run(cleanup_alignment_stems(core))==2
+        assert 'stem_vocals' not in core.bucket.files and 'stem_accompaniment' not in core.bucket.files
+        assert 'lyric_alignment' in core.bucket.files

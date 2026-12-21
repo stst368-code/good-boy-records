@@ -18,14 +18,8 @@ export function initCloudReview({send,api}){
 
  const filters=document.createElement('div');
  filters.id='cloudQueueFilters';filters.className='selection-filters';filters.hidden=false;
- filters.innerHTML=`<label>Track<select id="reviewTrack"><option value="">All tracks</option></select></label>
-  <label>Show<select id="reviewQueueFilter"><option value="unreviewed">Unreviewed</option><option value="all">All takes</option>
-   <option value="reviewed">Reviewed</option><option value="bookmarked">Bookmarked</option>
-   <option value="skipped">Skipped</option><option value="rejected">Rejected</option></select></label>`;
+ filters.innerHTML=`<label>Track<select id="reviewTrack"><option value="">All pending tracks</option></select></label>`;
  q('queueView').querySelector('.listen-queue-heading').after(filters);
- const labelQueue=document.createElement('button');labelQueue.type='button';labelQueue.id='reviewLabelQueue';
- labelQueue.className='quiet-button';labelQueue.setAttribute('aria-pressed','false');labelQueue.hidden=true;
- q('jumpQueue').after(labelQueue);
  q('queueButton').onclick=()=>{filters.hidden=!filters.hidden;q('queueButton').setAttribute('aria-expanded',String(!filters.hidden));};
  q('queueButton').setAttribute('aria-controls',filters.id);
  q('queueButton').setAttribute('aria-expanded','true');
@@ -55,7 +49,7 @@ export function initCloudReview({send,api}){
  q('modeDescription').replaceWith(time);
  root.querySelector('.mode-tabs').remove();q('snippets').remove();
  const track=q('reviewTrack'),reason=q('reason'),status=q('reviewMessage');
- const queue=q('reviewQueueFilter'),playback=initReviewPlayback(root,audio);
+ const playback=initReviewPlayback(root,audio);
  function expandQueue(expanded) {
   q('listenView').classList.toggle('queue-expanded',expanded);
   q('jumpQueue').setAttribute('aria-expanded',String(expanded));
@@ -139,7 +133,7 @@ export function initCloudReview({send,api}){
   flag.textContent=recommend?'Flag for label':'Flag for publish';
   flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publish_pending||take.publication_status==='selected'));
   q('flagSummary').textContent=[staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&take.publish_pending?'Flagged · awaiting all four ratings':''].filter(Boolean).join(' · ');
-  q('reviewHandle').hidden=!staff()||queue.value!=='label';
+  q('reviewHandle').hidden=true;
   q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
   q('skip').hidden=q('bookmarkFlag').hidden=q('rejectFlag').hidden=!can('review');
@@ -183,17 +177,16 @@ export function initCloudReview({send,api}){
  }
  async function load(before=null){
   const ticket=++sequence;
-  const query=new URLSearchParams({queue:queue.value});
+  const query=new URLSearchParams({queue:'unreviewed'});
   if(track.value)query.set('track',track.value);
   if(before!==null)query.set('before',before);
   const data=await send('/collaboration/takes?'+query);
   if(ticket!==sequence)return;
-  labelQueue.textContent='Label queue'+(data.label_queue_count?' ('+data.label_queue_count+')':'');
-  labelQueue.setAttribute('aria-pressed',String(queue.value==='label'));
   if(before===null){
    const filter=track.value,gid=selected?.generation_id;
-   track.replaceChildren(new Option('All tracks',''),...data.tracks.map(t=>new Option(t.title,t.id)));
+   track.replaceChildren(new Option('All pending tracks',''),...data.tracks.map(t=>new Option(t.title,t.id)));
    track.value=data.tracks.some(t=>t.id===filter)?filter:'';
+   if(filter&&!track.value){return load();}
    takes=data.takes;next=data.next_before;
    const current=takes.find(t=>t.generation_id===gid);
    if(current){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
@@ -201,7 +194,7 @@ export function initCloudReview({send,api}){
    list();
   }else{takes.push(...data.takes);next=data.next_before;list();}
   if(!takes.length)status.textContent='No takes in this queue.';
-  if(before===null){while(next!==null&&ticket===sequence){const page=await send('/collaboration/takes?'+new URLSearchParams({queue:queue.value,...(track.value?{track:track.value}:{}),before:next}));if(ticket!==sequence)return;takes.push(...page.takes);next=page.next_before;}if(ticket===sequence)list();}
+  if(before===null){while(next!==null&&ticket===sequence){const page=await send('/collaboration/takes?'+new URLSearchParams({queue:'unreviewed',...(track.value?{track:track.value}:{}),before:next}));if(ticket!==sequence)return;takes.push(...page.takes);next=page.next_before;}if(ticket===sequence)list();}
  }
  function action(fn){
   return async event=>{
@@ -212,14 +205,7 @@ export function initCloudReview({send,api}){
    finally{pending=false;if(button instanceof HTMLButtonElement)button.disabled=false;paintScores();}
   };
  }
- labelQueue.onclick=action(async()=>{
-  queue.value=queue.value==='label'?'unreviewed':'label';
-  track.value='';
-  expandQueue(true);
-  select(null);
-  await load();
- });
- track.onchange=queue.onchange=action(async()=>{select(null);await load();});
+ track.onchange=action(async()=>{select(null);await load();});
  q('moreQueue').onclick=action(()=>load(next));
  q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
  async function advance(afterPlayback=false){
@@ -249,8 +235,8 @@ export function initCloudReview({send,api}){
   const saved=await send(takePath(take,'review'),{...Object.fromEntries(SCORES.map(([key])=>[key,scores[key]])),
    note:reason.value,revision:take.review_revision});
   take.review=saved.review;take.review_revision=saved.revision;take.fully_rated=true;take.publication_status=saved.publication_status||take.publication_status;take.publish_pending=false;lastSaved=take;
-  list();actions();
-  if(auto)await advance();
+  if(auto){await advance();}
+  await load();
   status.textContent='Review saved.';
  }
  q('submitReview').onclick=action(()=>save(false));
@@ -259,7 +245,7 @@ export function initCloudReview({send,api}){
    const take=selected;
    const changed=await send(takePath(take,'queue'),{field,enabled:!take[field]});
    Object.assign(take,changed);if(field==='rejected'&&take.rejected&&can('publish'))take.publish_pending=false;list();actions();
-   if(movesQueue&&take[field])await advance();
+   if(movesQueue&&take[field]){await advance();await load();}
   });
  }
  document.addEventListener('keydown',event=>{
@@ -324,12 +310,8 @@ export function initCloudReview({send,api}){
  });
  return {
   async open(account){
-   if(profile?.username!==account.username){lastSaved=null;track.value='';queue.value='unreviewed';select(null);}
+   if(profile?.username!==account.username){lastSaved=null;track.value='';select(null);}
    profile=account;
-   labelQueue.hidden=!staff();
-   const labelOption=queue.querySelector('[value="label"]');
-   if(staff()&&!labelOption)queue.append(new Option('Label queue','label'));
-   if(!staff())labelOption?.remove();
    q('reviewerBar').hidden=false;
    q('reviewerName').textContent=account.username;
    await load();

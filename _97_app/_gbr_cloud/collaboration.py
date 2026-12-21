@@ -122,6 +122,7 @@ def router(studio,body,media):
             'all':'1=1',
             'unreviewed':"""r.revision IS NULL AND legacy.id IS NULL
                 AND coalesce(q.skipped,0)=0 AND coalesce(disposition.rejected,q.rejected,0)=0
+                AND coalesce(p.status,'not_selected') NOT IN ('rejected','published','withdrawn')
                 AND coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.released_audio'),0)=0
                 AND NOT EXISTS(SELECT 1 FROM generations published
                     JOIN publishing_selection public ON public.generation_id=published.id
@@ -200,9 +201,21 @@ def router(studio,body,media):
         else:
             query=f'''{take_sql} AND (? IS NULL OR {cursor}<?) ORDER BY {cursor} DESC LIMIT {151 if library else 31}'''
         rows=await s.db.all(query,args)
-        filters=[] if library else await s.db.all('''SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title FROM gbr_cloud_review_takes t
-            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key
-            WHERE ('''+scope+') AND '+REVIEW_VISIBLE+' GROUP BY t.song_key ORDER BY title COLLATE NOCASE',(full,name))
+        # Use the same eligibility predicate as the queue, without its cursor
+        # or selected track. Do not populate the picker from completed history.
+        filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title
+            FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
+            JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
+            JOIN audio a ON a.id=g.audio_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key
+            LEFT JOIN gbr_cloud_library_dispositions disposition ON disposition.generation_id=t.generation_id
+            LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
+            LEFT JOIN gbr_cloud_take_reviews r ON r.generation_id=t.generation_id AND r.username=?
+            LEFT JOIN gbr_cloud_review_queue q ON q.generation_id=t.generation_id AND q.username=?
+            LEFT JOIN reviewers v ON v.name_key=?
+            LEFT JOIN latest_reviewer_reviews legacy ON legacy.audio_id=a.id AND legacy.reviewer_id=v.id
+            LEFT JOIN bookmarks bm ON bm.generation_id=t.generation_id AND bm.reviewer_id=v.id
+            WHERE ({scope}) AND ({filters_sql[queue]}) AND {REVIEW_VISIBLE}
+            GROUP BY t.song_key ORDER BY title COLLATE NOCASE""",(name,name,reviewer_key(profile),full,name))
         for row in rows:
             row.pop('pcm_sha256',None)
             row.pop('audio_rank',None)

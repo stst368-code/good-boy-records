@@ -14,31 +14,37 @@ with the same source can upload it, and Studio can restore an archived original
 directly. Once the source verifies, the existing Preparation and Publish workflow
 can use it from any eligible render worker.
 
-## Lossless archive and history reconciliation
+## Reconcile before migrating Dorne media
 
-Run these on the machine with the SQLite database and the original media.
+Run these on the machine with the SQLite database and original media. First
+make a consistent local SQLite backup and keep the previous R2 objects intact.
 
 ```powershell
-py -3 _97_app/run_gbr.py cloud-archive
-# Read-only estimate for explicitly rejected takes only:
-py -3 _97_app/run_gbr.py cloud-archive --rejected-only --samples 20
-py -3 _97_app/run_gbr.py cloud-archive --upload
-py -3 _97_app/run_gbr.py cloud-reconcile
-py -3 _97_app/run_gbr.py cloud-reconcile --apply
+py -3 _97_app/run_gbr.py cloud-reconcile --decisions-only > reconcile-preview.json
+py -3 _97_app/run_gbr.py cloud-reconcile --decisions-only --apply > reconcile-applied.json
 ```
 
-The archive preview counts unique originals and samples lossless compression of
-uncompressed audio. The default includes rejected takes and unused takes at least
-30 days old. `--older-than-days` changes the cutoff, and `--limit` is useful for
-a pilot batch. Bookmark and publishing flags protect active takes. Archives are
-independently retrievable, checksum-verified and deduplicated by content in private
-R2. The original audio files stay where they are. Historical analytics rows stay
-in the ledger.
+The first command compares without writing. The second imports only missing
+rows, never replaces an existing D1 decision, and reports conflicting identities
+and edits. Resolve conflicts affecting reviews, bookmarks or publishing before
+migrating. Analysis history can be reconciled separately with the full command.
 
-Reconciliation matches stable record keys and compares fingerprints. The preview
-reports missing rows and conflicts. Applying it adds missing history and retains
-the existing D1 value wherever the same key has diverged. Keep the legacy
-database as a reference for resolving those rows.
+Once the decisions are reconciled, verify a small migration batch before
+continuing:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-archive --cloud-migrate --upload --limit 20
+py -3 _97_app/run_gbr.py cloud-archive --cloud-migrate --upload
+```
+
+The migration asks D1 about each FLAC, uses verified historical rejection
+timestamps, skips existing cloud audio (backfilling waveforms as needed), and
+defers unprotected rejects still within the grace period or missing generation
+YAML. Protected takes retain original audio. Local media is never deleted.
+Ordinary lyric alignment only uploads the timing output; Demucs-only separation
+keeps both stems for editing. The scheduled cleanup retires old unused automatic
+alignment stems only after confirming a timing result and no active edit,
+revision, bookmark, release or processing dependency.
 
 ## Pair an existing ComfyUI GPU worker
 

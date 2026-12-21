@@ -142,6 +142,7 @@ def test_rejected_archive_only_selects_current_rejections():
     row={'publication_status':'rejected','bookmarked':False,'released_audio':False,'rejected':True}
     cutoff=datetime.now(timezone.utc)
     assert eligible(row,cutoff,rejected_only=True)
-    assert not eligible({**row,'publication_status':'not_selected'},cutoff,rejected_only=True)
+    assert eligible({**row,'publication_status':'not_selected'},cutoff,rejected_only=True)
+    assert not eligible({**row,'publication_status':'not_selected','rejected':False},cutoff,rejected_only=True)
     assert not eligible({**row,'released_audio':True},cutoff,rejected_only=True)
     assert not eligible({**row,'bookmarked':True},cutoff,rejected_only=True)

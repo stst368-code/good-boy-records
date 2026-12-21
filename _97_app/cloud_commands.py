@@ -320,12 +320,13 @@ def main(command,arguments):
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
         parser.add_argument('--limit',type=int,help='Compare only the first N rows per table')
         parser.add_argument('--apply',action='store_true',help='Import missing history while preserving existing D1 records')
+        parser.add_argument('--decisions-only',action='store_true',help='Reconcile recording identities, reviews, bookmarks and publishing decisions first; skip bulky analysis history')
         args=parser.parse_args(arguments)
         if args.limit is not None and args.limit<=0:parser.error('Choose a positive sample size')
         sys.path[:0]=[str(ROOT/'_98_database'),str(ROOT/'_03_review/_generation_review')]
         from _gbr_cloud.client import Client
         from _gbr_cloud.ledger_reconcile import reconcile_snapshot
-        result=reconcile_snapshot(Client.load(DEVICE),args.database,apply=args.apply,limit=args.limit)
+        result=reconcile_snapshot(Client.load(DEVICE),args.database,apply=args.apply,limit=args.limit,decisions_only=args.decisions_only)
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return int(bool(result['conflicts']))
     raise ValueError('Unknown cloud command')

@@ -14,10 +14,11 @@ from .history import staff_only
 
 # Reject only explicit dispositions, never merely unrated/old media. Every alias
 # of the recording is checked for any user's bookmark or publication protection.
-ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published')
+ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published','withdrawn')
+ AND coalesce(d.rejected,1)=1
  AND (p.status='rejected' OR coalesce(d.rejected, CASE WHEN EXISTS(
   SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=g.id AND q.rejected=1
- ) OR EXISTS(SELECT 1 FROM reviews r WHERE r.audio_id=g.audio_id AND
+ ) OR EXISTS(SELECT 1 FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id AND
     json_extract(CASE WHEN json_valid(r.flags_json) THEN r.flags_json ELSE '{}' END,'$.rejected')=1) THEN 1 ELSE 0 END)=1)
  AND NOT EXISTS(SELECT 1 FROM generations alias
    LEFT JOIN publishing_selection ap ON ap.generation_id=alias.id
@@ -38,8 +39,15 @@ BASE = """ FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
 SOURCE = """ LEFT JOIN gbr_cloud_assets a ON a.id=c.source_asset
  LEFT JOIN gbr_recording_archives ar ON ar.generation_id=g.id AND ar.encoding='original'
  LEFT JOIN gbr_cloud_objects o ON o.sha256=coalesce(a.sha256,ar.object_sha256) """
+# Historical reviews have their own dated rejection evidence. Only use the
+# current review revision and never infer a rejection date from generation age.
+REJECTION_DATE = """CASE WHEN p.status='rejected' THEN p.updated_at
+ WHEN d.rejected IS NOT NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=g.id AND q.rejected=1) THEN NULL
+ ELSE (SELECT max(r.created_at) FROM latest_reviewer_reviews r WHERE r.audio_id=g.audio_id
+  AND json_extract(CASE WHEN json_valid(r.flags_json) THEN r.flags_json ELSE '{}' END,'$.rejected')=1)
+ END"""
 SOURCE_FIELDS = """g.id generation_id,c.source_json,c.source_sha256,c.source_asset,c.manifest_key,
- ar.manifest_key archive_manifest,ar.object_sha256 old_archive,o.key,o.sha256,o.mime,o.size_bytes,p.updated_at"""
+ ar.manifest_key archive_manifest,ar.object_sha256 old_archive,o.key,o.sha256,o.mime,o.size_bytes,("""+REJECTION_DATE+""") updated_at"""
 MATCH = "g.id=? AND ("+ELIGIBLE+")"
 
 async def eligible(s,gid):
@@ -63,7 +71,7 @@ async def schedule(s, *, midnight=False):
     # publication revision supplies a reliable historical rejection date.
     await s.db.batch([
       ("DELETE FROM gbr_archive_jobs WHERE state IN ('observed','queued','failed') AND generation_id NOT IN (SELECT g.id"+BASE+" WHERE "+ELIGIBLE+")",()),
-      ("INSERT OR IGNORE INTO gbr_archive_jobs(generation_id,observed_at,state) SELECT g.id,CASE WHEN p.updated_at IS NOT NULL AND (p.status='rejected' OR d.rejected=1) THEN coalesce(CAST(strftime('%s',p.updated_at) AS REAL),?) ELSE ? END,'observed'"+BASE+SOURCE+" WHERE "+ELIGIBLE+" AND o.mime IN ('audio/flac','audio/x-flac')",(stamp,stamp)),
+      ("INSERT OR IGNORE INTO gbr_archive_jobs(generation_id,observed_at,state) SELECT g.id,coalesce(CAST(strftime('%s',("+REJECTION_DATE+")) AS REAL),?),'observed'"+BASE+SOURCE+" WHERE "+ELIGIBLE+" AND o.mime IN ('audio/flac','audio/x-flac')",(stamp,)),
       ('''UPDATE gbr_archive_jobs SET observed_at=CAST(strftime('%s',(SELECT p.updated_at FROM publishing_selection p WHERE p.generation_id=gbr_archive_jobs.generation_id)) AS REAL),state='observed',lease=NULL,lease_until=NULL,worker_id=NULL
           WHERE state IN ('observed','queued','failed','running') AND EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=gbr_archive_jobs.generation_id AND CAST(strftime('%s',p.updated_at) AS REAL)>gbr_archive_jobs.observed_at)''',()),
       ("UPDATE gbr_archive_jobs SET state='queued',worker_id=NULL,lease=NULL,lease_until=NULL WHERE state='running' AND lease_until<?",(stamp,)),
@@ -121,6 +129,44 @@ async def cleanup(s):
         await s.bucket.delete(row['key'])
         await s.db.batch([('UPDATE gbr_archive_retired SET deleted_at=? WHERE key=?',(now(),row['key']))])
 
+# Retire historical automatic alignment stems only when their timing output
+# is present and no project revision, active work, bookmark or release needs
+# them. Explicit Demucs-only outputs remain available for audio editing.
+STALE_STEMS = """a.kind IN ('stem_vocals','stem_accompaniment')
+ AND EXISTS(SELECT 1 FROM processing_tasks t WHERE t.id=json_extract(a.metadata_json,'$.processing_task_id')
+   AND t.generation_id=a.generation_id AND t.kind='lyric_alignment' AND t.status='done'
+   AND CAST(strftime('%s',t.completed_at) AS REAL)<=?
+   AND json_valid(t.recipe_json) AND json_type(t.recipe_json,'$.payload') IS NULL
+   AND coalesce(json_extract(t.recipe_json,'$.stems_only'),0)=0
+   AND EXISTS(SELECT 1 FROM gbr_cloud_assets timing WHERE timing.generation_id=t.generation_id
+    AND timing.kind='lyric_alignment' AND json_extract(timing.metadata_json,'$.processing_task_id')=t.id))
+ AND EXISTS(SELECT 1 FROM gbr_cloud_projects c WHERE c.generation_id=a.generation_id AND c.head_id IS NULL)
+ AND NOT EXISTS(SELECT 1 FROM processing_tasks t WHERE t.generation_id=a.generation_id
+   AND (t.kind='song_project' OR t.status IN ('waiting','queued','running')))
+ AND NOT EXISTS(SELECT 1 FROM publishing_selection p WHERE p.generation_id=a.generation_id AND p.status IN ('selected','published'))
+ AND NOT EXISTS(SELECT 1 FROM gbr_cloud_pending_publish p WHERE p.generation_id=a.generation_id)
+ AND NOT EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=a.generation_id)
+ AND NOT EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=a.generation_id AND q.bookmarked=1)
+ AND NOT EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE f.generation_id=a.generation_id AND f.resolved_at IS NULL)
+ AND NOT EXISTS(SELECT 1 FROM generation_output_links l WHERE l.artifact_id=a.id)
+ AND NOT EXISTS(SELECT 1 FROM generation_artifacts ga WHERE ga.id=a.id AND (ga.run_id IS NOT NULL OR ga.kind<>a.kind OR ga.sha256 IS NOT a.sha256))
+"""
+
+async def cleanup_alignment_stems(s):
+    cutoff=time.time()-86400
+    rows=await s.db.all("SELECT a.id,a.sha256 FROM gbr_cloud_assets a WHERE "+STALE_STEMS+" LIMIT 20",(cutoff,))
+    for row in rows:
+        # Recheck protection in the same transaction that detaches both asset
+        # records. retire() performs separate shared-object reference checks.
+        gate="SELECT a.id FROM gbr_cloud_assets a WHERE a.id=? AND "+STALE_STEMS
+        await s.db.batch([
+            ("DELETE FROM generation_artifacts WHERE id IN ("+gate+")",(row['id'],cutoff)),
+            ("DELETE FROM gbr_cloud_assets WHERE id IN ("+gate+")",(row['id'],cutoff)),
+        ])
+        await retire(s,row['sha256'])
+    return len(rows)
+
+
 async def save(s,gid,value,device,*,local=False):
     if existing:=await opus_entry(s,gid):
         return {'archived':True,'original_sha256':existing['original_sha256'],'stored_bytes':existing['size_bytes'],'encoding':'opus'}
@@ -160,7 +206,7 @@ async def save(s,gid,value,device,*,local=False):
     gate="SELECT 1"+BASE+SOURCE+" WHERE "+MATCH+" AND c.source_sha256=? AND c.source_asset=? AND c.manifest_key=?"
     args=(gid,digest,row['source_asset'],row['manifest_key'])
     if local:
-        gate+=" AND p.updated_at=?";args+=(row['updated_at'],)
+        gate+=" AND ("+REJECTION_DATE+")=?";args+=(row['updated_at'],)
     else:
         gate+=" AND EXISTS(SELECT 1 FROM gbr_archive_jobs j WHERE j.generation_id=g.id AND j.state='running' AND j.worker_id=? AND j.lease=? AND j.lease_until>? AND j.observed_at<=? AND (p.updated_at IS NULL OR CAST(strftime('%s',p.updated_at) AS REAL)<=?))"
         args+= (device,value['lease'],time.time(),time.time()-86400,time.time()-86400)
@@ -188,7 +234,8 @@ def router(studio,body):
         device=paired(request);s=studio(request)
         if not await s.one('SELECT 1 FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,device)):raise HTTPException(404,'Register the original first')
         row=await opus_entry(s,gid)
-        return {'archived':bool(row),'eligible':old_rejection(await eligible(s,gid)),'stored_bytes':row['size_bytes'] if row else None}
+        candidate=await eligible(s,gid)
+        return {'archived':bool(row),'eligible':old_rejection(candidate),'rejected_unprotected':bool(candidate),'stored_bytes':row['size_bytes'] if row else None}
     @routes.post('/api/local-media/opus/{gid}/legacy')
     async def legacy(gid:str,request:Request):
         # Historic local decisions may fill a genuinely absent cloud decision,

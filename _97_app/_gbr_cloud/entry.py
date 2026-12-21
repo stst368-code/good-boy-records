@@ -9,7 +9,7 @@ class Default(asgi.entrypoint(app)):
     async def scheduled(self,controller):
         studio=CloudStudio(Database(self.env.DB),Objects(self.env.PRIVATE),Objects(self.env.PUBLIC))
         from datetime import datetime,timezone
-        from _gbr_cloud.archive_optimization import schedule,cleanup
+        from _gbr_cloud.archive_optimization import schedule,cleanup,cleanup_alignment_stems
         try:
             from zoneinfo import ZoneInfo
             local=datetime.now(ZoneInfo('Europe/London'))
@@ -17,6 +17,7 @@ class Default(asgi.entrypoint(app)):
             local=datetime.now(timezone.utc)
         try:
             await schedule(studio,midnight=local.hour==0)
+            await cleanup_alignment_stems(studio)
             await cleanup(studio)
         except Exception:
             import logging
