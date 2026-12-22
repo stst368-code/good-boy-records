@@ -91,7 +91,7 @@ def measured_parts(word,characters):
     This is character CTC timing, not an independently measured phoneme
     onset. If the model cannot support an exact word, use lexical estimates.
     """
-    if word.get('parts') or word.get('edited') or word.get('confirmed') or word.get('omitted'):return None
+    if word.get('parts') or word.get('confirmed') or word.get('omitted'):return None
     start,end=word.get('start'),word.get('end')
     if start is None or end is None or end<=start:return None
     parts=lexical_parts(word['text'],str(word.get('language') or 'en').lower())
@@ -132,6 +132,6 @@ def valid_parts(word,parts):
 
 
 def merge_parts(word,found):
-    if word.get('parts') or word.get('confirmed') or word.get('edited') or word.get('omitted'):return word
+    if word.get('parts') or word.get('confirmed') or word.get('omitted'):return word
     if valid_parts(word,found.get('parts')):return {**word,'parts':found['parts']}
     return word

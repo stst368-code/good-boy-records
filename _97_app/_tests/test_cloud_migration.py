@@ -841,7 +841,7 @@ def test_repair_recent_caption_link_uses_exact_catalogue_text(cloud,monkeypatch)
 def test_repair_caption_library_evidence_groups_and_scores(cloud,monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT/'_01_writing'))
     from _gbr_cloud.catalogue_management import caption_index,repair_caption_links
-    from _gbr_cloud.hosted_writing import stored,document,excluded_family,caption_statistics,commit
+    from _gbr_cloud.hosted_writing import stored,document,excluded_family,caption_statistics,commit,_family
     import re
     core,_=cloud
     state,tag=run(stored(core))
@@ -851,6 +851,9 @@ def test_repair_caption_library_evidence_groups_and_scores(cloud,monkeypatch):
         if row['source']=='official':families.setdefault(re.sub(r'_[0-9]+$','',cid),[]).append(cid)
     siblings=next(f for f in families.values() if len(f)>1)
     assert set(siblings)<=excluded_family(state,siblings[0])
+    legacy={'test-name':{'cluster':'Rock','template_source':'custom'},'test-name-2':{'cluster':'Rock','template_source':'custom'},'another-name':{'cluster':'Rock','template_source':'custom'}}
+    assert _family({'captions':{}},legacy,'test-name')==_family({'captions':{}},legacy,'test-name-2')
+    assert _family({'captions':{}},legacy,'another-name')!=_family({'captions':{}},legacy,'test-name')
     unique=next(iter(next(v for v in index.values() if len(v)==1)))
     state.setdefault('groups',{})[unique]='Brass'
     assert run(commit(core,state,tag)) is None

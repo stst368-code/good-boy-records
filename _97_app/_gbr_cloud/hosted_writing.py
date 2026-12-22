@@ -84,23 +84,43 @@ def folder(state):
     write_if_changed(base/'custom-components.json',canonical(bricks+state['bricks']))
     return base,rows
 
-def caption_family(state, identifier):
-    """Explicit copy lineage, plus official numbered siblings from the seed."""
+def _family(state,rows,identifier):
     record=state['captions'].get(identifier) or {}
     if record.get('family'):return record['family']
-    _,rows=folder(state)
     row=rows.get(identifier)
-    if row and row.get('template_source')=='minimax':
+    if not row:return identifier
+    if row.get('template_source')=='minimax':
         return 'official:'+re.sub(r'_[0-9]+$','',identifier)
+    # Historic named custom siblings such as shook-gremlin and
+    # shook-gremlin-2 share a stable ID stem. Do not infer membership from
+    # the editable display name or the newly introduced subgroup.
+    if not re.fullmatch('[a-f0-9]{32}',identifier):
+        stem=re.sub(r'[-_](?:variant[-_])?[0-9]+$','',identifier)
+        siblings=[k for k,v in rows.items() if v['cluster']==row['cluster'] and v.get('template_source')=='custom'
+                  and re.sub(r'[-_](?:variant[-_])?[0-9]+$','',k)==stem]
+        if len(siblings)>1:return 'legacy:'+row['cluster']+':'+stem
     return identifier
+
+
+def caption_family(state, identifier):
+    """Explicit copy lineage and recognizable numbered template siblings."""
+    return _family(state,folder(state)[1],identifier)
 
 
 def excluded_family(state, identifier):
     if not identifier:return set()
-    family=caption_family(state,identifier)
     _,rows=folder(state)
-    return {key for key,row in rows.items() if key==identifier or
-            (state['captions'].get(key) or {}).get('family', 'official:'+re.sub(r'_[0-9]+$','',key) if row.get('template_source')=='minimax' else key)==family}
+    family=_family(state,rows,identifier)
+    excluded={identifier}
+    for key,row in rows.items():
+        explicit=(state['captions'].get(key) or {}).get('family')
+        if explicit:
+            if explicit==family:excluded.add(key)
+        elif row.get('template_source')=='minimax':
+            if 'official:'+re.sub(r'_[0-9]+$','',key)==family:excluded.add(key)
+        elif family.startswith('legacy:') and 'legacy:'+row['cluster']+':'+re.sub(r'[-_](?:variant[-_])?[0-9]+$','',key)==family:
+            excluded.add(key)
+    return excluded
 
 
 def subgroup(state,identifier,style):

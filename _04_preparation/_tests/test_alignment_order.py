@@ -242,4 +242,6 @@ def test_automatic_vowel_parts_follow_character_timing_and_preserve_manual_split
     assert valid_parts(word,manual['parts'])
     assert merge_parts(manual,{'parts':measured})==manual
     assert measured_parts({**word,'confirmed':True},chars) is None
+    assert measured_parts({**word,'edited':True},chars)==measured
+    assert merge_parts({**word,'edited':True},{'parts':measured})['parts']==measured
     assert measured_parts(word,chars[:-1]) is None

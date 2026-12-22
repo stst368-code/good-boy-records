@@ -26,6 +26,9 @@ class BuildTests(unittest.TestCase):
         self.base = Path(temporary.name)
         self.root = self.base / 'website'
         shutil.copytree(ROOT, self.root, ignore=shutil.ignore_patterns('_site', '_showcase', '__pycache__', '.gbr-site-*'))
+        labels=Path('_03_review/_generation_review/_review/_static/generation-labels.js')
+        destination=self.base/labels;destination.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT.parent/labels,destination)
 
     def test_fresh_build_preserves_public_catalogue_and_excludes_private_files(self):
         (self.root / 'config.json').write_text('{"secret":"private"}')

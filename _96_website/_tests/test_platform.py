@@ -166,6 +166,9 @@ class ProjectionTests(unittest.TestCase):
     def test_one_command_exports_and_builds_without_modifying_the_database(self):
         website = self.root / 'website'
         shutil.copytree(ROOT,website,ignore=shutil.ignore_patterns('_site','_showcase','__pycache__','.gbr-site-*'))
+        labels=Path('_03_review/_generation_review/_review/_static/generation-labels.js')
+        destination=self.root/labels;destination.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT.parent/labels,destination)
         before = sha256(self.database.read_bytes()).hexdigest()
         result = subprocess.run([sys.executable,str(website/'build.py'),'--export-platform','--database',str(self.database)],
                                 cwd=self.root,capture_output=True,text=True,timeout=30)
