@@ -836,3 +836,30 @@ def test_repair_recent_caption_link_uses_exact_catalogue_text(cloud,monkeypatch)
     assert report['checked']==1 and report['linked']==1
     assert run(core.one("SELECT caption_id FROM gbr_catalogue_recordings WHERE generation_id='generation'"))=={'caption_id':identifier}
     assert run(core.one("SELECT parsed_json FROM generation_metadata WHERE generation_id='generation'"))=={'parsed_json':json.dumps({'caption':caption})}
+
+
+def test_repair_caption_library_evidence_groups_and_scores(cloud,monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/'_01_writing'))
+    from _gbr_cloud.catalogue_management import caption_index,repair_caption_links
+    from _gbr_cloud.hosted_writing import stored,document,excluded_family,caption_statistics,commit
+    import re
+    core,_=cloud
+    state,tag=run(stored(core))
+    catalogue,index=caption_index(state)
+    families={}
+    for cid,row in catalogue.items():
+        if row['source']=='official':families.setdefault(re.sub(r'_[0-9]+$','',cid),[]).append(cid)
+    siblings=next(f for f in families.values() if len(f)>1)
+    assert set(siblings)<=excluded_family(state,siblings[0])
+    unique=next(iter(next(v for v in index.values() if len(v)==1)))
+    state.setdefault('groups',{})[unique]='Brass'
+    assert run(commit(core,state,tag)) is None
+    state,_=run(stored(core))
+    assert document(state,unique)['metadata']['subgroup']=='Brass'
+    assert document(state,unique)['metadata']['style']==catalogue[unique]['style']
+    caption=document(state,unique)['caption']
+    run(core.db.batch([("INSERT INTO generation_metadata(generation_id,parsed_json,embedded_json,metadata_status) VALUES(?,?,'{}','valid')",('generation',json.dumps({'caption':caption})))]))
+    assert run(repair_caption_links(core,create=True))['linked']==1
+    assert run(caption_statistics(core))[unique]['generation_count']==1
+    assert not run(repair_caption_links(core,create=True))['more']
+    assert run(repair_caption_links(core,create=True))['already']==1

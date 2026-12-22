@@ -2,7 +2,7 @@
 from .caption_components import library, component_id
 
 
-def context(folder, recipe, selected):
+def context(folder, recipe, selected, excluded=()):
     data = library(folder, recipe.root)
     components, templates = data['components'], data['templates']
     occurrences = {uid: {ref[0] for ref in c['evidence']} for uid, c in components.items()}
@@ -40,7 +40,12 @@ def context(folder, recipe, selected):
     style_tags = set(recipe.styles) & occurrences.keys()
     style_pool = set.intersection(*(occurrences[k] for k in style_tags)) if style_tags else set()
     nearest = None
-    if templates and (tags or recipe.tempo or recipe.source_text):
+    # The reference must be independent of the draft, including copies and
+    # historical revisions. Keep the full evidence pool for compatibility.
+    source = ' '.join((recipe.source_text or '').split())
+    candidates = {t for t in templates if t not in excluded and
+                  (not source or ' '.join((folder / templates[t]['path']).read_bytes().decode('utf-8-sig').split()) != source)}
+    if candidates and (tags or recipe.tempo or recipe.source_text):
         weights = {k: 3 if components[k]['kind'] == 'style' else 1 for k in tags}
         def rank(t):
             match = sum(w for k, w in weights.items() if t in occurrences[k])
@@ -52,14 +57,7 @@ def context(folder, recipe, selected):
                     lo, hi = tempos[t]
                     distance = max(0, lo - (recipe.tempo.upper or recipe.tempo.bpm), recipe.tempo.bpm - hi)
             return (-match, distance, t)
-        winner = min(templates, key=rank)
-        # An opened text-only caption should initially find itself.
-        if recipe.source_text and not selected:
-            for t, template in templates.items():
-                raw = (folder / template['path']).read_bytes().decode('utf-8-sig')
-                if raw.replace('\r\n', '\n') == recipe.source_text.replace('\r\n', '\n'):
-                    winner = t
-                    break
+        winner = min(candidates, key=rank)
         template = templates[winner]
         nearest = {'id': winner, 'source': template['source'], 'revision': template['revision'],
                    'caption': (folder / template['path']).read_bytes().decode('utf-8-sig'),

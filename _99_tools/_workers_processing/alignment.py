@@ -135,6 +135,7 @@ def match_words(expected, recognised, duration=None):
 
 
 def run(request):
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     stems_only=request['recipe'].get('stems_only') is True
     report(request,'imports','Loading Demucs' if stems_only else 'Loading WhisperX and Demucs')
     import torch
@@ -205,9 +206,15 @@ def run(request):
         try:
             aligner,metadata=whisperx.load_align_model(language_code=language,device=device)
             report(request,'alignment','Aligning recognised words to the audio')
-            aligned=whisperx.align(transcript['segments'],aligner,metadata,speech,device,return_char_alignments=False)
+            aligned=whisperx.align(transcript['segments'],aligner,metadata,speech,device,return_char_alignments=True)
             recognition=[{key:w[key] for key in ('word','start','end','score') if key in w} for w in aligned.get('word_segments',[])]
             words,unmatched=match_words(words,recognition,request['duration'])
+            from _gbr_syllables import measured_parts
+            characters=[c for segment in aligned.get('segments',[]) for c in segment.get('chars',[]) or []]
+            for word in words:
+                if not word.get('estimated'):
+                    parts=measured_parts(word,characters)
+                    if parts:word['parts']=parts
             del aligner;gc.collect()
             if device=='cuda':torch.cuda.empty_cache()
         except ValueError as error:
@@ -219,11 +226,13 @@ def run(request):
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     from _gbr_alignment import prepare_alignment
     words,order=prepare_alignment(words,request['duration']);refinement.update(order)
+    from _gbr_syllables import apply_syllables
+    words=[apply_syllables(word) for word in words]
     matched=sum(w.get('start') is not None and not w.get('estimated') for w in words if not w.get('omitted'))
     if words and not matched:raise RuntimeError('WhisperX matched 0 of '+str(len(words))+' supplied words. Check the language and worker log; the visible word positions remain estimates.')
     data={'format':'gbr-lyrics-v1','source_sha256':request['source_sha256'],'language':request['recipe']['language'],'words':words,
           'unmatched_recognition':unmatched,'recognition':recognition,'coarse_words':coarse,'alignment_version':4,
-          'method':'WhisperX with source-ordered vocal lanes and backing searches guided by lead timing',
+          'method':'WhisperX with source-ordered vocal lanes, local CTC character timing and lexical syllables',
           'refinement':refinement,
           'approved':False}
     path=out/'lyrics.json';path.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8')

@@ -178,6 +178,15 @@ def router(root,review,local):
     @routes.get('/projects/{gid}/editorial')
     def editorial(gid: str,artifact: str | None=None,alignment_only:bool=False,language:str|None=None,task:str|None=None):
         return service.editorial(gid,artifact,alignment_only=alignment_only,alignment_language=language,alignment_task=task)
+    @routes.post('/projects/{gid}/syllables')
+    def syllables(gid:str,body:dict):
+        from _gbr_syllables import apply_syllables
+        result={}
+        for word in body.get('words',[]):
+            updated=apply_syllables(word,explicit=True)
+            if not word.get('parts') and updated.get('parts'):result[word['id']]=updated['parts']
+        return {'parts':result}
+
     @routes.post('/projects/{gid}/alignment-preview')
     def alignment_preview(gid:str,body:AlignmentPreview):return service.preview_alignment(gid,body.model_dump())
     @routes.get('/projects/{gid}/alignment-review')

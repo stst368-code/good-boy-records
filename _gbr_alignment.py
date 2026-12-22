@@ -103,7 +103,8 @@ def bind_words(expected,actual):
     for word in expected:
         match=found.pop(word['id'],None)
         if match is None or match.get('text')!=word['text']:raise ValueError('Alignment words differ from the supplied lyrics')
-        result.append(deepcopy(word) if word.get('confirmed') else {**deepcopy(word),**{k:match[k] for k in TIMING_KEYS if k in match}})
+        from _gbr_syllables import merge_parts
+        result.append(deepcopy(word) if word.get('confirmed') or word.get('omitted') else merge_parts({**deepcopy(word),**{k:match[k] for k in TIMING_KEYS if k in match}},match))
     return result
 
 
@@ -221,12 +222,13 @@ def merge_alignment(current,aligned,duration):
     the same ordering guard as the worker; never ripple or move those edits.
     """
     if len(current)!=len(aligned):raise ValueError('Source lyrics changed. This alignment was not applied to your edited words.')
+    from _gbr_syllables import merge_parts
     result=[]
     for word,found in zip(current,aligned):
         if word.get('id')!=found.get('id') or (word.get('source_text') or word.get('text'))!=(found.get('source_text') or found.get('text')):
             raise ValueError('Source lyrics changed. This alignment was not applied to your edited words.')
         result.append(deepcopy(word) if word.get('confirmed') or word.get('omitted') else
-                      {**deepcopy(word),**{k:found[k] for k in TIMING_KEYS if k in found}})
+                      merge_parts({**deepcopy(word),**{k:found[k] for k in TIMING_KEYS if k in found}},found))
     prepared,order=prepare_alignment(result,duration)
     from _gbr_syllables import apply_syllables
     return [apply_syllables(word) for word in prepared],order

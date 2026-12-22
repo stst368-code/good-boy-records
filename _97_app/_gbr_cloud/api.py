@@ -623,6 +623,19 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.get('/api/preparation/projects/{gid}/alignment-review')
     async def alignment_review(gid:str,request:Request):return await studio(request).alignment_review(gid)
 
+    @app.post('/api/preparation/projects/{gid}/syllables')
+    async def syllables(gid:str,request:Request):
+        from _gbr_syllables import apply_syllables
+        value=await body(request)
+        words=value.get('words')
+        if not isinstance(words,list) or len(words)>12000:raise ValueError('Invalid lyrics')
+        result={}
+        for word in words:
+            if not isinstance(word,dict) or not isinstance(word.get('id'),str) or not isinstance(word.get('text'),str):raise ValueError('Invalid lyric word')
+            updated=apply_syllables(word,explicit=True)
+            if not word.get('parts') and updated.get('parts'):result[word['id']]=updated['parts']
+        return {'parts':result}
+
     @app.post('/api/preparation/projects/{gid}/alignment-preview')
     async def alignment_preview(gid:str,request:Request):
         from _gbr_alignment import merge_alignment

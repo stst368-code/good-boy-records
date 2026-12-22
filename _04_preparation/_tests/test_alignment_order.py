@@ -224,3 +224,22 @@ def test_alignment_merge_refuses_different_or_reordered_source_words():
     aligned.reverse()
     with pytest.raises(ValueError,match='Source lyrics changed'):merge_alignment(current,aligned,4)
     with pytest.raises(ValueError,match='Source lyrics changed'):merge_alignment(current,aligned[:1],4)
+
+
+def test_automatic_vowel_parts_follow_character_timing_and_preserve_manual_splits():
+    from _gbr_syllables import lexical_parts,measured_parts,apply_syllables,valid_parts,merge_parts
+    word={'text':'hello','start':1.,'end':2.,'language':'en'}
+    # A pronunciation dictionary identifies two syllables; character
+    # evidence makes the boundary reflect a deliberately stretched vowel.
+    parts=lexical_parts('hello','en')
+    assert len(parts)==2
+    chars=[{'char':c,'start':a,'end':b} for c,a,b in zip('hello',[1.,1.08,1.64,1.8,1.87],[1.07,1.63,1.79,1.86,2.])]
+    measured=measured_parts(word,chars)
+    assert valid_parts(word,measured)
+    assert measured[0]['end']>.6
+    assert merge_parts(word,{'parts':measured})['parts']==measured
+    manual=apply_syllables(word,explicit=True)
+    assert valid_parts(word,manual['parts'])
+    assert merge_parts(manual,{'parts':measured})==manual
+    assert measured_parts({**word,'confirmed':True},chars) is None
+    assert measured_parts(word,chars[:-1]) is None

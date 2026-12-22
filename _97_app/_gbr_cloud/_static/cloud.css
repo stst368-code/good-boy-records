@@ -538,3 +538,12 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .pg-overlay-controls input[type=checkbox]{width:18px;height:18px;flex:none}
 .pg-overlay-legend{color:#dabe94;margin-left:auto}
 .pg-diff-label{display:block;color:#e5bd83;font-size:11px;line-height:1.3}
+
+/* Playground uses document scrolling; horizontal overflow is only for wide comparisons. */
+.research-playground .research-scroll{max-height:none;overflow-x:auto;overflow-y:visible}
+.research-playground .pg-stack{max-height:none;overflow:visible}
+.caption-card-score{font-variant-numeric:tabular-nums;color:#e6bc70!important}
+
+.caption-group-selected{outline:2px solid var(--accent,#e9b961);outline-offset:-2px;background:#433821 !important;}
+#captionGroupActions,#cdGroupEdit{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;}
+#captionGroupActions[hidden],#cdGroupEdit[hidden]{display:none;}

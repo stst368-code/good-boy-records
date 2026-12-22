@@ -84,6 +84,43 @@ def folder(state):
     write_if_changed(base/'custom-components.json',canonical(bricks+state['bricks']))
     return base,rows
 
+def caption_family(state, identifier):
+    """Explicit copy lineage, plus official numbered siblings from the seed."""
+    record=state['captions'].get(identifier) or {}
+    if record.get('family'):return record['family']
+    _,rows=folder(state)
+    row=rows.get(identifier)
+    if row and row.get('template_source')=='minimax':
+        return 'official:'+re.sub(r'_[0-9]+$','',identifier)
+    return identifier
+
+
+def excluded_family(state, identifier):
+    if not identifier:return set()
+    family=caption_family(state,identifier)
+    _,rows=folder(state)
+    return {key for key,row in rows.items() if key==identifier or
+            (state['captions'].get(key) or {}).get('family', 'official:'+re.sub(r'_[0-9]+$','',key) if row.get('template_source')=='minimax' else key)==family}
+
+
+def subgroup(state,identifier,style):
+    return state.get('groups',{}).get(identifier) or style
+
+
+async def caption_statistics(studio):
+    # One aggregate query, not one query per tile. Include historical metadata
+    # even when its recording audio is no longer available.
+    from .identity_sql import joins
+    join,fields=joins()
+    return {row['caption_id']:row for row in await studio.db.all(f"""SELECT {fields['caption_id']} caption_id,
+        count(DISTINCT g.id) generation_count,avg(r.average) average_score
+        FROM generations g LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
+        LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
+        LEFT JOIN generation_metadata m ON m.generation_id=g.id
+        LEFT JOIN (SELECT audio_id,avg(average) average FROM latest_reviewer_reviews GROUP BY audio_id) r ON r.audio_id=g.audio_id
+        {join} WHERE {fields['caption_id']} IS NOT NULL GROUP BY 1""")}
+
+
 def document(state,identifier,revision=None):
     base,rows=folder(state);row=rows.get(identifier)
     if not row:raise KeyError('Caption not found')
@@ -94,13 +131,13 @@ def document(state,identifier,revision=None):
         return {'id':identifier,'current':current,'revision':revision,'caption':entry['caption'],'sample_affinity':(entry.get('designer') or {}).get('sample_affinity'),
                 'settings':imported_settings(entry['caption']),'designer':entry.get('designer') if (entry.get('designer') or {}).get('recipe',{}).get('root',record['root'])==row['cluster'] else None,'note':entry.get('note',''),
                 'desktop_notes':entry.get('desktop_notes',[]),
-                'metadata':{'cluster':row['cluster'],'version':row['version'],'source':'custom','style':state.get('identities',{}).get(identifier,{}).get('style') or ', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},
+                'metadata':{'cluster':row['cluster'],'subgroup':subgroup(state,identifier,row['style_primary']),'version':row['version'],'source':'custom','style':state.get('identities',{}).get(identifier,{}).get('style') or ', '.join(v['label'] for v in (entry.get('designer') or {}).get('selected',{}).values() if v['kind']=='style') or record.get('style') or record['root']},
                 'versions':[{'id':k,'saved_at':v['saved_at']} for k,v in sorted(record['versions'].items(),key=lambda pair:pair[1]['saved_at'],reverse=True) if k!=current]}
     path=base/row['template'].replace('\\','/');raw=path.read_bytes();current=sha(raw)
     if revision and revision!=current:raise Conflict('Caption reference changed')
     return {'id':identifier,'current':current,'revision':current,'caption':raw.decode('utf-8-sig'),
             'settings':imported_settings(raw.decode('utf-8-sig')),'designer':None,'note':'','versions':[],
-            'metadata':{'cluster':row['cluster'],'version':row.get('version') or row['style_primary'],
+            'metadata':{'cluster':row['cluster'],'subgroup':subgroup(state,identifier,row['style_primary']),'version':row.get('version') or row['style_primary'],
                         'source':'official' if row['template_source']=='minimax' else 'custom','style':row['style_primary']}}
 
 def listing(state):
@@ -112,7 +149,7 @@ def listing(state):
     result=[]
     for identifier,row in rows.items():
         record=state['captions'].get(identifier)
-        result.append({'id':identifier,'cluster':row['cluster'],'style':row['style_primary'],'version':row.get('version',''),
+        result.append({'id':identifier,'cluster':row['cluster'],'style':row['style_primary'],'subgroup':subgroup(state,identifier,row['style_primary']),'version':row.get('version',''),
                        'source':'official' if row['template_source']=='minimax' else 'custom',
                        'version_count':len(record['versions']) if record else 1,
                        'revision':record['current'] if record else sha((base/row['template'].replace('\\','/')).read_bytes()),
@@ -209,14 +246,18 @@ def router(studio,body):
             state['bricks'].append({'root':value['root'],'kind':result['kind'],'label':result['label']});await commit(s,state,tag)
         return result
     @routes.post('/caption-recipes/preview')
-    async def preview(request:Request):
+    async def preview(request:Request,exclude_caption:str|None=None):
         value=Recipe.model_validate(await body(request,1024**2));state,_=await stored(studio(request));base,_=folder(state)
-        result=render(base,value);result['context']=context(base,value,result['selected']);return result
+        result=render(base,value);result['context']=context(base,value,result['selected'],excluded_family(state,exclude_caption));return result
     @routes.get('/caption-library')
     async def captions(request:Request):
         s=studio(request);state,_=await stored(s);result=listing(state)
         disabled={r['identifier'] for r in await s.db.all("SELECT identifier FROM gbr_cloud_input_availability WHERE kind='caption' AND enabled=0")}
-        for row in result['captions']:row['enabled']=row['id'] not in disabled
+        stats=await caption_statistics(s)
+        for row in result['captions']:
+            row['enabled']=row['id'] not in disabled
+            item=stats.get(row['id'],{})
+            row.update(average_score=item.get('average_score'),generation_count=item.get('generation_count',0))
         return result
     @routes.get('/caption-library/{identifier}')
     async def open_caption(identifier:str,request:Request,revision:str|None=None):
@@ -232,6 +273,12 @@ def router(studio,body):
         version=str(value.get('version','')).strip()[:500]
         revision=sha(design['caption'].encode())
         state['captions'][identifier]={'root':recipe.root,'version':version,'current':revision,'versions':{revision:{'caption':design['caption'],'designer':design,'note':'','saved_at':time.time()}}}
+        parent=value.get('parent_caption_id')
+        if parent:
+            state['captions'][identifier]['family']=caption_family(state,parent)
+        group=str(value.get('subgroup') or '').strip()
+        if len(group)>500:raise ValueError('Subgroup name too long')
+        if group:state.setdefault('groups',{})[identifier]=group
         await commit(s,state,tag);return {'id':identifier}
     @routes.post('/caption-recipes/{identifier}')
     async def revise(identifier:str,request:Request):
@@ -246,11 +293,40 @@ def router(studio,body):
         record['root']=recipe.root
         record['versions'][revision]={'caption':design['caption'],'designer':design,'note':'','saved_at':time.time()};record['current']=revision
         await commit(s,state,tag);return document(state,identifier)
+    @routes.post('/caption-groups')
+    async def move_group(request:Request):
+        value=await body(request,65536);s=studio(request);state,tag=await stored(s)
+        ids=value.get('ids');group=str(value.get('subgroup') or '').strip()
+        if not isinstance(ids,list) or not 1<=len(ids)<=200 or len(group)>500:raise ValueError('Choose up to 200 captions and a subgroup')
+        _,rows=folder(state)
+        if any(not isinstance(i,str) or i not in rows for i in ids):raise ValueError('Caption unavailable')
+        if len({rows[i]['cluster'] for i in ids})!=1:raise ValueError('Choose captions within one genre root')
+        groups=state.setdefault('groups',{})
+        for identifier in ids:
+            if group:groups[identifier]=group
+            else:groups.pop(identifier,None)
+        await commit(s,state,tag)
+        return {'updated':len(set(ids))}
+
     @routes.post('/caption-library/{identifier}/identity')
     async def identity(identifier:str,request:Request):
         from .catalogue_management import rename_caption
         value=await body(request,8192)
-        return await rename_caption(studio(request),identifier,value['root'],value['style'],value.get('version'))
+        s=studio(request)
+        state,_=await stored(s);old=document(state,identifier)['metadata']
+        group=str(value.get('subgroup') or '').strip()
+        if len(group)>500:raise ValueError('Subgroup name too long')
+        result={}
+        if (value['root'],value['style'],value.get('version') or value['style'])!=(old['cluster'],old['style'],old['version']):
+            result=await rename_caption(s,identifier,value['root'],value['style'],value.get('version'))
+        if 'subgroup' in value:
+            group=str(value['subgroup'] or '').strip()
+            if len(group)>500:raise ValueError('Subgroup name too long')
+            state,tag=await stored(s);groups=state.setdefault('groups',{})
+            if group:groups[identifier]=group
+            else:groups.pop(identifier,None)
+            await commit(s,state,tag)
+        return result
     @routes.post('/caption-library/{identifier}/note')
     async def note(identifier:str,request:Request):
         value=await body(request,8192);s=studio(request);state,tag=await stored(s)

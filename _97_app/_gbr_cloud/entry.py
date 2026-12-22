@@ -30,7 +30,7 @@ class Default(asgi.entrypoint(app)):
             logging.getLogger(__name__).exception('Archive scheduler failed; research publication continues')
         try:
             from _gbr_cloud.catalogue_management import repair_caption_links
-            await repair_caption_links(studio)
+            await repair_caption_links(studio,create=True)
         except Exception:
             import logging
             logging.getLogger(__name__).exception('Caption link repair failed; research publication continues')

@@ -31,10 +31,10 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
       <div class="cd-grid cd-setup">
         <label>Genre root<select id="captionCluster" required><option value="">Choose a genre root…</option></select></label>
         <label>Library<select id="captionOrigin"><option value="both">Both</option><option value="official">Official</option><option value="custom">Custom</option></select></label>
-        <label>Version name<input id="captionVersion" placeholder="Optional" maxlength="500" disabled></label>
+        <label id="captionSubgroupField" hidden>Sub-root / group<input id="captionSubgroup" maxlength="500" list="captionSubgroups" placeholder="Use style"><datalist id="captionSubgroups"></datalist></label><label>Version name<input id="captionVersion" placeholder="Optional" maxlength="500" disabled></label>
       </div>
       <p id="cdHint" class="subtle">Choose a root to lock the genre and load its components, or open an existing caption.</p>
-      <div id="cdLibrary" hidden><div class="matrix-browser-filters"><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><label class="matrix-check" id="captionDisabledFilter" hidden><input id="captionShowDisabled" type="checkbox"> Show Disabled</label></div><div id="captionLibraryTree"></div></div>
+      <div id="cdLibrary" hidden><div class="matrix-browser-filters"><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><label class="matrix-check" id="captionDisabledFilter" hidden><input id="captionShowDisabled" type="checkbox"> Show Disabled</label><div id="captionGroupActions" hidden><button id="cdGroupMode">Group captions</button><span id="cdGroupEdit" hidden><input id="cdGroupName" list="captionSubgroups" aria-label="Subgroup name" placeholder="New or existing subgroup"><button id="cdGroupApply">Move selected</button><button id="cdGroupCancel">Cancel</button></span></div></div><div id="captionLibraryTree"></div></div>
     </div>
     <nav class="cd-jump" aria-label="Caption workspace" hidden>
       <button data-jump="captionComponents">Components</button>
@@ -75,10 +75,10 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
   const library=$('cdLibrary'),search=$('captionLibrarySearch'),note=$('captionLibraryNote'),save=$('captionSave'),revise=$('captionSaveRevision');
   const conflict=$('cdConflict'),useRender=$('cdResetText');
   for(const button of panel.querySelectorAll('button'))button.type='button';
-  if(matrixBrowser){$('captionDisabledFilter').hidden=false;$('cdBrowse').textContent='Caption library ▸';}
+  if(matrixBrowser){$('captionGroupActions').hidden=false;$('captionSubgroupField').hidden=false;$('captionDisabledFilter').hidden=false;$('cdBrowse').textContent='Caption library ▸';}
   let recipe=blank(''),opened=null,options,rows=null,choices=[],known={},requestId,dirty=false,busy=false;
   let previewId=0,paletteId=0,libraryId=0,timer,rendered=null,valid=false,pending=false;
-  let context=null,neighborKey=null,takeSequence=0,undoImport=null;
+  let context=null,neighborKey=null,takeSequence=0,undoImport=null,groupMode=false;const groupSelection=new Set();
   const endpoint=id=>'/writing/caption-library/'+encodeURIComponent(id);
   function readable(message){
     if(!message?.startsWith('['))return message;
@@ -177,7 +177,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     pending=true;state.textContent='Rendering…';update();
     timer=setTimeout(async()=>{
       try{
-        const data=await api('/writing/caption-recipes/preview',structuredClone(recipe));
+        const data=await api('/writing/caption-recipes/preview'+(opened?'?exclude_caption='+encodeURIComponent(opened.id):''),structuredClone(recipe));
         if(id!==previewId)return;
         Object.assign(known,data.selected);
         if(recipe.source_text&&!('tempo' in recipe)){
@@ -203,9 +203,9 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     showContext(null);
     known={...data?.designer?.selected};
     recipe=data?.designer?.recipe??{...blank(name),...(data?{source_text:data.caption,...data.settings}:{})};
-    root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;
+    root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;$('captionSubgroup').disabled=!name||!!data;
     panel.querySelector('.cd-jump').hidden=!name;
-    version.value=data?.metadata.version||'';
+    version.value=data?.metadata.version||'';$('captionSubgroup').value=data?.metadata.subgroup||'';
     $('cdIdentity').hidden=!data||!onIdentity;
     full.value=data?.caption||'';full.disabled=true;
     $('cdRevision').hidden=!data;
@@ -245,21 +245,23 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
   function showRows(){
     const q=search.value.trim().toLowerCase();
     if(matrixBrowser){
-      const visible=(rows||[]).filter(r=>($('captionShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q)).sort((a,b)=>a.cluster.localeCompare(b.cluster)||a.style.localeCompare(b.style)||String(a.version||'').localeCompare(String(b.version||''),undefined,{numeric:true}));
-      renderMatrix($('captionLibraryTree'),visible,{levels:[{key:r=>r.cluster,title:r=>r.cluster},{key:r=>r.style,title:r=>r.style}],leafClass:'caption-matrix-cells',empty:rows?'No matching captions.':'Loading captions…',leaf:row=>{
+      const visible=(rows||[]).filter(r=>($('captionShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.subgroup,r.style,r.version,r.id].join(' ').toLowerCase().includes(q)).sort((a,b)=>a.cluster.localeCompare(b.cluster)||(a.subgroup||a.style).localeCompare(b.subgroup||b.style)||String(a.version||'').localeCompare(String(b.version||''),undefined,{numeric:true}));
+      $('cdGroupApply').textContent='Move selected ('+groupSelection.size+')';$('cdGroupApply').disabled=!groupSelection.size;renderMatrix($('captionLibraryTree'),visible,{levels:[{key:r=>r.cluster,title:r=>r.cluster},{key:r=>r.subgroup||r.style,title:r=>r.subgroup||r.style}],leafClass:'caption-matrix-cells',empty:rows?'No matching captions.':'Loading captions…',leaf:row=>{
         const item=document.createElement('div');item.className='caption-availability-item';item.dataset.disabled=String(row.enabled===false||row.enabled===0);
         const openButton=document.createElement('button');openButton.type='button';openButton.dataset.id=row.id;
         const title=document.createElement('strong'),meta=document.createElement('small');
         title.textContent=captionTileTitle(captionTileTitle(row.version||row.style,row.style),row.cluster);openButton.title=row.version||row.style;meta.textContent=row.source+' · '+row.version_count+' revision'+(row.version_count===1?'':'s');
-        openButton.append(title,meta);openButton.setAttribute('aria-current',String(opened?.id===row.id));openButton.onclick=()=>open(row.id);
+        if(row.generation_count!==undefined){const score=document.createElement('small');score.className='caption-card-score';score.textContent=(row.average_score==null?'—':Number(row.average_score).toFixed(1))+'/'+row.generation_count;score.title='Average review score / generation count';openButton.append(score);}
+        openButton.prepend(title,meta);openButton.setAttribute('aria-current',String(opened?.id===row.id));openButton.onclick=()=>{if(!groupMode)return open(row.id);const first=rows.find(r=>groupSelection.has(r.id));if(first&&first.cluster!==row.cluster){report('Select captions in the same root.');return;}if(groupSelection.has(row.id))groupSelection.delete(row.id);else if(groupSelection.size<200)groupSelection.add(row.id);showRows();};
+        if(groupMode){openButton.setAttribute('aria-pressed',String(groupSelection.has(row.id)));openButton.classList.toggle('caption-group-selected',groupSelection.has(row.id));}
         const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=item.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(item.dataset.disabled!=='true'));toggle.setAttribute('aria-label',toggle.textContent+' '+row.style+' '+row.version);
         toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();}catch(e){report(e.message);}finally{toggle.disabled=false;}};
-        item.append(openButton,toggle);return item;
+        item.append(openButton);if(!groupMode)item.append(toggle);return item;
       }});return;
     }
     if(onAvailability){
       const list=$('captionLibraryTree'),grouped=new Map();
-      for(const r of (rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))){
+      for(const r of (rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.subgroup,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))){
         if(!grouped.has(r.cluster))grouped.set(r.cluster,[]);grouped.get(r.cluster).push(r);
       }
       const fragment=document.createDocumentFragment();
@@ -277,13 +279,13 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
       }list.replaceChildren(fragment);return;
     }
     tree.render((rows||[]).filter(r=>(origin.value==='both'||r.source===origin.value)&&
-      [r.cluster,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))
+      [r.cluster,r.subgroup,r.style,r.version,r.id].join(' ').toLowerCase().includes(q))
       .map(r=>({...r,parent_id:r.cluster,parent_title:r.cluster,title:r.style||r.id,subtitle:r.id,history:String(r.version_count)})),{reveal:!!q});
   }
   const importer=captionImporter(panel,{api,toast,roots:()=>options?.clusters||[],origin:()=>origin.value,currentRoot:()=>recipe.root,
     apply(result){
       if((recipe.root||full.value)&&!confirm('Replace the current form selections and caption with this import? You can undo the import.'))return false;
-      const snapshot={recipe:structuredClone(recipe),opened,known:{...known},text:full.value,rendered,version:version.value,note:note.value,dirty};
+      const snapshot={recipe:structuredClone(recipe),opened,known:{...known},text:full.value,rendered,version:version.value,subgroup:$('captionSubgroup').value,note:note.value,dirty};
       const sameRoot=recipe.root===result.root, previous=sameRoot?opened:null;
       start(result.root,previous);
       undoImport=snapshot;recipe=result.recipe;known={...known,...result.selected};
@@ -296,7 +298,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     if(!undoImport||!confirm('Restore the caption and form from before the import? Changes since importing will be discarded.'))return;
     const snapshot=undoImport;start(snapshot.recipe.root,snapshot.opened);
     recipe=snapshot.recipe;known=snapshot.known;full.value=snapshot.text;rendered=snapshot.rendered;
-    version.value=snapshot.version;note.value=snapshot.note;dirty=snapshot.dirty;
+    version.value=snapshot.version;$('captionSubgroup').value=snapshot.subgroup||'';note.value=snapshot.note;dirty=snapshot.dirty;
     if(recipe.root){draw();palette(true);preview(true);}else full.disabled=false;
     update();
   };
@@ -312,16 +314,21 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     if(matrixBrowser&&rows){showRows();return;}
     const id=++libraryId;if(!matrixBrowser)search.focus();
     if(matrixBrowser)showRows();
-    try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;showRows();}}
+    try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;$('captionSubgroups').replaceChildren(...[...new Set(rows.map(r=>r.subgroup||r.style))].sort().map(v=>new Option(v,v)));showRows();}}
     catch(e){report(e.message);if(matrixBrowser)$('captionLibraryTree').textContent='Could not load captions. Close and reopen the library to retry.';}
   }
   $('cdBrowse').onclick=()=>browse();
-  if(matrixBrowser)$('captionShowDisabled').onchange=showRows;
+  if(matrixBrowser){
+    $('captionShowDisabled').onchange=showRows;
+    const mode=value=>{groupMode=value;groupSelection.clear();$('cdGroupMode').hidden=value;$('cdGroupEdit').hidden=!value;showRows();};
+    $('cdGroupMode').onclick=()=>mode(true);$('cdGroupCancel').onclick=()=>mode(false);
+    $('cdGroupApply').onclick=async()=>{if(!groupSelection.size)return;const group=$('cdGroupName').value.trim();if(!group&&!confirm('Reset selected captions to their original style group?'))return;try{const ids=[...groupSelection];await api('/writing/caption-groups',{ids,subgroup:group});for(const row of rows||[])if(groupSelection.has(row.id))row.subgroup=group||row.style;if(opened&&groupSelection.has(opened.id)){$('captionSubgroup').value=group||opened.metadata.style;opened.metadata.subgroup=$('captionSubgroup').value;}mode(false);onPublished?.('template');report(ids.length+' captions moved.');}catch(e){report(e.message);}};
+  }
   search.oninput=showRows;
   history.onchange=()=>open(opened.id,history.value);
   root.onchange=()=>{if(!recipe.root&&root.value)start(root.value);};
   origin.onchange=()=>{palette(true);if(!library.hidden)showRows();};
-  version.oninput=mark;
+  version.oninput=mark;$('captionSubgroup').oninput=mark;
   $('captionClear').onclick=()=>{if(permit()){start('');root.focus();}};
   full.oninput=()=>{mark();update();};
   $('cdKeep').onclick=()=>{conflict.hidden=true;mark();update();};
@@ -349,8 +356,8 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
   $('cdIdentity').onclick=()=>{
     if(!opened||!permit())return;
     let dialog=panel.querySelector('#captionIdentityDialog');
-    if(!dialog){dialog=document.createElement('dialog');dialog.id='captionIdentityDialog';dialog.innerHTML='<form method="dialog"><h2>Caption identity</h2><label>Style / name<input name="style" required maxlength="500"></label><label>Version name<input name="version" maxlength="500"></label><label>Genre root<select name="root"></select></label><p>Updates linked recordings and queued generation labels. Original caption text and revisions stay unchanged.</p><div class="actions"><button value="cancel">Cancel</button><button value="apply" class="primary">Apply</button></div></form>';panel.append(dialog);}
-    const form=dialog.querySelector('form');form.elements.style.value=opened.metadata.style;form.elements.version.value=opened.metadata.version;
+    if(!dialog){dialog=document.createElement('dialog');dialog.id='captionIdentityDialog';dialog.innerHTML='<form method="dialog"><h2>Caption identity</h2><label>Style / name<input name="style" required maxlength="500"></label><label>Sub-root / group<input name="subgroup" list="captionSubgroups" maxlength="500" placeholder="Use style"></label><label>Version name<input name="version" maxlength="500"></label><label>Genre root<select name="root"></select></label><p>Updates linked recordings and queued generation labels. Original caption text and revisions stay unchanged.</p><div class="actions"><button value="cancel">Cancel</button><button value="apply" class="primary">Apply</button></div></form>';panel.append(dialog);}
+    const form=dialog.querySelector('form');form.elements.style.value=opened.metadata.style;form.elements.subgroup.value=opened.metadata.subgroup||opened.metadata.style;form.elements.version.value=opened.metadata.version;
     form.elements.root.replaceChildren(...options.clusters.map(r=>new Option(r,r)));form.elements.root.value=opened.metadata.cluster;
     dialog.onclose=async()=>{if(dialog.returnValue!=='apply')return;lock(true);try{const result=await onIdentity(opened.id,Object.fromEntries(new FormData(form)));const data=await api(endpoint(opened.id));++libraryId;rows=null;start(data.metadata.cluster,data);report('Caption identity updated.'+(result.publication_warning?' '+result.publication_warning:''));}catch(e){report(e.message);}finally{lock(false);}};
     dialog.showModal();
@@ -374,7 +381,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         result=await api('/writing/caption-recipes/'+encodeURIComponent(opened.id),{...body,expected:opened.current});
       }else{
         requestId??=crypto.randomUUID().replaceAll('-','');
-        const created=await api('/writing/caption-recipes',{...body,request_id:requestId,version:version.value});
+        const created=await api('/writing/caption-recipes',{...body,request_id:requestId,version:version.value,subgroup:$('captionSubgroup').value,parent_caption_id:opened?.id});
         result=await api(endpoint(created.id));
       }
       ++libraryId;rows=null;start(result.metadata.cluster,result);

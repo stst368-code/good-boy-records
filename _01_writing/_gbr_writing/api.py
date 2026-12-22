@@ -185,9 +185,9 @@ def router(root, review, local, reviewer_id):
             return add_custom_component(references(),body.root,body.kind,body.label)
 
     @routes.post('/caption-recipes/preview')
-    def preview_recipe(body: Recipe):
+    def preview_recipe(body: Recipe, exclude_caption: str | None = None):
         result = render(references(), body)
-        result['context'] = context(references(), body, result['selected'])
+        result['context'] = context(references(), body, result['selected'], {exclude_caption} if exclude_caption else ())
         return result
 
     @routes.post('/caption-recipes')

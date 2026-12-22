@@ -138,7 +138,7 @@ def router(studio,body,media):
         from .identity_sql import joins
         identity_join,identity=joins()
         take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
-            coalesce({identity['variant_key']},'1') variant_key,{identity['variant_name']} variant_name,{identity['caption_id']} caption_id,{identity['parent_exists']} parent_exists,{identity['variant_exists']} variant_exists,p.updated_at publication_revision,
+            coalesce({identity['variant_key']},'1') variant_key,{identity['variant_name']} variant_name,{identity['caption_id']} caption_id,identity_caption.caption_id IS NOT NULL caption_linked,{identity['parent_exists']} parent_exists,{identity['variant_exists']} variant_exists,p.updated_at publication_revision,
             c.manifest_key<>'' AND NOT (c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)) AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS compressed_archive,
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS archived,
@@ -255,7 +255,17 @@ def router(studio,body,media):
             elif canonical_root(candidate['cluster']) not in valid_roots:flags.append('Caption missing root')
             if row['publication_status']=='published' and not row['artwork_url']:flags.append('Published artwork missing or unverified')
             if flags:issues.append({**row,'issues':flags})
-        return {'issues':issues,'variants':choices,'captions':list(catalogue.values())}
+        # Report duplicate parent names, but do not merge on title alone.
+        from .exception_recovery import title_key
+        parents={}
+        for choice in choices:
+            parent=parents.setdefault(choice['song_id'],{'id':choice['song_id'],'title':choice['title'],'variants':0})
+            parent['variants']+=bool(choice['variant_id'])
+        groups={}
+        for parent in parents.values():
+            if title_key(parent['title']):groups.setdefault(title_key(parent['title']),[]).append(parent)
+        return {'issues':issues,'variants':choices,'captions':list(catalogue.values()),
+                'duplicate_parents':[group for group in groups.values() if len(group)>1]}
 
     @routes.post('/library/exceptions')
     async def repair_exceptions(request:Request):
@@ -282,6 +292,12 @@ def router(studio,body,media):
             meta=doc['metadata'];statements.append(('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',(caption,meta['cluster'],meta['style'],meta['version'])))
         await s.db.batch(statements)
         return {'updated':len(ids),**await refresh_public(s,ids=set(ids))}
+
+    @routes.post('/library/exceptions/repair-captions')
+    async def recover_captions(request:Request):
+        curator(request);value=await body(request,8192)
+        from .catalogue_management import repair_caption_links
+        return await repair_caption_links(studio(request),limit=25,restart=value.get('restart') is True,create=value.get('create') is True)
 
     @routes.post('/library/exceptions/recover')
     async def recover_exception(request:Request):

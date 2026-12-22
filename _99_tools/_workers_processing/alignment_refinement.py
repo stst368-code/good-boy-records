@@ -46,7 +46,7 @@ def estimated_positions(words,duration,reset_between_anchors=False):
 
 
 def refinement_windows(words,duration,default='en',only_missing=False,window_seconds=24):
-    placed=estimated_positions(words,duration,reset_between_anchors=not only_missing);groups=[]
+    placed=estimated_positions(words,duration,reset_between_anchors=False);groups=[]
     def anchor(word):
         return word.get('confirmed') or (only_missing and not word.get('estimated') and word.get('start') is not None
             and (word.get('language') or default).split('-')[0]==default and word.get('alignment_anchor',True) and (word.get('confidence') or 0)>=.5)
@@ -94,8 +94,10 @@ def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_
                 notify('refinement','Aligning supplied '+language+' lyrics · '+str(index+1)+' / '+str(len(targets)),
                        language=language,completed_windows=index,total_windows=len(targets))
                 aligned=whisperx.align([{'text':window['text'],'start':window['start'],'end':window['end']}],
-                    model,metadata,speech,device,return_char_alignments=False)
+                    model,metadata,speech,device,return_char_alignments=True)
                 found=aligned.get('word_segments',[])
+                from _gbr_syllables import measured_parts
+                characters=[c for segment in aligned.get('segments',[]) for c in segment.get('chars',[]) or []]
                 expected=[normalized(words[i]['text']) for i in window['indexes']]
                 for position,value in aligned_tokens(expected,found,language):
                     identifier=window['indexes'][position];start,end=value.get('start'),value.get('end');score=value.get('score')
@@ -105,6 +107,8 @@ def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_
                     start=max(window['start'],float(start));end=min(window['end'],float(end))
                     if end<=start:continue
                     result[identifier].update(start=start,end=end,confidence=min(1,float(score)) if score is not None else None,estimated=False)
+                    parts=measured_parts(result[identifier],characters)
+                    if parts:result[identifier]['parts']=parts
                     improved+=1
         finally:
             del model;gc.collect()

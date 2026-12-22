@@ -145,6 +145,24 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         if 'id' in caption_selection:incoming['caption_selection']=caption_selection
         elif recorded.get('caption_id'):incoming['caption_selection']={'id':recorded['caption_id'],'revision':None}
 
+    # A legacy or recorded caption is independent of its lyric set. Resolve
+    # exact catalogue content if its source did not supply a usable ID.
+    if bench is None and not caption_identity:
+        from .hosted_writing import stored
+        from .catalogue_management import caption_index
+        state,_=await stored(studio);catalogue,index=caption_index(state)
+        selected=(incoming.get('caption_selection') or {}).get('id')
+        text=incoming['metadata'].get('caption') or ''
+        matches=index.get(sha(' '.join(text.split()).encode()),set())
+        cid=selected if selected in catalogue and selected in matches else next(iter(matches)) if len(matches)==1 else None
+        if cid:
+            if await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(cid,)):
+                raise ValueError('This caption is disabled for generation')
+            row=catalogue[cid];caption_identity=row
+            incoming['caption_selection']={'id':cid,'revision':None}
+        else:
+            incoming.pop('caption_selection',None)
+
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Choose an independent caption before queuing this lyric set (it has no legacy saved caption)')
     key=current['song_key'];variant=current['variant_key']
@@ -482,7 +500,7 @@ async def complete(studio,gid,device,token,value):
     source_info={'sha256':digest,'size':size,'duration':duration,'sample_rate':44100,'channels':2}
     recording={'generation_id':generation,'audio_id':aid,'title':row['title'],'song_key':row['song_id'],
                'song_id':row['song_id'],'variant_id':row['variant_id'],'style':metadata['style'],
-               'cluster':metadata['cluster'],'cloud_review':True}
+               'cluster':metadata['cluster'],'cloud_review':True,**({'caption_id':selection['id'],'caption_revision':selection.get('revision')} if selection.get('id') else {})}
     payload=initial_bundle(recording,source_info,metadata,yaml,waveform)
     if value.get('audio_analysis') is not None:payload['audio_analysis']=value['audio_analysis']
     yaml_raw=yaml.encode();checksum=sha(yaml_raw);name=generation[:20]+'.flac'
@@ -516,7 +534,8 @@ async def complete(studio,gid,device,token,value):
          (artifact,gid,digest,'r2://gbr-studio-data/'+obj['key'],size,
           canonical({'attempt_id':row['attempt_id'],'cloud_generation_id':generation}))),
         ('INSERT OR IGNORE INTO generation_output_links VALUES(?,?,?)',(gid,generation,artifact)),
-        *([('INSERT OR IGNORE INTO gbr_catalogue_run_captions VALUES(?,?)',(gid,selection['id']))] if selection.get('id') else []),
+        *([('INSERT OR IGNORE INTO gbr_catalogue_run_captions VALUES(?,?)',(gid,selection['id'])),
+           ('INSERT OR IGNORE INTO gbr_catalogue_recording_assignments(generation_id,variant_key,caption_id) VALUES(?,?,?)',(generation,row['variant_id'],selection['id']))] if selection.get('id') else []),
         ("UPDATE generation_attempts SET status='succeeded',completed_at=?,actual_models_json=? WHERE id=?",
          (stamp,canonical(models),row['attempt_id'])),
         *timing,

@@ -25,13 +25,13 @@ async def caption_matches(s,state,*,include_missing=False):
     catalogue,index=caption_index(state)
     rows=[];cursor='';frozen_cache={}
     while True:
-        page=await s.db.all("""SELECT v.*,m.rowid __rid,json_extract(m.parsed_json,'$.caption') caption_text,
+        page=await s.db.all("""SELECT v.*,m.rowid __rid,json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.caption') caption_text,
             refs.reference_json caption_ref,
             coalesce(p.status,'not_selected') publication_status,g.title,coalesce(gen.generation_timestamp,gen.created_at) generated_at,
             (SELECT CASE WHEN count(DISTINCT b.payload_key)=1 THEN min(b.payload_key) END
               FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
               JOIN gbr_cloud_generation_batches b ON b.id=r.batch_id WHERE l.review_generation_id=v.generation_id) frozen_ref,
-            (SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t
+            (SELECT json_extract(CASE WHEN json_valid(t.recipe_json) THEN t.recipe_json ELSE '{}' END,'$.track.artwork_url') FROM processing_tasks t
               WHERE t.generation_id=v.generation_id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) artwork_url
             FROM gbr_catalogue_recordings v JOIN generations gen ON gen.id=v.generation_id JOIN songs g ON g.id=gen.song_id
             LEFT JOIN generation_metadata m ON m.generation_id=v.generation_id LEFT JOIN publishing_selection p ON p.generation_id=v.generation_id
@@ -42,88 +42,137 @@ async def caption_matches(s,state,*,include_missing=False):
         for row in page:
             cid=row['caption_id'];suggested=None
             if not cid or cid not in catalogue:
-                ref=row['frozen_ref']
-                if ref:
-                    from .codec import get_json
-                    if ref not in frozen_cache:
-                        try:frozen_cache[ref]=(await get_json(s.bucket,json.loads(ref))).get('caption_selection',{}).get('id')
-                        except (KeyError,ValueError,OSError):frozen_cache[ref]=None
-                    if frozen_cache[ref] in catalogue:suggested=frozen_cache[ref]
-                caption=row['caption_text']
-                if not suggested and not caption and row['caption_ref']:
-                    from .codec import unpack
-                    try:
-                        packed=json.loads(row['caption_ref'])
-                        caption=json.loads(unpack(await s.bucket.read(packed['key'],MAX_JSON),packed)).get('caption')
-                    except (KeyError,ValueError,OSError):pass
-                if not suggested and isinstance(caption,str):
-                    matches=index.get(sha(' '.join(caption.split()).encode()),set())
-                    if len(matches)==1:suggested=next(iter(matches))
+                metadata,frozen_id=await original_caption_evidence(s,row,frozen_cache,manifest=False) if include_missing else ({'caption':row.get('caption_text')},None)
+                suggested=exact_caption(catalogue,index,row,metadata,frozen_id)
                 if suggested:row['suggested_caption_id']=suggested
             for field in ('caption_text','caption_ref','frozen_ref','__rid'):row.pop(field,None)
             rows.append(row)
         if len(page)<150:break
     return catalogue,rows
 
-async def repair_caption_links(s,limit=50):
-    """Bounded, resumable linking pass. Never infer a caption from a style name."""
-    from .hosted_writing import stored
+async def original_caption_evidence(s,row,cache,*,manifest=True):
+    """Read frozen job and original recording metadata, never current edited lyrics."""
     from .codec import get_json,unpack
+    from .recording_settings import obj
+    metadata={}
+    ref=row.get('caption_ref')
+    if ref:
+        try:
+            packed=json.loads(ref)
+            metadata=obj(unpack(await s.bucket.read(packed['key'],MAX_JSON),packed))
+        except (KeyError,ValueError,OSError):pass
+    if row.get('caption_text') and not metadata.get('caption'):
+        metadata['caption']=row['caption_text']
+    if row.get('original_root') and not metadata.get('cluster'):
+        metadata['cluster']=row['original_root']
+    if row.get('original_style') and not metadata.get('style'):
+        metadata['style']=row['original_style']
+    frozen={}
+    if row.get('frozen_ref'):
+        ref=row['frozen_ref']
+        if ref not in cache:
+            try:cache[ref]=await get_json(s.bucket,json.loads(ref))
+            except (KeyError,ValueError,OSError):cache[ref]={}
+        frozen=cache[ref]
+        metadata={**metadata,**{k:v for k,v in obj(frozen.get('metadata')).items() if v is not None and v!=''}}
+    if manifest and not metadata.get('caption') and row.get('manifest_ref'):
+        try:
+            document=await get_json(s.bucket,json.loads(row['manifest_ref']))
+            yaml=obj(document.get('yaml'))
+            if not yaml.get('editable'):
+                metadata={**obj(yaml.get('metadata')),**{k:v for k,v in metadata.items() if v}}
+        except (KeyError,ValueError,OSError):pass
+    return metadata, obj(frozen.get('caption_selection')).get('id')
+
+
+def exact_caption(catalogue,index,row,metadata,frozen_id):
+    """Stable recorded ID wins when valid, otherwise a unique text match."""
+    recorded={identifier for identifier in (row.get('caption_id'),frozen_id,metadata.get('caption_template_id'),metadata.get('template_id')) if isinstance(identifier,str) and identifier in catalogue}
+    if len(recorded)==1:return next(iter(recorded))
+    if len(recorded)>1:return None
+    text=metadata.get('caption')
+    matches=index.get(sha(' '.join(text.split()).encode()),set()) if isinstance(text,str) and text.strip() else set()
+    return next(iter(matches)) if len(matches)==1 else None
+
+
+async def repair_caption_links(s,limit=50,*,restart=False,create=False):
+    """Bounded, resumable pass over all generation history, not only playable audio.
+    No media transfers and no changes to scores, publication decisions or original YAML.
+    Unknown/ambiguous evidence is left for manual review.
+    """
+    from .hosted_writing import stored,commit,folder
     from .identity_sql import joins
-    key='gbr/studio/maintenance/caption-link-cursor.json'
+    from .exception_recovery import historical_date
+    from _gbr_genre_roots import canonical_root
+    from _gbr_writing.caption_components import catalogue as root_catalogue
+    key='gbr/studio/maintenance/caption-link-cursor-v3-'+('recover' if create else 'link')+'.json'
     raw,etag=await s.bucket.read_version(key,4096)
-    cursor=json.loads(raw) if raw else {}
-    # Start at the newest generations so recent Studio output is repaired first.
-    date=cursor.get('date','9999');gid=cursor.get('id','')
+    cursor=json.loads(raw) if raw and not restart else {}
+    date=cursor.get('date','');gid=cursor.get('id','')
     join,fields=joins()
-    rows=await s.db.all(f"""SELECT g.id,coalesce(g.generation_timestamp,g.created_at) created_at,{fields['caption_id']} caption_id,
+    rows=await s.db.all(f"""SELECT g.id,coalesce(g.generation_timestamp,g.created_at,'') created_at,
+        {fields['caption_id']} caption_id,identity_assignment.caption_id assignment_id,identity_caption.caption_id known_id,
         json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.caption') caption_text,
-        refs.reference_json caption_ref,
+        coalesce(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.cluster'),json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster')) original_root,
+        coalesce(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style')) original_style,
+        refs.reference_json caption_ref,coalesce(nullif(c.manifest_key,''),op.manifest_key,ar.manifest_key) manifest_ref,
         (SELECT CASE WHEN count(DISTINCT b.payload_key)=1 THEN min(b.payload_key) END
          FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id
          JOIN gbr_cloud_generation_batches b ON b.id=r.batch_id WHERE l.review_generation_id=g.id) frozen_ref
-        FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
+        FROM generations g LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
         LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
         LEFT JOIN generation_metadata m ON m.generation_id=g.id {join}
+        LEFT JOIN gbr_recording_opus op ON op.generation_id=g.id
+        LEFT JOIN gbr_recording_archives ar ON ar.generation_id=g.id
         LEFT JOIN _gbr_payload_refs refs ON refs.table_name='generation_metadata' AND refs.row_id=m.rowid AND refs.column_name='parsed_json'
-        WHERE identity_caption.caption_id IS NULL AND (coalesce(g.generation_timestamp,g.created_at)<? OR (coalesce(g.generation_timestamp,g.created_at)=? AND g.id>?))
-        ORDER BY coalesce(g.generation_timestamp,g.created_at) DESC,g.id LIMIT ?""",(date,date,gid,max(1,min(50,limit))))
+        WHERE (coalesce(g.generation_timestamp,g.created_at,'')>? OR (coalesce(g.generation_timestamp,g.created_at,'')=? AND g.id>?))
+        ORDER BY coalesce(g.generation_timestamp,g.created_at,'') ASC,g.id LIMIT ?""",(date,date,gid,max(1,min(50,limit))))
     if not rows:
         await s.bucket.compare_put(key,b'{}',etag)
-        return {'checked':0,'linked':0}
-    state,_=await stored(s);catalogue,index=caption_index(state)
-    statements=[];linked=0;cache={}
+        return {'checked':0,'linked':0,'created':0,'unresolved':0,'more':False}
+    state,tag=await stored(s);catalogue,index=caption_index(state)
+    valid_roots=set(root_catalogue(folder(state)[0])) if create else set()
+    statements=[];linked=created=already=0;cache={}
     for row in rows:
         cid=row['caption_id'] if row['caption_id'] in catalogue else None
-        ref=row['frozen_ref']
-        if not cid and ref:
-            if ref not in cache:
-                try:cache[ref]=(await get_json(s.bucket,json.loads(ref))).get('caption_selection',{}).get('id')
-                except (KeyError,ValueError,OSError):cache[ref]=None
-            if cache[ref] in catalogue:cid=cache[ref]
+        if cid and row['known_id']==cid:
+            already+=1;continue
         if not cid:
-            caption=row['caption_text']
-            if not caption and row['caption_ref']:
-                try:
-                    packed=json.loads(row['caption_ref'])
-                    caption=json.loads(unpack(await s.bucket.read(packed['key'],MAX_JSON),packed)).get('caption')
-                except (KeyError,ValueError,OSError):pass
-            matches=index.get(sha(' '.join(caption.split()).encode()),set()) if isinstance(caption,str) else set()
-            if len(matches)==1:cid=next(iter(matches))
+            metadata,frozen_id=await original_caption_evidence(s,row,cache)
+            cid=exact_caption(catalogue,index,row,metadata,frozen_id)
+            if not cid and create and len({i for i in (frozen_id,metadata.get('caption_template_id'),metadata.get('template_id')) if isinstance(i,str) and i in catalogue})<2:
+                caption=metadata.get('caption')
+                root=canonical_root(metadata.get('cluster') or '')
+                stamp=historical_date(row['created_at'])
+                if isinstance(caption,str) and caption.strip() and len(caption)<=200000 and root in valid_roots and stamp:
+                    digest=sha(' '.join(caption.split()).encode())
+                    if not index.get(digest):
+                        # Stable content-derived ID prevents duplicates within or across batches.
+                        cid='recovered-'+sha((root+'\0'+' '.join(caption.split())).encode())[:32]
+                        revision=sha(caption.encode());style=str(metadata.get('style') or root)[:500]
+                        if cid not in state['captions']:
+                            state['captions'][cid]={'root':root,'style':style,'version':style,'current':revision,'versions':{revision:{
+                                'caption':caption,'note':'Recovered from original generation '+row['id'],'designer':None,'saved_at':stamp.timestamp()}}}
+                            created+=1
+                        catalogue[cid]={'id':cid,'cluster':root,'style':style,'version':style}
+                        index[digest].add(cid)
         if not cid:continue
         info=catalogue[cid]
         statements.append(('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',
             (cid,info['cluster'],info['style'],info['version'])))
         if row['caption_id']!=cid:
+            # Only overwrite the exact stale/missing assignment observed by this pass.
             statements.append(("""INSERT INTO gbr_catalogue_recording_assignments(generation_id,caption_id) VALUES(?,?)
               ON CONFLICT(generation_id) DO UPDATE SET caption_id=excluded.caption_id
-              WHERE gbr_catalogue_recording_assignments.caption_id IS NULL""",(row['id'],cid)))
+              WHERE gbr_catalogue_recording_assignments.caption_id IS ?""",(row['id'],cid,row['assignment_id'])))
         linked+=1
-    # Small writes; no existing explicit assignments are overwritten.
+    # Save new captions before committing linkage; a concurrent edit retries the same page.
+    if created:await commit(s,state,tag)
     for start in range(0,len(statements),40):await s.db.batch(statements[start:start+40])
     last=rows[-1]
-    await s.bucket.compare_put(key,canonical({'date':last['created_at'],'id':last['id']}).encode(),etag)
-    return {'checked':len(rows),'linked':linked}
+    if not await s.bucket.compare_put(key,canonical({'date':last['created_at'],'id':last['id']}).encode(),etag):
+        raise Conflict('Another caption recovery pass advanced the cursor; resume')
+    return {'checked':len(rows),'linked':linked,'created':created,'already':already,'unresolved':len(rows)-linked-already,'more':True}
 
 
 async def rename_caption(s,identifier,root,style,version):
