@@ -145,3 +145,22 @@ const dual=palette.extract(pixels([[130,10,10],50],[[10,70,180],50]));
 assert.notEqual(dual.accent,dual.gas);
 """
         subprocess.run(['node','-e',source,str(ROOT/'artwork-palette.js')],check=True)
+
+
+class OpeningAndClearanceTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'Node.js required')
+    def test_random_opening_and_soft_clearance(self):
+        source = """
+const assert=require('node:assert/strict');global.window=global;
+require(process.argv[1]);
+const {openingIndex,clearance}=GBRGallery;
+const tracks=[{id:'a',ok:true},{id:'b',ok:true},{id:'c',ok:false}];
+assert.equal(openingIndex(tracks,'a',t=>t.ok,()=>0),1);
+assert.equal(openingIndex(tracks,'b',t=>t.ok,()=>.99),0);
+assert.equal(openingIndex(tracks,null,t=>t.ok,()=>.75),1);
+assert.equal(openingIndex([tracks[0]],'a',()=>true,()=>.5),0);
+const player={x:100,y:100,width:200,height:200};
+const at=gap=>clearance({x:300+gap,y:150,width:20,height:20},[player],24,36);
+assert.equal(at(-5),0);assert.equal(at(24),0);assert.ok(at(30)>0&&at(30)<at(48));assert.equal(at(60),1);
+"""
+        subprocess.run(['node','-e',source,str(ROOT/'gallery.js')],check=True)

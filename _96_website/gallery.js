@@ -47,7 +47,7 @@
   }
 
   const COVER_WIDTH = 142;
-  const PITCH = 190;
+  const PITCH = 232;
   const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
   function spaceCovers(nodes, anchor, exclusion) {
@@ -91,7 +91,7 @@
     // without taking the same sized territory as the busiest genres.
     const weights = genres.map(group => group.covers.length ? group.covers.length + 1.5 : 0);
     const total = weights.reduce((sum, weight) => sum + weight, 0);
-    const extent = Math.max(1, Math.sqrt(count / 280));
+    const extent = Math.max(1, Math.sqrt(count / 240));
     const nodes = [];
     const horizontal = portrait ? .82 : 1.17;
     const vertical = portrait ? 1.47 : .94;
@@ -104,8 +104,8 @@
         const u = (slot + .5 + (node.seed1 - .5) * .64) / group.covers.length;
         const band = (phase + slot * .61803398875 + node.seed2 * .13) % 1;
         const depth = .82 * band + .18 * seed(group.key + '|' + node.parent + '|' + node.child);
-        const radius = 1760 + depth * 1740 * extent;
-        const turn = start + gap + (width - 2 * gap) * u + (depth - .5) * .78;
+        const radius = 2450 + depth * 2500 * extent;
+        const turn = start + gap + (width - 2 * gap) * u + (depth - .5) * .38;
         node.baseX = anchor.x + Math.cos(turn) * radius * horizontal;
         const dy = Math.sin(turn) * radius * vertical;
         // The portrait lyric panel sits below the cover, so leave a deeper lower arc.
@@ -114,13 +114,32 @@
       });
       start += width;
     });
-    spaceCovers(nodes, anchor, portrait ? 1240 : 1480);
+    spaceCovers(nodes, anchor, portrait ? 2020 : 2180);
     return nodes;
   }
 
   const coverSize = (zoom, width, height) => Math.min(COVER_WIDTH * zoom, Math.min(width, height) * .84, 720);
   const overlaps = (a, b, gap = 0) => a.x < b.x + b.width + gap && a.x + a.width + gap > b.x &&
     a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
+
+  // Clear the featured sleeve and lyrics with a soft edge rather than blinking
+  // covers in/out when their small ambient motion crosses an overlap boundary.
+  function clearance(rect, reserved, buffer=24, fade=36) {
+    let distance=Infinity;
+    for(const box of reserved){
+      const dx=Math.max(box.x-rect.x-rect.width,rect.x-box.x-box.width,0);
+      const dy=Math.max(box.y-rect.y-rect.height,rect.y-box.y-box.height,0);
+      distance=Math.min(distance,Math.hypot(dx,dy));
+    }
+    const t=Math.max(0,Math.min(1,(distance-buffer)/fade));
+    return t*t*(3-2*t);
+  }
+  function openingIndex(tracks,previous,eligible=()=>true,random=Math.random){
+    let pool=tracks.map((track,i)=>({track,i})).filter(({track})=>eligible(track));
+    if(!pool.length)pool=tracks.map((track,i)=>({track,i}));
+    if(pool.length>1&&pool.some(({track})=>track.id!==previous))pool=pool.filter(({track})=>track.id!==previous);
+    return pool.length?pool[Math.min(pool.length-1,Math.floor(random()*pool.length))].i:0;
+  }
 
   let previews;
   async function loadPreviews() {
@@ -216,5 +235,5 @@
     return {hover,stop};
   }
 
-  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, loadPreviews, previewFor, coverPlayback};
+  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, clearance, openingIndex, loadPreviews, previewFor, coverPlayback};
 })();

@@ -65,3 +65,43 @@ export function initReviewPlayback(root,audio){
   }
  };
 }
+
+
+/** Keep a review screen awake only while listening. Browsers release screen
+ * locks when hidden, so retry on return without changing playback state. */
+export function initReviewAwake(audio,button,{nav=navigator,doc=document,storage=localStorage}={}){
+ let wanted=false,lock=null,pending=false,active=true;
+ try{wanted=storage.getItem('gbr:review-awake')==='1';}catch{}
+ const supported=typeof nav.wakeLock?.request==='function';
+ const shouldHold=()=>supported&&wanted&&active&&!audio.paused&&!audio.ended&&doc.visibilityState==='visible';
+ function paint(){
+  button.disabled=!supported;
+  button.textContent=!supported?'Awake unavailable':!wanted?'Awake off':lock?'Awake on':'Awake on · standby';
+  button.setAttribute('aria-pressed',String(wanted&&supported));
+  button.title=!supported?'This browser does not support screen wake lock.':wanted?'Keep the screen awake while listening; background playback depends on your browser.':'Keep the screen awake during review playback.';
+ }
+ async function sync(){
+  if(!shouldHold()){
+   const previous=lock;lock=null;paint();
+   if(previous)try{await previous.release();}catch{}
+   return;
+  }
+  if(lock||pending)return;
+  pending=true;
+  try{
+   const next=await nav.wakeLock.request('screen');
+   if(!shouldHold()){await next.release();return;}
+   lock=next;
+   next.addEventListener('release',()=>{if(lock===next){lock=null;paint();}},{once:true});
+  }catch{}finally{pending=false;paint();}
+ }
+ button.onclick=()=>{
+  wanted=!wanted;
+  try{storage.setItem('gbr:review-awake',wanted?'1':'0');}catch{}
+  paint();void sync();
+ };
+ for(const event of ['play','pause','ended','emptied'])audio.addEventListener(event,()=>void sync());
+ doc.addEventListener('visibilitychange',()=>void sync());
+ paint();
+ return {open(){active=true;void sync();},close(){active=false;void sync();}};
+}

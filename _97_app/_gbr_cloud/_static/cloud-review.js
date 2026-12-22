@@ -2,7 +2,7 @@ import {renderMatrix} from '/static/catalogue-table.js';
 import {showDownloads} from '/static/track-downloads.js';
 import {mountReviewRatings,REVIEW_SCORES as SCORES} from '/static/review-ratings.js';
 import {initDefectReview} from '/static/defect-review.js';
-import {initReviewPlayback,reviewTime as audioTime} from './review-playback.js';
+import {initReviewAwake,initReviewPlayback,reviewTime as audioTime} from './review-playback.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const takePath=(take,action)=>'/collaboration/takes/'+encodeURIComponent(take.generation_id)+'/'+action;
 
@@ -34,7 +34,9 @@ export function initCloudReview({send,api}){
  const transport=document.createElement('div');transport.className='cloud-review-transport';
  q('reviewTools').append(transport,cloudActions);
  const auto=q('autoplayNext').closest('label');
- transport.append(auto,q('autoSubmitLabel'),q('submitReview'),q('reviewPlay'),q('reviewDownload'));
+ const awakeButton=document.createElement('button');awakeButton.type='button';awakeButton.id='reviewAwake';
+ transport.append(auto,q('autoSubmitLabel'),q('submitReview'),q('reviewPlay'),awakeButton,q('reviewDownload'));
+ const awake=initReviewAwake(audio,awakeButton);
  q('reviewPlay').classList.add('primary');q('reviewPlay').textContent='▶ Play';
  root.querySelector('.review-listen-controls').hidden=true;
  const archiveButton=q('reviewArchive');
@@ -57,6 +59,21 @@ export function initCloudReview({send,api}){
  root.querySelector('.mode-tabs').remove();q('snippets').remove();
  const track=q('reviewTrack'),reason=q('reason'),status=q('reviewMessage');
  const playback=initReviewPlayback(root,audio);
+ // Native audio can keep playing when the tab is backgrounded. Expose review
+ // controls to the phone/lock screen without making a review decision.
+ const media=navigator.mediaSession;
+ function setMedia(take){
+  if(!media)return;
+  try{media.metadata=take&&typeof MediaMetadata==='function'?new MediaMetadata({title:take.title,artist:'GBR Studio · Review',album:take.style||take.cluster||''}):null;}catch{}
+  for(const [action,handler] of Object.entries({
+   play:take?()=>void playback.startFull():null,pause:take?()=>audio.pause():null,
+   seekto:take?event=>{if(Number.isFinite(event.seekTime))playback.seek(event.seekTime);}:null,
+   nexttrack:null,previoustrack:null
+  }))try{media.setActionHandler(action,handler);}catch{}
+  try{media.playbackState=take?(audio.paused?'paused':'playing'):'none';}catch{}
+ }
+ for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{if(media&&selected)try{media.playbackState=audio.paused?'paused':'playing';}catch{}});
+
  function expandQueue(expanded) {
   q('listenView').classList.toggle('queue-expanded',expanded);
   q('jumpQueue').setAttribute('aria-expanded',String(expanded));
@@ -151,7 +168,7 @@ export function initCloudReview({send,api}){
  }
  function select(take){
   const ticket=++waveRequest;
-  selected=take;audio.pause();q('reviewFeedbackList').hidden=true;q('reviewFeedbackList').replaceChildren();
+  selected=take;audio.pause();setMedia(take);q('reviewFeedbackList').hidden=true;q('reviewFeedbackList').replaceChildren();
   captionPanel.hidden=q('reviewCard').hidden=q('trackHeading').hidden=!take;
   q('reviewCaptionText').textContent=take?'Loading caption…':'';
   q('empty').hidden=!!take;
@@ -317,12 +334,13 @@ export function initCloudReview({send,api}){
  });
  return {
   async open(account){
+   awake.open();
    if(profile?.username!==account.username){lastSaved=null;track.value='';select(null);}
    profile=account;
    q('reviewerBar').hidden=false;
    q('reviewerName').textContent=account.username;
    await load();
   },
-  close(){sequence++;select(null);},
+  close(){sequence++;awake.close();select(null);},
  };
 }

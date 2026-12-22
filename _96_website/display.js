@@ -9,7 +9,10 @@
   function sizes() {
     return GBRLyrics.geometry(innerWidth,innerHeight);
   }
-  function layout(width,height,anchor,{top=0,bottom=0}={}) {
+  function layout(width,height,anchor,{top=0,bottom=0,worldAnchored=false}={}) {
+    // Fit the stack once at the viewport centre; then translate it with the
+    // projected world point. No clamping as the camera moves.
+    const projected=anchor;if(worldAnchored)anchor={x:width/2,y:height/2};
     const m=sizes(),inset=16,lyricHeight=m.lead+m.backing;
     const clamp=(value,low,high)=>Math.max(low,Math.min(Math.max(low,high),value));
     let cover,lyrics,leadHeight=m.lead;
@@ -30,6 +33,10 @@
       const cy=mobile()?clamp(anchor.y,top+size/2,height-bottom-size/2-between-lyricHeight-8):anchor.y;
       cover={x:cx-size/2,y:cy-size/2,width:size,height:size};
       lyrics={x:cx-lyricWidth/2,y:cy+size/2+between,width:lyricWidth,height:lyricHeight};
+    }
+    if(worldAnchored){
+      const dx=projected.x-anchor.x,dy=projected.y-anchor.y;
+      cover.x+=dx;cover.y+=dy;lyrics.x+=dx;lyrics.y+=dy;
     }
     const left=Math.min(cover.x,lyrics.x),upper=Math.min(cover.y,lyrics.y);
     return {cover,lyrics,leadHeight,backingHeight:lyrics.height-leadHeight,

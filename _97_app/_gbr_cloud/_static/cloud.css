@@ -547,3 +547,5 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .caption-group-selected{outline:2px solid var(--accent,#e9b961);outline-offset:-2px;background:#433821 !important;}
 #captionGroupActions,#cdGroupEdit{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;}
 #captionGroupActions[hidden],#cdGroupEdit[hidden]{display:none;}
+
+#cloudReview #reviewAwake[aria-pressed="true"]{border-color:var(--accent,#e3b96e);color:var(--accent,#e3b96e);background:rgba(227,185,110,.12)}

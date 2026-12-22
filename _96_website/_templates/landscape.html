@@ -5783,25 +5783,29 @@ const BRIGHT_SKY=[
 function viewToScreen(wx,wy){const w=ui.stage.clientWidth,h=ui.stage.clientHeight;return{x:(wx-camera.x)*camera.zoom+w/2,y:(wy-camera.y)*camera.zoom+h/2}}
 function screenToWorld(sx,sy){const w=ui.stage.clientWidth,h=ui.stage.clientHeight;return{x:(sx-w/2)/camera.zoom+camera.x,y:(sy-h/2)/camera.zoom+camera.y}}
 function updateZoomLabel(){if(ui.zoomLevel)ui.zoomLevel.textContent=`${Math.round(camera.targetZoom*100)}%`}
-function fitCamera(immediate=false){
+function fitCamera(immediate=false,focus=false){
   if(!nodes.length)return;
   const view=ui.stage.getBoundingClientRect(),pad=easter?120:195;
   const minX=Math.min(...nodes.map(n=>n.baseX))-pad,maxX=Math.max(...nodes.map(n=>n.baseX))+pad;
   const minY=Math.min(...nodes.map(n=>n.baseY))-pad,maxY=Math.max(...nodes.map(n=>n.baseY))+pad;
   const x=easter?(minX+maxX)/2:playingAnchor.x,y=easter?(minY+maxY)/2:playingAnchor.y;
   const width=2*Math.max(maxX-x,x-minX,1);
-  // Centre the cover and lyrics as a stack on portrait screens.
-  const lift=!easter&&portraitGalaxy?GBRDisplay.lyricHeight/2:0;
-  const top=view.height/2-lift,bottom=view.height/2+lift;
-  const zoom=Math.min(view.width/width,top/Math.max(y-minY,1),bottom/Math.max(maxY-y,1))*(easter?.96:.93);
-  camera.targetZoom=Math.max(easter?.30:cameraMinZoom(),Math.min(2.2,zoom));
-  camera.targetX=x;camera.targetY=y+lift/camera.targetZoom;
+  const zoom=Math.min(view.width/width,view.height/(2*Math.max(y-minY,maxY-y,1)))*(easter?.96:.93);
+  // The opening view is a little closer than the full overview. Reserve
+  // breathing room for the fixed-size sleeve, even if the outer rim is offscreen.
+  const centred=playingLayout(view.width,view.height,{x:view.width/2,y:view.height/2});
+  const extent=Math.max(...[centred.bounds.x,centred.bounds.x+centred.bounds.width].map(v=>Math.abs(v-view.width/2)),
+    ...[centred.bounds.y,centred.bounds.y+centred.bounds.height].map(v=>Math.abs(v-view.height/2)));
+  const inner=Math.min(...nodes.map(n=>Math.hypot(n.baseX-x,n.baseY-y)));
+  const focused=!easter&&focus?Math.max(zoom*1.22,(extent+55)/Math.max(1,inner)):zoom;
+  camera.targetZoom=Math.max(easter?.30:cameraMinZoom(),Math.min(2.2,focused));
+  camera.targetX=x;camera.targetY=y;
   if(immediate){camera.x=camera.targetX;camera.y=camera.targetY;camera.zoom=camera.targetZoom}
   updateZoomLabel()
 }
 function cameraMinZoom(){return viewMode==='knowledge'?.06:(easter?.24:.04)}
-function zoomAt(sx,sy,factor){const before=screenToWorld(sx,sy),next=Math.max(cameraMinZoom(),Math.min(10,camera.targetZoom*factor)),w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=before.x-(sx-w/2)/next;camera.targetY=before.y-(sy-h/2)/next;updateZoomLabel()}
-function setExplorationStart(){if(!easter&&nodes.length){fitCamera(true);return}camera.x=playingAnchor.x;camera.y=playingAnchor.y;camera.targetX=camera.x;camera.targetY=camera.y;camera.zoom=.92;camera.targetZoom=.92;updateZoomLabel()}
+function zoomAt(sx,sy,factor){const before={x:(sx-ui.stage.clientWidth/2)/camera.targetZoom+camera.targetX,y:(sy-ui.stage.clientHeight/2)/camera.targetZoom+camera.targetY},next=Math.max(cameraMinZoom(),Math.min(10,camera.targetZoom*factor)),w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=before.x-(sx-w/2)/next;camera.targetY=before.y-(sy-h/2)/next;updateZoomLabel()}
+function setExplorationStart(){if(!easter&&nodes.length){fitCamera(true,true);return}camera.x=playingAnchor.x;camera.y=playingAnchor.y;camera.targetX=camera.x;camera.targetY=camera.y;camera.zoom=.92;camera.targetZoom=.92;updateZoomLabel()}
 function refreshParentLanes(){const parentMap=new Map();for(const tr of tracks){const name=tr.genre?.parent_genre||'Unclassified';if(!parentMap.has(name))parentMap.set(name,{name,colour:tr.genre?.parent_colour||'#808080',order:tr.genre?.parent_order??tr.genre?.taxonomy_order??1e9})}parentLanes=[...parentMap.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.order-b.order||a.name.localeCompare(b.name));buildGenreStrip()}
 function buildGenreStrip(){
   if(!ui.genreStrip)return;
@@ -5874,7 +5878,13 @@ async function load(){
   }
   if(!tracks.length){ui.loading.textContent=hiddenPage?'The hidden room is waiting for its first track.':'No catalogue tracks found';return;}
   const parentMap=new Map();for(const tr of tracks){const name=tr.genre?.parent_genre||'Unclassified';if(!parentMap.has(name))parentMap.set(name,{name,colour:tr.genre?.parent_colour||'#808080',order:tr.genre?.parent_order??tr.genre?.taxonomy_order??1e9})}
-  parentLanes=[...parentMap.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.order-b.order||a.name.localeCompare(b.name));buildGenreStrip();ui.loading.hidden=true;setVolume(.5);setLamp(.5);if(!openSharedTrack(pendingShareToken))select(0,false);resize()
+  parentLanes=[...parentMap.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.order-b.order||a.name.localeCompare(b.name));buildGenreStrip();ui.loading.hidden=true;setVolume(.5);setLamp(.5);if(!openSharedTrack(pendingShareToken)){
+    let previous;const key='gbr:opening-track:'+roomId;
+    try{previous=localStorage.getItem(key)}catch(_){}
+    const chosen=GBRGallery.openingIndex(tracks,previous,isTrackEligible);
+    select(chosen,false);
+    try{localStorage.setItem(key,tracks[chosen].id)}catch(_){}
+  }resize()
 }
 function paintFixedCover(){if(!ui.fixedCover||!ui.cover)return;const src=ui.cover.currentSrc||ui.cover.src;if(src&&ui.fixedCover.src!==src)ui.fixedCover.src=src}
 function mediaSessionSupported(){return 'mediaSession' in navigator}
@@ -7237,7 +7247,7 @@ function playingLayout(w,h,anchor){
   const bottom=GBRDisplay.landscape
     ? collapsed?rackCollapse.offsetHeight:hardwareRack.offsetHeight+Math.max(ui.utilityNav.offsetHeight,rackCollapse.offsetHeight)
     : mobile&&!collapsed?(document.body.dataset.rackPage==='controls'?136:88)+78:0;
-  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom});
+  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom,worldAnchored:!easter});
 }
 function coverBoxes(w,h,reserved){
   const zoom=camera.zoom;
@@ -7250,8 +7260,13 @@ function coverBoxes(w,h,reserved){
     const shimmerY=(Math.cos(phase*(.69+n.seed2*.72)+n.seed1*6.283)*.82+Math.sin(phase*(.41+n.seed4*.38)+n.seed3*6.283)*.28)*n.drift;
     const sp={x:(n.x+shimmerX-camera.x)*zoom+w/2,y:(n.y+shimmerY-camera.y)*zoom+h/2};
     const rect={x:sp.x-size/2,y:sp.y-size/2,width:size,height:size};
-    if(!GBRGallery.overlaps(rect,screen)||reserved.some(box=>GBRGallery.overlaps(rect,box,10)))continue;
-    visible.push({n,sp,rect});
+    if(!GBRGallery.overlaps(rect,screen))continue;
+    // Calculate clearance from the stable world coordinate, not the animated
+    // shimmer offset, so a stationary camera never causes blinking.
+    const base={x:(n.x-camera.x)*zoom+w/2-size/2,y:(n.y-camera.y)*zoom+h/2-size/2,width:size,height:size};
+    const opacity=GBRGallery.clearance(base,reserved,24*GBRDisplay.scale,36*GBRDisplay.scale);
+    if(opacity===0)continue;
+    visible.push({n,sp,rect,opacity});
   }
   return visible;
 }
@@ -7445,7 +7460,7 @@ function draw(now=performance.now()){
     ag.addColorStop(0,`rgba(${gas.r},${gas.g},${gas.b},${(.10+level*.22)*visualLamp})`);ag.addColorStop(1,'rgba(0,0,0,0)');
     ctx.fillStyle=ag;ctx.fillRect(anchorScreen.x-380,anchorScreen.y-380,760,760)
   }
-  for(const {n,rect} of coverFrame){
+  for(const {n,rect,opacity} of coverFrame){
     const laneActive=!activeParent||n.parent===activeParent,hovered=n.i===hoverIndex;
     const related=group&&songGroups.byIndex[n.i]===group,eligible=isTrackEligible(n.t);
     const {x,y,width:size}=rect,src=artOf(n.t);
@@ -7453,7 +7468,7 @@ function draw(now=performance.now()){
     const image=imageFor(src,hovered||size>=112||(previewSheetSettled&&!preview));
     const detail=image?.complete&&image.naturalWidth;
     ctx.save();
-    ctx.globalAlpha=(laneActive?(hovered||related?1:.95):.19)*(eligible?1:.56);
+    ctx.globalAlpha=(laneActive?(hovered||related?1:.95):.19)*(eligible?1:.56)*opacity;
     if(detail||preview){
       ctx.beginPath();ctx.roundRect(x,y,size,size,Math.min(5,size*.06));ctx.clip();
       if(!eligible)ctx.filter='grayscale(.75) saturate(.45)';
@@ -7468,8 +7483,9 @@ function draw(now=performance.now()){
       ctx.fillStyle='#171510';ctx.fillRect(x,y,size,size)
     }
     ctx.restore();
+    ctx.save();ctx.globalAlpha=opacity;
     ctx.strokeStyle=hovered?`rgba(${c.r},${c.g},${c.b},.95)`:related?`rgba(${c.r},${c.g},${c.b},.62)`:'rgba(255,255,255,.16)';
-    ctx.lineWidth=hovered?2.5:1;ctx.strokeRect(x-.5,y-.5,size+1,size+1)
+    ctx.lineWidth=hovered?2.5:1;ctx.strokeRect(x-.5,y-.5,size+1,size+1);ctx.restore()
   }
   drawOverviewLabels(w,h,playerBoxes);
 
@@ -7598,7 +7614,8 @@ function hitNode(clientX,clientY){
   if(viewMode==='knowledge')return hitKnowledgeNode(clientX,clientY);
   const r=canvas.getBoundingClientRect(),sx=clientX-r.left,sy=clientY-r.top;
   let best=null;
-  for(const {n,sp,rect} of coverFrame){
+  for(const {n,sp,rect,opacity} of coverFrame){
+    if(opacity<.35)continue;
     const d=Math.hypot(sx-sp.x,sy-sp.y);
     const half=Math.max(12,rect.width/2);
     if(Math.abs(sx-sp.x)<=half&&Math.abs(sy-sp.y)<=half&&(!best||d<best.d))best={d,n,sp};

@@ -99,6 +99,12 @@ def main():
                     json={'format': 'gbr-public-releases-v1', 'tracks': []}, headers={'Access-Control-Allow-Origin': '*'}))
                 page.goto(f'http://127.0.0.1:{server.server_port}/')
                 page.wait_for_function('tracks.length===5 && audio.readyState>=1')
+                # Opening a normal page selects a different track but never starts it.
+                first_opened=page.evaluate('tracks[index].id')
+                assert page.evaluate('audio.paused')
+                page.reload()
+                page.wait_for_function('tracks.length===5 && audio.readyState>=1')
+                assert page.evaluate('audio.paused') and page.evaluate('tracks[index].id')!=first_opened
                 page.evaluate("window.GBRReleaseDates.amber='2026-09-01'")
                 nav = page.locator('#utilityNav button:visible')
                 assert all(0 <= (b := item.bounding_box())['x'] and b['x'] + b['width'] <= width + 1
