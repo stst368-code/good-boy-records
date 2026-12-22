@@ -5034,7 +5034,7 @@ function oklch(hex){const c=rgb(hex),r=srgbLinear(c.r),g=srgbLinear(c.g),b=srgbL
 function colourCompare(a,b){const ca=oklch(a||'#808080'),cb=oklch(b||'#808080');return ca.h-cb.h||ca.l-cb.l||ca.c-cb.c}
 let artworkAccent='#d0802f',artworkGas='#ffae52',paletteTicket=0;
 function accent(track){
-  const ticket=++paletteTicket, fallback=track?.genre?.child_colour||'#d0802f';
+  const ticket=++paletteTicket, genreColour=track?.genre?.child_colour, fallback=genreColour&&oklch(genreColour).c>=.09?genreColour:'#d0802f';
   function apply(primary,secondary){
     artworkAccent=primary;artworkGas=secondary;const v=rgb(primary),gas=rgb(secondary),style=document.documentElement.style;
     style.setProperty('--accent',primary);style.setProperty('--accent-rgb',`${v.r},${v.g},${v.b}`);

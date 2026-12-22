@@ -21,3 +21,12 @@ def test_auto_uses_ranked_music3_models(role,names,biggest):
 def test_no_unrelated_family_fallback():
     with pytest.raises(ValueError,match='no MiniMax Music 3'):
         resolve(['other_music_model.safetensors','minimax_music2_dit_fp32.safetensors'],'auto','DiT')
+
+
+def test_fast_selects_smallest_available_known_checkpoint():
+    names=['minimax_music3_dit_fp32.safetensors','minimax_music3_dit_int8_convrot.safetensors']
+    assert resolve(names,'auto-smallest','DiT')==names[1]
+    assert resolve(names,'auto-smallest','DiT',sizes={names[0]:4,names[1]:8})==names[0]
+    assert resolve(names,'auto','DiT',sizes={names[0]:4,names[1]:8})==names[1]
+    assert resolve(names,'auto-smallest','DiT',rows=[{'filename':names[0],'size_gb':5},{'filename':names[1],'size_gb':10}])==names[0]
+    assert resolve(names+['minimax_music3_dit_unknown.safetensors'],'auto-smallest','DiT')==names[1]

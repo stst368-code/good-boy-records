@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .codec import canonical, get_json, put_json, sha
 from .core import Conflict, now
-from .hosted_inputs import DEFAULTS, access_input, generation_user, parameters, read_input, save_input
+from .hosted_inputs import BENCH_INPUT, BENCH_SONG, DEFAULTS, access_input, generation_user, parameters, read_input, save_input
 from .recording_sources import HEX256, MAX_SOURCE, paired
 from .source_manifest import initial_bundle
 from _gbr_genre_roots import normalize_genres
@@ -88,10 +88,15 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
     if existing:
         if existing['request_sha256']!=request_hash:raise Conflict('This generation request ID is already in use')
         return await batch_state(studio,identifier)
-    current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
-    await access_input(studio,profile,current)
-    disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
-    if disabled:raise ValueError('This lyric variant is disabled for generation')
+    standalone=bench is not None and not value.get('input')
+    if standalone:
+        current={'id':BENCH_INPUT,'song_key':BENCH_SONG,'variant_key':'0','revision':0}
+        incoming={'metadata':{'title':bench['edited']['title'],'language':'en'},'parameters':{}}
+    else:
+        current,incoming=await read_input(studio,value.get('input'),value.get('revision'))
+        await access_input(studio,profile,current)
+        disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
+        if disabled:raise ValueError('This lyric variant is disabled for generation')
     if snapshot is not None:incoming=normalize_genres(snapshot)
     else:
         # Current catalogue title / variant label may have changed since the
@@ -175,7 +180,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
     # Blank checkpoint selections mean per-worker discovery, not the frozen
     # checkpoint from an unrelated historical lyric set. Remix sends explicit values.
     for role in ('dit','text_encoder','vae'):
-        effective[role]=controls.get(role) or 'auto'
+        effective[role]=('auto-smallest' if bench.get('mode')=='fast' else 'auto') if bench is not None else controls.get(role) or 'auto'
     for role in ('sampler','scheduler'):
         effective[role]=controls.get(role) or DEFAULTS[role]
     selection=incoming.get('caption_selection') or {}
@@ -203,6 +208,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         await studio.bucket.put(payload['key'],compressed,'application/gzip')
         refs.append(("""INSERT OR IGNORE INTO _gbr_payload_refs SELECT 'source_documents',rowid,'raw_bytes',?
                      FROM source_documents WHERE sha256=? AND length(raw_bytes)=0""",(canonical(payload),source_id)))
+    placeholder=canonical(await put_json(studio.bucket,{'metadata':{},'parameters':{},'yaml':''})) if standalone else None
     try:
         await studio.db.batch([
             ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN
@@ -215,6 +221,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             ("INSERT INTO generation_batches VALUES(?,?,'queued',?,?)",
              (identifier,stamp,canonical({'input_id':current['id'],'revision':current['revision'],'repetitions':repetitions}),
               canonical({'execution':'hosted_comfyui','workflow_sha256':workflow['sha256'],'parameters':effective}))),
+            *([('INSERT OR IGNORE INTO gbr_cloud_writing_inputs VALUES(?,?,?,?,?,?,?,?)',(BENCH_INPUT,BENCH_SONG,'0','Test Bench',0,placeholder,'system',stamp))] if standalone else []),
             ('INSERT INTO gbr_cloud_generation_batches VALUES(?,?,?,?,?,?,?,?,?,?)',
              (identifier,name,profile['revision'],key,current['id'],current['revision'],request_hash,canonical(ref),
               worker,time.time())),
@@ -679,7 +686,7 @@ def router(studio,body):
             coalesce((SELECT enabled FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=i.id),1) enabled
             FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key
             LEFT JOIN catalogue_variants v ON v.song_id=i.song_key AND v.variant_id=i.variant_key
-            WHERE ?=1 OR EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=i.song_key)
+            WHERE i.song_key<>'__gbr_bench__' AND (?=1 OR EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=i.song_key))
             ORDER BY i.title COLLATE NOCASE,i.variant_key""",(request.state.staff,profile['username']))
         return {'inputs':rows}
 
@@ -747,8 +754,11 @@ def router(studio,body):
         for doc in (edited,baseline):
             if any(not isinstance(doc[k],str) or len(doc[k])>{'title':500,'lyrics':40000,'caption':20000,'cluster':240,'style':240}[k] for k in fields):
                 raise ValueError('Invalid trial text')
+        mode=value.get('mode','quality')
+        if mode not in ('fast','quality'):raise ValueError('Choose Fast or Quality')
+        if not edited['title'].strip():edited={**edited,'title':'Untitled trial'}
         return await submit_batch(s,profile,{'id':value.get('id'),'input':value.get('input'),'revision':value.get('revision'),
-            'parameters':value.get('parameters',{}),'repetitions':1},bench={'edited':edited,'baseline':baseline})
+            'parameters':value.get('parameters',{}),'repetitions':1},bench={'edited':edited,'baseline':baseline,**({'mode':mode} if mode=='fast' else {})})
 
     @routes.get('/bench')
     async def bench_list(request:Request):
@@ -759,6 +769,8 @@ def router(studio,body):
             LEFT JOIN gbr_cloud_devices d ON d.id=q.worker_id WHERE b.username=? ORDER BY b.created DESC""",(profile['username'],))
         for row in rows:
             row['baseline']=json.loads(row.pop('baseline_json'));row['parameters']=json.loads(row.pop('effective_json'))
+            row['mode']='fast' if row['parameters'].get('dit')=='auto-smallest' else 'quality'
+            if row['input_id']==BENCH_INPUT:row['input_id']=row['input_revision']=None
         return {'trials':rows}
 
     @routes.get('/bench/{identifier}')
@@ -771,7 +783,7 @@ def router(studio,body):
         return {'metadata':frozen['metadata'],'baseline':json.loads(row['baseline_json'])}
 
     @routes.api_route('/bench/{identifier}/audio',methods=['GET','HEAD'])
-    async def bench_audio(identifier:str,request:Request):
+    async def bench_audio(identifier:str,request:Request,download:bool=False):
         profile=generation_user(request,staff=True);s=studio(request)
         row=await s.one("""SELECT o.key,o.size_bytes,o.mime,o.sha256 FROM gbr_cloud_bench trial JOIN gbr_cloud_generation_batches b ON b.id=trial.id
             JOIN generation_runs r ON r.batch_id=b.id JOIN generation_artifacts a ON a.run_id=r.id AND a.kind='audio'
@@ -788,6 +800,7 @@ def router(studio,body):
             if start>end:raise HTTPException(416,'Invalid range')
             status=206
         headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1)}
+        if download:headers['Content-Disposition']=f'attachment; filename="gbr-trial-{identifier}.flac"'
         if status==206:headers['Content-Range']=f"bytes {start}-{end}/{row['size_bytes']}"
         if request.method=='HEAD':return Response(status_code=status,media_type=row['mime'],headers=headers)
         return StreamingResponse(s.bucket.chunks(row['key'],start,end-start+1),status_code=status,media_type=row['mime'],headers=headers)

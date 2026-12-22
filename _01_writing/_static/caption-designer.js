@@ -34,7 +34,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         <label id="captionSubgroupField" hidden>Sub-root / group<input id="captionSubgroup" maxlength="500" list="captionSubgroups" placeholder="Use style"><datalist id="captionSubgroups"></datalist></label><label>Version name<input id="captionVersion" placeholder="Optional" maxlength="500" disabled></label>
       </div>
       <p id="cdHint" class="subtle">Choose a root to lock the genre and load its components, or open an existing caption.</p>
-      <div id="cdLibrary" hidden><div class="matrix-browser-filters"><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><label class="matrix-check" id="captionDisabledFilter" hidden><input id="captionShowDisabled" type="checkbox"> Show Disabled</label><div id="captionGroupActions" hidden><button id="cdGroupMode">Group captions</button><span id="cdGroupEdit" hidden><input id="cdGroupName" list="captionSubgroups" aria-label="Subgroup name" placeholder="New or existing subgroup"><button id="cdGroupApply">Move selected</button><button id="cdGroupCancel">Cancel</button></span></div></div><div id="captionLibraryTree"></div></div>
+      <div id="cdLibrary" hidden><div class="matrix-browser-filters"><label>Find a caption or version<input id="captionLibrarySearch" type="search"></label><label class="matrix-check" id="captionDisabledFilter" hidden><input id="captionShowDisabled" type="checkbox"> Show Disabled</label><div id="captionGroupActions" hidden><button id="cdGroupMode">Group captions</button><button id="cdSyncPlayer">Sync player groupings</button><span id="cdGroupEdit" hidden><input id="cdGroupName" list="captionSubgroups" aria-label="Subgroup name" placeholder="New or existing subgroup"><button id="cdGroupApply">Move selected</button><button id="cdGroupCancel">Cancel</button></span></div></div><div id="captionLibraryTree"></div></div>
     </div>
     <nav class="cd-jump" aria-label="Caption workspace" hidden>
       <button data-jump="captionComponents">Components</button>
@@ -203,7 +203,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     showContext(null);
     known={...data?.designer?.selected};
     recipe=data?.designer?.recipe??{...blank(name),...(data?{source_text:data.caption,...data.settings}:{})};
-    root.value=name;root.disabled=!!name;work.hidden=!name;version.disabled=!name;$('captionSubgroup').disabled=!name||!!data;
+    root.value=name;subgroupSuggestions(name);if(matrixBrowser&&name&&!rows){const id=++libraryId;api('/writing/caption-library').then(result=>{if(id===libraryId){rows=result.captions;subgroupSuggestions(root.value);}}).catch(()=>{});}root.disabled=!!name;work.hidden=!name;version.disabled=!name;$('captionSubgroup').disabled=!name||!!data;
     panel.querySelector('.cd-jump').hidden=!name;
     version.value=data?.metadata.version||'';$('captionSubgroup').value=data?.metadata.subgroup||'';
     $('cdIdentity').hidden=!data||!onIdentity;
@@ -242,9 +242,13 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
       return [{id:data.current,title:'Current version',current:true},...data.versions.map(v=>({id:v.id,title:new Date(v.saved_at*1000).toLocaleString()}))]
         .map(v=>({...v,caption_id:row.id,revision:v.id,subtitle:v.id.slice(0,12)}));
     }});
+  function subgroupSuggestions(name){
+    $('captionSubgroups').replaceChildren(...[...new Set((rows||[]).filter(r=>r.cluster===name).map(r=>r.subgroup||r.style))].sort().map(v=>new Option(v,v)));
+  }
   function showRows(){
     const q=search.value.trim().toLowerCase();
     if(matrixBrowser){
+      subgroupSuggestions(groupMode?rows?.find(r=>groupSelection.has(r.id))?.cluster:root.value);
       const visible=(rows||[]).filter(r=>($('captionShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&(origin.value==='both'||r.source===origin.value)&&[r.cluster,r.subgroup,r.style,r.version,r.id].join(' ').toLowerCase().includes(q)).sort((a,b)=>a.cluster.localeCompare(b.cluster)||(a.subgroup||a.style).localeCompare(b.subgroup||b.style)||String(a.version||'').localeCompare(String(b.version||''),undefined,{numeric:true}));
       $('cdGroupApply').textContent='Move selected ('+groupSelection.size+')';$('cdGroupApply').disabled=!groupSelection.size;renderMatrix($('captionLibraryTree'),visible,{levels:[{key:r=>r.cluster,title:r=>r.cluster},{key:r=>r.subgroup||r.style,title:r=>r.subgroup||r.style}],leafClass:'caption-matrix-cells',empty:rows?'No matching captions.':'Loading captions…',leaf:row=>{
         const item=document.createElement('div');item.className='caption-availability-item';item.dataset.disabled=String(row.enabled===false||row.enabled===0);
@@ -255,7 +259,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         openButton.prepend(title,meta);openButton.setAttribute('aria-current',String(opened?.id===row.id));openButton.onclick=()=>{if(!groupMode)return open(row.id);const first=rows.find(r=>groupSelection.has(r.id));if(first&&first.cluster!==row.cluster){report('Select captions in the same root.');return;}if(groupSelection.has(row.id))groupSelection.delete(row.id);else if(groupSelection.size<200)groupSelection.add(row.id);showRows();};
         if(groupMode){openButton.setAttribute('aria-pressed',String(groupSelection.has(row.id)));openButton.classList.toggle('caption-group-selected',groupSelection.has(row.id));}
         const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=item.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(item.dataset.disabled!=='true'));toggle.setAttribute('aria-label',toggle.textContent+' '+row.style+' '+row.version);
-        toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();}catch(e){report(e.message);}finally{toggle.disabled=false;}};
+        toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();if(recipe.root)preview(true);}catch(e){report(e.message);}finally{toggle.disabled=false;}};
         item.append(openButton);if(!groupMode)item.append(toggle);return item;
       }});return;
     }
@@ -273,7 +277,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
           const item=document.createElement('div');item.className='caption-availability-item';item.dataset.disabled=String(row.enabled===false);
           const openButton=document.createElement('button');openButton.type='button';openButton.textContent=row.style+(row.version&&row.version!==row.style?' · '+row.version:'')+' · '+row.source;openButton.onclick=()=>open(row.id);
           const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=row.enabled===false?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(row.enabled!==false));
-          toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();}catch(e){report(e.message);}finally{toggle.disabled=false;}};
+          toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();if(recipe.root)preview(true);}catch(e){report(e.message);}finally{toggle.disabled=false;}};
           item.append(openButton,toggle);cells.append(item);
         }section.append(cells);fragment.append(section);
       }list.replaceChildren(fragment);return;
@@ -314,15 +318,16 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     if(matrixBrowser&&rows){showRows();return;}
     const id=++libraryId;if(!matrixBrowser)search.focus();
     if(matrixBrowser)showRows();
-    try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;$('captionSubgroups').replaceChildren(...[...new Set(rows.map(r=>r.subgroup||r.style))].sort().map(v=>new Option(v,v)));showRows();}}
+    try{const result=await api('/writing/caption-library');if(id===libraryId){rows=result.captions;showRows();}}
     catch(e){report(e.message);if(matrixBrowser)$('captionLibraryTree').textContent='Could not load captions. Close and reopen the library to retry.';}
   }
   $('cdBrowse').onclick=()=>browse();
   if(matrixBrowser){
     $('captionShowDisabled').onchange=showRows;
-    const mode=value=>{groupMode=value;groupSelection.clear();$('cdGroupMode').hidden=value;$('cdGroupEdit').hidden=!value;showRows();};
+    const mode=value=>{groupMode=value;groupSelection.clear();$('cdGroupName').value='';$('cdGroupMode').hidden=value;$('cdGroupEdit').hidden=!value;showRows();};
+    $('cdSyncPlayer').onclick=async()=>{const button=$('cdSyncPlayer');button.disabled=true;try{const result=await api('/writing/caption-groups/sync-player',{});report(result.published_updated+' published recordings updated. '+(result.publication_warning||''));}catch(e){report(e.message);}finally{button.disabled=false;}};
     $('cdGroupMode').onclick=()=>mode(true);$('cdGroupCancel').onclick=()=>mode(false);
-    $('cdGroupApply').onclick=async()=>{if(!groupSelection.size)return;const group=$('cdGroupName').value.trim();if(!group&&!confirm('Reset selected captions to their original style group?'))return;try{const ids=[...groupSelection];await api('/writing/caption-groups',{ids,subgroup:group});for(const row of rows||[])if(groupSelection.has(row.id))row.subgroup=group||row.style;if(opened&&groupSelection.has(opened.id)){$('captionSubgroup').value=group||opened.metadata.style;opened.metadata.subgroup=$('captionSubgroup').value;}mode(false);onPublished?.('template');report(ids.length+' captions moved.');}catch(e){report(e.message);}};
+    $('cdGroupApply').onclick=async()=>{if(!groupSelection.size)return;const group=$('cdGroupName').value.trim();if(!group&&!confirm('Reset selected captions to their original style group?'))return;try{const ids=[...groupSelection];const result=await api('/writing/caption-groups',{ids,subgroup:group});for(const row of rows||[])if(groupSelection.has(row.id))row.subgroup=group||row.style;if(opened&&groupSelection.has(opened.id)){$('captionSubgroup').value=group||opened.metadata.style;opened.metadata.subgroup=$('captionSubgroup').value;}mode(false);onPublished?.('template');report(ids.length+' captions moved · '+result.published_updated+' published recordings updated. '+(result.publication_warning||''));}catch(e){report(e.message);}};
   }
   search.oninput=showRows;
   history.onchange=()=>open(opened.id,history.value);
@@ -358,7 +363,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     let dialog=panel.querySelector('#captionIdentityDialog');
     if(!dialog){dialog=document.createElement('dialog');dialog.id='captionIdentityDialog';dialog.innerHTML='<form method="dialog"><h2>Caption identity</h2><label>Style / name<input name="style" required maxlength="500"></label><label>Sub-root / group<input name="subgroup" list="captionSubgroups" maxlength="500" placeholder="Use style"></label><label>Version name<input name="version" maxlength="500"></label><label>Genre root<select name="root"></select></label><p>Updates linked recordings and queued generation labels. Original caption text and revisions stay unchanged.</p><div class="actions"><button value="cancel">Cancel</button><button value="apply" class="primary">Apply</button></div></form>';panel.append(dialog);}
     const form=dialog.querySelector('form');form.elements.style.value=opened.metadata.style;form.elements.subgroup.value=opened.metadata.subgroup||opened.metadata.style;form.elements.version.value=opened.metadata.version;
-    form.elements.root.replaceChildren(...options.clusters.map(r=>new Option(r,r)));form.elements.root.value=opened.metadata.cluster;
+    form.elements.root.replaceChildren(...options.clusters.map(r=>new Option(r,r)));form.elements.root.value=opened.metadata.cluster;subgroupSuggestions(form.elements.root.value);form.elements.root.onchange=()=>subgroupSuggestions(form.elements.root.value);
     dialog.onclose=async()=>{if(dialog.returnValue!=='apply')return;lock(true);try{const result=await onIdentity(opened.id,Object.fromEntries(new FormData(form)));const data=await api(endpoint(opened.id));++libraryId;rows=null;start(data.metadata.cluster,data);report('Caption identity updated.'+(result.publication_warning?' '+result.publication_warning:''));}catch(e){report(e.message);}finally{lock(false);}};
     dialog.showModal();
   };

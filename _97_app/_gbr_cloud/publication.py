@@ -127,7 +127,10 @@ async def publish(studio,public,task,assets,device,token):
     identity=await studio.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)) or {}
     if identity.get('catalogue_title'):meta.update(title=identity['catalogue_title'],song_id=identity['song_key'])
     if identity.get('variant_key'):meta['variant_id']=identity['variant_key']
-    if identity.get('caption_root'):meta.update(cluster=identity['caption_root'],style=identity['caption_style'])
+    if identity.get('caption_root'):
+        from .hosted_writing import stored
+        state,_=await stored(studio)
+        meta.update(cluster=identity['caption_root'],style=identity['caption_style'],subgroup=state.get('groups',{}).get(identity['caption_id']))
     title=display_title(meta.get('title') or recording.get('title'))
     authoring=await current_authoring_metadata(studio,str(meta['song_id']),str(meta['variant_id']))
     meta={**meta,**authoring}

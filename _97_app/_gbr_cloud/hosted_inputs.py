@@ -103,8 +103,12 @@ def generation_user(request,*,staff=False):
     return profile
 
 
+BENCH_INPUT='__gbr_bench_input__'
+BENCH_SONG='__gbr_bench__'
+
+
 async def access_input(studio,profile,row):
-    if not row:raise HTTPException(404,'Generation input is unavailable')
+    if not row or row['song_key']==BENCH_SONG:raise HTTPException(404,'Generation input is unavailable')
     if profile['role'] in ('owner','studio'):return row
     if not await studio.one('SELECT 1 FROM gbr_cloud_member_tracks WHERE username=? AND song_key=?',
                             (profile['username'],row['song_key'])):
@@ -114,7 +118,7 @@ async def access_input(studio,profile,row):
 
 async def read_input(studio,identifier,revision=None):
     row=await studio.one('SELECT i.*,coalesce(m.title,i.title) AS canonical_title FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key WHERE i.id=?',(identifier,))
-    if not row:return None,None
+    if not row or row['song_key']==BENCH_SONG:return None,None
     row['title']=row.pop('canonical_title')
     if revision is not None and revision!=row['revision']:
         raise Conflict('This Writing input changed. Open the latest revision before submitting')

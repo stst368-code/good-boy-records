@@ -267,8 +267,9 @@ def router(studio,body):
         return result
     @routes.post('/caption-recipes/preview')
     async def preview(request:Request,exclude_caption:str|None=None):
-        value=Recipe.model_validate(await body(request,1024**2));state,_=await stored(studio(request));base,_=folder(state)
-        result=render(base,value);result['context']=context(base,value,result['selected'],excluded_family(state,exclude_caption));return result
+        value=Recipe.model_validate(await body(request,1024**2));s=studio(request);state,_=await stored(s);base,_=folder(state)
+        disabled={r['identifier'] for r in await s.db.all("SELECT identifier FROM gbr_cloud_input_availability WHERE kind='caption' AND enabled=0")}
+        result=render(base,value);result['context']=context(base,value,result['selected'],excluded_family(state,exclude_caption)|disabled);return result
     @routes.get('/caption-library')
     async def captions(request:Request):
         s=studio(request);state,_=await stored(s);result=listing(state)
@@ -326,7 +327,13 @@ def router(studio,body):
             if group:groups[identifier]=group
             else:groups.pop(identifier,None)
         await commit(s,state,tag)
-        return {'updated':len(set(ids))}
+        from .catalogue_management import refresh_public
+        return {'updated':len(set(ids)),**await refresh_public(s,captions=set(ids),genre_only=True)}
+
+    @routes.post('/caption-groups/sync-player')
+    async def sync_player(request:Request):
+        from .catalogue_management import refresh_public
+        return await refresh_public(studio(request),all_linked=True,genre_only=True)
 
     @routes.post('/caption-library/{identifier}/identity')
     async def identity(identifier:str,request:Request):
@@ -338,7 +345,7 @@ def router(studio,body):
         if len(group)>500:raise ValueError('Subgroup name too long')
         result={}
         if (value['root'],value['style'],value.get('version') or value['style'])!=(old['cluster'],old['style'],old['version']):
-            result=await rename_caption(s,identifier,value['root'],value['style'],value.get('version'))
+            result=await rename_caption(s,identifier,value['root'],value['style'],value.get('version'),sync=False)
         if 'subgroup' in value:
             group=str(value['subgroup'] or '').strip()
             if len(group)>500:raise ValueError('Subgroup name too long')
@@ -346,7 +353,8 @@ def router(studio,body):
             if group:groups[identifier]=group
             else:groups.pop(identifier,None)
             await commit(s,state,tag)
-        return result
+        from .catalogue_management import refresh_public
+        return {**result,**await refresh_public(s,caption=identifier,genre_only=True)}
     @routes.post('/caption-library/{identifier}/note')
     async def note(identifier:str,request:Request):
         value=await body(request,8192);s=studio(request);state,tag=await stored(s)
@@ -358,7 +366,9 @@ def router(studio,body):
         await commit(s,state,tag);return document(state,identifier,old['revision'])
     @routes.get('/caption-neighbor-take')
     async def neighbor(request:Request,template_id:str,revision:str):
-        s=studio(request);state,_=await stored(s);wanted=' '.join(document(state,template_id,revision)['caption'].split())
+        s=studio(request)
+        if await s.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='caption' AND identifier=? AND enabled=0",(template_id,)):return {'take':None}
+        state,_=await stored(s);wanted=' '.join(document(state,template_id,revision)['caption'].split())
         rows=await s.db.all('''SELECT g.id,s.title,r.average,m.rowid __rid,m.parsed_json
           FROM generations g JOIN songs s ON s.id=g.song_id
           JOIN latest_reviews r ON r.audio_id=g.audio_id

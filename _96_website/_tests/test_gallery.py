@@ -129,3 +129,19 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
         subprocess.run(['node','-e',source,str(ROOT/'gallery.js')],check=True)
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js required for the palette checks')
+class ArtworkPaletteTest(unittest.TestCase):
+    def test_vivid_colours_win_over_neutral_background(self):
+        source = """
+const assert = require('node:assert/strict');
+require(process.argv[1]);
+const palette = global.GBRArtworkPalette;
+const pixels = (...parts) => new Uint8ClampedArray(parts.flatMap(([rgb,n])=>Array(n).fill([...rgb,255]).flat()));
+assert.equal(palette.extract(pixels([[0,0,0],1000],[[90,90,90],1000],[[220,20,50],10])).accent,'#dc1432');
+assert.equal(palette.extract(pixels([[80,80,80],1000],[[255,255,255],10])),null);
+const dual=palette.extract(pixels([[130,10,10],50],[[10,70,180],50]));
+assert.notEqual(dual.accent,dual.gas);
+"""
+        subprocess.run(['node','-e',source,str(ROOT/'artwork-palette.js')],check=True)

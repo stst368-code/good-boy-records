@@ -462,7 +462,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   async benchDraft(kind,meta,trial){
    if(kind==='captions'){selectWritingPanel('captions');if(!authoringReady)await loadAuthoring();if(authoringReady)designer.importText(meta.caption);return;}
    if(!mayReplace())return;
-   const update=confirm('Use the original lyric set as the basis for a new revision? Cancel creates a new song draft instead.');
+   const update=trial.input_id&&confirm('Use the original lyric set as the basis for a new revision? Cancel creates a new song draft instead.');
    if(update){
     const current=await send(url+'/inputs/'+encodeURIComponent(trial.input_id));
     if(current.revision!==trial.input_revision)throw Error('The original lyrics have changed since this trial. Send as a new song instead.');

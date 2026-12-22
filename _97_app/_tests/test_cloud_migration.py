@@ -866,3 +866,82 @@ def test_repair_caption_library_evidence_groups_and_scores(cloud,monkeypatch):
     assert run(caption_statistics(core))[unique]['generation_count']==1
     assert not run(repair_caption_links(core,create=True))['more']
     assert run(repair_caption_links(core,create=True))['already']==1
+
+
+def test_unsaved_fast_bench_and_audio_download(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        base={'title':'','lyrics':'','caption':'Dry guitar','cluster':'Rock','style':'Rock'}
+        before=owner.get('/api/cloud-generation/inputs').json()
+        trial=uuid.uuid4().hex
+        response=owner.post('/api/cloud-generation/bench',json={'id':trial,'baseline':base,'edited':base,'mode':'fast','parameters':{'duration':30}})
+        assert response.is_success,response.text
+        assert owner.get('/api/cloud-generation/inputs').json()==before
+        assert owner.get('/api/cloud-generation/bench').json()['trials'][0]['input_id'] is None
+        assert owner.get('/api/cloud-generation/bench').json()['trials'][0]['mode']=='fast'
+        job=pod.post('/api/cloud-generation/claim',json={'gpu':'Test A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}).json()['job']
+        assert job['metadata']['lyrics']=='' and job['metadata']['caption']=='Dry guitar'
+        assert all(job['parameters'][role]=='auto-smallest' for role in ('dit','text_encoder','vae'))
+        digest=sha(RAW);assert pod.put('/api/cloud/objects/'+digest,content=RAW).is_success
+        output={'source':{'sha256':digest,'size':len(RAW),'sample_rate':44100,'channels':2,'duration':30},
+                'pcm_sha256':sha(b'fast PCM'),'models':{},'hardware':{}}
+        result=pod.post('/api/cloud-generation/jobs/'+job['run_id']+'/complete',json=output,headers={'X-GBR-Lease':job['lease']})
+        assert result.is_success,result.text
+        audio=owner.get('/api/cloud-generation/bench/'+trial+'/audio?download=true')
+        assert audio.content==RAW and audio.headers['content-disposition'].startswith('attachment;')
+        assert owner.get('/api/collaboration/takes?queue=all').json()['takes']==[]
+
+
+def test_release_genre_uses_caption_subgroup():
+    from _gbr_preparation.release_catalogue import release_genre
+    genre=release_genre({'cluster':'Cinematic Orchestral & Epic','style':'Epic Anthem','subgroup':'Brass'})
+    assert genre['cluster']==genre['parent_genre']=='Cinematic Orchestral & Epic'
+    assert genre['child_genre']=='Brass'
+
+
+def test_group_changes_reconcile_public_galaxy_without_republishing(cloud):
+    from test_cloud import Bucket
+    from _gbr_cloud.hosted_writing import stored,document,commit
+    from _gbr_cloud.catalogue_management import caption_index,refresh_public
+    from _gbr_preparation.release_catalogue import destination
+    core,_=cloud;core.public=Bucket()
+    state,tag=run(stored(core))
+    catalogue,_=caption_index(state)
+    cid=next(iter(catalogue));meta=document(state,cid)['metadata']
+    state.setdefault('groups',{})[cid]='Brass'
+    run(commit(core,state,tag))
+    track={'id':'release-fixture','title':'Unchanged','visibility':'public','genre':{'cluster':'Old root','child_genre':'Old group'},'audio':{'flac':'same.flac'}}
+    run(core.db.batch([
+        ("INSERT INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)",(cid,meta['cluster'],meta['style'],meta['version'])),
+        ("INSERT INTO gbr_catalogue_recording_assignments VALUES('generation',NULL,?)",(cid,)),
+        ("UPDATE publishing_selection SET status='published' WHERE generation_id='generation'",()),
+        ("INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at) VALUES('release','generation','release_prepare','done','fixture',?,'a','2026-12-20')",(json.dumps({'track':track}),))
+    ]))
+    pointer,fmt=destination('public')
+    run(core.public.put(pointer,json.dumps({'format':fmt,'tracks':[track]}).encode(),'application/json'))
+    result=run(refresh_public(core,all_linked=True,genre_only=True))
+    assert result['published_updated']==1 and not result['publication_warning']
+    changed=json.loads(core.public.files[pointer])['tracks'][0]
+    assert changed['genre']['cluster']==meta['cluster'] and changed['genre']['child_genre']=='Brass'
+    assert changed['title']==track['title'] and changed['audio']==track['audio']
+    assert run(refresh_public(core,all_linked=True,genre_only=True))['published_updated']==0
+
+
+def test_disabled_caption_is_excluded_from_nearest_neighbor(cloud):
+    core,_=cloud
+    owner,_,_=make_clients(core)
+    with owner:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        root='Hip-Hop & Rap'
+        draft={'root':root,'source_text':'Original draft with a unique phrase.'}
+        url='/api/writing/caption-recipes/preview'
+        initial=owner.post(url,json=draft)
+        assert initial.is_success,initial.text
+        candidate=initial.json()['context']['nearest']['id']
+        assert owner.post('/api/cloud-generation/availability',json={'kind':'caption','id':candidate,'enabled':False}).is_success
+        after=owner.post(url,json=draft)
+        assert after.is_success,after.text
+        nearest=after.json()['context']['nearest']
+        assert nearest is None or nearest['id']!=candidate

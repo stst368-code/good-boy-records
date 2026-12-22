@@ -175,7 +175,7 @@ async def repair_caption_links(s,limit=50,*,restart=False,create=False):
     return {'checked':len(rows),'linked':linked,'created':created,'already':already,'unresolved':len(rows)-linked-already,'more':True}
 
 
-async def rename_caption(s,identifier,root,style,version):
+async def rename_caption(s,identifier,root,style,version,*,sync=True):
     from .hosted_writing import stored,document
     from _gbr_genre_roots import canonical_root
     from _gbr_writing.caption_components import roots
@@ -202,14 +202,14 @@ async def rename_caption(s,identifier,root,style,version):
         ('INSERT INTO gbr_catalogue_caption_identity VALUES(?,?,?,?) ON CONFLICT(caption_id) DO UPDATE SET root=excluded.root,style=excluded.style,version=excluded.version',(identifier,root,style,version)),
         ('UPDATE generation_runs SET cluster=?,style=? WHERE id IN (SELECT run_id FROM gbr_catalogue_run_captions WHERE caption_id=?) OR template_id=?',(root,style,identifier,identifier))
     ])
-    return await refresh_public(s,caption=identifier)
+    return await refresh_public(s,caption=identifier) if sync else {}
 
-async def refresh_public(s,*,song=None,caption=None,ids=None):
-    try:return await _refresh_public(s,song=song,caption=caption,ids=ids)
+async def refresh_public(s,*,song=None,caption=None,ids=None,captions=None,all_linked=False,genre_only=False):
+    try:return await _refresh_public(s,song=song,caption=caption,ids=ids,captions=captions,all_linked=all_linked,genre_only=genre_only)
     except (ValueError,KeyError,OSError,Conflict) as error:
         return {'published_updated':0,'publication_warning':'Catalogue saved; website synchronization needs retry: '+str(error)}
 
-async def _refresh_public(s,*,song=None,caption=None,ids=None):
+async def _refresh_public(s,*,song=None,caption=None,ids=None,captions=None,all_linked=False,genre_only=False):
     """Update only verified publication identities, never replace media or frozen receipts."""
     if not s.public:return {'published_updated':0,'publication_warning':'Public catalogue storage unavailable'}
     from _gbr_preparation.release_catalogue import destination,display_title,release_genre
@@ -217,9 +217,12 @@ async def _refresh_public(s,*,song=None,caption=None,ids=None):
       JOIN publishing_selection p USING(generation_id) LEFT JOIN processing_tasks t ON t.id=(
       SELECT id FROM processing_tasks WHERE generation_id=v.generation_id AND kind='release_prepare' AND status='done' ORDER BY completed_at DESC,rowid DESC LIMIT 1)
       WHERE p.status='published'""")
+    from .hosted_writing import stored
+    state,_=await stored(s);groups=state.get('groups',{})
+    # The current linked catalogue identity is authoritative; group is separate from caption title.
     rooms=defaultdict(dict);missing=[]
     for row in rows:
-        if not ((song is not None and row['song_key']==song) or (caption is not None and row['caption_id']==caption) or (ids is not None and row['generation_id'] in ids)):continue
+        if not ((song is not None and row['song_key']==song) or (caption is not None and row['caption_id']==caption) or (ids is not None and row['generation_id'] in ids) or (captions is not None and row['caption_id'] in captions) or (all_linked and row['caption_root'])):continue
         recipe=json.loads((await s.hydrate('processing_tasks',row)).get('recipe_json') or '{}') if row['__rid'] is not None else {}
         track=recipe.get('track') or {};room=track.get('visibility') or recipe.get('release_options',{}).get('visibility') or recipe.get('published_visibility')
         if not track.get('id') or not room:missing.append(row['generation_id']);continue
@@ -236,16 +239,20 @@ async def _refresh_public(s,*,song=None,caption=None,ids=None):
             for track in catalogue['tracks']:
                 row=mapping.get(track.get('id'))
                 if not row:continue
-                found.add(track['id']);count+=1
-                if row['catalogue_title']:
+                found.add(track['id']);before=canonical(track)
+                if not genre_only and row['catalogue_title']:
                     title=display_title(row['catalogue_title'])
                     track.update(title=title,displayTitle=title,group_title=title)
-                track.update(composition=row['song_key'],song_id=row['song_key'])
-                if row['variant_key']:track['variant_id']=row['variant_key']
-                if row['variant_name']:track['variant_name']=row['variant_name']
+                if not genre_only:
+                    track.update(composition=row['song_key'],song_id=row['song_key'])
+                    if row['variant_key']:track['variant_id']=row['variant_key']
+                    if row['variant_name']:track['variant_name']=row['variant_name']
                 if row['caption_root']:
-                    track['genre']=release_genre({'cluster':row['caption_root'],'style':row['caption_style']})
+                    track['genre']={**(track.get('genre') or {}),**release_genre({'cluster':row['caption_root'],'style':row['caption_style'],'subgroup':groups.get(row['caption_id'])})}
                     track['version']=track['variant']=row['caption_style']
+                count+=canonical(track)!=before
+            if not count:
+                missing.extend(mapping[k]['generation_id'] for k in mapping.keys()-found);break
             catalogue['generated_at']=now();encoded=(canonical(catalogue)+'\n').encode()
             await s.public.put(pointer.rsplit('/',1)[0]+'/catalogues/'+sha(encoded)+'.json',encoded,'application/json')
             if await s.public.compare_put(pointer,encoded,tag):

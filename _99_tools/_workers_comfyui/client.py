@@ -50,14 +50,19 @@ def fallback_rank(name,label):
 def resolve(options,value,label,preferred=None,sizes=None,rows=()):
     if value in options:return value
     relevant=relevant_checkpoints(options,rows)
-    if value in (None,'','auto'):
+    if value in (None,'','auto','auto-smallest'):
+        smallest=value=='auto-smallest';choose=min if smallest else max
         if not relevant:raise ValueError(label+': no MiniMax Music 3 checkpoint is available on this worker')
         sizes=sizes or {}
         if all(type(sizes.get(name)) is int and sizes[name]>0 for name in relevant):
-            return max(relevant,key=lambda name:(sizes[name],fallback_rank(name,label),name))
+            return choose(relevant,key=lambda name:(sizes[name],fallback_rank(name,label),name))
         declared={r['filename']:r.get('size_gb') for r in rows}
         if all(declared.get(name) for name in relevant):
-            return max(relevant,key=lambda name:(declared[name],name))
+            return choose(relevant,key=lambda name:(declared[name],name))
+        if smallest:
+            ranked=[name for name in relevant if fallback_rank(name,label)]
+            if not ranked and len(relevant)>1:raise ValueError(label+': checkpoint sizes unavailable; cannot select smallest safely')
+            return min(ranked or relevant,key=lambda name:(fallback_rank(name,label),name))
         return max(relevant,key=lambda name:(fallback_rank(name,label),name==preferred,name))
     matches=[r['filename'] for r in rows if str(value).casefold() in {a.casefold() for a in [r['filename'],*r['aliases']]} and r['filename'] in relevant]
     if len(set(matches))==1:return matches[0]
@@ -156,7 +161,7 @@ class Client:
         available={'text_encoder':choices('CLIPLoader','clip_name'),'dit':choices('UNETLoader','unet_name'),'vae':choices('VAELoader','vae_name')}
         catalogue={role:[r for r in job.get('model_catalogue',[]) if r['role']==role] for role in available}
         sizes={}
-        automatic={role:relevant_checkpoints(names,catalogue[role]) for role,names in available.items() if p.get(role) in (None,'','auto')}
+        automatic={role:relevant_checkpoints(names,catalogue[role]) for role,names in available.items() if p.get(role) in (None,'','auto','auto-smallest')}
         if automatic and inventory.get('capabilities',{}).get('checkpoint_sizes'):
             try:sizes=self.request('/gbr/model-sizes',automatic,timeout=15)
             except (HTTPError,URLError,ValueError,OSError):sizes={}
