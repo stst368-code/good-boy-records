@@ -47,12 +47,24 @@ def analyse(path,checksum):
         # quantisation keeps a six-minute signature around 12 KiB.
         data.extend([rms,*np.round(np.sqrt(np.clip(bands,0,1))*255).astype('uint8').tolist(),
                      *np.round(np.sqrt(np.clip(chroma,0,1))*255).astype('uint8').tolist()])
+    # Structural detectors may emit ranges or scores outside wire bounds.
+    bounded=[]
+    for event in events:
+        start,end,severity,confidence=(float(event[k]) for k in ('start','end','severity','confidence'))
+        if not all(math.isfinite(v) for v in (start,end,severity,confidence)):
+            continue
+        start=max(0.,min(info.duration,start))
+        end=max(0.,min(info.duration,end))
+        if end<=start:continue
+        bounded.append({'type':event['type'],'start':start,'end':end,
+                        'severity':max(0.,min(1.,severity)),
+                        'confidence':max(0.,min(1.,confidence))})
     event_keys=('type','start','end','severity','confidence')
     return {'version':VERSION,'codec':'flac','source_sha256':checksum,'duration':info.duration,
             'sample_rate':info.samplerate,'channels':info.channels,
             'metrics':{k:metrics[k] for k in FIELDS},
             'signature':{'step':1,'stride':STRIDE,'data':base64.b64encode(data).decode('ascii')},
-            'events':[{k:e[k] for k in event_keys} for e in sorted(events,key=lambda e:(-e['severity'],e['start']))[:200]]}
+            'events':[{k:e[k] for k in event_keys} for e in sorted(bounded,key=lambda e:(-e['severity'],e['start']))[:200]]}
 
 
 def request_retry(client,action,items):
@@ -87,6 +99,7 @@ def backfill(database,client,*,limit=None):
                 pending.append({**item,'analysis':analysis})
             except (OSError,ValueError,RuntimeError) as error:
                 result['errors'].append({'generation_id':gid,'error':str(error)})
+                print(f'Analysis failed {gid}: {error}',flush=True)
             if len(pending)>=4:save(pending)
         save(pending);batch.clear()
         print(f"Checked {result['seen']} originals · {result['uploaded']} imported · {result['already_complete']} already analysed · {result['not_in_cloud']} not in D1 · {len(result['errors'])} errors",flush=True)
