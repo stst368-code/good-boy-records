@@ -8,8 +8,9 @@
 <body>
 <header class="making-top"><a class="making-brand" href="../" aria-label="Good Boy Records record player"><strong>Good Boy Records</strong></a><a class="back-player" href="../">Back to player</a></header>
 <main id="makingMain" class="making-layout">
-<aside class="stage-deck"><h1>How it’s made</h1><div id="wheel" class="making-wheel" aria-label="Production stages"></div><label class="mobile-stage">Stage<select id="stageSelect"></select></label><div class="under-hood" id="topicButtons"></div><a class="making-history" href="../history/">History tabletop</a></aside>
-<section id="stageWorkspace" class="stage-workspace" aria-labelledby="stageTitle"><header id="stageHeader" class="stage-header"></header><div class="stage-columns"><section class="process-pane" aria-label="Steps"><div id="processGraph" class="process-graph"></div></section><article id="stepDetail" class="step-detail" aria-labelledby="detailTitle"></article></div></section>
+<aside class="stage-deck"><h1>How it’s made</h1><button class="overview-toggle" id="overviewToggle" type="button" aria-pressed="true">Production overview</button><div id="wheel" class="making-wheel" aria-label="Production stages"></div><label class="mobile-stage">Stage<select id="stageSelect"></select></label><section class="technical-topics"><h2>Technical deep dives</h2><div class="under-hood" id="topicButtons"></div></section><a class="making-history" href="../history/">History tabletop</a></aside>
+<section id="journeyOverview" class="journey-overview" aria-labelledby="journeyTitle"></section>
+<section id="stageWorkspace" hidden class="stage-workspace" aria-labelledby="stageTitle"><header id="stageHeader" class="stage-header"></header><div class="stage-columns"><section class="process-pane" aria-label="Steps"><div id="processGraph" class="process-graph"></div></section><article id="stepDetail" class="step-detail" aria-labelledby="detailTitle"></article></div></section>
 </main>
 <dialog id="topicDialog" aria-labelledby="topicTitle"><button type="button" id="closeTopic" class="dialog-close" aria-label="Close deep dive">×</button><div id="topicContent"></div></dialog>
 <p id="pageStatus" class="sr-only" role="status"></p>

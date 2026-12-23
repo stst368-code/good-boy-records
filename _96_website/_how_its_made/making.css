@@ -872,7 +872,7 @@ dialog h2 {
 }
 
 /* Sticky header must not cover a deep dive opened from the flow. */
-.step-detail {
+.step-detail,.stage-workspace {
   scroll-margin-top:100px
 }
 
@@ -938,3 +938,34 @@ body.embedded .back-player { padding: 4px 7px; }
 }
 
 .making-history { display: inline-block; margin-top: .8rem; color: var(--stage); text-underline-offset: .2em; }
+
+/* Three levels: the whole journey, a stage's flow, and technical deep dives. */
+[hidden]{display:none!important}
+.overview-toggle{width:100%;padding:10px 14px;background:#201b18;color:var(--paper);border:1px solid var(--line);text-align:left;border-radius:4px;font-weight:600}
+.overview-toggle[aria-pressed=true]{border-color:var(--stage);color:var(--stage);background:#27251c}
+.technical-topics{border-top:1px solid var(--line);margin-top:22px;padding-top:16px}
+.technical-topics h2{font-size:14px;color:var(--muted);margin:0 0 8px}
+.technical-topics .under-hood{border:0;padding:0;margin:0}
+.journey-overview h2{font:normal clamp(30px,3.4vw,56px)/1.1 Georgia,serif;margin:8px 0 16px;color:var(--paper)}
+.journey-intro{color:var(--muted);max-width:720px;margin-bottom:26px;font-size:16px}
+.journey-list{display:grid;gap:12px}
+.journey-card{width:100%;display:grid;grid-template-columns:50px minmax(0,1fr) auto;align-items:center;gap:16px;text-align:left;padding:20px;border:1px solid var(--line);border-left:3px solid var(--sector);border-radius:5px;background:linear-gradient(115deg,color-mix(in srgb,var(--sector) 7%,#201b18),#171412);color:var(--paper)}
+.journey-card:hover,.journey-card:focus-visible{border-color:var(--sector);background:color-mix(in srgb,var(--sector) 12%,#201b18)}
+.journey-number{font:normal 30px Georgia,serif;color:var(--sector);align-self:start}
+.journey-copy h3{margin:0 0 5px;font-size:21px}
+.journey-copy p{margin:0 0 8px;font-size:14px;color:#c3c2b3;line-height:1.6}
+.journey-outputs{display:flex;gap:6px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.journey-outputs span:not(:last-child)::after{content:" · ";margin-left:6px}
+.journey-action{color:var(--sector);font-size:13px;white-space:nowrap}
+@media(max-width:900px){
+  .overview-toggle{display:none}
+  .technical-topics{margin-top:12px;padding-top:10px}
+  .technical-topics .under-hood{margin-bottom:16px}
+  .journey-overview h2{font-size:29px}
+  .journey-intro{font-size:14px;margin-bottom:14px}
+  .journey-card{grid-template-columns:28px minmax(0,1fr);gap:8px;padding:14px 10px}
+  .journey-number{font-size:20px}
+  .journey-copy h3{font-size:18px}
+  .journey-copy p{font-size:13px}
+  .journey-action{grid-column:2}
+}

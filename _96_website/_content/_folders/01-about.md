@@ -4,25 +4,12 @@ title: About Good Boy Records
 order: 1
 ---
 
-Good Boy Records is run out of a converted mill in Derbyshire by two golden
-retrievers with strong opinions about seating arrangements and a passion for
-chasing balls beyond the gate.
+Good Boy Records is run out of a converted mill in Derbyshire by two golden retrievers with strong opinions about seating arrangements and a passion for chasing balls beyond the gate.
 
-On the left side is the cassette magazine, it's a 10-track player, click one
-it'll load and start playing. Each track has 6 variants, 5 in standardised
-genres and a 6th specialty wildcard per track.
+Explore the album-art galaxy to discover recordings, different styles and alternative performances. The player has a queue, synchronised lyrics and music-responsive lights. Story gives more information about a recording, and [How it’s made](../../how-its-made/) follows the creative process from writing through generation, review, production and release.
 
-You'll find player controls along the right and further info about the playing 
-track available via buttons around the artwork.
+Good Boy Records is also an experiment in generative music: comparing different settings, listening to the results and studying how the technology behaves.
 
-This page documents how the music is made and acts as a general introduction to
-AI, generative models and diffusion as well as a deep dive into data analysis
-and presentation.
+Some songs contain explicit language or sensitive subject matter. The optional censorship controls are intended to help, but do not guarantee that every sensitive word is masked.
 
-Whilst we are two good dogs, we do have to warn you: some songs, and some of the
-songs linked from this page, contain explicit language or cover subject matter
-that may offend.
-
-Please don't play this around your children.
-
-Yes, most of these songs are about my dogs, I'm just not that creative.
+Yes, many of the songs are about dogs.

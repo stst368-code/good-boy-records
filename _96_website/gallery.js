@@ -46,9 +46,9 @@
     return {groups: [...groups.values()], byIndex};
   }
 
-  const COVER_WIDTH = 284;
-  // Double the sleeve and its minimum centre spacing together.
-  const PITCH = 464;
+  const COVER_WIDTH = 199;
+  // Preserve breathing room at the revised sleeve size.
+  const PITCH = 400;
   const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
   function spaceCovers(nodes, anchor, exclusion) {
@@ -117,6 +117,46 @@
     });
     spaceCovers(nodes, anchor, portrait ? 2020 : 2180);
     return nodes;
+  }
+
+  function skyBounds(nodes, anchor, margin=.30){
+    const rx=Math.max(800,...nodes.map(n=>Math.abs(n.baseX-anchor.x)+COVER_WIDTH/2))*(1+margin);
+    const ry=Math.max(800,...nodes.map(n=>Math.abs(n.baseY-anchor.y)+COVER_WIDTH/2))*(1+margin);
+    return {x:anchor.x-rx,y:anchor.y-ry,width:2*rx,height:2*ry};
+  }
+
+  // A deterministic, unbounded world-space grid. Blend density levels as the
+  // camera zooms so even distant / highly zoomed views contain stars. Never
+  // materialise the whole sky or accumulate an unbounded cache while panning.
+  function visibleStars(camera,width,height,bounds){
+    if(!(camera.zoom>0&&width>0&&height>0))return [];
+    const base=Math.max(bounds.width,bounds.height)/24;
+    const ideal=Math.log2(104/(base*camera.zoom)),level=Math.floor(ideal);
+    const mix=ideal-level,results=[];
+    const left=camera.x-width/(2*camera.zoom),top=camera.y-height/(2*camera.zoom);
+    const right=left+width/camera.zoom,bottom=top+height/camera.zoom;
+    const random=(x,y,l,k)=>{
+      let z=Math.imul(x|0,0x9e3779b1)^Math.imul(y|0,0x85ebca77)^Math.imul(l|0,0xc2b2ae3d)^Math.imul(k,0x27d4eb2f);
+      z=Math.imul(z^(z>>>16),0x7feb352d);z=Math.imul(z^(z>>>15),0x846ca68b);
+      return ((z^(z>>>16))>>>0)/4294967296;
+    };
+    for(const [l,opacity] of [[level,1-mix],[level+1,mix]]){
+      if(opacity<.001)continue;
+      const step=base*2**l;
+      for(let ix=Math.floor(left/step);ix<=Math.floor(right/step);ix++){
+        for(let iy=Math.floor(top/step);iy<=Math.floor(bottom/step);iy++){
+          const rand=k=>random(ix,iy,l,k);
+          const x=(ix+rand(1))*step,y=(iy+rand(2))*step;
+          if(x<left||x>right||y<top||y>bottom)continue;
+          const field=rand(3)<.60,periods=[2,4,4,6,8,12,16],period=periods[Math.floor(rand(4)*periods.length)];
+          results.push({x,y,field,r:field?.22+rand(5)*.42:.39+rand(5)*.70,
+            a:opacity*(field?.025+rand(6)*.045:.085+rand(6)*.12),opacity,p:rand(7)*Math.PI*2,s:.025+rand(8)*.07,
+            beatPeriod:period,beatOffset:Math.floor(rand(9)*period),attackBeats:.10+rand(10)*.12,
+            decayBeats:.48+rand(11)*.65,twinkleGain:.44+rand(12)*.60});
+        }
+      }
+    }
+    return results;
   }
 
   const coverSize = (zoom, width, height) => Math.min(COVER_WIDTH * zoom, Math.min(width, height) * .84, 720);
@@ -236,5 +276,5 @@
     return {hover,stop};
   }
 
-  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, coverWorldWidth:COVER_WIDTH, overlaps, clearance, openingIndex, loadPreviews, previewFor, coverPlayback};
+  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, coverWorldWidth:COVER_WIDTH, skyBounds, visibleStars, overlaps, clearance, openingIndex, loadPreviews, previewFor, coverPlayback};
 })();

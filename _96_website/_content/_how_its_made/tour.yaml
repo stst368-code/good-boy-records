@@ -1,441 +1,835 @@
 format: gbr-making-v1
 stages:
-  - id: writing
-    title: Writing
-    short: WRITE
-    colour: '#b5c788'
-    summary: Write the lyrics, then describe how the recording should sound.
-    entry: idea
-    nodes:
-      - id: idea
-        title: Choose a song
-        summary: Start with the lyric or the hook.
-        body:
-          - type: paragraph
-            text: Doja and Bam Bam turn up in a lot of these songs. A title or a line about one of them is
-              often enough to start writing.
-        next:
-          - to: identity
-      - id: identity
-        title: Set the song and variant
-        summary: Group related recordings under stable IDs.
-        body:
-          - type: paragraph
-            text: A song ID identifies the composition. A variant ID identifies a version of its writing or
-              brief. Different seeds, styles and finished takes can belong to the same variant.
-          - type: code
-            text: 'song_id: 13
-
-              variant_id: 2
-
-              title: moses-supposes
-
-              cluster: rock
-
-              style: punk
-
-              language: en
-
-              explicit: yes
-
-              '
-        next:
-          - to: caption
-      - id: caption
-        title: Describe the performance
-        summary: Specify the voice, arrangement and production.
-        body:
-          - type: paragraph
-            text: The caption describes tempo, style, instruments, vocal delivery and how the arrangement
-              changes. The lyrics live in their own field so the caption can concentrate on the performance.
-        next:
-          - to: recipe
-      - id: recipe
-        title: Save the recipe
-        kind: output
-        summary: Keep the YAML with its lyrics and caption.
-        body:
-          - type: paragraph
-            text: Studio keeps the writing recipe so the same brief can be picked for another ComfyUI batch.
-              Each dispatched take keeps the exact submitted settings and seeds.
-          - type: stage-link
-            stage: generation
-            label: Follow the recipe into generation →
-        next: []
-  - id: generation
-    title: Generation
-    short: GENERATE
-    colour: '#8fc4bf'
-    summary: Generate takes in ComfyUI using the saved lyrics and caption.
-    entry: select
-    nodes:
-      - id: select
-        title: Set up a batch
-        summary: Choose songs, styles and settings.
-        body:
-          - type: paragraph
-            text: Select songs or variants in Generation. A batch can vary seeds, captions, sampling steps,
-              guidance or the sampler and scheduler. Studio freezes each set of inputs before it enters the
-              queue.
-        next:
-          - to: engine
-            label: Production batch
-          - to: quick-lab
-            label: Short experiment
-      - id: quick-lab
-        title: Quick Lab
-        summary: Try an excerpt or a small comparison.
-        body:
-          - type: paragraph
-            text: Quick Lab makes short takes from a lyric excerpt or a changed caption. You can keep selected
-              trials for listening or promote a result for the full workflow.
-        next:
-          - to: engine
-            label: Choose a ComfyUI worker
-      - id: engine
-        title: Choose a ComfyUI worker
-        summary: Run on a local GPU or on RunPod.
-        body:
-          - type: paragraph
-            text: Studio sends generation to a ComfyUI endpoint with the workflow and checkpoints it needs.
-              A phone can submit and check a job in Cloud Studio while the paired GPU machine does the rendering.
-          - type: topic-link
-            topic: platform
-            label: Studio and storage
-        next:
-          - to: comfy
-      - id: comfy
-        title: ComfyUI workflow
-        summary: Submit the graph and track the result.
-        body:
-          - type: paragraph
-            text: Studio fills the node graph from the frozen recipe, follows the job and collects the audio
-              output. The machine needs the models and nodes used by that graph.
-          - type: links
-            items:
-              - label: ComfyUI project
-                url: https://github.com/Comfy-Org/ComfyUI
-                description: The node workflow engine used by this execution path.
-          - type: topic-link
-            topic: diffusion
-            label: Explore the annotated MiniMax workflow
-        next:
-          - to: conditioning
-      - id: conditioning
-        title: Encode caption and lyrics
-        summary: Set the text inputs and encoder controls.
-        body:
-          - type: paragraph
-            text: The text encoder prepares conditioning from the caption and lyrics. Encoder guidance and
-              sampler guidance are separate settings. Compatible conditioning can be reused in a batch.
-        next:
-          - to: sampling
-      - id: sampling
-        title: Sample the recording
-        summary: Set the sampler, scheduler, steps and seed.
-        body:
-          - type: paragraph
-            text: When comparing sampling steps, keep the encoder and sampler seeds, caption, lyrics, duration
-              and other settings fixed. Analytics shows the recorded settings and human ratings for completed
-              takes.
-          - type: experiment
-            id: sampling-steps
-            title: Sampling steps comparison
-            published_slot: sampling-steps
-            parameter_field: sampler_steps
-            parameter: Sampling steps
-            min: 1
-            max: 50
-            step: 1
-            conditions: Caption, lyrics, duration, model, seeds and other settings stay fixed.
-            samples: []
-          - type: analytics-link
-            label: Compare settings in Analytics
-            view: parameters
-        next:
-          - to: bundle
-      - id: bundle
-        title: Collect the take
-        kind: output
-        summary: Save the recording and its generation settings.
-        body:
-          - type: paragraph
-            text: The recording enters the Library with its generation ID, song, variant and effective settings.
-              ComfyUI hardware and measured run times feed the Compute view when available.
-          - type: stage-link
-            stage: review
-            label: Take the recording to review →
-        next: []
-  - id: review
-    title: Review
-    short: REVIEW
-    colour: '#d5a486'
-    summary: Listen to different takes and decide which are worth preparing.
-    entry: listen
-    nodes:
-      - id: listen
-        title: Listen to the take
-        summary: Check the performance across the whole recording.
-        body:
-          - type: paragraph
-            text: Listen for the intended words, the voice, the arrangement and changes across the song. Variations
-              from one batch are kept separately so each can be rated on its own.
-        next:
-          - to: score
-      - id: score
-        title: Score the take
-        summary: Rate four qualities on a 0–5 scale.
-        body:
-          - type: paragraph
-            text: The four scores are Audio quality, Composition, Consistency and Realism. Analytics uses
-              their overall average and also lets you compare the individual scores.
-        next:
-          - to: decide
-      - id: decide
-        title: Choose what to keep
-        kind: decision
-        summary: Bookmark an idea or select a take for publication.
-        body:
-          - type: paragraph
-            text: Bookmark promising material to return to it. Flag a complete take for publishing to open
-              it in Preparation. Takes you pass over can still contribute to the generation history and research
-              totals.
-        next:
-          - to: keep
-            label: Prepare
-          - to: learn
-            label: Revisit
-      - id: keep
-        title: Send to Preparation
-        kind: output
-        summary: Work on the chosen recording.
-        body:
-          - type: paragraph
-            text: Preparation opens the selected take with its original track and its own editable timeline.
-          - type: stage-link
-            stage: post-process
-            label: Open Preparation →
-        next: []
-      - id: learn
-        title: Compare the results
-        kind: output
-        summary: Use ratings and generation settings together.
-        body:
-          - type: paragraph
-            text: Analytics shows how many takes were tried for each setting pair. A controlled batch can
-              isolate a setting by holding the rest of the recipe fixed.
-          - type: stage-link
-            stage: generation
-            node: sampling
-            label: Return to the generation controls ↶
-          - type: topic-link
-            topic: analytics
-            label: How do we analyse the evidence? ↗
-        next: []
-  - id: post-process
-    title: Preparation
-    short: PREPARE
-    colour: '#c6b27e'
-    summary: Edit the audio, lyrics, artwork and lights on the Preparation timeline.
-    entry: source
-    nodes:
-      - id: source
-        title: Open the recording
-        summary: Start with the selected take and its saved arrangement.
-        body:
-          - type: paragraph
-            text: The waveform gives you the timing reference for the arrangement, primary and backing lyrics,
-              audio effects and visual cues.
-        next:
-          - to: mix
-      - id: mix
-        title: Edit the arrangement
-        summary: Split, cut and join music sections.
-        body:
-          - type: paragraph
-            text: You can remove a section and crossfade the join. Demucs separates vocals from accompaniment
-              when you want to mute a word and keep the rest of the timing.
-        next:
-          - to: lyrics
-      - id: lyrics
-        title: Align the lyrics
-        summary: Check primary and backing words against the waveform.
-        body:
-          - type: paragraph
-            text: WhisperX provides an initial alignment. Drag words against the waveform, edit line breaks
-              and split a word into highlighted parts. Each part can have its own highlight emphasis.
-        next:
-          - to: lights
-      - id: lights
-        title: Set light cues
-        summary: Preview automatic lighting and add accents.
-        body:
-          - type: paragraph
-            text: Automatic lighting follows the recording. Add a visual cue on the timeline for a stronger
-              moment and resize it to set how long it lasts.
-        next:
-          - to: package
-            label: Artwork and release
-          - to: video
-            label: Optional video
-      - id: video
-        title: Prepare the cover
-        summary: Choose a cover or prepare a video loop.
-        body:
-          - type: paragraph
-            text: A release can use a still cover, separate artwork layers or a video loop. Preview the result
-              with the lyrics before publishing.
-        next:
-          - to: package
-            label: Finish the recording
-      - id: package
-        title: Render the master
-        kind: output
-        summary: Render the arrangement and approve the release.
-        body:
-          - type: paragraph
-            text: Render a master after editing the arrangement. Approval pairs it with the title, artwork
-              and checked lyric timings used on the public player.
-          - type: stage-link
-            stage: publishing
-            label: Follow the release into publishing →
-        next: []
-  - id: publishing
-    title: Publishing
-    short: PUBLISH
-    colour: '#b3a6d3'
-    summary: Publish the audio and its checked release assets to the player.
-    entry: approve
-    nodes:
-      - id: approve
-        title: Approve the release
-        summary: Check the master, artwork and lyrics.
-        body:
-          - type: paragraph
-            text: Publish the release from its prepared master. The player can offer MP3 or lossless FLAC
-              when both formats are available.
-        next:
-          - to: upload
-      - id: upload
-        title: Upload the media
-        summary: Store the release files in R2.
-        body:
-          - type: paragraph
-            text: Studio verifies the uploaded media before updating the public catalogue. Publication progress
-              and errors appear in Activity.
-        next:
-          - to: catalogue
-      - id: catalogue
-        title: Update the catalogue
-        summary: Keep the release date and share link attached to the recording.
-        body:
-          - type: paragraph
-            text: Editing a release keeps its original publish date. In Story, Generation lineage shows the
-              take’s position in the available generation history, from its overall rank down to its song,
-              variant, cluster and style.
-        next:
-          - to: hear
-      - id: hear
-        title: Listen in the player
-        kind: output
-        summary: Play the release and see its synced lyrics.
-        body:
-          - type: paragraph
-            text: Tracks includes filters, release dates and a reorderable queue. The censor dial has Off,
-              Profanity and Corporate settings. DJ Kristoff uses approved soundbites matched to the track’s
-              genre when available.
-          - type: media
-            kind: image
-            src: showcase:pupeii/pupeii-space-rock/pupeii-space-rock.png
-            alt: Pupeii album artwork from the existing GBR showcase
-            caption: Pupeii · Space Rock
-          - type: media
-            kind: audio
-            src: showcase:pupeii/pupeii-space-rock/pupeii-space-rock.mp3
-            caption: Listen to Pupeii · Space Rock.
-          - type: topic-link
-            topic: platform
-            label: Explore the website and shared platform ↗
-          - type: analytics-link
-            label: See the generation timeline
-            view: timeline
-        next: []
+- id: writing
+  title: Writing
+  short: WRITE
+  colour: '#b5c788'
+  summary: An idea becomes words and a musical brief. Lyrics and captions are written separately, so the same
+    song can be tried in entirely different styles.
+  entry: idea
+  nodes:
+  - id: idea
+    title: Start with an idea
+    summary: A story, a feeling or a line worth singing.
+    body:
+    - type: paragraph
+      text: A song starts with a human idea. At GBR this often involves two golden retrievers, but it can be
+        a story, a joke, an emotion or a musical experiment. The idea is developed into verses, choruses and
+        a structure rather than relying on a model to choose everything.
+    - type: paragraph
+      text: Cloud Studio is the shared workspace where the words, the sound description and later the recordings
+        all come together.
+    - type: topic-link
+      topic: writing-detail
+      label: Inside the writing workspace
+    next:
+    - to: identity
+  - id: identity
+    title: Write and revise the lyrics
+    summary: Keep the composition and alternative versions together.
+    body:
+    - type: paragraph
+      text: Lyrics are the words that should be sung. Section labels such as [verse] and [chorus] describe
+        structure. Parentheses can indicate backing voices. Writers can adjust wording, repeated sections,
+        spelling and vocal parts. A censorship preview helps identify words that may be masked in the listener’s
+        chosen playback mode.
+    - type: paragraph
+      text: A composition is the underlying song; its lyric variants are different versions of the words. Each
+        revision is saved separately, so trying a new version does not erase the old one. A recording is a
+        performance of a particular version, not the song itself.
+    - type: topic-link
+      topic: writing-detail
+      label: How lyric versions work
+    next:
+    - to: caption
+  - id: caption
+    title: Design the sound
+    summary: Describe the performance, not the words to sing.
+    body:
+    - type: paragraph
+      text: A caption is a musical brief. It describes genre, tempo, mood, vocals, instrumentation and production.
+        The Caption Designer assembles these from reusable components, like musical building blocks. A genre
+        root sets the context; the writer can choose official template components, custom components or both.
+    - type: paragraph
+      text: An existing caption can also be pasted into the designer. Recognised components become selections,
+        uncertain matches are marked for review, and original wording is retained. The live caption shows what
+        the music model will actually receive.
+    - type: topic-link
+      topic: writing-detail
+      label: Explore the caption builder and a sample caption
+    next:
+    - to: recipe
+  - id: recipe
+    title: Save the writing
+    kind: output
+    summary: Make the words and the sound brief reusable.
+    body:
+    - type: paragraph
+      text: Lyrics and captions have independent version histories. A single lyric variant can be paired with
+        many captions, for example a quiet orchestral ballad or a punk performance. Neither is permanently
+        tied to the other.
+    - type: paragraph
+      text: Generation captures the selected revisions and settings in a recipe. This makes comparisons possible
+        even when writing is edited later.
+    - type: stage-link
+      stage: generation
+      label: Follow the recipe into generation →
+    next: []
+  delivers:
+  - Versioned lyrics
+  - Reusable sound descriptions
+- id: generation
+  title: Generation
+  short: GENERATE
+  colour: '#8fc4bf'
+  summary: AI turns those two inputs into complete recordings. Different seeds, models and production settings
+    produce alternative performances.
+  entry: select
+  nodes:
+  - id: select
+    title: Choose the combinations
+    summary: Decide which words, styles and settings to test.
+    body:
+    - type: paragraph
+      text: A production run combines selected lyric variants with selected captions. Studio can try every
+        combination, choose a random sample of genres and captions for each lyric, or explore combinations
+        that have not previously been recorded. Individual takes can also vary model precision, seeds, sampler
+        settings and requested duration.
+    - type: paragraph
+      text: Each queued take retains the exact inputs used, so changing the caption or the lyrics later cannot
+        rewrite its history.
+    next:
+    - to: engine
+      label: Production batch
+    - to: quick-lab
+      label: Short experiment
+  - id: quick-lab
+    title: Test Bench
+    summary: Listen to small experiments before making full recordings.
+    body:
+    - type: paragraph
+      text: The Test Bench is a quick way to try a short lyric excerpt or a small change to a sound brief.
+        Fast and Quality modes favour smaller or larger available model weights. Several trials can be queued
+        while the writing is adjusted, then auditioned side by side. Successful wording or captions can be
+        saved back into Writing.
+    - type: note
+      text: A short trial is an experiment, not automatically a release. Longer tracks can behave differently.
+    next:
+    - to: engine
+      label: Choose a ComfyUI worker
+  - id: engine
+    title: Choose a ComfyUI worker
+    summary: Assign the job to a machine that can run the model.
+    body:
+    - type: paragraph
+      text: The Studio scheduler assigns tasks to available workers with suitable software and hardware. A
+        worker is a computer doing the processing, whether a local machine or a rented GPU in the cloud. Several
+        workers can generate tracks independently while the shared Studio keeps their job state and results.
+    - type: topic-link
+      topic: platform
+      label: How cloud Studio and workers fit together
+    next:
+    - to: comfy
+  - id: comfy
+    title: ComfyUI workflow
+    summary: Connect the model components into a generation graph.
+    body:
+    - type: paragraph
+      text: 'ComfyUI connects a series of operations into a visual graph. The main music workflow uses MiniMax
+        Music 3: a text encoder interprets the prompt, a diffusion transformer creates an audio representation
+        and a decoder turns it into sound.'
+    - type: links
+      items:
+      - label: ComfyUI project
+        url: https://github.com/Comfy-Org/ComfyUI
+        description: The node-based workflow engine.
+      - label: MiniMax Music 3 model files
+        url: https://huggingface.co/Comfy-Org/MiniMax-Music-3
+        description: The encoder, diffusion and decoder checkpoints.
+    - type: topic-link
+      topic: diffusion
+      label: Zoom into the model graph
+    next:
+    - to: conditioning
+  - id: conditioning
+    title: Interpret the words and caption
+    summary: Convert text into numerical conditioning.
+    body:
+    - type: paragraph
+      text: The text encoder converts the lyric and musical description into numbers that the audio model can
+        use. These represent the musical directions and words, rather than a completed audio recording. The
+        result guides the model through the next stage.
+    - type: topic-link
+      topic: diffusion
+      label: Tokens, weights and conditioning
+    next:
+    - to: sampling
+  - id: sampling
+    title: Generate the performance
+    summary: Turn seeded noise into a musical representation.
+    body:
+    - type: paragraph
+      text: Generation starts with noise and repeatedly refines it using the musical brief. The seed changes
+        the starting randomness, the sampler and scheduler control how the noise is refined, and steps determine
+        how many updates are performed. Different choices can change the voice, rhythm, arrangement and sound
+        quality, even with identical words.
+    - type: paragraph
+      text: Controlled listening comparisons keep other inputs fixed. When a published comparison is available,
+        the listening control lets visitors hear the difference at the same timestamp.
+    - type: experiment
+      id: sampling-steps
+      title: Sampling steps comparison
+      published_slot: sampling-steps
+      parameter_field: sampler_steps
+      parameter: Sampling steps
+      min: 1
+      max: 50
+      step: 1
+      conditions: Caption, lyrics, duration, model, seeds and other settings stay fixed.
+      samples: []
+    - type: analytics-link
+      label: Compare settings in Analytics
+      view: parameters
+    - type: topic-link
+      topic: diffusion
+      label: What sampling controls actually do
+    next:
+    - to: decode
+  - id: decode
+    title: Decode to audio
+    summary: Convert the generated representation into a waveform.
+    body:
+    - type: paragraph
+      text: A neural audio decoder converts the finished latent representation into an ordinary audio waveform.
+        The worker writes the output as a recording, with the actual generation settings and hardware measurements
+        where available. The original lossless recording is kept for review and potential production.
+    - type: topic-link
+      topic: diffusion
+      label: Explore the decoder
+    next:
+    - to: bundle
+  - id: bundle
+    title: Collect each take
+    kind: output
+    summary: Store the audio and record how it was made.
+    body:
+    - type: paragraph
+      text: Every completed take has its own generation identity. Studio links it to the composition, lyric
+        and caption versions, models, seed values and measured generation time. The audio and waveform become
+        available for listening. Failed attempts may contribute to compute history but are not playable recordings.
+    - type: stage-link
+      stage: review
+      label: Continue to human review →
+    next: []
+  delivers:
+  - Audio takes
+  - Recorded generation settings
+- id: review
+  title: Review
+  short: REVIEW
+  colour: '#d5a486'
+  summary: People listen to complete recordings, score them and decide which are worth developing. The other
+    results help us learn.
+  entry: listen
+  nodes:
+  - id: listen
+    title: Listen to the complete take
+    summary: Check whether the performance works as a song.
+    body:
+    - type: paragraph
+      text: Each generated recording is played in full. The listener checks the intended words, performance,
+        arrangement, and whether the track remains convincing from start to finish. A strong opening does not
+        necessarily mean a strong song.
+    next:
+    - to: score
+  - id: score
+    title: Rate four qualities
+    summary: Human listening turns impressions into comparable data.
+    body:
+    - type: paragraph
+      text: 'Audio quality: clarity, noise and glitches. Composition: how well the recording matches its intended
+        musical style. Consistency: whether it remains one coherent song. Realism: whether the performance
+        sounds convincingly human-made. Each is rated from 0 to 5; the overall score is their average.'
+    - type: note
+      text: These are human judgements, not a model’s automatic estimate of musical quality. Signal measurements
+        help explain the results but do not replace listening.
+    - type: topic-link
+      topic: analytics
+      label: How the scores feed research
+    next:
+    - to: decide
+  - id: decide
+    title: Choose what to develop
+    kind: decision
+    summary: Bookmark a recording, select it for release or leave it as a reference.
+    body:
+    - type: paragraph
+      text: A bookmark preserves an interesting recording for future listening or experimentation. A publication
+        flag selects a potential release, but it does not enter Preparation until all four scores have been
+        recorded. A high score alone does not make it a release.
+    - type: paragraph
+      text: Reviewed recordings that are neither bookmarked nor selected may become smaller Opus reference
+        files after a grace period. Original generation settings, ratings and available measurements remain
+        in the research history.
+    - type: topic-link
+      topic: platform
+      label: What is preserved and why
+    next:
+    - to: keep
+      label: Prepare
+    - to: learn
+      label: Revisit
+  - id: keep
+    title: Select for production
+    kind: output
+    summary: Move a chosen performance to the editable timeline.
+    body:
+    - type: paragraph
+      text: Preparation starts from the selected recording. The original is preserved while editing decisions
+        are saved as a separate project, so the studio can compare versions and change its mind without rewriting
+        the original take.
+    - type: stage-link
+      stage: post-process
+      label: Explore production →
+    next: []
+  - id: learn
+    title: Learn from the alternatives
+    kind: output
+    summary: Compare performances and investigate what changed.
+    body:
+    - type: paragraph
+      text: The Library connects scores, recordings and generation settings. The research playground compares
+        up to ten recordings of the same lyric variant on a synchronised timeline. A listener can switch between
+        performances and see which settings differ from a chosen baseline.
+    - type: paragraph
+      text: Recordings without playable audio can still contribute to historical measurements if their data
+        exists. The playable comparison contains only accessible media.
+    - type: stage-link
+      stage: generation
+      label: Return to generation ↶
+      node: sampling
+    - type: topic-link
+      topic: analytics
+      label: More about research and its limitations
+    next: []
+  delivers:
+  - Four listening scores
+  - Selected recordings
+- id: post-process
+  title: Preparation
+  short: PREPARE
+  colour: '#c6b27e'
+  summary: 'A chosen recording becomes a finished production: arrange the audio, time the words, design the
+    artwork and synchronise visual effects.'
+  entry: source
+  nodes:
+  - id: source
+    title: Open the production timeline
+    summary: Bring the selected performance, lyrics and effects onto one clock.
+    body:
+    - type: paragraph
+      text: A waveform visualises the sound over time. Production uses this shared clock for audio sections,
+        sound clips, lead and backing lyrics, and lighting. The editor can zoom into an individual word or
+        listen across the entire song.
+    - type: paragraph
+      text: Changes are non-destructive project edits until a new master is rendered.
+    - type: topic-link
+      topic: production
+      label: Inside the production timeline
+    next:
+    - to: mix
+  - id: mix
+    title: Arrange and mix the audio
+    summary: Cut, join, mute or add sounds without losing the original.
+    body:
+    - type: paragraph
+      text: The editor can shorten passages, split a music section and crossfade joins so transitions sound
+        natural. Additional sound clips can be placed on the timeline. Demucs can separate vocals from accompaniment
+        if a vocal needs to be muted or the balance adjusted.
+    - type: paragraph
+      text: Stem separation estimates the vocal and instrumental signals; it does not have access to the original
+        singer or instruments. The result is checked by ear.
+    - type: topic-link
+      topic: production
+      label: Audio editing and rendering
+    next:
+    - to: lyrics
+  - id: lyrics
+    title: Synchronise the lyrics
+    summary: Match each sung word to its position in the recording.
+    body:
+    - type: paragraph
+      text: The generated audio and the written lyrics are separate. Automatic lyric alignment estimates when
+        words are actually sung, using isolated vocals, speech recognition and alignment. A human checks the
+        proposed timing, corrects mistakes, missing or repeated words and adjusts line breaks.
+    - type: paragraph
+      text: Lead and backing vocals can overlap on separate lyric lanes. Syllable or vowel-based splits allow
+        a long sung word to light up in parts. The splits and their emphasis can be refined, including applying
+        the same effect configuration to repeated words without altering their timings.
+    - type: topic-link
+      topic: alignment
+      label: Zoom into lyric alignment and syllables
+    next:
+    - to: censor
+  - id: censor
+    title: Review words and censorship
+    summary: Check timed language filtering and vocal presentation.
+    body:
+    - type: paragraph
+      text: Language filters are reviewed against the actual words in the recording. Per-word decisions can
+        distinguish a profanity or corporate-sensitive term from a harmless use in context. The public player
+        applies a chosen mask at playback time, leaving the original audio unchanged.
+    - type: note
+      text: Automatic dictionaries and recognition can miss words. Editorial timing and context checks matter;
+        filtering is not a guarantee that every sensitive word is masked.
+    - type: topic-link
+      topic: alignment
+      label: Timed word masking and display
+    next:
+    - to: lights
+  - id: lights
+    title: Choreograph the visual effects
+    summary: Design a light show that follows the performance.
+    body:
+    - type: paragraph
+      text: Automatic lighting responds to the recording’s energy and rhythm. Editors can add timed accents,
+        specify brightness and duration, and create a stronger flash or glow on a musical moment. The galaxy
+        supports whole-field bloom, strobe, random star patterns and a rotating chase with direction and trail
+        controls.
+    - type: paragraph
+      text: A single word or part of a word can receive emphasis and a light cue. Repeated words can share
+        the same visual configuration while keeping their own positions.
+    - type: topic-link
+      topic: production
+      label: How the lyric and galaxy effects work
+    next:
+    - to: package
+      label: Artwork and release
+    - to: video
+      label: Optional video
+  - id: video
+    title: Design artwork and optional video
+    summary: Give the recording its visual identity.
+    body:
+    - type: paragraph
+      text: A cover is chosen to suit the song and its musical character. A still image can be accompanied
+        by foreground and background layers for depth, or a separately prepared video where appropriate. Artwork
+        colour analysis helps drive the player’s accent lights, favouring colourful tones rather than neutral
+        greys.
+    - type: paragraph
+      text: The lyric display, artwork and effects can be previewed together before release.
+    - type: topic-link
+      topic: production
+      label: Artwork, motion and visuals
+    next:
+    - to: package
+      label: Finish the recording
+  - id: package
+    title: Render the finished master
+    kind: output
+    summary: Bake the approved timeline edits into final audio.
+    body:
+    - type: paragraph
+      text: Rendering turns arrangement decisions, sound clips and mix settings into a master recording. The
+        studio checks the result by listening and keeps approved timing and visual metadata in the same project
+        version. Artwork, title and release information are checked before the track is published.
+    - type: paragraph
+      text: FFmpeg handles audio and video processing. A rendered master belongs to a particular saved version
+        of the project.
+    - type: stage-link
+      stage: publishing
+      label: Follow the release into publishing →
+    next: []
+  delivers:
+  - Edited master
+  - Timed lyrics and visual cues
+- id: publishing
+  title: Publishing
+  short: PUBLISH
+  colour: '#b3a6d3'
+  summary: Verified release assets are published to the public player. Listeners can explore the music, while
+    research shows how the results were made.
+  entry: approve
+  nodes:
+  - id: approve
+    title: Approve the release
+    summary: Check the actual recording and its presentation.
+    body:
+    - type: paragraph
+      text: Only a selected, prepared recording is made public. The master audio, checked lyrics, title, artwork
+        and release metadata are considered together. A published song can later be revised or withdrawn without
+        erasing its underlying generation history.
+    next:
+    - to: upload
+  - id: upload
+    title: Package and verify the assets
+    summary: Prepare the public audio, artwork and timed data.
+    body:
+    - type: paragraph
+      text: The release process prepares a lossless FLAC and a lower-bandwidth MP3 playback version when available.
+        The published artwork, timed lyric information and other presentation data are paired with the correct
+        master. Verified files are uploaded before the public catalogue changes.
+    - type: topic-link
+      topic: platform
+      label: How the public and working catalogues are separated
+    next:
+    - to: catalogue
+  - id: catalogue
+    title: Add the recording to the catalogue
+    summary: Make the new recording discoverable.
+    body:
+    - type: paragraph
+      text: The public catalogue groups recordings by song and musical genre, with titles, credits, artwork,
+        release information and stable recording links. The player reads this catalogue rather than exposing
+        the studio’s working library. Where the data exists, Story traces the recording through its generation
+        and review history.
+    next:
+    - to: hear
+  - id: hear
+    title: Listen in the player
+    kind: output
+    summary: Explore the finished song, its lyrics and its visual show.
+    body:
+    - type: paragraph
+      text: Album artworks form a galaxy grouped by genre. Listeners can explore alternate versions, queue
+        music, choose a playback format and watch timed lead and backing lyrics. Colour, audio energy and authored
+        cues drive the lighting. The censor dial can mask timed words at different levels.
+    - type: media
+      kind: image
+      src: showcase:pupeii/pupeii-space-rock/pupeii-space-rock.png
+      alt: Pupeii album artwork from the existing GBR showcase
+      caption: Pupeii · Space Rock
+    - type: media
+      kind: audio
+      src: showcase:pupeii/pupeii-space-rock/pupeii-space-rock.mp3
+      caption: Listen to Pupeii · Space Rock.
+    - type: topic-link
+      topic: analytics
+      label: Explore the evidence behind the music
+    - type: analytics-link
+      label: See the generation timeline
+      view: timeline
+    next: []
+  delivers:
+  - Public recording
+  - Playback and research data
 topics:
-  - id: diffusion
-    title: MiniMax audio diffusion
-    short: Inside the ComfyUI workflow
-    body:
-      - type: paragraph
-        text: Select a node from the GBR MiniMax workflow to see what it receives and passes on.
-      - type: workflow
-        nodes:
-          - {id: text-loader, stage: Inputs, label: CLIP Loader, summary: Loads the MiniMax text encoder checkpoint.}
-          - {id: dit-loader, stage: Inputs, label: UNET Loader, summary: Loads the MiniMax diffusion transformer checkpoint that KSampler uses.}
-          - {id: vae-loader, stage: Inputs, label: VAE Loader, summary: Loads the decoder used to turn sampled latents into audio.}
-          - {id: encode, stage: Conditioning, label: MiniMax Music 3 Encode, summary: Encodes the caption and lyrics. This node supplies the conditioning and the duration for the empty latent.}
-          - {id: zero, stage: Conditioning, label: Conditioning Zero Out, summary: Creates the zeroed conditioning supplied to the negative input of KSampler.}
-          - {id: latent, stage: Conditioning, label: Empty MiniMax Music 3 Latent Audio, summary: Creates an unfilled latent at the requested length so the sampler knows the size of the recording.}
-          - {id: sample, stage: Audio, label: KSampler, summary: Starts from seeded noise and uses the diffusion transformer and conditioning to produce the latent recording.}
-          - {id: decode, stage: Audio, label: VAE Decode Audio, summary: Decodes the latent to a waveform.}
-          - {id: save, stage: Audio, label: Save Audio Advanced, summary: Writes the decoded recording to an audio file.}
-        edges:
-          - [text-loader, encode, Text encoder]
-          - [encode, zero, Positive conditioning]
-          - [encode, latent, Duration]
-          - [encode, sample, Positive conditioning]
-          - [zero, sample, Negative conditioning]
-          - [latent, sample, Empty latent]
-          - [dit-loader, sample, Diffusion model]
-          - [sample, decode, Sampled latent]
-          - [vae-loader, decode, VAE]
-          - [decode, save, Decoded waveform]
-      - type: heading
-        text: Tokens, embeddings and conditioning
-      - type: paragraph
-        text: The tokenizer breaks the caption and lyrics into token IDs using the encoder’s vocabulary. The text encoder maps them to numerical vectors called embeddings. Its output gives the sampler conditioning, which carries information about the intended words and sound while the recording is generated.
-      - type: heading
-        text: Weights, precision and model files
-      - type: paragraph
-        text: Weights are learned numerical parameters. Precision describes how those numbers are represented, such as FP32, FP16 or BF16. Quantisation stores some values with fewer bits, often lowering memory use. It can change the sound or speed depending on the model and hardware. A safetensors file is a container for tensor values and metadata. Its extension alone does not identify the precision or whether it holds the encoder, diffusion model or VAE.
-      - type: heading
-        text: Diffusion in the latent
-      - type: paragraph
-        text: The sampler starts with pseudorandom noise in a compressed representation of audio called the latent. Over successive steps the DiT predicts how to change that latent, guided by the conditioning. The sampler defines how to use each prediction. The scheduler sets the sequence of noise levels. The VAE decodes the finished latent to audio before the save node writes it.
-      - type: heading
-        text: Seeds, guidance and steps
-      - type: paragraph
-        text: This workflow exposes separate encoder and sampler seeds. The sampler seed determines its initial noise. Encoder CFG and top K shape the encoding stage, while sampler CFG controls the strength of text guidance during sampling. Steps set the number of sampling stages. To hear what one setting changes, hold the model, precision, caption, lyrics, length and both seeds fixed.
-      - type: stage-link
-        stage: generation
-        node: sampling
-        label: Compare sampling steps
-  - id: platform
-    title: Studio and storage
-    short: Studio and storage
-    body:
-      - type: paragraph
-        text: Studio links each recording, its generation settings, current reviews and preparation edits
-          by ID. Cloud Studio uses D1 for shared records and R2 for media. Paired machines do the work that
-          needs local tools or a GPU.
-      - type: paragraph
-        text: GitHub Pages serves the public player. Its catalogue and research snapshot are published separately
-          from Studio’s working records.
-      - type: heading
-        text: Refresh the research snapshot
-      - type: paragraph
-        text: On Dorne, open GBR Studio → Library → Library settings → Publish research snapshot. Wait for
-          the published confirmation, then refresh Analytics. The current Studio build also updates Story
-          lineage from Dorne’s generation ledger.
-  - id: analytics
-    title: Generation data
-    short: Generation data
-    body:
-      - type: paragraph
-        text: Timeline shows every London calendar day in the snapshot. Each bar is the number of takes on
-          that day, split by overall rating rounded to the nearest whole number. Grey represents unrated takes.
-      - type: paragraph
-        text: Experiments compares settings using measured ratings and sample counts. Audio shows measurements
-          such as integrated loudness and true peak. Compute compares observed ComfyUI generation times across
-          GPUs.
-      - type: analytics-link
-        label: Open Analytics
+- id: writing-detail
+  title: From an idea to a reusable caption
+  short: Lyrics & captions
+  body:
+  - type: heading
+    text: Independent versions
+  - type: paragraph
+    text: A composition groups related lyric variants. A caption describes the intended sound and has its own
+      root, subgroup, variants and revisions. Independent versions make it possible to run an experiment with
+      identical words and different arrangements, or identical music directions with a revised lyric.
+  - type: heading
+    text: Musical components
+  - type: paragraph
+    text: The component catalogue is extracted from official MiniMax caption examples and can include custom
+      entries. It contains voice attributes, delivery, instruments, techniques, arrangement, groove, moods,
+      production and spatial effects. A tempo slider displays observed ranges without restricting creative
+      choices. Colour hints show how frequently a component has been seen with the other selections, rather
+      than declaring a combination good or bad.
+  - type: paragraph
+    text: The closest enabled reference caption from another caption family can supply a complete example and,
+      when available, a rated recording. An affinity score describes similarity to official vocabulary and
+      component combinations; it does not predict musical success.
+  - type: heading
+    text: An illustrative caption
+  - type: code
+    text: 'Global Metadata
+
+      Basic Attributes: 100–110 BPM. Contemporary Folk & Acoustic.
+
+      Global Emotional Progression: Reflective verses build to a warm chorus.
+
+      Sonics & Production Profile: Intimate, natural room sound.
+
+
+      Vocal Details
+
+      Vocal Gender & Timbre: Warm, clear lead.
+
+      Vocal Style: Gentle delivery, sustained chorus notes.
+
+      Harmony/Backing Vocals: Soft harmonies in the final chorus.
+
+
+      Arrangement
+
+      Primary: Fingerpicked acoustic guitar throughout.
+
+      Secondary: Cello enters in the chorus.
+
+      Groove & Foundation Progression: Soft percussion builds gradually.
+
+      Embellishments, Textures & Spatial FX: Subtle room reverb.'
+  - type: note
+    text: This short illustrative brief shows the structure, not a claim that MiniMax will follow every instruction
+      exactly.
+  - type: stage-link
+    stage: writing
+    label: Return to Writing
+    node: caption
+- id: diffusion
+  title: MiniMax audio diffusion
+  short: AI model graph
+  body:
+  - type: paragraph
+    text: MiniMax Music 3 runs as a node graph through ComfyUI. The nodes below show the model components and
+      data passed between them. Select one to inspect its inputs and outputs.
+  - type: workflow
+    nodes:
+    - id: text-loader
+      stage: Inputs
+      label: CLIP Loader
+      summary: Loads the MiniMax text encoder checkpoint.
+    - id: dit-loader
+      stage: Inputs
+      label: UNET Loader
+      summary: Loads the MiniMax diffusion transformer checkpoint that KSampler uses.
+    - id: vae-loader
+      stage: Inputs
+      label: VAE Loader
+      summary: Loads the decoder used to turn sampled latents into audio.
+    - id: encode
+      stage: Conditioning
+      label: MiniMax Music 3 Encode
+      summary: Encodes the caption and lyrics. This node supplies the conditioning and the duration for the
+        empty latent.
+    - id: zero
+      stage: Conditioning
+      label: Conditioning Zero Out
+      summary: Creates the zeroed conditioning supplied to the negative input of KSampler.
+    - id: latent
+      stage: Conditioning
+      label: Empty MiniMax Music 3 Latent Audio
+      summary: Creates an unfilled latent at the requested length so the sampler knows the size of the recording.
+    - id: sample
+      stage: Audio
+      label: KSampler
+      summary: Starts from seeded noise and uses the diffusion transformer and conditioning to produce the
+        latent recording.
+    - id: decode
+      stage: Audio
+      label: VAE Decode Audio
+      summary: Decodes the latent to a waveform.
+    - id: save
+      stage: Audio
+      label: Save Audio Advanced
+      summary: Writes the decoded recording to an audio file.
+    edges:
+    - - text-loader
+      - encode
+      - Text encoder
+    - - encode
+      - zero
+      - Positive conditioning
+    - - encode
+      - latent
+      - Duration
+    - - encode
+      - sample
+      - Positive conditioning
+    - - zero
+      - sample
+      - Negative conditioning
+    - - latent
+      - sample
+      - Empty latent
+    - - dit-loader
+      - sample
+      - Diffusion model
+    - - sample
+      - decode
+      - Sampled latent
+    - - vae-loader
+      - decode
+      - VAE
+    - - decode
+      - save
+      - Decoded waveform
+  - type: heading
+    text: Tokens, embeddings and conditioning
+  - type: paragraph
+    text: The tokenizer breaks the caption and lyrics into token IDs using the encoder’s vocabulary. The text
+      encoder maps them to numerical vectors called embeddings. Its output gives the sampler conditioning,
+      which carries information about the intended words and sound while the recording is generated.
+  - type: heading
+    text: Weights, precision and model files
+  - type: paragraph
+    text: Weights are learned numerical parameters. Precision describes how those numbers are represented,
+      such as FP32, FP16 or BF16. Quantisation stores some values with fewer bits, often lowering memory use.
+      It can change the sound or speed depending on the model and hardware. A safetensors file is a container
+      for tensor values and metadata. Its extension alone does not identify the precision or whether it holds
+      the encoder, diffusion model or VAE.
+  - type: heading
+    text: Diffusion in the latent
+  - type: paragraph
+    text: The sampler starts with pseudorandom noise in a compressed representation of audio called the latent.
+      Over successive steps the DiT predicts how to change that latent, guided by the conditioning. The sampler
+      defines how to use each prediction. The scheduler sets the sequence of noise levels. The VAE decodes
+      the finished latent to audio before the save node writes it.
+  - type: heading
+    text: Seeds, guidance and steps
+  - type: paragraph
+    text: This workflow exposes separate encoder and sampler seeds. The sampler seed determines its initial
+      noise. Encoder CFG and top K shape the encoding stage, while sampler CFG controls the strength of text
+      guidance during sampling. Steps set the number of sampling stages. To hear what one setting changes,
+      hold the model, precision, caption, lyrics, length and both seeds fixed.
+  - type: stage-link
+    stage: generation
+    node: sampling
+    label: Compare sampling steps
+- id: alignment
+  title: How a sung word becomes timed text
+  short: Lyric alignment
+  body:
+  - type: heading
+    text: 1. Separate the voice
+  - type: paragraph
+    text: Demucs estimates a vocal stem and an accompaniment stem from the mixed recording. Removing much of
+      the music makes identifying the words easier. Intermediate stems can be temporary unless they are required
+      for later audio editing.
+  - type: heading
+    text: 2. Recognise and align
+  - type: paragraph
+    text: WhisperX combines speech recognition with a language-specific alignment model. In singing, recognition
+      can mishear elongated words, harmonies, accents or heavily processed vocals. The written lyrics provide
+      a reference for matching the words in order, while the models supply time evidence. Missing and uncertain
+      timings need review rather than being presented as exact.
+  - type: heading
+    text: 3. Refine and correct
+  - type: paragraph
+    text: A refinement pass can use existing timing anchors to constrain smaller audio windows rather than
+      starting from nothing. Word timings and the waveform are compared visually and by listening. Confirmed
+      edits are preserved where applicable. Lead and backing vocals share the same clock but have different
+      lanes so they can overlap.
+  - type: heading
+    text: 4. Highlight syllables
+  - type: paragraph
+    text: Lexical tools such as Pyphen and the CMU Pronouncing Dictionary propose syllable breaks and stress.
+      Where character-level alignment evidence matches the written word, it can inform the position of those
+      breaks; otherwise their timing is estimated within its existing word duration. Singing may stretch a
+      vowel far beyond ordinary speech, so manual correction remains important.
+  - type: heading
+    text: 5. Present the result
+  - type: paragraph
+    text: The player reads timecoded words and word parts, highlighting them as playback reaches their positions.
+      Censorship choices can mask specific timed words and audio without replacing the master. Word-level effects
+      are editorial data independent of the actual recording.
+  - type: links
+    items:
+    - label: Demucs
+      url: https://github.com/adefossez/demucs
+    - label: WhisperX
+      url: https://github.com/m-bain/whisperX
+    - label: Pyphen
+      url: https://pyphen.org/
+    - label: CMU Pronouncing Dictionary
+      url: https://www.speech.cs.cmu.edu/cgi-bin/cmudict
+  - type: stage-link
+    stage: post-process
+    label: Return to the lyric timeline
+    node: lyrics
+- id: production
+  title: Inside the production timeline
+  short: Audio & visual effects
+  body:
+  - type: heading
+    text: Audio layers and non-destructive edits
+  - type: paragraph
+    text: The waveform is a visual reference, not a replacement for sound. The project stores source ranges,
+      arrangement joins, clips, gain settings and optional separated vocal edits. Crossfades reduce abrupt
+      changes at edit boundaries. This data can be revised and rendered again from the source recording.
+  - type: heading
+    text: Lyrics and lighting
+  - type: paragraph
+    text: Timed lyrics carry line boundaries, vocal lanes, parts and emphasis. A cue can brighten the stars
+      or change how they fire across the galaxy. The player combines live audio energy with authored cues,
+      including a rotating chase, strobe, random and whole-field effects. A repeated word can reuse an effect
+      configuration without moving its boundaries.
+  - type: heading
+    text: Artwork and motion
+  - type: paragraph
+    text: Artwork may have background, middle and foreground layers rendered with small independent offsets.
+      The artwork palette favours vivid colours to coordinate the player lighting. Optional video rendering
+      and time-based captions can use the saved production timeline.
+  - type: heading
+    text: Final render
+  - type: paragraph
+    text: The saved arrangement is rendered with FFmpeg into a master. Listening remains the final check for
+      joins, balance, word timing and presentation. The public file is linked to the version of the production
+      project that supplied it.
+  - type: links
+    items:
+    - label: FFmpeg
+      url: https://ffmpeg.org/
+    - label: Demucs
+      url: https://github.com/adefossez/demucs
+  - type: stage-link
+    stage: post-process
+    label: Return to Preparation
+    node: source
+- id: platform
+  title: How the Studio, workers and player fit together
+  short: Studio & storage
+  body:
+  - type: paragraph
+    text: GBR Studio is a shared web application for writing, generation, listening, editing and publishing.
+      Cloudflare D1 holds structured records and version links; R2 holds audio, artwork and other file assets.
+      A queue coordinates machines that can perform the expensive tasks, such as music generation, lyric alignment
+      and rendering. This separates the editing interface from the computing hardware.
+  - type: heading
+    text: Preserving the experiments
+  - type: paragraph
+    text: Each recording has a stable identity, a recipe and its available review history. Reference recordings
+      that have completed review and have no preservation or release intent may be compressed to Opus after
+      at least 24 hours, provided no active production work requires the original. The metadata remains even
+      if the reference is compressed or historical audio is unavailable. FLAC originals are retained for selected
+      and bookmarked work.
+  - type: heading
+    text: Public delivery
+  - type: paragraph
+    text: GitHub Pages serves the public player, which reads verified release assets and a public catalogue.
+      The research view uses published summaries, separate from the working data. Merely generating or reviewing
+      a recording does not put it on the public site.
+  - type: links
+    items:
+    - label: Cloudflare D1
+      url: https://developers.cloudflare.com/d1/
+    - label: Cloudflare R2
+      url: https://developers.cloudflare.com/r2/
+    - label: RunPod
+      url: https://www.runpod.io/
+    - label: GitHub Pages
+      url: https://pages.github.com/
+- id: analytics
+  title: Learning from thousands of generations
+  short: Generation data
+  body:
+  - type: paragraph
+    text: Studio associates generation parameters and human scores with audio measurements and observed hardware
+      timings. The public Observatory displays available published research summaries. Historical data can
+      contribute even if the recording itself is no longer accessible.
+  - type: heading
+    text: Controlled comparisons
+  - type: paragraph
+    text: Keeping the lyrics, caption, requested duration, encoder seed, sampler seed and other controls fixed
+      makes it possible to investigate one changed value, such as steps. Studio’s playground synchronises selected
+      recordings on the same clock, with their parameter and rating differences side by side.
+  - type: heading
+    text: Measurements and interpretation
+  - type: paragraph
+    text: Loudness (LUFS), true peak, dynamic variation, clipping, stereo correlation and spectral measurements
+      describe different properties of the signal. They can help detect issues or explain a difference but
+      do not measure whether a song is enjoyable. Generation time and hardware cost provide a second view of
+      the trade-offs.
+  - type: note
+    text: Missing measurements remain unknown. Unequal sample counts, different songs and different hardware
+      complicate comparisons; an observed association does not by itself prove a setting caused a better score.
+  - type: analytics-link
+    label: Open Analytics
+    view: overview

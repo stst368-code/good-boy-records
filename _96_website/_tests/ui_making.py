@@ -34,14 +34,16 @@ def main():
                 page.on('pageerror',lambda e:errors.append(str(e)))
                 page.route('**/gbr/v2/experiments/catalogue.json',lambda r:r.fulfill(status=404,headers={'Access-Control-Allow-Origin':'*'}))
                 page.goto(base+'how-its-made/')
-                page.locator('[role=tab][aria-selected=true]').wait_for(state='attached')
+                page.locator('.journey-card').first.wait_for()
+                assert page.locator('.journey-card').count()==5
                 assert page.locator('[role=tab]').count()==5
-                assert page.locator('[role=tab][aria-selected=true]').count()==1
+                assert page.locator('[role=tab][aria-selected=true]').count()==0
                 if width<900:
                     page.locator('#stageSelect').select_option('generation')
                 else:
                     page.get_by_role('tab',name='Generation',exact=True).click()
                 assert page.locator('#stageTitle').inner_text()=='Generation'
+                assert page.locator('#journeyOverview').is_hidden()
                 assert page.locator('[role=tab][aria-selected=true]').count()==1
                 page.locator('[data-node=engine]').click()
                 assert page.locator('#detailTitle').inner_text()=='Choose a ComfyUI worker'
@@ -56,7 +58,7 @@ def main():
                     assert page.locator('.making-wheel').bounding_box()['width']>=850
                     assert page.locator('#stepDetail').bounding_box()['width']>=1000
                 if args.screenshots:page.screenshot(path=str(args.screenshots/f'how-made-{width}.png'))
-                page.get_by_role('button',name='Studio and storage',exact=True).click()
+                page.get_by_role('button',name='Studio & storage',exact=True).click()
                 assert page.locator('#topicDialog').is_visible()
                 page.keyboard.press('Escape');assert not page.locator('#topicDialog').is_visible()
                 if width<900:
@@ -113,7 +115,7 @@ def main():
             page.route('https://pub-*.r2.dev/**',public_media)
             page.goto(base);page.wait_for_function('typeof tracks!=="undefined"&&tracks.length>0')
             assert page.locator('#knowledgeButton').text_content()=='How it’s made'
-            page.locator('#knowledgeButton').click();frame=page.frame_locator('#gbrMaking iframe');frame.locator('#stageTitle').wait_for()
+            page.locator('#knowledgeButton').click();frame=page.frame_locator('#gbrMaking iframe');frame.locator('#journeyTitle').wait_for()
             assert page.locator('body').get_attribute('data-view')=='tracks'
             frame.locator('.back-player').click();page.wait_for_function('openTab===null')
             page.keyboard.press('k');frame.get_by_role('button',name='Generation data',exact=True).click();frame.get_by_role('link',name='Open Analytics',exact=True).click()

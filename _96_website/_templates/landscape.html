@@ -5026,7 +5026,7 @@ deskGenreZones:$('deskGenreZones'),deskAlbumLight:$('deskAlbumLight'),deskPower:
 deskFormatToggle:$('deskFormatToggle'),
 deskSensitivity:$('deskSensitivity'),deskSensitivityValue:$('deskSensitivityValue'),
 deskVolume:$('deskVolume'),deskTest:$('deskTest')};
-let tracks=[],mainTracks=[],easterTracks=[],index=0,audioCandidateIndex=0,preferredAudioFormat='flac',power=true,easter=false,nodes=[],dpr=1,ac=null,analyser=null,source=null,freq=null,timeData=null,phase=0,volume=.5,lamp=.5,fxSensitivity=.333,genreZonesEnabled=true,albumLightEnabled=true,testMode=false,parentLanes=[],hoverIndex=-1,activeParent=null,lyricLines=[],coverImages=new Map(),spectrumCtx=null,starCtx=null,powerCycleCount=0,powerCycleTimer=null,stars=[],lyricState={line:-1,word:-2};let playbackVisualCache=new Map(),activePlaybackVisuals=null,playbackVisualToken=0;let world={w:1800,h:1100},playingAnchor={x:900,y:550},camera={x:900,y:550,zoom:1,targetX:900,targetY:550,targetZoom:1},pointer={down:false,id:null,startX:0,startY:0,camX:0,camY:0,moved:false},touches=new Map(),pinch=null;
+let tracks=[],mainTracks=[],easterTracks=[],index=0,audioCandidateIndex=0,preferredAudioFormat='flac',power=true,easter=false,nodes=[],dpr=1,ac=null,analyser=null,source=null,freq=null,timeData=null,phase=0,volume=.5,lamp=.5,fxSensitivity=.333,genreZonesEnabled=true,albumLightEnabled=true,testMode=false,parentLanes=[],hoverIndex=-1,activeParent=null,lyricLines=[],coverImages=new Map(),spectrumCtx=null,starCtx=null,powerCycleCount=0,powerCycleTimer=null,stars=[],lyricState={line:-1,word:-2};let playbackVisualCache=new Map(),activePlaybackVisuals=null,playbackVisualToken=0;let skyExtent={x:0,y:0,width:1800,height:1100},playingAnchor={x:900,y:550},camera={x:900,y:550,zoom:1,targetX:900,targetY:550,targetZoom:1},pointer={down:false,id:null,startX:0,startY:0,camX:0,camY:0,moved:false},touches=new Map(),pinch=null;
 let portraitGalaxy=false,viewMode='tracks',knowledgeReady=false,knowledgeLoading=false,knowledgeManifest=[],knowledgeNodes=[],knowledgeEdges=[],knowledgeHoverId=null,knowledgeSelectedId=null,knowledgeAlpha=0,trackCameraSnapshot=null;
 let knowledgeDensity='overview',knowledgeExpanded=new Set(),knowledgeReaderPinned=false,knowledgeReaderMode='peek';
 let activeKnowledgeTab='how-its-made';
@@ -5810,7 +5810,13 @@ function fitCamera(immediate=false,focus=false){
   updateZoomLabel()
 }
 function cameraMinZoom(){return viewMode==='knowledge'?.06:(easter?.24:.04)}
-function zoomAt(sx,sy,factor){const before={x:(sx-ui.stage.clientWidth/2)/camera.targetZoom+camera.targetX,y:(sy-ui.stage.clientHeight/2)/camera.targetZoom+camera.targetY},next=Math.max(cameraMinZoom(),Math.min(10,camera.targetZoom*factor)),w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=before.x-(sx-w/2)/next;camera.targetY=before.y-(sy-h/2)/next;updateZoomLabel()}
+function zoomAt(sx,sy,factor){
+  if(viewMode==='tracks'&&!easter){
+    const oldAnchor={x:(playingAnchor.x-camera.targetX)*camera.targetZoom+ui.stage.clientWidth/2,y:(playingAnchor.y-camera.targetY)*camera.targetZoom+ui.stage.clientHeight/2};
+    const cover=playingLayout(ui.stage.clientWidth,ui.stage.clientHeight,oldAnchor).cover;
+    if(sx>=cover.x&&sx<=cover.x+cover.width&&sy>=cover.y&&sy<=cover.y+cover.height){sx=oldAnchor.x;sy=oldAnchor.y;}
+  }
+  const before={x:(sx-ui.stage.clientWidth/2)/camera.targetZoom+camera.targetX,y:(sy-ui.stage.clientHeight/2)/camera.targetZoom+camera.targetY},next=Math.max(cameraMinZoom(),Math.min(10,camera.targetZoom*factor)),w=ui.stage.clientWidth,h=ui.stage.clientHeight;camera.targetZoom=next;camera.targetX=before.x-(sx-w/2)/next;camera.targetY=before.y-(sy-h/2)/next;updateZoomLabel()}
 function setExplorationStart(){if(!easter&&nodes.length){fitCamera(true,true);return}camera.x=playingAnchor.x;camera.y=playingAnchor.y;camera.targetX=camera.x;camera.targetY=camera.y;camera.zoom=.92;camera.targetZoom=.92;updateZoomLabel()}
 function refreshParentLanes(){const parentMap=new Map();for(const tr of tracks){const name=tr.genre?.parent_genre||'Unclassified';if(!parentMap.has(name))parentMap.set(name,{name,colour:tr.genre?.parent_colour||'#808080',order:tr.genre?.parent_order??tr.genre?.taxonomy_order??1e9})}parentLanes=[...parentMap.values()].sort((a,b)=>colourCompare(a.colour,b.colour)||a.order-b.order||a.name.localeCompare(b.name));buildGenreStrip()}
 function buildGenreStrip(){
@@ -7150,7 +7156,7 @@ function usePortraitGalaxy(){return GBRDisplay.mobile&&!GBRDisplay.landscape&&in
 function buildNodes(refit=true){
   songGroups=GBRGallery.groupTracks(tracks);mapGenres=[];coverFrame=[];
   if(!tracks.length)return;
-  playingAnchor=easter?{x:1800,y:1800}:{x:4500,y:4500};world=easter?{w:3600,h:3600}:{w:9000,h:9000};
+  playingAnchor=easter?{x:1800,y:1800}:{x:4500,y:4500};
   const starTiming=(key,field=false)=>{
     const periods=field?[4,4,6,8,8,12,16]:[2,4,4,6,8,12,16];
     const period=periods[Math.floor(seededUnit(`${key}|period`)*periods.length)%periods.length];
@@ -7162,14 +7168,6 @@ function buildNodes(refit=true){
       twinkleGain:(field?.40:.58)+seededUnit(`${key}|gain`)*(field?.55:.82)
     }
   };
-  stars=BRIGHT_SKY.map(([name,ra,dec,mag],i)=>{
-    const key=`sky|${name}`,timing=starTiming(key,false);
-    return{name,x:(ra/24)*world.w,y:((90-dec)/180)*world.h,r:Math.max(.32,1.08-mag*.20),a:Math.max(.038,.18-mag*.024),p:seededUnit(`${key}|p`)*Math.PI*2,s:.045+seededUnit(`${key}|s`)*.07,field:false,...timing}
-  });
-  for(let i=0;i<184;i++){
-    const key=`field|${i}`,u=seededUnit(`${key}|u`),v=seededUnit(`${key}|v`),band=seededUnit(`${key}|band`),x=u*world.w,rawY=((v*.76)+(.12+.11*Math.sin(u*Math.PI*4))*band)*world.h,y=Math.max(0,Math.min(world.h,rawY)),timing=starTiming(key,true);
-    stars.push({name:'',x,y,r:.15+seededUnit(`${key}|r`)*.40,a:.012+seededUnit(`${key}|a`)*.034,p:seededUnit(`${key}|p`)*Math.PI*2,s:.020+seededUnit(`${key}|s`)*.055,field:true,...timing})
-  }
   if(easter){
     parentLanes=[{name:'Easter Universe',colour:tracks[index]?.genre?.child_colour||'#d0802f'}];buildGenreStrip();
     const rings=Math.max(1,Math.ceil(tracks.length/9));nodes=tracks.map((tr,i)=>{const ring=Math.floor(i/9),slot=i%9,count=Math.min(9,tracks.length-ring*9),a=(slot/Math.max(1,count))*Math.PI*2+(ring*.38),rad=900+ring*425,x=playingAnchor.x+Math.cos(a)*rad,y=playingAnchor.y+Math.sin(a)*rad,s1=seededUnit(`easter|${i}|a`),s2=seededUnit(`easter|${i}|b`),s3=seededUnit(`easter|${i}|c`),s4=seededUnit(`easter|${i}|d`);return{x,y,baseX:x,baseY:y,vx:0,vy:0,r:58,i,t:tr,parent:'Easter Universe',child:'Hidden Track',cluster:'easter',seed1:s1,seed2:s2,seed3:s3,seed4:s4,drift:3.5+s3*4}});
@@ -7227,6 +7225,11 @@ function buildNodes(refit=true){
     }
     mapGenres.sort((a,b)=>b.size-a.size);
   }
+  skyExtent=GBRGallery.skyBounds(nodes,playingAnchor);
+  stars=BRIGHT_SKY.map(([name,ra,dec,mag],i)=>{
+    const key=`sky|${name}`,timing=starTiming(key,false);
+    return{name,x:skyExtent.x+(ra/24)*skyExtent.width,y:skyExtent.y+((90-dec)/180)*skyExtent.height,r:Math.max(.32,1.08-mag*.20),a:Math.max(.038,.18-mag*.024),p:seededUnit(`${key}|p`)*Math.PI*2,s:.045+seededUnit(`${key}|s`)*.07,field:false,...timing}
+  });
   if(refit)setExplorationStart();
 }
 function resize(){
@@ -7430,6 +7433,14 @@ function draw(now=performance.now()){
     const renderedSize=coreSize+'x'+coreSize;
     if(ui.playingCoverScreen.dataset.renderSize!==renderedSize){
       ui.playingCoverScreen.style.setProperty('--playing-cover-size',coreSize+'px');
+      for(const element of [ui.playingCoverScreen,coverDepth,ui.easterStoryOverlay]){
+        for(const property of ['width','height','min-width','max-width','min-height','max-height']){
+          element.style.setProperty(property,coreSize+'px','important');
+        }
+        element.style.setProperty('box-sizing','border-box','important');
+        element.style.setProperty('scale','none','important');
+        element.style.setProperty('zoom','1','important');
+      }
       ui.playingCoverScreen.dataset.renderSize=renderedSize;
     }
     ui.playingCoverScreen.style.visibility=viewMode==='knowledge'?'hidden':'visible';
@@ -7437,8 +7448,8 @@ function draw(now=performance.now()){
   }
   if(ui.playingCoverViewport?.dataset.depth==='true'){
     if(!coverDepth.style.width||layoutChanged)Object.assign(coverDepth.style,{left:coreScreen.x+'px',top:coreScreen.y+'px',width:coreSize+'px',height:coreSize+'px'});
-    coverDepth.style.setProperty('--depth-x',depthX*6+'px');
-    coverDepth.style.setProperty('--depth-y',(depthY*5+Math.sin(phase)*level*3)+'px');
+    coverDepth.style.setProperty('--depth-x',(moving?0:depthX*6)+'px');
+    coverDepth.style.setProperty('--depth-y',((moving?0:depthY*5)+Math.sin(phase)*level*3)+'px');
   }
   if(layoutChanged){
     for(const [name,value] of Object.entries({'--lead-row-height':player.leadHeight+'px','--backing-row-height':player.backingHeight+'px'})){
@@ -7502,7 +7513,7 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
   const beatClock=Number.isFinite(music.beatClock)?music.beatClock:0;
   const reduced=reducedStars.matches;
   const {zoom}=camera,xOffset=w/2-camera.x*zoom,yOffset=h/2-camera.y*zoom;
-  for(const st of stars){
+  for(const st of [...stars,...GBRGallery.visibleStars(camera,w,h,skyExtent)]){
     const x=st.x*zoom+xOffset,y=st.y*zoom+yOffset;
     if(x<-8||y<-8||x>w+8||y>h+8)continue;
 
@@ -7529,10 +7540,10 @@ function drawStars(w,h,music={level:0,high:0,bpm:110,beatClock:0,beatPulse:0,sub
     const fancy=scheduled*audioDrive*(st.twinkleGain||1)+.28*(music.peakMoment||0);
     const gasFieldDrive=st.field?visualLamp:1;const alpha=st.a*ambient*reveal*gasFieldDrive*(1+fancy*(st.field?1.7:2.65));
     const baseRadius=st.r*(1+fancy*(st.field?.48:.78));
-    const manual=GBRLighting.starAt(music.manualPatterns||[],Math.atan2(st.y-world.h/2,st.x-world.w/2)/(2*Math.PI),st.x*0.137+st.y*0.731);
+    const manual=GBRLighting.starAt(music.manualPatterns||[],Math.atan2(st.y-playingAnchor.y,st.x-playingAnchor.x)/(2*Math.PI),st.x*0.137+st.y*0.731);
     const radius=baseRadius*(1+manual*(reduced?.3:1.5));
     // Full-field cue: every visible star blooms independently of its beat offset.
-    const cueAlpha=manual*(reduced?.4:.84);
+    const cueAlpha=manual*(reduced?.4:.84)*(st.opacity??1);
 
     starCtx.globalAlpha=Math.min(.98,Math.max(alpha,cueAlpha));starCtx.fillStyle=st.field?artworkGas:manual>.1?artworkAccent:'#fffdf7';starCtx.beginPath();starCtx.arc(x,y,radius,0,Math.PI*2);starCtx.fill();
     if(!st.field&&st.r>.72&&(fancy>.16||manual>.1)){
@@ -7694,7 +7705,7 @@ function setArtworkZoom(value){
 }
 $('artworkOpen').onclick=()=>{
   const track=tracks[index];if(!track||viewMode!=='tracks')return;
-  artworkFull.src=artOf(track);artworkFull.alt='Album artwork for '+titleOf(track);
+  artworkFull.src=fullArtOf(track);artworkFull.alt='Album artwork for '+titleOf(track);
   $('artworkViewerTitle').textContent=titleOf(track);
   artworkViewer.showModal();setArtworkZoom(1);
 };

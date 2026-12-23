@@ -4,7 +4,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const SVG = 'http://www.w3.org/2000/svg';
-  let data, stage, selected, graphObserver;
+  let data, stage, selected, graphObserver, overview=true;
   const el = (tag, cls, text) => {const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
   const svg = (tag, attrs={}) => {const n=document.createElementNS(SVG,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
   const status = text => {$('pageStatus').textContent=text;};
@@ -18,15 +18,15 @@
     return url.href;
   }
   function navigate(stageId,nodeId,focus=false) {
-    const hash='#'+encodeURIComponent(stageId)+(nodeId?'/'+encodeURIComponent(nodeId):'');
+    const hash=stageId ? '#'+encodeURIComponent(stageId)+(nodeId?'/'+encodeURIComponent(nodeId):'') : '#overview';
     if(location.hash!==hash)history.pushState(null,'',hash);
     renderRoute();
-    if(focus)$('stepDetail').scrollIntoView({block:'start',behavior:'auto'});
+    if(focus&&stageId)$(nodeId?'stepDetail':'stageWorkspace').scrollIntoView({block:'start',behavior:'auto'});
   }
   function route() {
     let parts=[];try{parts=location.hash.slice(1).split('/').map(decodeURIComponent);}catch(_){}
     const s=data.stages.find(s=>s.id===parts[0])||data.stages[0];
-    return {stage:s,node:s.nodes.find(n=>n.id===parts[1])||s.nodes.find(n=>n.id===s.entry)};
+    return {overview:!parts[0]||parts[0]==='overview',stage:s,node:s.nodes.find(n=>n.id===parts[1])||s.nodes.find(n=>n.id===s.entry)};
   }
   function drawWheel() {
     const wheel=svg('svg',{viewBox:'0 0 520 520',role:'tablist','aria-label':'Production stages'});
@@ -35,9 +35,9 @@
     data.stages.forEach((s,i)=>{
       const mid=-90+i*sector,start=mid-sector/2+2,end=mid+sector/2-2;
       const a=point(224,start),b=point(224,end),c=point(102,end),d=point(102,start);
-      const g=svg('g',{role:'tab','aria-controls':'stageWorkspace','aria-label':s.title,'aria-selected':s.id===stage.id,tabindex:s.id===stage.id?0:-1,'data-stage':s.id,class:'wheel-segment'});
+      const g=svg('g',{role:'tab','aria-controls':'stageWorkspace','aria-label':s.title,'aria-selected':!overview&&s.id===stage.id,tabindex:s.id===stage.id?0:-1,'data-stage':s.id,class:'wheel-segment'});
       g.style.setProperty('--sector',s.colour);
-      if(s.id===stage.id)g.style.transform=`translate(${Math.cos(mid*Math.PI/180)*10}px,${Math.sin(mid*Math.PI/180)*10}px)`;
+      if(!overview&&s.id===stage.id)g.style.transform=`translate(${Math.cos(mid*Math.PI/180)*10}px,${Math.sin(mid*Math.PI/180)*10}px)`;
       g.append(svg('path',{d:`M${a} A224 224 0 0 1 ${b} L${c} A102 102 0 0 0 ${d} Z`}));
       const p=point(164,mid);
       const label=svg('text',{x:p[0],y:p[1]+5});label.textContent=s.short||s.title;g.append(label);
@@ -55,7 +55,7 @@
     wheel.append(svg('circle',{cx:260,cy:260,r:88,class:'wheel-core'}));
     const title=svg('text',{x:260,y:269,class:'wheel-center-title'});title.textContent='G✦BR';wheel.append(title);
     $('wheel').replaceChildren(wheel);
-    $('stageSelect').value=stage.id;
+    $('stageSelect').value=overview?'':stage.id;
   }
   function levels() {
     const depth=new Map([[stage.entry,0]]);
@@ -258,12 +258,33 @@
     if(selected.next?.length){const footer=el('div','detail-output');const next=el('div','next-steps');for(const edge of selected.next){const node=stage.nodes.find(n=>n.id===edge.to),button=el('button','',edge.label||node.title);button.type='button';button.onclick=()=>navigate(stage.id,node.id);next.append(button);}footer.append(next);detail.append(footer);}
     status(`${stage.title}: ${selected.title}`);requestAnimationFrame(drawEdges);
   }
+  function drawOverview(){
+    const host=$('journeyOverview');
+    const title=el('h2','','From an idea to a finished record');title.id='journeyTitle';
+    host.replaceChildren(title,el('p','journey-intro','Human ideas and editorial decisions guide AI-generated performances. Explore the five stages in order, or choose any stage to see how it works.'));
+    const journey=el('div','journey-list');
+    data.stages.forEach((item,i)=>{
+      const card=el('button','journey-card');card.type='button';card.style.setProperty('--sector',item.colour);
+      card.append(el('span','journey-number',String(i+1).padStart(2,'0')));
+      const copy=el('div','journey-copy');copy.append(el('h3','',item.title),el('p','',item.summary));
+      const outputs=el('div','journey-outputs');for(const output of item.delivers||[])outputs.append(el('span','',output));
+      copy.append(outputs);card.append(copy,el('span','journey-action','Explore →'));card.onclick=()=>navigate(item.id,undefined,true);journey.append(card);
+    });
+    host.append(journey);
+  }
   function renderRoute(){
-    const next=route(),changed=next.stage!==stage;stage=next.stage;selected=next.node;document.documentElement.style.setProperty('--stage',stage.colour);
-    if(changed){
-      drawWheel();
+    const next=route(),changed=next.stage!==stage||next.overview!==overview;stage=next.stage;selected=next.node;overview=next.overview;
+    document.documentElement.style.setProperty('--stage',stage.colour);
+    $('journeyOverview').hidden=!overview;$('stageWorkspace').hidden=overview;$('overviewToggle').setAttribute('aria-pressed',String(overview));
+    if(changed||!$('wheel').firstChild)drawWheel();
+    if(overview){
+      $('stepDetail').querySelectorAll('audio,video').forEach(a=>a.pause());
+      drawOverview();status('Production overview');return;
+    }
+    if(changed||!$('processGraph').firstChild){
       const title=el('h2','',stage.title);title.id='stageTitle';
-      $('stageHeader').replaceChildren(title,el('p','',stage.summary));
+      const io=el('div','stage-io');for(const output of stage.delivers||[])io.append(el('span','',output));
+      $('stageHeader').replaceChildren(title,el('p','',stage.summary),io);
       drawGraph();
     }
     drawDetail();
@@ -277,7 +298,8 @@
   addEventListener('popstate',()=>data&&renderRoute());addEventListener('hashchange',()=>data&&renderRoute());
   fetch('tour.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('Content request failed');return r.json();}).then(payload=>{
     if(payload.format!=='gbr-making-v1'||!payload.stages?.length)throw Error('Invalid process content');data=payload;
-    $('stageSelect').replaceChildren(...data.stages.map(item=>new Option(item.title,item.id)));
+    $('stageSelect').replaceChildren(new Option('Production overview',''),...data.stages.map(item=>new Option(item.title,item.id)));
+    $('overviewToggle').onclick=()=>navigate(null);
     $('stageSelect').onchange=event=>navigate(event.target.value);
     for(const topic of data.topics){const button=el('button','',topic.short||topic.title);button.type='button';button.onclick=()=>openTopic(topic.id);$('topicButtons').append(button);}renderRoute();
   }).catch(error=>{$('makingMain').replaceChildren(el('div','error-state','The process guide could not load. Please refresh or return to the record player.'));console.error(error);});
