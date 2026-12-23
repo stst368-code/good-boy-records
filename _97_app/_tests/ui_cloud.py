@@ -406,7 +406,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.get_by_role('tab',name='Jobs',exact=True).click()
                 hosted=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Hosted browser fixture')
                 expect(hosted).to_contain_text('waiting')
-                job=transport.request('/api/cloud-generation/claim',{'gpu':'NVIDIA A40',
+                job=transport.request('/api/cloud-generation/claim',{'gpu':'NVIDIA A40','parameter_schema':2,
                     'workflow_sha256':music_workflow()['sha256']})['job']
                 transport.request('/api/cloud-generation/jobs/'+job['run_id']+'/progress',
                     {'progress':{'phase':'comfy_generating'}},headers={'X-GBR-Lease':job['lease']})

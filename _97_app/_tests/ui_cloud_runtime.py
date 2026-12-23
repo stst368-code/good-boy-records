@@ -199,8 +199,14 @@ def check(folder,url):
     batch=owner.request('/api/cloud-generation/batches',{'id':uuid.uuid4().hex,'input':written['id'],
         'revision':1,'repetitions':2},headers=owner_headers)
     assert batch['takes']==2
-    job=client.request('/api/cloud-generation/claim',{'gpu':'Runtime test GPU','workflow_sha256':music_workflow()['sha256']})['job']
-    assert job and job['parameters']['sampler_seed'].isdigit() and job['metadata']['lyrics']=='A fixture verse'
+    def music_ids():
+        return [r['id'] for r in staff_json('/api/cloud/worker-queue')['jobs'] if r['kind']=='generation']
+    before=music_ids()
+    assert len(before)==2
+    staff_json(bulk,{'action':'shuffle','ids':before})
+    assert music_ids()==before[::-1]
+    job=client.request('/api/cloud-generation/claim',{'gpu':'Runtime test GPU','parameter_schema':2,'workflow_sha256':music_workflow()['sha256']})['job']
+    assert job and job['run_id']==before[1] and job['parameters']['sampler_seed'].isdigit() and job['metadata']['lyrics']=='A fixture verse'
     client.request('/api/cloud-generation/jobs/'+job['run_id']+'/fail',{'error':'Synthetic test finished'},
                    headers={'X-GBR-Lease':job['lease']})
     print('Real Workers sign-in, D1 reviews and generation leases, private R2 uploads and worker media relay passed.')
