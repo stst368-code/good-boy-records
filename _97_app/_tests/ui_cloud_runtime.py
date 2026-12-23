@@ -128,13 +128,19 @@ def check(folder,url):
     queued=client.request('/api/preparation/projects/generation/jobs',{'kind':'mix_master','song_project_id':newest['revision_id'],'pickup':'manual'})
     assert client.request('/api/cloud/claim',{})['task'] is None
     worker=client.request('/api/cloud/devices')['devices'][0]
-    client.request('/api/cloud/tasks/'+queued['id']+'/schedule',{'worker_id':worker['id'],'priority':2})
+    bulk='/api/cloud/tasks/bulk/reorder'
+    try:client.request(bulk,{'action':'shuffle','ids':[],'all':True})
+    except CloudError as error:assert error.status==403
+    else:raise AssertionError('Device credentials reordered the queue')
+    staff_json('/api/cloud/tasks/'+queued['id']+'/schedule',{'worker_id':worker['id'],'priority':0})
+    staff_json(bulk,{'action':'shuffle','ids':[],'all':True})
+    staff_json(bulk,{'action':'priority','ids':[queued['id']],'priority':2})
     scheduled=client.request('/api/cloud/worker-queue')['jobs'][0]
     assert scheduled['target_worker_id']==worker['id'] and scheduled['priority']==2
     claimed=client.request('/api/cloud/claim',{})['task'];assert claimed['id']==queued['id']
     client.request('/api/cloud/tasks/'+queued['id']+'/progress',{'lease':claimed['lease'],'progress':{'phase':'checking','fraction':.25}})
     assert client.request('/api/preparation/processing')['running']==1
-    client.request('/api/cloud/tasks/'+queued['id']+'/cancel',{})
+    staff_json('/api/cloud/tasks/'+queued['id']+'/cancel',{})
     review_payload=deepcopy(payload);gid='a'*64
     review_payload['recording'].update(generation_id=gid,song_key='11')
     review_payload['yaml']['metadata']['song_id']='11'
