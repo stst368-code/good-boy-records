@@ -221,7 +221,10 @@ def main():
                 page.locator('#knowledgeButton').click()
                 page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
                 frame = page.frame_locator('#gbrMaking iframe')
-                frame.locator('.journey-card').first.wait_for()
+                # The iframe retains its selected stage across opens and viewport changes.
+                frame.locator('.journey-card').first.wait_for(state='attached')
+                frame.locator('#overviewToggle').click()
+                frame.locator('.journey-card').first.wait_for(state='visible')
                 if frame.locator('#stageSelect').is_visible():
                     frame.locator('#stageSelect').select_option('generation')
                 else:
