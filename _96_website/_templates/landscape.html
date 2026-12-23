@@ -4799,6 +4799,11 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 </head>
 <!-- GBR_BUILD: v10.10.14.1 MOBILE_COLLAPSE_GENRE_LYRICS_REPAIR -->
 <body data-power="on">
+<dialog id="artworkViewer" aria-labelledby="artworkViewerTitle">
+  <header><strong id="artworkViewerTitle">Album artwork</strong><button id="artworkClose" type="button" aria-label="Close artwork">×</button></header>
+  <div id="artworkScroll" tabindex="0" aria-label="Artwork, scroll to pan"><div id="artworkSheet"><img id="artworkFull" alt=""></div></div>
+  <footer><button id="artworkMinus" type="button" aria-label="Zoom artwork out">−</button><button id="artworkFit" type="button">Fit · <output id="artworkScale">100%</output></button><button id="artworkPlus" type="button" aria-label="Zoom artwork in">+</button></footer>
+</dialog>
 <div id="playingCoverViewport" aria-hidden="true"><img id="playingCoverScreen" alt=""><div id="playingCoverDepth"></div><div id="easterStoryOverlay"></div></div>
 <div class="app">
   <main class="stage" id="stage" tabindex="0">
@@ -4812,7 +4817,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
         <div class="center-card" id="centerCard"><img id="cover" alt="" aria-hidden="true"><div class="center-copy"><strong id="title">Loading…</strong><small id="variant">—</small></div></div>
         <div class="lyrics" id="lyric"><span class="karaoke-current">Select a track from the landscape</span><span class="karaoke-next"></span></div>
       </div>
-      <div class="zoom-controls" aria-label="Map zoom controls"><button id="zoomOut" title="Zoom out">−</button><output id="zoomLevel">100%</output><button id="zoomIn" title="Zoom in">+</button><button id="zoomReset" title="Fit map">⌂</button></div>
+      <div class="zoom-controls" aria-label="Map zoom controls"><button id="zoomOut" title="Zoom out">−</button><output id="zoomLevel">100%</output><button id="zoomIn" title="Zoom in">+</button><button id="zoomReset" title="Fit map">⌂</button><button id="artworkOpen" type="button" title="Inspect current artwork" aria-label="Inspect current artwork">Art</button></div>
     </div>
     <nav class="utility-nav" id="utilityNav" aria-label="Good Boy Records views">
       <div class="rack-links" id="rackLinks">
@@ -4989,7 +4994,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 <script src="releases.js?v=2"></script>
 <script src="release-dates.js"></script>
 <script src="release-lineage.js"></script>
-<script src="gallery.js?v=20261219"></script>
+<script src="gallery.js?v=20261223-cover-size"></script>
 <script src="rooms.js"></script>
 <script src="censor-words.js?v=20261202-modes"></script>
 <script src="vocal-censor.js?v=20261202-expanded"></script>
@@ -5785,7 +5790,7 @@ function screenToWorld(sx,sy){const w=ui.stage.clientWidth,h=ui.stage.clientHeig
 function updateZoomLabel(){if(ui.zoomLevel)ui.zoomLevel.textContent=`${Math.round(camera.targetZoom*100)}%`}
 function fitCamera(immediate=false,focus=false){
   if(!nodes.length)return;
-  const view=ui.stage.getBoundingClientRect(),pad=easter?120:195;
+  const view=ui.stage.getBoundingClientRect(),pad=195;
   const minX=Math.min(...nodes.map(n=>n.baseX))-pad,maxX=Math.max(...nodes.map(n=>n.baseX))+pad;
   const minY=Math.min(...nodes.map(n=>n.baseY))-pad,maxY=Math.max(...nodes.map(n=>n.baseY))+pad;
   const x=easter?(minX+maxX)/2:playingAnchor.x,y=easter?(minY+maxY)/2:playingAnchor.y;
@@ -5797,7 +5802,8 @@ function fitCamera(immediate=false,focus=false){
   const extent=Math.max(...[centred.bounds.x,centred.bounds.x+centred.bounds.width].map(v=>Math.abs(v-view.width/2)),
     ...[centred.bounds.y,centred.bounds.y+centred.bounds.height].map(v=>Math.abs(v-view.height/2)));
   const inner=Math.min(...nodes.map(n=>Math.hypot(n.baseX-x,n.baseY-y)));
-  const focused=!easter&&focus?Math.max(zoom*1.22,(extent+55)/Math.max(1,inner)):zoom;
+  const sleeveRadius=GBRGallery.coverWorldWidth/2;
+  const focused=!easter&&focus?Math.max(zoom*1.22,(extent+55)/Math.max(1,inner-sleeveRadius)):zoom;
   camera.targetZoom=Math.max(easter?.30:cameraMinZoom(),Math.min(2.2,focused));
   camera.targetX=x;camera.targetY=y;
   if(immediate){camera.x=camera.targetX;camera.y=camera.targetY;camera.zoom=camera.targetZoom}
@@ -7670,6 +7676,43 @@ function endPointer(e){
 ui.stage.addEventListener('pointerup',endPointer);ui.stage.addEventListener('pointercancel',endPointer);
 ui.stage.addEventListener('wheel',e=>{if(e.target.closest('.side-panel,.utility-nav,.knowledge-reader,.knowledge-world-card,.genre-strip,.zoom-controls'))return;if(!power)return;e.preventDefault();const r=canvas.getBoundingClientRect();zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(-e.deltaY*.0015))},{passive:false});
 ui.zoomIn.onclick=()=>{const r=canvas.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1.28)};ui.zoomOut.onclick=()=>{const r=canvas.getBoundingClientRect();zoomAt(r.width/2,r.height/2,1/1.28)};ui.zoomReset.onclick=()=>viewMode==='knowledge'?fitKnowledge(false):fitCamera(false);
+// The artwork viewer has its own camera; it never changes the galaxy or playback.
+const artworkViewer=$('artworkViewer'),artworkScroll=$('artworkScroll'),artworkFull=$('artworkFull');
+let artworkZoom=1;
+function setArtworkZoom(value){
+  const x=(artworkScroll.scrollLeft+artworkScroll.clientWidth/2)/Math.max(1,artworkScroll.scrollWidth);
+  const y=(artworkScroll.scrollTop+artworkScroll.clientHeight/2)/Math.max(1,artworkScroll.scrollHeight);
+  artworkZoom=Math.max(1,Math.min(8,value));
+  const fit=Math.max(1,Math.min(artworkScroll.clientWidth,artworkScroll.clientHeight));
+  artworkFull.style.width=fit*artworkZoom+'px';
+  artworkFull.style.height=fit*artworkZoom+'px';
+  $('artworkScale').textContent=Math.round(artworkZoom*100)+'%';
+  $('artworkMinus').disabled=artworkZoom<=1;
+  $('artworkPlus').disabled=artworkZoom>=8;
+  artworkScroll.scrollLeft=x*artworkScroll.scrollWidth-artworkScroll.clientWidth/2;
+  artworkScroll.scrollTop=y*artworkScroll.scrollHeight-artworkScroll.clientHeight/2;
+}
+$('artworkOpen').onclick=()=>{
+  const track=tracks[index];if(!track||viewMode!=='tracks')return;
+  artworkFull.src=artOf(track);artworkFull.alt='Album artwork for '+titleOf(track);
+  $('artworkViewerTitle').textContent=titleOf(track);
+  artworkViewer.showModal();setArtworkZoom(1);
+};
+$('artworkClose').onclick=()=>artworkViewer.close();
+$('artworkMinus').onclick=()=>setArtworkZoom(artworkZoom/1.4);
+$('artworkPlus').onclick=()=>setArtworkZoom(artworkZoom*1.4);
+$('artworkFit').onclick=()=>setArtworkZoom(1);
+artworkScroll.addEventListener('wheel',e=>{
+  if(!e.ctrlKey&&!e.metaKey)return;
+  e.preventDefault();setArtworkZoom(artworkZoom*Math.exp(-e.deltaY*.002));
+},{passive:false});
+artworkViewer.addEventListener('keydown',e=>{
+  e.stopPropagation();
+  if(e.key==='+'||e.key==='='){e.preventDefault();setArtworkZoom(artworkZoom*1.4)}
+  if(e.key==='-'){e.preventDefault();setArtworkZoom(artworkZoom/1.4)}
+  if(e.key==='0'){e.preventDefault();setArtworkZoom(1)}
+});
+new ResizeObserver(()=>{if(artworkViewer.open)setArtworkZoom(artworkZoom)}).observe(artworkViewer);
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.target?.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="slider"]'))return;
   if(e.key===' '&&e.target?.closest?.('button,a,[role="button"],[role="switch"]'))return;

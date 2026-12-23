@@ -46,8 +46,9 @@
     return {groups: [...groups.values()], byIndex};
   }
 
-  const COVER_WIDTH = 142;
-  const PITCH = 232;
+  const COVER_WIDTH = 284;
+  // Double the sleeve and its minimum centre spacing together.
+  const PITCH = 464;
   const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
   function spaceCovers(nodes, anchor, exclusion) {
@@ -91,7 +92,7 @@
     // without taking the same sized territory as the busiest genres.
     const weights = genres.map(group => group.covers.length ? group.covers.length + 1.5 : 0);
     const total = weights.reduce((sum, weight) => sum + weight, 0);
-    const extent = Math.max(1, Math.sqrt(count / 240));
+    const extent = Math.max(1, Math.sqrt(count / 160));
     const nodes = [];
     const horizontal = portrait ? .82 : 1.17;
     const vertical = portrait ? 1.47 : .94;
@@ -104,7 +105,7 @@
         const u = (slot + .5 + (node.seed1 - .5) * .64) / group.covers.length;
         const band = (phase + slot * .61803398875 + node.seed2 * .13) % 1;
         const depth = .82 * band + .18 * seed(group.key + '|' + node.parent + '|' + node.child);
-        const radius = 2450 + depth * 2500 * extent;
+        const radius = 2450 + depth * 2800 * extent;
         const turn = start + gap + (width - 2 * gap) * u + (depth - .5) * .38;
         node.baseX = anchor.x + Math.cos(turn) * radius * horizontal;
         const dy = Math.sin(turn) * radius * vertical;
@@ -235,5 +236,5 @@
     return {hover,stop};
   }
 
-  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, overlaps, clearance, openingIndex, loadPreviews, previewFor, coverPlayback};
+  window.GBRGallery = {titleKey, displayTitle, groupTracks, spaceCovers, orbitCovers, coverSize, coverWorldWidth:COVER_WIDTH, overlaps, clearance, openingIndex, loadPreviews, previewFor, coverPlayback};
 })();

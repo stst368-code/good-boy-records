@@ -73,7 +73,10 @@ const clustered = Array.from({length: 220}, (_, i) => ({
   baseX: 870 + Math.cos(i * 2.4) * 110, baseY: Math.sin(i * 2.4) * 180, seed1: i / 220,
 }));
 spaceCovers(clustered, {x: 0, y: 0}, 820);
-assert.ok(coverSize(2.5, 1440, 900) > 340);
+assert.equal(coverSize(1, 1440, 900), 284);
+assert.equal(coverSize(.5, 1440, 900), 142);
+assert.equal(coverSize(.15, 1440, 900), 42.6);
+assert.equal(coverSize(10, 1440, 900), 720);
 for (const zoom of [.14, .35, .65, 1.6, 2.5, 5]) {
   const size = coverSize(zoom, 1440, 900);
   const bounds = clustered.map((item, i) => ({
@@ -83,7 +86,7 @@ for (const zoom of [.14, .35, .65, 1.6, 2.5, 5]) {
     width: size, height: size,
   }));
   for (let i = 0; i < bounds.length; i++)
-    for (let j = i + 1; j < bounds.length; j++) assert.ok(!overlaps(bounds[i], bounds[j]));
+    for (let j = i + 1; j < bounds.length; j++) assert.ok(!overlaps(bounds[i], bounds[j], Math.min(150 * zoom, 80)));
 }
 """
         subprocess.run(['node', '-e', source, str(ROOT / 'gallery.js'), str(ROOT / '_data/catalogue.json')], check=True)

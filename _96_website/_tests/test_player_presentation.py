@@ -88,7 +88,14 @@ for(const [w,h] of [[390,844],[844,390],[1920,1080]]){
   global.innerWidth=w;global.innerHeight=h;
   const opts={top:35,bottom:130,worldAnchored:true};
   const initial=GBRDisplay.layout(w,h,{x:w/2,y:h/2},opts);
-  const moved=GBRDisplay.layout(w,h,{x:w/2-700,y:h/2+280},opts);
+  for(const zoom of [.04,.15,.5,1,2,10]){
+  const moved=GBRDisplay.layout(w,h,{x:w/2-70*zoom,y:h/2+28*zoom},opts);
+  assert.equal(moved.cover.width,initial.cover.width);
+  assert.equal(moved.cover.height,initial.cover.height);
+  assert.ok(Math.abs(moved.cover.x-(initial.cover.x-70*zoom))<1e-8);
+  assert.ok(Math.abs(moved.cover.y-(initial.cover.y+28*zoom))<1e-8);
+}
+const moved=GBRDisplay.layout(w,h,{x:w/2-700,y:h/2+280},opts);
   assert.equal(moved.cover.width,initial.cover.width);
   assert.equal(moved.cover.x,initial.cover.x-700);
   assert.equal(moved.cover.y,initial.cover.y+280);
