@@ -78,7 +78,7 @@ assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
 global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);
 """, 'display.js', lyrics=True)
 
-    def test_camera_translates_featured_cover_without_resizing_or_clamping(self):
+    def test_camera_keeps_featured_cover_and_lyrics_fixed(self):
         self.run_js("""
 const assert=require('node:assert/strict');global.window=global;
 global.addEventListener=()=>{};
@@ -89,11 +89,8 @@ for(const [w,h] of [[390,844],[844,390],[1920,1080]]){
   const opts={top:35,bottom:130,worldAnchored:true};
   const initial=GBRDisplay.layout(w,h,{x:w/2,y:h/2},opts);
   const moved=GBRDisplay.layout(w,h,{x:w/2-700,y:h/2+280},opts);
-  assert.equal(moved.cover.width,initial.cover.width);
-  assert.equal(moved.cover.x,initial.cover.x-700);
-  assert.equal(moved.cover.y,initial.cover.y+280);
-  assert.equal(moved.lyrics.x,initial.lyrics.x-700);
-  assert.equal(moved.lyrics.y,initial.lyrics.y+280);
+  assert.deepEqual(moved,initial);
+
 }
 """, 'display.js', lyrics=True)
 
