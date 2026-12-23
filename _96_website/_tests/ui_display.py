@@ -80,25 +80,6 @@ def main():
                 if width < 900:
                     assert sleeve['width'] == 252 and rack['height'] == 88
 
-                # Map zoom must change the neighbouring covers, not the playing sleeve.
-                initial_camera = page.evaluate('({...camera})')
-                for zoom in [.25, 1.5, 5]:
-                    page.evaluate('(z)=>{camera.zoom=camera.targetZoom=z;camera.x=camera.targetX=playingAnchor.x+20;camera.y=camera.targetY=playingAnchor.y-20}', zoom)
-                    page.wait_for_function('''()=>Math.abs(parseFloat(ui.playingCoverScreen.style.left)-(playingLayout(ui.stage.clientWidth,ui.stage.clientHeight,viewToScreen(playingAnchor.x,playingAnchor.y)).cover.x+parseFloat(ui.playingCoverScreen.style.getPropertyValue('--playing-cover-size'))/2))<1''')
-                    assert page.locator('#playingCoverScreen').bounding_box()['width'] == sleeve['width']
-                    assert page.locator('#playingCoverScreen').bounding_box()['height'] == sleeve['height']
-                page.evaluate('(state)=>Object.assign(camera,state)', initial_camera)
-                page.locator('#artworkOpen').click()
-                page.locator('#artworkViewer').wait_for(state='visible')
-                fit_width = page.locator('#artworkFull').bounding_box()['width']
-                page.locator('#artworkPlus').click()
-                assert page.locator('#artworkFull').bounding_box()['width'] > fit_width
-                page.locator('#artworkFit').click()
-                assert page.locator('#artworkFull').bounding_box()['width'] <= fit_width + 2
-                page.keyboard.press('Escape')
-                page.locator('#artworkViewer').wait_for(state='hidden')
-                assert page.evaluate('camera.targetZoom') == initial_camera['targetZoom']
-
                 if width == 1440:
                     # A late response from the previous track must never change the active lyrics.
                     assert page.evaluate("""async () => {

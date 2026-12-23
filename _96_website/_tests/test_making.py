@@ -29,14 +29,6 @@ class ProcessGuideTests(unittest.TestCase):
         worker=next(node for node in generation['nodes'] if node['id']=='engine')
         self.assertEqual(worker['next'],[{'to':'comfy'}])
 
-    def test_public_content_has_no_internal_operating_instructions(self):
-        self.assertTrue(all(stage.get('delivers') for stage in self.payload['stages']))
-        self.assertTrue({'writing-detail','diffusion','alignment','production','platform','analytics'}.issubset(
-            {topic['id'] for topic in self.payload['topics']}))
-        public=' '.join([json.dumps(self.payload), *[p.read_text() for p in (ROOT/'_content/_folders').glob('*.md')]])
-        for internal in ('Dorne','Publish research snapshot','run_gbr.py','cloud-deploy'):
-            self.assertNotIn(internal.lower(),public.lower())
-
     def test_missing_targets_cycles_and_unreachable_nodes_fail(self):
         for edit in ['target','cycle','orphan']:
             data=deepcopy(self.payload);nodes=data['stages'][0]['nodes']

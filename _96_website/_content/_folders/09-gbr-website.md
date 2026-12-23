@@ -4,8 +4,28 @@ title: This website
 order: 7
 ---
 
-The original Good Boy Records player began as a simple design sketched in MS Paint and built with help from ChatGPT. It has evolved into a musical galaxy, with album artwork grouped by genre and alternate performances of the same composition available to explore.
+This website has been entirely vibe-coded, via ChatGPT 5.6 Sol.
 
-The player combines an audio queue, visualisation, timed primary and backing lyrics, artwork-driven lighting and authored effects. The format selector offers available audio formats. The censorship control applies optional timed filtering without changing the original master.
+Below is the original design mock-up I supplied to Sol. I made it in
+MS Paint, I didn't even bother to save it as an image, I took a screenshot
+of it not caring for capturing Paints UI elements and pasted it into a new
+chat with Sol along with my prompt instructions.
 
-The Story view describes individual recordings; the [production guide](../../how-its-made/) explores the creative and technical process; the Observatory presents the published research and generation measurements. The public site is separate from the Studio where recordings are created and prepared.
+It took one single day to build.
+
+What do we get for that day?
+
+A media player, with genre switching, audio visualisation, live-lyric displays.
+
+Interactive reference media, showing details about the playing song on demand.
+
+A timeline/educational set of story boards which detail the processes used (the
+text within these tabs was written by myself, and certainly not in a single day,
+but all the functionality that enabled me to get on with that writing and documenting
+I built with Sol in that day).
+
+We have embedded media in the form of Spotify playlists, url linking to the sources
+of inspiration I used and tools/models deployed.
+
+Maybe we even have a secret hidden feature somewhere? Who knows... I switched off whilst
+Sol was writing that bit.

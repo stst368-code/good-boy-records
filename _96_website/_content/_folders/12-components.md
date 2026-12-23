@@ -15,15 +15,19 @@ workflow, design the music, set up this website and construct its contents.
 
 ### Software
 
-- [ComfyUI](https://github.com/comfy-org/comfyui) : the node-based engine that connects text encoding, diffusion sampling and audio decoding.
+- [PyCharm](https://www.jetbrains.com/pycharm/) : my go-to Python IDE
+
+- [ComfyUI](https://github.com/comfy-org/comfyui) : the lego bricks type interface I used to build most of the tracks found here. Very easy to see the whole workflow and fine tune parameters to get the best results.
     - **Custom Nodes**
         - [KJ Nodes](https://github.com/kijai/ComfyUI-KJNodes)
+
+- [Notepad++](https://notepad-plus-plus.org/) : working with .yaml/.json, quick .py edits
 
 ### AI
 
 - [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5)
 
-- [MiniMax Music 3](https://github.com/MiniMax-AI/MiniMax-Music3) : the main music-generation model used in the current workflow. The following model files are examples of available checkpoints.
+- [MiniMax Music 3](https://github.com/MiniMax-AI/MiniMax-Music3) : very caption heavy model, my preferred choice, details on the following models can be found over on the workflow tab!
     - **Text Encoders**
         - [minimax_music3_text_encoder_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-Music-3/blob/main/text_encoders/minimax_music3_text_encoder_bf16.safetensors)
         - [minimax_music3_text_encoder_pruned_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-Music-3/blob/main/text_encoders/minimax_music3_text_encoder_pruned_bf16.safetensors)
@@ -37,18 +41,17 @@ workflow, design the music, set up this website and construct its contents.
 
 - [Demucs](https://github.com/adefossez/demucs) : splits audio tracks into vocals and instrumentation, the first stage of automating the time-sync of lyrics
 
-- [WhisperX](https://github.com/m-bain/whisperx) : speech recognition and time alignment used with separated vocals and the intended lyrics. Its estimates are checked by a person before publication.
+- [WhisperX](https://github.com/m-bain/whisperx) : uses vocal track and lyrics file to timecode ( to .000 position ) each word spoken on the track, enabling the per word highlighting you see on the page here.
     - [faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3)
 
 ### Services
 
-- [RunPod](https://www.runpod.io/) : rented compute for larger models and parallel generation or processing tasks.
+- [RunPod](https://www.runpod.io/) : offload compute or short term rental of server grade compute. Enables loading models not possible on my home computer, or parallelising workloads by running multiple pods at once
 
-- [GitHub Pages](https://pages.github.com/) : hosts the public player and documentation.
-- [Cloudflare D1](https://developers.cloudflare.com/d1/) : shared Studio records and version history.
-- [Cloudflare R2](https://developers.cloudflare.com/r2/) : audio, artwork and public release assets.
-- [FFmpeg](https://ffmpeg.org/) : audio and video processing and export.
+- [GitHub](https://github.com/) (you're here!) : version control and free web-hosting for this page
 
-### How these fit together
+### Data storage formats
 
-The [interactive production guide](../../how-its-made/) connects the tools to each stage of making a record, with deeper explanations of the generation graph, alignment and production timeline.
+- `.yaml`
+- `.json`
+- `.md`

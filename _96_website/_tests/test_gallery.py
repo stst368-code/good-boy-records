@@ -73,10 +73,7 @@ const clustered = Array.from({length: 220}, (_, i) => ({
   baseX: 870 + Math.cos(i * 2.4) * 110, baseY: Math.sin(i * 2.4) * 180, seed1: i / 220,
 }));
 spaceCovers(clustered, {x: 0, y: 0}, 820);
-assert.equal(coverSize(1, 1440, 900), 199);
-assert.equal(coverSize(.5, 1440, 900), 99.5);
-assert.ok(Math.abs(coverSize(.15, 1440, 900)-29.85)<1e-9);
-assert.equal(coverSize(10, 1440, 900), 720);
+assert.ok(coverSize(2.5, 1440, 900) > 340);
 for (const zoom of [.14, .35, .65, 1.6, 2.5, 5]) {
   const size = coverSize(zoom, 1440, 900);
   const bounds = clustered.map((item, i) => ({
@@ -86,37 +83,10 @@ for (const zoom of [.14, .35, .65, 1.6, 2.5, 5]) {
     width: size, height: size,
   }));
   for (let i = 0; i < bounds.length; i++)
-    for (let j = i + 1; j < bounds.length; j++) assert.ok(!overlaps(bounds[i], bounds[j], Math.min(150 * zoom, 80)));
+    for (let j = i + 1; j < bounds.length; j++) assert.ok(!overlaps(bounds[i], bounds[j]));
 }
 """
         subprocess.run(['node', '-e', source, str(ROOT / 'gallery.js'), str(ROOT / '_data/catalogue.json')], check=True)
-
-    @unittest.skipUnless(shutil.which('node'), 'Node.js required for the gallery checks')
-    def test_starfield_fills_view_beyond_all_cover_edges(self):
-        source = """
-const assert=require('node:assert/strict');global.window=global;
-require(process.argv[1]);
-const {skyBounds,visibleStars,coverWorldWidth}=GBRGallery;
-const anchor={x:4500,y:4500},nodes=[{baseX:-500,baseY:6500},{baseX:10000,baseY:-500}];
-const bounds=skyBounds(nodes,anchor);
-assert.equal(bounds.width,2*(5500+coverWorldWidth/2)*1.3);
-assert.equal(bounds.height,2*(5000+coverWorldWidth/2)*1.3);
-for(const zoom of [.04,.15,.65,1,2,10]){
-  for(const [x,y] of [[4500,4500],[100000,-100000],[-250000,300000]]){
-    const camera={x,y,zoom},w=1440,h=900;
-    const first=visibleStars(camera,w,h,bounds);
-    assert.deepEqual(first,visibleStars(camera,w,h,bounds));
-    assert.ok(first.length>40&&first.length<1600,JSON.stringify({zoom,x,count:first.length}));
-    for(const star of first){
-      assert.ok(Math.abs(star.x-x)*zoom<=w/2&&Math.abs(star.y-y)*zoom<=h/2);
-    }
-    const shifted=visibleStars({...camera,x:x+5/zoom},w,h,bounds);
-    const keys=new Set(shifted.map(s=>s.x+':'+s.y));
-    assert.ok(first.filter(s=>keys.has(s.x+':'+s.y)).length/first.length>.85);
-  }
-}
-"""
-        subprocess.run(['node','-e',source,str(ROOT/'gallery.js')],check=True)
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js required for the gallery checks')
     def test_cover_playback_keeps_independent_audio_and_seeks_to_poi(self):

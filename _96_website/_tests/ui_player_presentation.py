@@ -221,17 +221,13 @@ def main():
                 page.locator('#knowledgeButton').click()
                 page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
                 frame = page.frame_locator('#gbrMaking iframe')
-                # The iframe retains its selected stage across opens and viewport changes.
-                frame.locator('.journey-card').first.wait_for(state='attached')
-                frame.locator('#overviewToggle').click()
-                frame.locator('.journey-card').first.wait_for(state='visible')
+                frame.locator('#stageTitle').wait_for()
                 if frame.locator('#stageSelect').is_visible():
                     frame.locator('#stageSelect').select_option('generation')
                 else:
                     frame.get_by_role('tab', name='Generation', exact=True).press('Enter')
-                frame.locator('#stageTitle', has_text='Generation').wait_for()
-                frame.locator('[data-node=engine]').press('Enter')
-                frame.locator('#detailTitle',has_text='Choose a ComfyUI worker').wait_for()
+                frame.locator('[data-node=quick-lab]').press('Enter')
+                frame.locator('#detailTitle',has_text='Quick Lab').wait_for()
                 guide = page.locator('#gbrMaking').bounding_box()
                 nav = page.locator('#utilityNav').bounding_box()
                 if metrics['mobile']:
@@ -257,7 +253,7 @@ def main():
                 page.locator('#gbrMaking').wait_for(state='hidden')
                 page.locator('#knowledgeButton').click()
                 page.wait_for_function('()=>{const panel=document.querySelector("#sidePanel.open");return panel&&panel.getAnimations().length===0}')
-                frame.locator('#detailTitle',has_text='Choose a ComfyUI worker').wait_for()
+                frame.locator('#detailTitle',has_text='Quick Lab').wait_for()
                 if width == 1440:
                     frame.locator('.back-player').click()
                 else:

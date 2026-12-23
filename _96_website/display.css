@@ -133,21 +133,3 @@ body[data-library="hidden"] #gbrAnalyticsButton{display:none!important}
 .gbr-player[data-player-layout=landscape] .fx-knob{width:26px!important;height:26px!important;min-width:26px!important;min-height:26px!important}
 .gbr-player[data-player-layout=landscape] .fx-knob-wrap :is(small,output){font-size:5px!important;line-height:1!important}
 .gbr-player[data-player-layout=landscape] .fx-test-button{height:14px!important;min-height:14px!important;padding:0!important;font-size:6px!important}
-
-/* The full-size artwork is a separate, accessible view; the map sleeve stays
-   screen-sized even as its world anchor moves with the camera. */
-#artworkOpen{font-size:11px!important}
-body[data-view="knowledge"] #artworkOpen{display:none!important}
-#artworkViewer{box-sizing:border-box;width:min(94vw,1100px);height:min(92dvh,1100px);max-width:none;max-height:none;padding:0;margin:auto;border:1px solid var(--accent,#bba27e);border-radius:6px;background:#0a0a09;color:#efe5d5;overflow:hidden;font:14px system-ui}
-#artworkViewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
-#artworkViewer::backdrop{background:#000d}
-#artworkViewer header,#artworkViewer footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#171613}
-#artworkViewer header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#artworkViewer footer{justify-content:center}
-#artworkViewer button{min-width:44px;min-height:44px;padding:0 12px;border:1px solid #5d5144;border-radius:4px;background:#29251e;color:inherit;cursor:pointer;font:inherit}
-#artworkViewer button:disabled{opacity:.4;cursor:default}
-#artworkScroll{min-width:0;min-height:0;overflow:auto;touch-action:pan-x pan-y;overscroll-behavior:contain}
-#artworkSheet{width:max-content;height:max-content;min-width:100%;min-height:100%;display:grid;place-items:center}
-#artworkFull{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain}
-.gbr-player #playingCoverViewport{transform:none!important;scale:none!important;zoom:1!important}
-.gbr-player #playingCoverScreen,.gbr-player #playingCoverDepth,.gbr-player #easterStoryOverlay{box-sizing:border-box!important;transform:translate(-50%,-50%)!important;scale:none!important;zoom:1!important;transition-property:opacity!important}
