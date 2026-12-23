@@ -469,6 +469,7 @@ class CloudStudio:
         if device is None:return {'task':None}
         supported=sorted({capability for worker in available for capability in worker['capabilities']})
         candidates=await self.db.all("""SELECT t.id,t.kind,d.request_json,d.allow_low_power,
+             (SELECT position FROM gbr_cloud_job_slots WHERE queue='processing' AND job=t.id) shuffled,
              (SELECT r.worker_id FROM gbr_cloud_worker_runs r WHERE r.task_id=t.id AND r.status='interrupted' ORDER BY r.started_at DESC LIMIT 1) interrupted_worker,
              coalesce((julianday(t.created_at)-2440587.5)*86400,?) queued_at FROM processing_tasks t
              JOIN gbr_cloud_dispatch d ON d.task_id=t.id
@@ -476,10 +477,13 @@ class CloudStudio:
              AND json_extract(d.request_json,'$.capability') IN ("""+','.join('?' for _ in supported)+""")
              AND json_extract(d.request_json,'$.memory_bytes')<=? AND json_extract(d.request_json,'$.scratch_bytes')<=?
              AND (json_extract(d.request_json,'$.target_device_id') IS NULL OR json_extract(d.request_json,'$.target_device_id') IN (SELECT value FROM json_each(?)))
-             ORDER BY coalesce(json_extract(d.request_json,'$.priority'),0) DESC,t.rowid LIMIT 200""",
+             ORDER BY coalesce(json_extract(d.request_json,'$.priority'),0) DESC,coalesce((SELECT position FROM gbr_cloud_job_slots WHERE queue='processing' AND job=t.id),t.rowid) LIMIT 200""",
              (stamp,*supported,max(w.get('memory_available_bytes',2**50) for w in available),
               max(w.get('scratch_available_bytes',2**50) for w in available),canonical([w['id'] for w in available])))
         for row in candidates:row['requirements']=json.loads(row['request_json'])
+        shuffled={row['requirements'].get('priority',0) for row in candidates if row.get('shuffled')}
+        for rank,row in enumerate(candidates):
+            if row['requirements'].get('priority',0) in shuffled:row['queue_rank']=rank
         assignment=assign_requests(available,candidates,stamp).get(device_id)
         if not assignment:return {'task':None}
         row,advice=assignment
@@ -520,7 +524,7 @@ class CloudStudio:
             d.pickup,d.worker_id,d.allow_low_power,d.request_json FROM gbr_cloud_dispatch d
             JOIN processing_tasks t ON t.id=d.task_id JOIN generations g ON g.id=t.generation_id
             JOIN songs s ON s.id=g.song_id WHERE t.status IN ('waiting','queued','running')
-            ORDER BY t.status<>'running',coalesce(json_extract(d.request_json,'$.priority'),0) DESC,t.rowid''')
+            ORDER BY t.status<>'running',coalesce(json_extract(d.request_json,'$.priority'),0) DESC,coalesce((SELECT position FROM gbr_cloud_job_slots WHERE queue='processing' AND job=t.id),t.rowid)''')
         history=await self.db.all("""SELECT worker_id,kind,count(*) samples,
             avg((finished_at-started_at)/json_extract(requirements_json,'$.duration')) factor
             FROM gbr_cloud_worker_runs WHERE status='done' AND finished_at>started_at
@@ -558,6 +562,42 @@ class CloudStudio:
         from .hosted_generation import queue_rows,recent_queue_outcomes,RECENT_GENERATION_OUTCOMES
         return {'workers':devices,'jobs':[*rows,*await queue_rows(self,devices)],
                 'history':await recent_queue_outcomes(self),'history_limit':RECENT_GENERATION_OUTCOMES}
+
+    async def reorder(self,body):
+        ids=body.get('ids') if isinstance(body,dict) else None
+        if not isinstance(ids,list) or any(not isinstance(i,str) or not i for i in ids):
+            raise ValueError('Choose queued jobs')
+        keys=canonical(list(dict.fromkeys(ids)))
+        stamp=time.time()
+        eligible="run_id IN (SELECT id FROM generation_runs WHERE status IN ('queued','running')) AND (lease_until IS NULL OR lease_until<=?)"
+        waiting="task_id IN (SELECT id FROM processing_tasks WHERE status='waiting') AND worker_id IS NULL"
+        if body.get('action')=='priority' and ids:
+            priority=job_priority(body.get('priority'))
+            await self.db.batch([
+                (f"UPDATE gbr_cloud_generation_queue SET priority=? WHERE {eligible} AND run_id IN (SELECT value FROM json_each(?))",(priority,stamp,keys)),
+                (f"UPDATE gbr_cloud_dispatch SET request_json=json_set(request_json,'$.priority',?) WHERE {waiting} AND task_id IN (SELECT value FROM json_each(?))",(priority,keys))])
+        elif body.get('action')=='shuffle' and (len(set(ids))>=2 or (not ids and body.get('all') is True)):
+            # Cycle the existing slots in a random order. Even two jobs always swap.
+            # Immutable batch ordinals, worker targets and attempt history stay intact.
+            def shuffle(queue,source,args):
+                return (f"""WITH pool AS MATERIALIZED (
+                    SELECT id,priority,coalesce(s.position,base) pos,coalesce(s.subposition,seq) sub
+                    FROM ({source}) a LEFT JOIN gbr_cloud_job_slots s ON s.queue='{queue}' AND s.job=a.id
+                    WHERE ? OR id IN (SELECT value FROM json_each(?))
+                ), shuffled AS MATERIALIZED (
+                    SELECT id,coalesce(lag(pos) OVER w,last_value(pos) OVER w) x,
+                        coalesce(lag(sub) OVER w,last_value(sub) OVER w) y,count(*) OVER w n
+                    FROM pool WINDOW w AS (PARTITION BY priority ORDER BY random()
+                        ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+                ) INSERT OR REPLACE INTO gbr_cloud_job_slots SELECT '{queue}',id,x,y FROM shuffled WHERE n>1""",
+                    (*args,int(not ids),keys))
+            await self.db.batch([
+                shuffle('music',f"""SELECT q.run_id id,q.priority,b.created base,q.ordinal seq FROM gbr_cloud_generation_queue q
+                    JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id WHERE {eligible}""",(stamp,)),
+                shuffle('processing',f"""SELECT d.task_id id,coalesce(json_extract(d.request_json,'$.priority'),0) priority,
+                    t.rowid base,0 seq FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id WHERE {waiting}""",())])
+        else:raise ValueError('Select two jobs to shuffle or at least one to set priority')
+        return {'ok':True}
 
     async def schedule(self,identifier,body):
         if not isinstance(body,dict) or not body or set(body)-{'worker_id','priority','allow_low_power'}:

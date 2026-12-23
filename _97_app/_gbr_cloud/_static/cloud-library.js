@@ -71,7 +71,17 @@ export function initLibrary({send,toast,openPreparation,remix}){
   ],leafClass:'library-grid',empty:'No recordings match these filters.',leaf:r=>{
     const card=el('article','library-take');card.dataset.id=r.generation_id;card.classList.toggle('current',playing===r);
     const top=el('div','library-take-top'),check=el('input');check.type='checkbox';check.checked=selection.has(r.generation_id);check.setAttribute('aria-label','Select '+r.title+' '+dateTime(r.created_at));check.onchange=()=>{check.checked?selection.add(r.generation_id):selection.delete(r.generation_id);buttons();};
-    const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{try{Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked}));await load();}catch(e){toast(e.message);}};
+    const play=el('button','library-play',playing===r&&!audio.paused?'Pause':'Play');play.onclick=()=>void playTrack(r);const bookmark=el('button','library-bookmark',r.bookmarked?'★':'☆');bookmark.setAttribute('aria-label','Bookmark '+r.title);bookmark.setAttribute('aria-pressed',String(!!r.bookmarked));bookmark.onclick=async()=>{
+     bookmark.disabled=true;
+     try{
+      Object.assign(r,await send(path(r)+'/queue',{field:'bookmarked',enabled:!r.bookmarked,include_reviewers:true}));
+      bookmark.textContent=r.bookmarked?'★':'☆';
+      bookmark.setAttribute('aria-pressed',String(r.bookmarked));
+      bookmark.title=!r.bookmarked&&r.bookmark_reviewers?.length?'Bookmarked by another reviewer':'';
+      if(!bookmark.isConnected||q('libBookmarks').value!=='any')paint();
+      else if(!panel.hidden)void showDetails(r,panel);
+     }catch(e){toast(e.message);}finally{bookmark.disabled=false;}
+    };
     const title=el('div','library-take-title');title.append(el('strong','',r.style||'Caption not recorded'),el('small','',[dateTime(r.created_at),time(r.duration),r.compressed_archive?'Opus archive':r.source_availability==='offline'?'Source offline':''].filter(Boolean).join(' · ')));
     const uid=el('button','library-generation-id',r.generation_id);uid.type='button';uid.title='Copy generation ID: '+r.generation_id;uid.setAttribute('aria-label',uid.title);uid.onclick=async()=>{try{await navigator.clipboard.writeText(r.generation_id);toast('Generation ID copied');}catch{const range=document.createRange();range.selectNodeContents(uid);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);}};title.append(uid);
     const download=el('button','','Download');download.onclick=()=>showDownloads(r.generation_id);top.append(check,play,title,bookmark,download);card.append(top);

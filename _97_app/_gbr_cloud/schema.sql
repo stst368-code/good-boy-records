@@ -334,3 +334,8 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_audio_analysis_jobs (
  worker_id TEXT, lease TEXT, lease_until REAL, retry_at REAL NOT NULL DEFAULT 0, error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cloud_signal_jobs_queue ON gbr_cloud_audio_analysis_jobs(state,retry_at);
+
+CREATE TABLE IF NOT EXISTS gbr_cloud_job_slots (
+ queue TEXT NOT NULL, job TEXT NOT NULL, position REAL NOT NULL, subposition INTEGER NOT NULL,
+ PRIMARY KEY(queue,job)
+);

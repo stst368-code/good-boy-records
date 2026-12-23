@@ -414,6 +414,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     @app.post('/api/cloud/tasks/{identifier}/{action}')
     async def task_update(identifier:str,action:str,request:Request):
         s=studio(request);value=await body(request)
+        if identifier=='bulk' and action=='reorder':
+            if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+            return await s.reorder(value)
         if action=='schedule':
             if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
             return await s.schedule(identifier,value)

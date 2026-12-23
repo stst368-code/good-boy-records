@@ -102,6 +102,7 @@ def assign_requests(devices,rows,stamp):
     def priority(row):
         required=row['requirements']
         # Long-waiting requests regain FIFO order even during a steady run of heavy jobs.
+        if 'queue_rank' in row:return (-required.get('priority',0),row['queue_rank'])
         aged=stamp-row['queued_at']>=120
         work=required.get('work_units') or required.get('duration') or 0
         return (-required.get('priority',0),not aged,0 if aged else -int(required['capability']=='video_generate'),0 if aged else -work,row['queued_at'])

@@ -179,7 +179,8 @@ function workerTab(id){
  if(id==='cloudWorkerSetup')devices().catch(error=>toast(error.message));
 }
 workerTabs.forEach(tab=>{tab.onclick=()=>workerTab(tab.getAttribute('aria-controls'));});
-const cloudWorkers=initWorkerWorkspace({overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
+const cloudWorkers=initWorkerWorkspace({
+ reorder:changes=>send('/cloud/tasks/bulk/reorder',changes),overview:q('cloudWorkerOverview'),jobsPanel:q('cloudWorkerJobs'),toast,
  showJobs:()=>showScheduler('active'),
  async load(automatic){
   if(!q('cloudLegacyWorkers').checked)return loadWorkerSources({cloud:cloudWorkerQueue(send)});

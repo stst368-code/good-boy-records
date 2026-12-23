@@ -280,7 +280,9 @@ async def queue_rows(studio,devices):
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id
         WHERE r.status IN ('queued','running')
-        ORDER BY status<>'running',q.priority DESC,b.created,q.ordinal""",(stamp,stamp))
+        ORDER BY status<>'running',q.priority DESC,
+              coalesce((SELECT position FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),b.created),
+              coalesce((SELECT subposition FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),q.ordinal)""",(stamp,stamp))
     # Estimate against finished takes on this specific worker and workflow,
     # scaled by matching requested audio duration and sampling steps.
     timings=await studio.db.all("""SELECT q.worker_id,r.template_sha256,
@@ -416,7 +418,9 @@ async def claim(studio,device,value):
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue held JOIN generation_runs rr ON rr.id=held.run_id
                                WHERE held.worker_id=? AND held.lease_until>? AND rr.status='running')
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?)
-              ORDER BY q.priority DESC,b.created,q.ordinal LIMIT 1)""",
+              ORDER BY q.priority DESC,
+              coalesce((SELECT position FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),b.created),
+              coalesce((SELECT subposition FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),q.ordinal) LIMIT 1)""",
          (device,attempt,device,device,token,stamp+LEASE_SECONDS,stamp,reported,device,device,device,device,stamp-30,device,stamp,device,stamp)),
         ("""UPDATE generation_attempts SET status='interrupted',completed_at=?,error='Worker lease expired'
             WHERE status='running' AND run_id=(SELECT run_id FROM gbr_cloud_generation_queue WHERE lease=?)

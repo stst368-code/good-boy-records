@@ -376,6 +376,9 @@ def router(studio,body,media):
         await s.db.batch([(f"""INSERT INTO gbr_cloud_review_queue(generation_id,username,{field})
             VALUES(?,?,?) ON CONFLICT(generation_id,username) DO UPDATE SET {field}=excluded.{field}""",
             (gid,profile['username'],int(enabled))),*extra])
+        if field=='bookmarked' and value.get('include_reviewers') is True:
+            names=await s.db.all('SELECT display_name FROM gbr_catalogue_bookmarks WHERE generation_id=?',(gid,))
+            return {field:enabled,'bookmark_reviewers':[r['display_name'] for r in names]}
         return {field:enabled}
 
     async def library_state(s,gid,name):

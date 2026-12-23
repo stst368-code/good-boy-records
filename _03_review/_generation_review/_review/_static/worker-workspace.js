@@ -35,7 +35,7 @@ export async function loadWorkerSources(requests){
  return {sources,notes,failed};
 }
 
-export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,editWorker,toast,policy,agentConfig,cancel,liveOnly=false,autoRefresh}){
+export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,editWorker,toast,policy,agentConfig,cancel,reorder,liveOnly=false,autoRefresh}){
  const matrix=element('div');matrix.className='worker-workspace-scroll';matrix.tabIndex=0;
  const summary=element('p');summary.className='subtle';summary.setAttribute('role','status');
  const alerts=element('p');alerts.className='worker-workspace-alert';alerts.setAttribute('role','status');
@@ -197,6 +197,28 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const stopSelected=button('Cancel selected',()=>stopJobs(jobs.filter(j=>selected.has(j.key)&&canCancel(j))));
  const stopAll=button('Cancel all',()=>stopJobs(jobs.filter(canCancel),true));
  if(cancel)toolbar.append(selectionStatus,stopSelected,stopAll);
+ const bulkPriority=element('select');
+ bulkPriority.setAttribute('aria-label','Selected jobs priority');
+ bulkPriority.append(...priorities.map(([value,label])=>new Option(label,value)));
+ bulkPriority.value='0';
+ const shuffle=button('Shuffle jobs',()=>bulk('shuffle'));
+ const applyPriority=button('Apply priority',()=>bulk('priority'));
+ if(reorder)toolbar.append(shuffle,bulkPriority,applyPriority);
+ const queued=()=>jobs.filter(j=>j.source==='cloud'&&j.editable&&waiting(j.status)&&(!selected.size||selected.has(j.key)));
+ const group=j=>[j.kind==='generation'?'music':'processing',j.priority??0].join(':');
+ async function bulk(action){
+  const items=queued(),all=action==='shuffle'&&!selected.size;
+  if(saving||!items.length||(!all&&!selected.size))return;
+  if(all&&!confirm('Shuffle all waiting Studio jobs across all filters within each queue and priority?'))return;
+  saving=true;paintJobs();
+  try{
+   await reorder({action,all,ids:all?[]:items.map(j=>j.id),priority:Number(bulkPriority.value)});
+   if(inFlight)await inFlight;
+   await refresh();
+   report(action==='shuffle'?'Queue shuffled within each priority.':'Priority applied to selected waiting jobs.');
+  }catch(e){report(e.message);toast?.(e.message);}
+  finally{saving=false;paintJobs();}
+ }
  async function stopJobs(items,all=false){
   if(saving||!items.length||!confirm('Cancel '+items.length+(all?' jobs across all filters':' selected jobs')+'? Running work may be lost.'))return;
   saving=true;paintJobs();report('Cancelling '+items.length+' jobs…');
@@ -223,6 +245,13 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    const tag=button(worker.name,()=>choose(chosen===worker.key?'':worker.key));tag.dataset.workerKey=worker.key;
    tag.title='Drop an eligible queued job here';attachDrop(tag,worker);return tag;
   }));
+  if(reorder){
+   const items=queued();
+   for(const control of [shuffle,bulkPriority,applyPriority])control.hidden=stateFilter.value==='history';
+   shuffle.disabled=saving||new Set(items.map(group)).size===items.length;
+   shuffle.title=selected.size?'Shuffle selected waiting jobs within their priority':'Shuffle all waiting Studio jobs';
+   applyPriority.disabled=bulkPriority.disabled=saving||!selected.size||!items.length;
+  }
   const eligible=visible.filter(canCancel);
   if(cancel){
    const total=jobs.filter(j=>canCancel(j)&&selected.has(j.key)).length;
