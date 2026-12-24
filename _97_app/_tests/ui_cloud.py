@@ -140,6 +140,11 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert page.locator('#songTimeline').is_visible()
                 assert page.locator('#songLyricPreview').is_visible()
                 assert page.locator('#prepPairWorker').is_hidden()
+                # Preparation opens its recording browser by default. Close
+                # it before interacting with the timeline underneath it.
+                if page.locator('#prepTrackSidebar').is_visible():
+                    page.locator('#prepPickerClose').click()
+                assert page.locator('#prepTrackSidebar').is_hidden()
                 page.locator('#workbenchTab-lyrics').click()
                 assert page.locator('.song-lyric-rail,#songRangeStart,#songBack,#songLoop').count()==0
                 if mobile:
@@ -232,10 +237,14 @@ AudioContext.prototype.createBufferSource=function(...args){
                     'scratch_available_bytes':32*2**30,'audio_realtime_factor':2})
                 page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
                 page.locator('tr').filter(has_text='Dorne').get_by_role('cell',name='Audio render supported').wait_for()
-                page.get_by_role('tab',name='Jobs',exact=True).click()
+                if not page.locator('#schedulerButton').is_visible():
+                    page.locator('#cloudNavToggle').click()
+                page.locator('#schedulerButton').click()
                 job=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Mix master')
-                job.get_by_label('Priority',exact=False).select_option('2')
-                page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
+                job.get_by_role('checkbox',name='Select Example').check()
+                page.get_by_label('Selected jobs priority').select_option('2')
+                page.get_by_role('button',name='Apply priority',exact=True).click()
+                page.locator('#cloudWorkerJobs').get_by_text('Priority applied to selected waiting jobs.',exact=True).wait_for()
                 if mobile:job.get_by_label('Assign',exact=False).select_option(second)
                 else:job.get_by_role('rowheader').drag_to(page.locator('.worker-drop-targets').get_by_role('button',name='Dorne',exact=True))
                 page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
@@ -252,6 +261,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.reload()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 assert page.locator('#songTimeline').is_visible()
+                if page.locator('#prepTrackSidebar').is_visible():
+                    page.locator('#prepPickerClose').click()
                 page.locator('#workbenchTab-lyrics').click()
                 page.locator('#songFit').click();scrub_waveform(page,mobile)
                 ui.retime(page,0,start=.2,project_data=saved['project'])
@@ -402,8 +413,9 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#hostedQueueStatus')).to_have_text('1 / 1 takes queued.')
                 guest.close()
                 page.bring_to_front()
-                page.locator('#workersButton').click()
-                page.get_by_role('tab',name='Jobs',exact=True).click()
+                if not page.locator('#schedulerButton').is_visible():
+                    page.locator('#cloudNavToggle').click()
+                page.locator('#schedulerButton').click()
                 hosted=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Hosted browser fixture')
                 expect(hosted).to_contain_text('waiting')
                 job=transport.request('/api/cloud-generation/claim',{'gpu':'NVIDIA A40','parameter_schema':2,

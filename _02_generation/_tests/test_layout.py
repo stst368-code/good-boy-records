@@ -266,4 +266,9 @@ class DirectoryLayoutTests(unittest.TestCase):
             dirs[:] = [name for name in dirs if name not in skip]
             for name in dirs:
                 self.assertEqual(name, name.lower(), str(Path(parent) / name))
-                self.assertTrue(name.startswith('_'), str(Path(parent) / name))
+                # This directory is part of the deployed RunPod image's
+                # entrypoint path. Keep its existing name for pod templates.
+                path = Path(parent) / name
+                if path == ROOT / '_99_tools/_workers_comfyui/runpod-studio':
+                    continue
+                self.assertTrue(name.startswith('_'), str(path))
