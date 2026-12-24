@@ -120,7 +120,11 @@ def match_words(expected, recognised, duration=None):
             pairs=list(ordered_matches(a,b,bounds));counts_a=Counter(a);counts_b=Counter(b)
             credible=set();run=[]
             for pair in pairs:
-                if run and pair!=(run[-1][0]+1,run[-1][1]+1):
+                # A sung repeat/ad-lib can sit between two correct source words.
+                # Keep a phrase anchor when its recognised tokens are close in time,
+                # even if up to two extra tokens intervene.
+                if run and (pair[0]!=run[-1][0]+1 or not 1<=pair[1]-run[-1][1]<=3
+                            or found[pair[1]][1]['start']-found[run[-1][1]][1]['end']>2):
                     if len(run)>=3:credible.update(run)
                     run=[]
                 run.append(pair)

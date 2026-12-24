@@ -110,3 +110,6 @@
 .cd-import-issue input,.cd-import-issue select{max-width:100%;box-sizing:border-box}
 .cd-import-issues{max-height:44dvh;overflow:auto}
 @media(max-width:720px){.cd-import-dialog .cd-import-columns{grid-template-columns:1fr}.cd-import-highlight,.cd-import-issues{max-height:38dvh}}
+.cd-import-dialog .cd-import-highlight{max-height:none;overflow:visible}.cd-import-highlight mark[role=button]{cursor:pointer;outline-offset:3px}.cd-import-pop{position:fixed;z-index:10;width:min(360px,calc(100vw - 40px));max-height:50dvh;overflow:auto;background:#19252e;border:1px solid #758998;border-radius:6px;padding:12px;box-shadow:0 8px 24px #0008;white-space:normal;display:grid;gap:8px}.cd-import-pop[hidden]{display:none}.cd-import-choice{display:flex;align-items:center;justify-content:space-between;gap:8px}.cd-import-pop label{display:grid;gap:4px;margin:6px 0}.cd-import-pop input,.cd-import-pop select{width:100%;box-sizing:border-box}
+
+.cd-import-dialog [hidden]{display:none!important}

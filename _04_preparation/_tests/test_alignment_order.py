@@ -245,3 +245,26 @@ def test_automatic_vowel_parts_follow_character_timing_and_preserve_manual_split
     assert measured_parts({**word,'edited':True},chars)==measured
     assert merge_parts({**word,'edited':True},{'parts':measured})['parts']==measured
     assert measured_parts(word,chars[:-1]) is None
+
+
+def test_adlib_between_phrase_words_preserves_phrase_anchor_and_evidence():
+    words=lyric_words('we go now')
+    found=[{'word':word,'start':at,'end':at+.2,'score':.95} for word,at in [('we',1),('yeah',1.3),('go',1.6),('now',2)]]
+    result,extra=worker('alignment').match_words(words,found,5)
+    assert all(w['alignment_anchor'] for w in result)
+    assert [w['word'] for w in extra]==['yeah']
+    assert [w['text'] for w in result]==['we','go','now']
+
+
+def test_vocal_gap_bounds_refinement_without_losing_words():
+    import numpy as np
+    module=worker('alignment_refinement')
+    words=lyric_words('alpha beta\ngamma delta')
+    for word,start in zip(words,[.2,.6,1.8,2.2]):
+        word.update(start=start,end=start+.25,estimated=False)
+    speech=np.ones(3*16000,dtype=np.float32);speech[16000:24000]=0
+    gaps=module.vocal_gaps(speech,3)
+    assert len(gaps)==1 and gaps[0][0]==1
+    windows=module.refinement_windows(words,3,gaps=gaps)
+    assert [w['indexes'] for w in windows]==[[0,1],[2,3]]
+    assert windows[0]['end']<=windows[1]['start']

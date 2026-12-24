@@ -74,7 +74,7 @@ class CloudStudio:
         from _gbr_alignment import alignment_result
         current=await self.project(gid)
         rows=await self.db.all("SELECT id FROM processing_tasks WHERE generation_id=? AND kind='lyric_alignment' AND status='done' AND input_sha256=? AND COALESCE(json_extract(recipe_json,'$.stems_only'),0)=0 ORDER BY rowid DESC LIMIT 25",(gid,current['source_sha256']))
-        for row in rows:
+        for row_index,row in enumerate(rows):
             if identifier and row['id']!=identifier:continue
             task=await self.task(row['id'])
             if task['recipe'].get('stems_only'):continue
@@ -84,6 +84,18 @@ class CloudStudio:
             if data.get('source_sha256')!=current['source_sha256']:continue
             expected=task['recipe'].get('song_project',{}).get('words') or task['recipe'].get('words') or current['project']['words']
             data=alignment_result(data,expected,current['source_duration'])
+            # Refinement runs only forced alignment, not transcription. Preserve
+            # the original recognition evidence with explicit provenance.
+            if not data.get('recognition'):
+                for earlier in rows[row_index+1:]:
+                    old_task=await self.task(earlier['id'])
+                    if old_task['recipe'].get('language')!=task['recipe'].get('language'):continue
+                    try:old=await self.sidecar(earlier['id'],'lyric_alignment')
+                    except KeyError:continue
+                    if old.get('source_sha256')!=current['source_sha256'] or not old.get('recognition'):continue
+                    data={**data,'recognition':old['recognition'],'unmatched_recognition':old.get('unmatched_recognition',[]),
+                          'recognition_source_task_id':earlier['id']}
+                    break
             return {**data,'duration':current['source_duration'],'lyric_task_id':row['id'],'lyrics_sha256':current['lyrics_sha256'],
                 'alignment_warnings':data.get('refinement',{}).get('warnings',[])}
         raise ValueError('No completed alignment is available for this audio and language. Check Activity.')
@@ -392,7 +404,7 @@ class CloudStudio:
             row['busy']=bool(row.get('busy') and row['processing_online'] or row['generation_busy'] or (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status')=='busy'))
             capabilities=row.setdefault('capabilities',[])
             if row['music_workflow'] and stamp-(row['generation_seen'] or 0)<60 and not (row['inventory_age'] is not None and row['inventory_age']<90 and row['inventory'].get('status') in ('unavailable','incompatible','unchecked')):
-                capabilities.append('music_generation')
+                capabilities.extend(('music_generation','test_bench'))
             if row['source_seen']:capabilities.append('recording_source')
             row['generation_online']=stamp-(row['generation_seen'] or 0)<60
             if not row['generation_online']:row['generation_gpu']=None
@@ -412,7 +424,7 @@ class CloudStudio:
         if set(body)!={'enabled','capabilities'} or type(body['enabled']) is not bool:
             raise ValueError('Choose enabled status and allowed capabilities')
         caps=body['capabilities']
-        supported={'music_generation','audio_render','lyric_alignment','video_render','video_generate','image_generate','recording_source'}
+        supported={'music_generation','test_bench','audio_render','lyric_alignment','video_render','video_generate','image_generate','recording_source'}
         if caps is not None and (not isinstance(caps,list) or any(not isinstance(c,str) or c not in supported for c in caps)):
             raise ValueError('Invalid allowed capabilities')
         if not await self.one('SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0',(identifier,)):

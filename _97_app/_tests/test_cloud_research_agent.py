@@ -180,3 +180,20 @@ def test_pending_publish_flag_promoted_only_after_complete_review(cloud):
         assert reviewed.is_success,reviewed.text
         assert reviewed.json()['publication_status']=='selected'
         assert run(core.one("SELECT 1 FROM gbr_cloud_pending_publish WHERE generation_id='generation'")) is None
+
+
+def test_research_changes_only_projects_changed_pcm(cloud):
+    core,_=cloud
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        assert owner.get('/api/research/changes').status_code==401
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        initial=owner.get('/api/research').json()
+        checkpoint=initial['change_version']
+        assert owner.get('/api/research/changes',params={'after':checkpoint}).json()['ids']==[]
+        run(core.db.batch([("UPDATE publishing_selection SET status='published' WHERE generation_id='generation'",())]))
+        change=owner.get('/api/research/changes',params={'after':checkpoint}).json()
+        assert change['ids']==['audio'] and change['version']>checkpoint
+        assert change['generations'][0]['published']
+        assert owner.get('/api/research/changes',params={'after':change['version']}).json()['ids']==[]
+        assert len(run(core.db.all('SELECT * FROM gbr_research_changes WHERE audio_id=?',('audio',))))==1

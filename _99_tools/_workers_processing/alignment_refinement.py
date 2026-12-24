@@ -45,7 +45,28 @@ def estimated_positions(words,duration,reset_between_anchors=False):
     return position_missing(clean,duration)
 
 
-def refinement_windows(words,duration,default='en',only_missing=False,window_seconds=24):
+def vocal_gaps(speech,duration):
+    """Conservative vocal-energy gaps; these are not inferred song sections."""
+    if speech is None:return []
+    import numpy as np
+    samples=np.asarray(speech).reshape(-1)
+    frame=640  # WhisperX loads mono audio at 16 kHz (40 ms).
+    count=len(samples)//frame
+    if not count:return []
+    rms=np.sqrt(np.mean(samples[:count*frame].reshape(count,frame)**2,axis=1))
+    reference=float(np.percentile(rms,90))
+    if not math.isfinite(reference) or reference<1e-6:return []
+    quiet=rms<reference*.08
+    gaps=[];start=None
+    for index,flag in enumerate([*quiet,False]):
+        if flag and start is None:start=index
+        if not flag and start is not None:
+            if index-start>=7:gaps.append((start*.04,min(duration,index*.04)))
+            start=None
+    return gaps
+
+
+def refinement_windows(words,duration,default='en',only_missing=False,window_seconds=24,gaps=()):
     placed=estimated_positions(words,duration,reset_between_anchors=False);groups=[]
     def anchor(word):
         return word.get('confirmed') or (only_missing and not word.get('estimated') and word.get('start') is not None
@@ -63,7 +84,13 @@ def refinement_windows(words,duration,default='en',only_missing=False,window_sec
                 first=placed[current[0]]
                 # Align several supplied lines together rather than independent,
                 # overlapping searches for common words from each individual line.
-                if language!=(first.get('language') or default).split('-')[0] or len(current)>=24 or word['end']-first['start']>limit:
+                previous=placed[current[-1]]
+                # A real vocal pause between adjacent anchored words is a better
+                # boundary than a fixed word count. Don't trust interpolated times.
+                acoustic_boundary=(len(current)>=2 and not previous.get('estimated') and not word.get('estimated')
+                    and previous.get('start') is not None and word.get('start') is not None
+                    and any(previous['end']-.12<=a and b<=word['start']+.12 for a,b in gaps))
+                if acoustic_boundary or language!=(first.get('language') or default).split('-')[0] or len(current)>=24 or word['end']-first['start']>limit:
                     groups.append(current);current=[]
             current.append(index)
         if current:groups.append(current)
@@ -81,7 +108,7 @@ def refinement_windows(words,duration,default='en',only_missing=False,window_sec
 
 
 def refine(words,speech,duration,whisperx,torch,device,notify,default='en',only_missing=False,window_seconds=24):
-    result=deepcopy(words);windows=refinement_windows(words,duration,default,only_missing,window_seconds);warnings=[];improved=0
+    result=deepcopy(words);windows=refinement_windows(words,duration,default,only_missing,window_seconds,vocal_gaps(speech,duration));warnings=[];improved=0
     languages=list(dict.fromkeys(window['language'] for window in windows))
     for language in languages:
         notify('refinement_model','Loading '+language+' alignment model',language=language)

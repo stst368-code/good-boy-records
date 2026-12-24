@@ -73,9 +73,21 @@ def folder(state):
     for identifier,row in rows.items():
         if row['template_source']=='minimax' and not row.get('version'):
             stem=re.sub(r'_[0-9]+$','',identifier)
-            label=stem.replace('-',' ').replace('_',' ').title()
+            # The reference stylesheet is more informative than slug words:
+            # preserve genre spelling (R&B, C-Pop, etc.) and identify variants by
+            # their actual tempo, rather than an otherwise meaningless number.
+            parts=[]
+            for field in ('style_primary','style_secondary','style_tertiary'):
+                part=' '.join((row.get(field) or '').split())
+                if part and not any(part.casefold()==p.casefold() for p in parts):parts.append(part)
+            label=' '.join(parts) or stem.replace('-',' ').replace('_',' ').title()
             number=re.search(r'_([0-9]+)$',identifier)
-            row['version']=label+(f' {int(number[1])}' if number and official_stems[stem]>1 else '')
+            if number and official_stems[stem]>1:
+                label+=f' {int(number[1])}'
+                tempo=' '.join((row.get('tempo') or '').split())
+                if tempo:label+=' · '+tempo
+            row['version']=label
+            row['style_primary']=row['style_primary'].strip()
     for identifier,identity in state.get('identities',{}).items():
         if identifier in rows:rows[identifier].update(cluster=identity['root'],style_primary=identity['style'],version=identity['version'])
     stream=io.StringIO(newline='');writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')

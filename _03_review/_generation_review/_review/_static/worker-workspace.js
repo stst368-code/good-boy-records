@@ -1,7 +1,7 @@
 import './generation-labels.js';
 const names=globalThis.GBRGenerationLabels;
 const capabilityColumns = [
- ['music_generation', 'Music'], ['audio_render', 'Audio render'], ['lyric_alignment', 'Align / stems'],
+ ['music_generation', 'Studio music'], ['test_bench','Test Bench'], ['audio_render', 'Audio render'], ['lyric_alignment', 'Align / stems'],
  ['image_generate','Image generation'], ['video_render', 'Video render'], ['video_generate', 'Video generation'], ['recording_source', 'Recordings'],
 ];
 const priorities = [[2,'Urgent'],[1,'High'],[0,'Normal'],[-1,'Low']];
@@ -121,7 +121,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     if(info.endpoint)inventory.append(element('small','Endpoint '+info.endpoint));
     if(info.version)inventory.append(element('small','Version '+info.version));
     if(info.reason)inventory.append(element('small',info.reason));
-    inventory.append(element('small','Music dispatch: '+(generation&&worker.capabilities.includes('music_generation')?'registered and live':'not currently eligible')+(age!=null?' · inventory '+age+'s ago':'')));
+    inventory.append(element('small','Music dispatch: '+(generation&&(worker.capabilities.includes('music_generation')||worker.capabilities.includes('test_bench'))?'registered and live':'not currently eligible')+(age!=null?' · inventory '+age+'s ago':'')));
     for(const [label,models] of Object.entries(info.models||{})){
      inventory.append(element('small',label+': '+(models.length?models.map(names.checkpoint).join(', '):'none reported')));
     }
@@ -130,9 +130,17 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
     if(worker.tools&&Object.keys(worker.tools).length)inventory.append(element('small','Processing tools: '+Object.entries(worker.tools).map(([label,available])=>label+' '+(available?'✓':'—')).join(' · ')+(worker.processing_online?'':' (last report)')));
     if(!info.status&&!worker.tools)inventory.append(element('small','Update this worker to report detected software and models.'));
    }else inventory.textContent=worker.backend||'Not reported';
+   const editablePolicy=!worker.stale&&policy&&worker.source==='cloud';
+   const supported=worker.reported_capabilities||worker.capabilities,checks=[];
    for(const [id,label] of capabilityColumns){
     const cell=row.insertCell(),can=worker.capabilities.includes(id);
-    cell.textContent=can?'✓':'—';cell.setAttribute('aria-label',can?`${label} supported`:`${label} unavailable`);
+    if(editablePolicy&&(supported.includes(id)||worker.allowed_capabilities?.includes(id))){
+     const input=element('input');input.type='checkbox';input.value=id;
+     input.checked=worker.allowed_capabilities==null||worker.allowed_capabilities.includes(id);
+     input.setAttribute('aria-label',worker.name+' · '+label);
+     input.title=supported.includes(id)?'Allow '+label:'Last selected; capability not detected now';
+     cell.append(input);checks.push(input);
+    }else{cell.textContent=can?'✓':'—';cell.setAttribute('aria-label',can?`${label} supported`:`${label} unavailable`);}
    }
    row.insertCell().textContent=worker.active;
    row.insertCell().textContent=worker.queued;
@@ -140,21 +148,21 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
    actions.append(button('Jobs',()=>choose(worker.key)));
    if(!worker.stale&&editWorker&&worker.source==='generation')actions.append(button('Edit',()=>editWorker(worker.id)));
    if(!worker.stale&&agentConfig&&worker.source==='cloud'&&!worker.dedicated_runpod)actions.append(button('Configure ComfyUI & tasks',()=>configure(worker)));
-   if(!worker.stale&&policy&&worker.source==='cloud'){
+   if(editablePolicy){
     const enabled=element('input');enabled.type='checkbox';enabled.checked=worker.enabled!==false;
     enabled.setAttribute('aria-label','Enable '+worker.name);
     const label=element('label');label.append(enabled,' Enabled');actions.append(label);
-    const dedication=element('select');dedication.setAttribute('aria-label','Dedicate '+worker.name);
-    dedication.append(new Option('All supported tasks',''));
-    for(const [cap,label] of capabilityColumns)if((worker.reported_capabilities||worker.capabilities).includes(cap)&&cap!=='recording_source')
-      dedication.append(new Option(label+' only',cap));
-    dedication.value=worker.allowed_capabilities?.length===1?worker.allowed_capabilities[0]:'';
     async function savePolicy(){
-     saving=true;enabled.disabled=dedication.disabled=true;
-     try{await policy(worker,{enabled:enabled.checked,capabilities:dedication.value?[dedication.value]:null});await refresh();}
+     saving=true;enabled.disabled=true;checks.forEach(c=>c.disabled=true);
+     try{await policy(worker,{enabled:enabled.checked,capabilities:checks.filter(c=>c.checked).map(c=>c.value)});await refresh();}
      catch(error){toast?.(error.message);paintWorkers();}finally{saving=false;}
     }
-    enabled.onchange=dedication.onchange=savePolicy;actions.append(dedication);
+    enabled.onchange=async()=>{
+      saving=true;enabled.disabled=true;checks.forEach(c=>c.disabled=true);
+      try{await policy(worker,{enabled:enabled.checked,capabilities:worker.allowed_capabilities??null});await refresh();}
+      catch(error){toast?.(error.message);paintWorkers();}finally{saving=false;}
+    };
+    checks.forEach(c=>c.onchange=savePolicy);
    }
    attachDrop(row,worker);
   }

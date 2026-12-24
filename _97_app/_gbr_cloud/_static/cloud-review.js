@@ -79,7 +79,7 @@ export function initCloudReview({send,api}){
   q('jumpQueue').setAttribute('aria-expanded',String(expanded));
  }
  q('jumpQueue').onclick=()=>expandQueue(q('jumpQueue').getAttribute('aria-expanded')!=='true');
- let profile,takes=[],selected=null,next=null,sequence=0,waveRequest=0,pending=false,scores={},lastSaved=null,ratingIndex=0;
+ let profile,takes=[],selected=null,next=null,queueLoading=null,trackCounts=new Map(),sequence=0,waveRequest=0,pending=false,scores={},lastSaved=null,ratingIndex=0;
  const ratings=mountReviewRatings(q('ratings'),(key,score)=>{
   if(!selected||pending||!can('review'))return;
   scores[key]=score;const missing=SCORES.findIndex(([id])=>scores[id]===undefined);
@@ -140,7 +140,7 @@ export function initCloudReview({send,api}){
    row.append(play,detail);return row;
   }});
   paintQueuePlayback();
-  q('moreQueue').hidden=true;
+  q('moreQueue').hidden=next===null;
   q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
  }
  function actions(){
@@ -208,6 +208,7 @@ export function initCloudReview({send,api}){
   if(ticket!==sequence)return;
   if(before===null){
    const filter=track.value,gid=selected?.generation_id;
+   trackCounts=new Map(data.tracks.map(t=>[t.id,t.pending_count]));
    track.replaceChildren(new Option('All pending tracks',''),...data.tracks.map(t=>new Option(t.title,t.id)));
    track.value=data.tracks.some(t=>t.id===filter)?filter:'';
    if(filter&&!track.value){return load();}
@@ -216,9 +217,9 @@ export function initCloudReview({send,api}){
    if(current){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
    else select(takes[0]||null);
    list();
-  }else{takes.push(...data.takes);next=data.next_before;list();}
+  }else{const seen=new Set(takes.map(t=>t.generation_id));takes.push(...data.takes.filter(t=>!seen.has(t.generation_id)));next=data.next_before;list();}
   if(!takes.length)status.textContent='No takes in this queue.';
-  if(before===null){while(next!==null&&ticket===sequence){const page=await send('/collaboration/takes?'+new URLSearchParams({queue:'unreviewed',...(track.value?{track:track.value}:{}),before:next}));if(ticket!==sequence)return;takes.push(...page.takes);next=page.next_before;}if(ticket===sequence)list();}
+
  }
  function action(fn){
   return async event=>{
@@ -230,16 +231,35 @@ export function initCloudReview({send,api}){
   };
  }
  track.onchange=action(async()=>{select(null);await load();});
- q('moreQueue').onclick=action(()=>load(next));
+ async function loadMore(){
+  if(queueLoading)return queueLoading;
+  if(next===null||root.hidden)return;
+  queueLoading=load(next);try{await queueLoading;}finally{queueLoading=null;}
+ }
+ q('moreQueue').onclick=action(loadMore);
+ q('queueList').addEventListener('scroll',()=>{const pane=q('queueList');if(!pending&&pane.scrollHeight-pane.scrollTop-pane.clientHeight<150)void loadMore().catch(error=>{status.textContent=error.message;});});
+ function removeResolved(take){
+  takes=takes.filter(t=>t!==take);
+  // The server's picker covers all pending tracks, including pages not yet read.
+  // Only remove an exhausted track when a filtered queue has been fully consumed.
+  const remaining=trackCounts.get(take.song_key);
+  if(Number.isFinite(remaining))trackCounts.set(take.song_key,Math.max(0,remaining-1));
+  if(remaining===1||(track.value===take.song_key&&next===null&&!takes.length)){
+   const wasFiltered=track.value===take.song_key;
+   track.querySelectorAll('option').forEach(o=>{if(o.value===take.song_key)o.remove();});
+   if(wasFiltered)track.value='';
+  }
+  list();
+ }
  q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
  async function advance(afterPlayback=false){
   const current=selected;
   const eligible=take=>!take.review&&!take.skipped&&!take.rejected&&(!afterPlayback||take.source_availability!=='offline');
   const index=takes.indexOf(current)+1;
   let nextTake=takes.slice(index).find(eligible);
-  while(!nextTake&&next!==null){
+  while(!nextTake&&next!==null&&!root.hidden){
    const start=takes.length;
-   await load(next);
+   await loadMore();
    if(selected!==current||(afterPlayback&&!q('autoplayNext').checked))return;
    nextTake=takes.slice(start).find(eligible);
   }
@@ -259,8 +279,12 @@ export function initCloudReview({send,api}){
   const saved=await send(takePath(take,'review'),{...Object.fromEntries(SCORES.map(([key])=>[key,scores[key]])),
    note:reason.value,revision:take.review_revision});
   take.review=saved.review;take.review_revision=saved.revision;take.fully_rated=true;take.publication_status=saved.publication_status||take.publication_status;take.publish_pending=false;lastSaved=take;
-  if(auto){await advance();}
-  await load();
+  await advance();
+  removeResolved(take);
+  // Keep the freshly reviewed item available via Previous.
+  // Re-read the server only once a pending queue is exhausted, not after each rating.
+  if(selected===take&&!takes.length&&next===null){select(null);await load();}
+  else if(selected===take&&takes.length)select(takes[0]);
   status.textContent='Review saved.';
  }
  q('submitReview').onclick=action(()=>save(false));
@@ -269,7 +293,7 @@ export function initCloudReview({send,api}){
    const take=selected;
    const changed=await send(takePath(take,'queue'),{field,enabled:!take[field]});
    Object.assign(take,changed);if(field==='rejected'&&take.rejected&&can('publish'))take.publish_pending=false;list();actions();
-   if(movesQueue&&take[field]){await advance();await load();}
+   if(movesQueue&&take[field]){await advance();removeResolved(take);if(selected===take){select(takes[0]||null);if(!takes.length&&next===null)await load();}}else if(movesQueue){await load();}
   });
  }
  document.addEventListener('keydown',event=>{

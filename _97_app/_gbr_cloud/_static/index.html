@@ -46,6 +46,7 @@
       <div class="generation-parameters">
       <label>Caption assignment<select name="caption_mode"><option value="all">Every selected caption</option><option value="random">Lucky dip per lyrics set</option><option value="untested">Untested pairs · continuous</option></select></label><label>Roots per lyrics set<input name="random_roots" type="number" min="1" max="100" value="2"></label><label>Captions per root<input name="random_captions" type="number" min="1" max="100" value="3"></label><label>Generation order<select name="order"><option value="alphabetical">Song A–Z · all captions per song</option><option value="caption">Caption · all songs per caption</option><option value="shuffle">Random · shuffle every take</option><option value="newest">Song · newest first</option><option value="oldest">Song · oldest first</option><option value="selection">Selection order</option><option value="album">Album track order</option><option value="filename">Filename</option></select></label>
       <label id="hostedWorkerLabel">Worker<select name="worker_id"></select></label>
+      <label>Priority<select name="priority"><option value="">Saved default</option><option value="2">Urgent</option><option value="1">High</option><option value="0">Normal</option><option value="-1">Low</option></select></label>
       <label>Repetitions<input name="repetitions" type="number" min="1" max="100" value="1" required></label>
       <label>Duration (s)<input name="duration" placeholder="360 or 120-360,60"></label>
       <label>Steps<input name="sampler_steps" placeholder="35 or 30-40,5"></label>
@@ -57,7 +58,7 @@
       <label>Encoder CFG<input name="encoder_cfg" placeholder="1.7"></label><label>Top K<input name="top_k" placeholder="50"></label>
       <label>Sampler CFG<input name="sampler_cfg" placeholder="1.7"></label>
       <label>Encoder seed<input name="encoder_seed" placeholder="auto"></label><label>Sampler seed<input name="sampler_seed" placeholder="auto"></label>
-      <p class="subtle">Lists and numeric ranges create every combination. Blank uses the saved defaults.</p>
+      <div class="generation-pair-editor"><button type="button" id="hostedAddPair">Add sampler / scheduler pair</button><div id="hostedSamplerPairs" aria-label="Sampler and scheduler pairs"></div><button type="button" id="hostedClearPairs" hidden>Clear pairs</button></div><p class="subtle">Explicit sampler / scheduler pairs are tested together with each numeric parameter combination. Blank uses the saved defaults.</p>
       </div><div class="generation-submit"><p id="hostedQueueStatus" role="status"></p><button type="submit" class="primary">Queue in Studio</button></div>
     </section>
   </form>

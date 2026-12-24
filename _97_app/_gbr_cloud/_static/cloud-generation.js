@@ -198,10 +198,23 @@ export function initHostedGeneration({send,toast=()=>{}}){
   };
  }
  const numeric={duration:[false,false],sampler_steps:[true,false],encoder_cfg:[false,false],top_k:[true,false],sampler_cfg:[false,false],encoder_seed:[true,true],sampler_seed:[true,true]};
- let maxSubmission=500;
+ let maxSubmission=500,pairs=[];
+ function paintPairs(){
+  q('hostedSamplerPairs').replaceChildren(...pairs.map((pair,index)=>{
+   const b=document.createElement('button');b.type='button';b.textContent=(pair.sampler||'Default sampler')+' / '+(pair.scheduler||'Default scheduler')+' ×';
+   b.setAttribute('aria-label','Remove '+b.textContent);b.onclick=()=>{pairs.splice(index,1);paintPairs();updatePlan();};return b;
+  }));
+  q('hostedClearPairs').hidden=!pairs.length;
+ }
+ q('hostedAddPair').onclick=()=>{
+  const pair={sampler:queue.elements.sampler.value,scheduler:queue.elements.scheduler.value};
+  if(!pairs.some(p=>p.sampler===pair.sampler&&p.scheduler===pair.scheduler)){pairs.push(pair);paintPairs();updatePlan();}
+ };
+ q('hostedClearPairs').onclick=()=>{pairs=[];paintPairs();updatePlan();};
+ queue.addEventListener('reset',()=>{pairs=[];paintPairs();});
  function parameterCombos(values,max=maxSubmission){
-  let combos=[{}];
-  for(const key of [...Object.keys(numeric),'sampler','scheduler','dit','text_encoder','model','vae']){
+  let combos=pairs.length?pairs.map(p=>Object.fromEntries(Object.entries(p).filter(([,v])=>v))):[{}];
+  for(const key of [...Object.keys(numeric),...(pairs.length?[]:['sampler','scheduler']),'dit','text_encoder','model','vae']){
    if(!values[key]?.trim())continue;
    const vals=numeric[key]?expression(values[key],...numeric[key]).values:values[key].split(',').map(v=>v.trim());
    if(!vals.length||vals.some(v=>!v))throw Error('Enter explicit '+key+' values or leave blank');
@@ -244,14 +257,14 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(!selectedCaptions.size||recordedCaption()||recorded&&q('hostedRecordedLyrics').checked)throw Error('Select saved lyric and caption variants, not frozen remix sources');
    if(combos.length!==1||repetitions!==1)throw Error('Untested pairs uses one generation per pair. Choose a single set of parameters and one repetition.');
    if(!confirm('Continuously test only unseen pairs from '+chosen.length+' lyric variants and '+captionChoices.length+' caption variants? Stop the plan at any time in Job scheduler.'))return;
-   const result=await send(url+'/pair-plans',{id:crypto.randomUUID().replaceAll('-',''),inputs:chosen.map(r=>({id:r.id,revision:r.revision})),captions:captionChoices,parameters:combos[0]});
+   const result=await send(url+'/pair-plans',{id:crypto.randomUUID().replaceAll('-',''),inputs:chosen.map(r=>({id:r.id,revision:r.revision})),captions:captionChoices,parameters:combos[0],...(values.priority!==''?{priority:Number(values.priority)}:{})});
    message.textContent='Untested-pair plan created · '+(result.candidates??'')+' candidate pairs. Manage it in Job scheduler.';return;
   }
   const perTrack=values.caption_mode==='random'?luckyChoices(values,captionChoices).length:captionChoices.length;
   if(chosen.length*combos.length*perTrack*repetitions>maxSubmission)throw Error('Choose no more than '+maxSubmission+' takes per submission');
-  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(c?{caption_selection:c}:{}),
+  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(values.priority!==''?{priority:Number(values.priority)}:{}),...(c?{caption_selection:c}:{}),
    ...(recorded&&q('hostedRecordedLyrics').checked&&String(input.song_key)===String(recorded.song_key)&&String(input.variant_key)===String(recorded.variant_key)?{lyrics_recording:recorded.generation_id}:{})});
-  const signature=JSON.stringify([values,chosen.map(r=>[r.id,r.revision]),captionChoices,recorded?.generation_id,q('hostedRecordedLyrics').checked]);
+  const signature=JSON.stringify([values,pairs,chosen.map(r=>[r.id,r.revision]),captionChoices,recorded?.generation_id,q('hostedRecordedLyrics').checked]);
   let payloads=pending?.signature===signature?pending.payloads:chosen.flatMap(input=>luckyChoices(values,captionChoices,true).flatMap(c=>combos.map(parameters=>make(input,c,parameters))));
   if(order==='caption'&&pending?.signature!==signature)payloads.sort((a,b)=>titleCompare(a.caption_selection?.id||'',b.caption_selection?.id||''));
   const total=payloads.reduce((n,p)=>n+p.repetitions,0);

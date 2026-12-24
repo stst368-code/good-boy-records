@@ -549,3 +549,6 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #captionGroupActions[hidden],#cdGroupEdit[hidden]{display:none;}
 
 #cloudReview #reviewAwake[aria-pressed="true"]{border-color:var(--accent,#e3b96e);color:var(--accent,#e3b96e);background:rgba(227,185,110,.12)}
+
+
+.generation-pair-editor{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.generation-pair-editor #hostedSamplerPairs{display:flex;gap:6px;flex-wrap:wrap}

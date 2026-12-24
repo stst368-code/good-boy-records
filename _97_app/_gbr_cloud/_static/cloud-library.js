@@ -7,7 +7,7 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className
 const time=s=>Math.floor((s||0)/60)+':'+String(Math.floor((s||0)%60)).padStart(2,'0');
 const state=r=>r.publication_status==='published'?'published':r.publication_status==='selected'?'approved':r.review||r.fully_rated?'reviewed':'unreviewed';
 const average=r=>r.review&&SCORES.every(([k])=>Number.isFinite(r.review[k]))?SCORES.reduce((a,[k])=>a+r.review[k],0)/4:null;
-export function initLibrary({send,toast,openPreparation,remix}){
+export function initLibrary({send,toast,openPreparation,remix,openResearch}){
  const root=document.getElementById('cloudLibrary'),q=id=>document.getElementById(id);
  root.innerHTML=`<header class="library-heading"><h1>Library</h1><div class="actions"><button id="libRecordings" aria-pressed="true">Recordings</button><button id="libExceptions" aria-pressed="false">Exceptions</button><button id="libRefresh">Refresh</button></div></header>
  <div class="library-filters"><label>Track / style / UID<input type="search" id="libSearch" placeholder="Search library"></label><label>Variant<select id="libVariant"><option value="">All variants</option></select></label><label>Root<select id="libRoot"><option value="">All roots</option></select></label><label>Status<select id="libState"><option value="">All statuses</option><option value="reviewed">Reviewed reference</option><option value="unreviewed">Unreviewed</option><option value="approved">Approved</option><option value="published">Published</option></select></label><label>From<input type="date" id="libFrom"></label><label>To<input type="date" id="libTo"></label><label>Order<select id="libSort"><option value="title">Track A–Z</option><option value="title-desc">Track Z–A</option><option value="new">Newest</option><option value="old">Oldest</option><option value="score">Highest score</option></select></label>
@@ -100,7 +100,7 @@ export function initLibrary({send,toast,openPreparation,remix}){
     panel.hidden=!expanded.has(r.generation_id);toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);
     toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));card.classList.toggle('expanded',!panel.hidden);if(panel.hidden)expanded.delete(r.generation_id);else{expanded.add(r.generation_id);void showDetails(r,panel);}};
     remixButton.onclick=async()=>{remixButton.disabled=true;try{await remixRows([r]);}finally{remixButton.disabled=false;}};
-    actions.append(toggle,remixButton);card.append(actions,panel);if(!panel.hidden)void showDetails(r,panel);return card;
+    actions.append(toggle,remixButton);if(openResearch){const compare=el('button','','Compare');compare.onclick=()=>openResearch(r).catch(e=>toast(e.message));actions.append(compare);}card.append(actions,panel);if(!panel.hidden)void showDetails(r,panel);return card;
   }});buttons();
  }
  function draw(){const canvas=q('libWave'),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.fillStyle='#162630';ctx.fillRect(0,0,w,h);const peaks=wave?.peaks||[];ctx.fillStyle='#77becb';for(let i=0;i<w&&peaks.length;i++){const p=peaks[Math.min(peaks.length-1,Math.floor(i/w*peaks.length))],v=Array.isArray(p)?Math.max(0,...p.flat().map(Math.abs)):Math.abs(p);ctx.fillRect(i,h/2-v*h/2,1,Math.max(1,v*h));} }

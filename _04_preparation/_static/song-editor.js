@@ -43,7 +43,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  let viewStart=0,viewSpan=1,range={start:0,end:0},undo=[],redo=[],hits=[],drag=null,ticket=0,frame=null,lastDraw=0;
  let sourceChanged=async()=>{},releaseMaster='',renderPending='',renderBusy=false;
  let restoreMix=false,knownVersions='',alignmentId='',lyricProjection=[],lastPreview='',masterSignature='';
- let alignmentLoading=false,alignmentSequence=0,alignmentFailure=null,requestedAlignment=null;
+ let alignmentLoading=false,alignmentSequence=0,alignmentFailure=null,requestedAlignment=null,changedAlignment=new Set();
  let processingItems=new Map(),pendingVocalCuts=new Map(),stemOnlyTasks=new Set();
  let wordSelection=new Set(),wordAnchor=null;
  let playbackSpeed=100,detailLoading=false,detailFailed=false;
@@ -137,7 +137,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  function cache(){
   if(!gid||!document||!data||loadingProject)return;
   const draft={revision_id:revision,source_sha256:data.source_sha256,project:clone(document),dirty,
-   undo:undo.slice(),redo:redo.slice(),viewStart,viewSpan,range:{...range},releaseMaster};
+   undo:undo.slice(),redo:redo.slice(),viewStart,viewSpan,range:{...range},releaseMaster,alignmentChanges:[...changedAlignment]};
   sessionDrafts.set(gid,draft);
   try{
    if(!scoped){
@@ -330,7 +330,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
     const x=X(word.start),right=X(word.end),index=occupied.findIndex(end=>end<=x+.01),lane=index<0?0:index;occupied[lane]=right;
     const y=base+16+lane*wordPitch,width=Math.max(3,right-x),chosen=wordSelection.has(word.source_id),playing=player.time()>=word.start&&player.time()<word.end;
     if(word===guidedWord)dragGuide={x,right,y};
-    box(x,y,width,wordHeight,playing?'#8c6a2c':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':censorAnnotations.get(word.source_id||word.id)?.modes.length?'#c87566':'#6b6653',{kind:'word',id:word.id,left:x,right});
+    box(x,y,width,wordHeight,playing?'#8c6a2c':changedAlignment.has(word.source_id||word.id)&&!word.confirmed?'#22546D':backing?'#3e3154':word.confirmed?'#214536':'#4e4128',chosen?'#ffd079':censorAnnotations.get(word.source_id||word.id)?.modes.length?'#c87566':changedAlignment.has(word.source_id||word.id)&&!word.confirmed?'#69CEEF':'#6b6653',{kind:'word',id:word.id,left:x,right});
     if(width>=18){
      ctx.fillStyle=chosen?'#ffd07966':'#d2c4a333';
      for(const edge of [x+1,right-10]){ctx.fillRect(edge,y+wordHeight-9,9,8);ctx.fillStyle=chosen?'#ffe3af':'#d4cab6';ctx.fillRect(edge+4,y+wordHeight-7,1,4);ctx.fillStyle=chosen?'#ffd07966':'#d2c4a333';}
@@ -1187,6 +1187,14 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    const matches=result.words.length===document.words.length&&result.words.every((word,index)=>
     word.id===document.words[index].id&&(word.source_text||word.text)===(document.words[index].source_text||document.words[index].text));
    if(!matches)throw Error('Source lyrics changed. This alignment was not applied to your edited words.');
+   const isSecondPass=Boolean(alignmentId)||document.words.some(w=>w.confirmed);
+   const changes=new Set();
+   if(isSecondPass)for(const [index,word] of document.words.entries()){
+    if(word.confirmed||word.omitted)continue;
+    const aligned=result.words[index];
+    if(['start','end'].some(k=>(word[k]==null)!==(aligned[k]==null)||Math.abs((word[k]??0)-(aligned[k]??0))>=.005))changes.add(word.id);
+   }
+   changedAlignment=changes;
    mutate(()=>{
     document.words=document.words.map((word,index)=>{if(word.confirmed||word.omitted)return word;const aligned=result.words[index];return {...word,
      start:aligned.start,end:aligned.end,confidence:aligned.confidence,estimated:Boolean(aligned.estimated),confirmed:false,parts:word.parts||aligned.parts};});
@@ -1194,7 +1202,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
     if(data.alignment_study_supported)document.alignment_task_id=result.lyric_task_id;
    });
    alignmentId=result.lyric_task_id;alignmentFailure=null;
-   q('songAlignmentStatus').textContent=`${result.timed_words} / ${result.words.length} words aligned · loaded into the timeline`+(result.alignment_warnings?.length?' · '+result.alignment_warnings.join('; '):'');
+   q('songAlignmentStatus').textContent=`${result.timed_words} / ${result.words.length} words aligned · loaded into the timeline`+(isSecondPass?' · '+changes.size+' changed timings highlighted in blue':'')+(result.alignment_warnings?.length?' · '+result.alignment_warnings.join('; '):'');
   }catch(error){
    if(request!==ticket||sequence!==alignmentSequence)return;
    alignmentFailure={id:currentAlignment()?.id,message:error.message};
@@ -1339,8 +1347,8 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    recordingName.load(project.generation_id);
    q('songTitle').textContent=project.title;q('songSaveState').textContent='Loading song…';
    try{
-   const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=document.alignment_task_id||value.lyric_task_id;
-   const remembered=sessionDrafts.get(gid);
+   const value=await api(endpoint('/song-project'));if(request!==ticket)return;data=value;revision=value.revision_id;document=clone(value.project);alignmentId=document.alignment_task_id||value.lyric_task_id;changedAlignment=new Set();
+   const remembered=sessionDrafts.get(gid);changedAlignment=new Set(remembered?.alignmentChanges||[]);
    let draft=remembered;
    if(!scoped&&!draft){try{draft=JSON.parse(localStorage.getItem('gbr-song-draft:'+gid)||'null');}catch{}}
    if(draft?.source_sha256===value.source_sha256){

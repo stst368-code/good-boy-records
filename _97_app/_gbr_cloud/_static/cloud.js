@@ -151,7 +151,11 @@ const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>t
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const generation=initHostedGeneration({send,toast});
-const library=initLibrary({send,toast,openPreparation:showPreparation,remix:async data=>{
+const library=initLibrary({send,toast,openPreparation:showPreparation,openResearch:async record=>{
+ if(!staff())return;view('cloudResearchTab');
+ if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}
+ await research.openRecording(session,record);
+},remix:async data=>{
  if(!generation.canLoadRecording())return;
  view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecordings(data);
 }});
@@ -218,7 +222,7 @@ async function refreshRepeatPlans(){
   for(const plan of plans.filter(p=>schedulerMode==='active'?p.state==='active':p.state!=='active')){
    const row=document.createElement('article');row.className='cloud-device';
    const title=document.createElement('strong');title.textContent='Untested pairs · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
-   const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);
+   const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);if(plan.error){const error=document.createElement('p');error.className='subtle';error.textContent=plan.error;row.append(error);}
    if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;try{await send('/cloud-generation/pair-plans/'+plan.id+'/cancel',{});await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);}catch(e){toast(e.message);}};row.append(stop);}grid.append(row);
   }
   if(!grid.children.length)grid.textContent=schedulerMode==='active'?'No active repeat tasks.':'No historical repeat tasks.';

@@ -274,7 +274,7 @@ async def queue_rows(studio,devices):
         CASE WHEN r.status='running' AND q.lease_until>? THEN 'running' ELSE 'waiting' END status,
         CASE WHEN q.lease_until>? THEN q.worker_id END worker_id,q.priority,
         CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END target_worker_id,
-        r.template_sha256 workflow_sha256,q.progress_json,json_extract(q.progress_json,'$.phase') detail,
+        r.template_sha256 workflow_sha256,EXISTS(SELECT 1 FROM gbr_cloud_bench lab WHERE lab.id=b.id) bench,q.progress_json,json_extract(q.progress_json,'$.phase') detail,
         json_extract(r.effective_json,'$.duration') duration,json_extract(r.effective_json,'$.sampler_steps') steps,
         (SELECT a.started_at FROM generation_attempts a WHERE a.id=q.attempt_id) attempt_started_at
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
@@ -301,7 +301,7 @@ async def queue_rows(studio,devices):
         row['cancellable']=True
         row['progress']=json.loads(row.pop('progress_json') or '{}')
         row['options']=[{'id':node['id'],'warnings':[]} for node in devices
-                        if node.get('music_workflow')==workflow and node.get('generation_online') and 'music_generation' in node.get('capabilities',[])]
+                        if node.get('music_workflow')==workflow and node.get('generation_online') and ('test_bench' if row['bench'] else 'music_generation') in node.get('capabilities',[])]
         if row['status']=='running':
             row['started_at']=row['attempt_started_at'] or row['started_at']
             timing=factors.get((row['worker_id'],workflow))
@@ -311,7 +311,7 @@ async def queue_rows(studio,devices):
         elif row['target_worker_id'] and not any(o['id']==row['target_worker_id'] for o in row['options']):
             row['detail']='Assigned worker unavailable or excluded. Choose Automatic or another worker.'
         elif not row['options']:
-            row['detail']='No live enabled worker with this music workflow.'
+            row['detail']='No live enabled worker for '+('Test Bench' if row['bench'] else 'Studio music')+'.'
         else:
             row['detail']='Waiting for a compatible worker to become available.'
     return rows
@@ -413,7 +413,7 @@ async def claim(studio,device,value):
                 AND r.template_sha256=? AND coalesce(CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END,?)=?
                 AND {MEMBER_VALID}
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=? AND
-                     (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value='music_generation'))))
+                     (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value=CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_bench lab WHERE lab.id=b.id) THEN 'test_bench' ELSE 'music_generation' END))))
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_devices d WHERE d.id=? AND d.last_seen>? AND coalesce(json_extract(d.capabilities_json,'$.busy'),0))
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue held JOIN generation_runs rr ON rr.id=held.run_id
                                WHERE held.worker_id=? AND held.lease_until>? AND rr.status='running')
@@ -562,10 +562,12 @@ async def complete(studio,gid,device,token,value):
 # A queued/running or previously executed pair is already tried.
 PAIR_TESTED = """(
  EXISTS(SELECT 1 FROM generation_runs r LEFT JOIN gbr_catalogue_run_captions rc ON rc.run_id=r.id
- WHERE CAST(r.song_id AS TEXT)=i.song_key AND CAST(r.variant_id AS TEXT)=i.variant_key
+ WHERE r.song_id=i.song_key AND r.variant_id=i.variant_key
  AND coalesce(rc.caption_id,r.template_id)=i.caption_id
  AND (r.status IN ('queued','running','succeeded') OR r.started_at IS NOT NULL))
- OR EXISTS(SELECT 1 FROM gbr_catalogue_recordings cr WHERE cr.song_key=i.song_key AND cr.variant_key=i.variant_key AND cr.caption_id=i.caption_id)
+ OR (i.song_key,i.variant_key,i.caption_id) IN
+ (SELECT cr.song_key,cr.variant_key,cr.caption_id FROM gbr_catalogue_recordings cr
+  WHERE cr.song_key IS NOT NULL AND cr.variant_key IS NOT NULL AND cr.caption_id IS NOT NULL)
  OR EXISTS(SELECT 1 FROM generation_metadata m WHERE json_valid(m.parsed_json)
  AND CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id') AS TEXT)=i.song_key
  AND CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.variant_id') AS TEXT)=i.variant_key
@@ -607,7 +609,7 @@ async def start_pair_plan(studio,profile,value):
     for row in selected:
         for cid,revision in caption_docs:
             items.append([row['song_key'],row['variant_key'],cid,row['id'],row['revision'],revision,sha((identifier+'/'+str(len(items))).encode())[:32]])
-    ref=await put_json(studio.bucket,{'parameters':controls})
+    ref=await put_json(studio.bucket,{'parameters':controls,**({'priority':job_priority(value['priority'])} if 'priority' in value else {})})
     # Each SQL insert is bounded; the plan cannot be claimed until fully staged.
     await studio.db.batch([("INSERT OR IGNORE INTO gbr_cloud_pair_plans VALUES(?,?,?,?, 'staging',?,?)",(identifier,profile['username'],profile['revision'],now(),canonical(ref),len(items)))])
     for index in range(0,len(items),250):
@@ -621,8 +623,13 @@ async def feed_pair_plan(studio,device):
     if not await studio.one("SELECT 1 FROM gbr_cloud_pair_plans WHERE state='active' LIMIT 1"):return False
     allowed_worker=await studio.one("""SELECT 1 FROM gbr_cloud_devices d LEFT JOIN gbr_cloud_worker_policy p ON p.device_id=d.id
       WHERE d.id=? AND d.revoked=0 AND coalesce(p.enabled,1)=1 AND (p.capabilities_json IS NULL OR EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value='music_generation'))
-      AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id WHERE r.status IN ('queued','running') AND (q.worker_id=d.id OR q.target_worker=d.id OR EXISTS(SELECT 1 FROM gbr_cloud_generation_batches b WHERE b.id=q.batch_id AND b.target_worker=d.id)))
-      AND NOT EXISTS(SELECT 1 FROM gbr_cloud_pair_items i WHERE i.worker_id=d.id AND i.state='reserved' AND i.lease_until>?)""",(device,stamp))
+      AND NOT (d.last_seen>? AND coalesce(json_extract(d.capabilities_json,'$.busy'),0))
+      AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch held WHERE held.worker_id=d.id AND held.lease_until>?)
+      AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
+        JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id
+        WHERE (r.status='running' AND q.worker_id=d.id AND q.lease_until>?)
+        OR (r.status='queued' AND (CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END)=d.id))
+      AND NOT EXISTS(SELECT 1 FROM gbr_cloud_pair_items i WHERE i.worker_id=d.id AND i.state='reserved' AND i.lease_until>?)""",(device,stamp-30,stamp,stamp,stamp))
     if not allowed_worker:return False
     # Skip tested candidates in bounded chunks before selecting one. The
     # UPDATE also fences concurrent free-worker polls and duplicate plans.
@@ -645,7 +652,7 @@ async def feed_pair_plan(studio,device):
         await submit_batch(studio,{'username':plan['username'],'revision':plan['member_revision'],'role':'studio'},{
             'id':item['batch_id'],'input':item['input_id'],'revision':item['input_revision'],
             'caption_selection':{'id':item['caption_id'],'revision':item['caption_revision']},
-            'parameters':params['parameters'],'worker_id':None,'repetitions':1},pair_plan=plan['id'],pair_worker=device)
+            'parameters':params['parameters'],'worker_id':None,'repetitions':1,**({'priority':params['priority']} if 'priority' in params else {})},pair_plan=plan['id'],pair_worker=device)
         return True
     except Conflict as exc:
         await studio.db.batch([("UPDATE gbr_cloud_pair_items SET state='pending',worker_id=NULL,lease_until=NULL,error=? WHERE batch_id=? AND state='reserved'",(str(exc),item['batch_id']))])
@@ -668,7 +675,8 @@ def router(studio,body):
         generation_user(request,staff=True)
         return {'plans':await studio(request).db.all("""SELECT p.id,p.state,p.total,p.created_at,
           sum(i.state='pending') pending,sum(i.state='skipped') skipped,sum(i.state='failed' OR b.status='failed') failed,
-          sum(b.status='succeeded') completed,sum(b.status IN ('queued','running') OR i.state='reserved') active
+          sum(b.status='succeeded') completed,sum(b.status IN ('queued','running') OR i.state='reserved') active,
+          (SELECT error FROM gbr_cloud_pair_items e WHERE e.plan_id=p.id AND e.error IS NOT NULL ORDER BY e.ordinal LIMIT 1) error
           FROM gbr_cloud_pair_plans p LEFT JOIN gbr_cloud_pair_items i ON i.plan_id=p.id
           LEFT JOIN generation_batches b ON b.id=i.batch_id GROUP BY p.id ORDER BY p.created_at DESC""")}
 
@@ -762,7 +770,7 @@ def router(studio,body):
         if mode not in ('fast','quality'):raise ValueError('Choose Fast or Quality')
         if not edited['title'].strip():edited={**edited,'title':'Untitled trial'}
         return await submit_batch(s,profile,{'id':value.get('id'),'input':value.get('input'),'revision':value.get('revision'),
-            'parameters':value.get('parameters',{}),'repetitions':1},bench={'edited':edited,'baseline':baseline,**({'mode':mode} if mode=='fast' else {})})
+            'parameters':value.get('parameters',{}),'repetitions':1,**({'priority':job_priority(value['priority'])} if 'priority' in value else {})},bench={'edited':edited,'baseline':baseline,**({'mode':mode} if mode=='fast' else {})})
 
     @routes.get('/bench')
     async def bench_list(request:Request):

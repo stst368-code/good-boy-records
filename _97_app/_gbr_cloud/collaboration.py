@@ -202,7 +202,7 @@ def router(studio,body,media):
         rows=await s.db.all(query,args)
         # Use the same eligibility predicate as the queue, without its cursor
         # or selected track. Do not populate the picker from completed history.
-        filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title
+        filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title,count(DISTINCT coalesce(nullif(a.pcm_sha256,''),g.id)) pending_count
             FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key

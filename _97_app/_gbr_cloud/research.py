@@ -130,7 +130,7 @@ def components(caption):
     return [kind+': '+label for kind,label in sorted(found)]
 
 
-async def project(studio,*,private=False,after=None,page_size=PAGE):
+async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=None):
     """One recording per PCM identity; bulk queries per cursor page, no local SQLite."""
     db=studio.db;output=[];cursor=after or '';hidden_count=0;lineage_rows=[];receipts=[]
     hidden_prefixes=set();hidden_releases=set()
@@ -143,7 +143,10 @@ async def project(studio,*,private=False,after=None,page_size=PAGE):
             if track.get('release_id'):hidden_releases.add(track['release_id'])
     tables={r['name'] for r in await db.all("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
     while True:
-        audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,page_size))
+        if audio_ids is not None:
+            audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',(canonical(audio_ids),))
+        else:
+            audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,page_size))
         if not audios:break
         cursor=audios[-1]['id'];ids=canonical([a['id'] for a in audios])
         generations=await db.all("""SELECT g.id,g.audio_id,g.song_id,g.generation_timestamp,g.original_filename,g.created_at,
@@ -153,7 +156,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE):
             LEFT JOIN generation_metadata m ON m.generation_id=g.id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             WHERE g.audio_id IN (SELECT value FROM json_each(?)) ORDER BY g.created_at,g.id""",(ids,))
         if not generations:
-            if after is not None:break
+            if after is not None or audio_ids is not None:break
             continue
         await hydrate_fields(studio,'generation_metadata',generations,('parsed_json','embedded_json'))
         by_audio=bucket(generations,'audio_id');gids=canonical([g['id'] for g in generations])
@@ -297,7 +300,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE):
             lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
                                  'recording_id':aid,'song_key':g['song_id'],'style':row['version'],'indexed_at':g['created_at']})
             output.append(row)
-        if after is not None:break
+        if after is not None or audio_ids is not None:break
     stamp=now()
     ranks=rank_history(lineage_rows,scope='synced',through=stamp[:10])
     if private:
@@ -537,10 +540,27 @@ def router(studio,body):
     async def playground_metrics(request:Request,gid:str):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await playground_analysis(studio(request),gid)
+    @routes.get('/changes')
+    async def changes(request:Request,after:int=0):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        if after<0:raise ValueError('Invalid research change cursor')
+        s=studio(request)
+        events=await s.db.all('SELECT seq,audio_id FROM gbr_research_changes WHERE seq>? ORDER BY seq LIMIT 40',(after,))
+        version=events[-1]['seq'] if events else after
+        ids=[e['audio_id'] for e in events]
+        if '*' in ids:return {'reset':True,'version':version}
+        if not ids:return {'version':version,'ids':[],'generations':[],'more':False}
+        payload,_,_,_=await project(s,private=True,audio_ids=ids)
+        return {'version':version,'ids':ids,'generations':payload['generations'],'more':len(events)==40}
     @routes.get('')
     async def research(request:Request,cursor:str|None=None,limit:int=40):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
-        s=studio(request);payload,_,_,_=await project(s,private=True,after=cursor or '',page_size=max(5,min(80,limit)))
+        s=studio(request)
+        # Capture before the first page so any changes during the initial load
+        # are replayed on the next incremental refresh.
+        version=await s.one('SELECT coalesce(max(seq),0) version FROM gbr_research_changes') if not cursor else None
+        payload,_,_,_=await project(s,private=True,after=cursor or '',page_size=max(5,min(80,limit)))
+        if version is not None:payload['change_version']=version['version']
         if cursor in (None,''):
             payload['inventory']=await s.one("""SELECT
                 (SELECT count(*) FROM generations) generations,

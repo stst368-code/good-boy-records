@@ -40,7 +40,7 @@ function dailyChart(rows){
  const chart=el('div',null,'research-chart');for(const d of data){const bar=el('div',null,'research-day'),fill=el('div');fill.style.height=(100*d.n/max)+'%';fill.style.background=d.rating==null?'#65727f':`hsl(${d.rating*24} 58% 48%)`;bar.title=d.name+' · '+d.n+' recordings · quality '+fmt(d.rating);bar.append(fill,el('small',d.name.slice(5)));chart.append(bar);}return chart;
 }
 export function initResearch({root,send,toast}){
- let loadError='',data=null,account=null,active='Playground',sortRows=[],request=0,loading=false,complete=false;
+ let loadError='',data=null,account=null,active='Playground',sortRows=[],request=0,loading=false,complete=false,visible=false,resumeCursor='',loadedPages=0,changeVersion=0,changeLoading=false,lastChangeCheck=0;
  const playground=initPlayground({send,toast});
  const header=el('header',null,'research-header'),title=el('h1','Research');
  const controls=el('div',null,'research-controls'),refresh=el('button','Refresh D1 data'),publish=el('button','Publish public snapshot','primary'),state=el('span','', 'subtle');
@@ -52,7 +52,7 @@ export function initResearch({root,send,toast}){
  filters.append(rootFilter,from,to,review,search);
  const tabs=el('nav',null,'research-tabs'),body=el('div',null,'research-body');
  const names=['Overview','Hardware & cost','Models & parameters','Sampler & scheduler','Ratings','Caption components','Song lineage','Recordings','Playground'];
- for(const name of names){const button=el('button',name);button.onclick=()=>{if(active!==name)playground.close();active=name;paint();if(name!=='Playground'&&!complete&&!loading)void load();};tabs.append(button);}
+ for(const name of names){const button=el('button',name);button.onclick=()=>{if(active!==name)playground.close();active=name;paint();if(name!=='Playground'){if(!complete&&!loading)void load();else if(complete)void refreshChanges();}};tabs.append(button);}
  root.replaceChildren(header,filters,tabs,body);
  [rootFilter,from,to,review,search].forEach(input=>input.addEventListener(input===search?'input':'change',paint));
  function selected(){
@@ -95,9 +95,34 @@ export function initResearch({root,send,toast}){
    body.append(section('Recordings',table(rows,[{label:'Track',value:r=>r.title},{label:'Root',value:r=>r.cluster},{label:'Style',value:r=>r.version},{label:'Date',value:date},{label:'GPU',value:r=>labels.gpu(r.gpu_name)},{label:'Rating',value:r=>r.quality_score,format:fmt},{label:'Status',value:r=>r.hidden?'Private / hidden':r.publishing_status},{label:'Duration',value:r=>r.duration,format:seconds},{label:'Compute',value:wall,format:seconds}])));
   }
  }
- async function load(){
+ function updateDerived(next){
+  next.count=next.generations.length;next.review_count=next.generations.reduce((n,r)=>n+(r.review_count||0),0);next.hidden_count=next.generations.filter(r=>r.hidden).length;
+  const counts=new Map();for(const r of [...next.generations].sort((a,b)=>String(a.generation_timestamp||'').localeCompare(String(b.generation_timestamp||''))||a.id.localeCompare(b.id))){r.lineage={};for(const [k,v] of Object.entries({overall:'all',song:r.song_id,variant:r.song_id+'|'+r.variant_id,cluster:r.cluster,style:r.cluster+'|'+r.version})){if(v==null)continue;const key=k+'|'+v,n=(counts.get(key)||0)+1;counts.set(key,n);r.lineage[k]=n;}}
+ }
+ async function refreshChanges(force=false){
+  if(!data||!complete||changeLoading||loading||(!force&&Date.now()-lastChangeCheck<15000))return;
+  const token=request;changeLoading=true;lastChangeCheck=Date.now();
+  try{
+   let page,changed=false;
+   do{
+    page=await send('/research/changes?after='+changeVersion);
+    if(token!==request)return;
+    if(page.reset){await load(true);return;}
+    if(page.ids.length){
+     const ids=new Set(page.ids);data.generations=data.generations.filter(r=>!ids.has(r.id)).concat(page.generations);changed=true;
+    }
+    changeVersion=page.version;
+    if(page.more&&visible&&active!=='Playground')await new Promise(r=>setTimeout(r,250));
+   }while(page.more&&visible&&active!=='Playground');
+   if(changed){updateDerived(data);if(active!=='Playground')paint();}
+   state.textContent=data.count+' recordings · '+data.review_count+' reviews';
+  }catch(error){state.textContent='Research update: '+error.message;}
+  finally{changeLoading=false;}
+ }
+ async function load(force=false){
+  if(loading)return;if(force){data=null;resumeCursor='';loadedPages=0;complete=false;}
   const token=++request;loading=true;refresh.disabled=true;publish.disabled=true;state.textContent='Reading D1 ledger…';
-  try{loadError='';complete=false;let cursor='',next=null,limit=40,pages=0;
+  try{loadError='';complete=false;let cursor=resumeCursor,next=data,limit=40;
    do{
     let page;
     for(let retry=0;;retry++){
@@ -105,27 +130,30 @@ export function initResearch({root,send,toast}){
      catch(e){if(retry>=4||![429,500,502,503,504].includes(e.status))throw e;limit=Math.max(5,Math.floor(limit/2));await new Promise(r=>setTimeout(r,1000*(retry+1)));}
     }
     if(token!==request)return;
-    if(!next)next=page;else next.generations.push(...page.generations);
-    cursor=page.next_cursor;data=next;state.textContent='Reading '+next.generations.length+' recordings…';
-    if(++pages===1||pages%8===0) {if(active!=='Playground')paint();}
-    if(cursor)await new Promise(r=>setTimeout(r,30));
+    if(!next){next=page;changeVersion=page.change_version||0;}else next.generations.push(...page.generations);
+    cursor=page.next_cursor;resumeCursor=cursor;data=next;state.textContent='Reading '+next.generations.length+' recordings…';
+    if(++loadedPages===1||loadedPages%8===0) {if(active!=='Playground')paint();}
+    if(cursor&&(!visible||active==='Playground'))return;
+    if(cursor)await new Promise(r=>setTimeout(r,250));
    }while(cursor);
-   next.count=next.generations.length;next.review_count=next.generations.reduce((n,r)=>n+(r.review_count||0),0);
-   const counts=new Map();for(const r of [...next.generations].sort((a,b)=>String(a.generation_timestamp||'').localeCompare(String(b.generation_timestamp||''))||a.id.localeCompare(b.id))){r.lineage={};for(const [k,v] of Object.entries({overall:'all',song:r.song_id,variant:r.song_id+'|'+r.variant_id,cluster:r.cluster,style:r.cluster+'|'+r.version})){if(v==null)continue;const key=k+'|'+v,n=(counts.get(key)||0)+1;counts.set(key,n);r.lineage[k]=n;}}data=next;
+   updateDerived(next);data=next;
    const previous=rootFilter.value;rootFilter.replaceChildren(new Option('All roots',''),...[...new Set(data.generations.map(r=>r.cluster).filter(Boolean))].sort().map(v=>new Option(v,v)));rootFilter.value=previous;
    complete=true;state.textContent=data.published_snapshot?`Public snapshot: ${data.published_snapshot.recordings} recordings · ${String(data.published_snapshot.generated_at).slice(0,10)}`:'No public research snapshot found';
    paint();
   }catch(error){loadError=error.message;state.textContent=(data?'Partial data · ':'')+error.message;if(active!=='Playground')paint();toast(error.message);}
   finally{if(token===request){loading=false;refresh.disabled=false;publish.disabled=!complete||account?.role!=='owner';}}
  }
- refresh.onclick=load;
+ refresh.onclick=()=>load(true);
  publish.onclick=async()=>{
   const publicCount=data.generations.filter(r=>!r.hidden).length,previous=data.published_snapshot?.recordings||0;
   const smaller=publicCount<previous;
   if(!confirm(smaller?`D1 has only ${publicCount} public-eligible recordings versus ${previous} previously published. Publishing will replace that snapshot. Continue?`:'Publish the complete D1 research snapshot to the public GBR site? Hidden recordings and raw lyrics/captions are excluded.'))return;
   publish.disabled=true;state.textContent='Publishing verified research snapshot…';
-  try{const result=await send('/research/publish',{allow_smaller:smaller});toast('Published '+result.recordings+' recordings');await load();}
+  try{const result=await send('/research/publish',{allow_smaller:smaller});toast('Published '+result.recordings+' recordings');await load(true);}
   catch(error){state.textContent=error.message;toast(error.message);}finally{publish.disabled=false;}
  };
- return {open(session){account=session;publish.hidden=session.role!=='owner';paint();if(active!=='Playground'&&!complete&&!loading)return load();},close(){playground.close();if(loading){++request;loading=false;refresh.disabled=false;}},reset(){playground.reset();data=null;complete=false;active='Playground';++request;loading=false;}};
+ return {open(session){account=session;visible=true;publish.hidden=session.role!=='owner';paint();if(active!=='Playground'){if(!complete&&!loading)return load();if(complete)return refreshChanges();}},
+ async openRecording(session,record){account=session;visible=true;active='Playground';paint();await playground.openRecording(record);},
+ close(){visible=false;playground.close();},
+ reset(){visible=false;playground.reset();data=null;resumeCursor='';loadedPages=0;changeVersion=0;lastChangeCheck=0;complete=false;active='Playground';++request;loading=false;}};
 }

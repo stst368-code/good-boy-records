@@ -945,3 +945,24 @@ def test_disabled_caption_is_excluded_from_nearest_neighbor(cloud):
         assert after.is_success,after.text
         nearest=after.json()['context']['nearest']
         assert nearest is None or nearest['id']!=candidate
+
+
+def test_music_worker_can_be_reserved_for_lab_and_submission_overrides_defaults(cloud):
+    core,_=cloud
+    owner,pod,spare=make_clients(core)
+    with owner,pod,spare:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        run(core.worker_policy('dorne',{'enabled':True,'capabilities':['test_bench']}))
+        run(core.worker_policy('office',{'enabled':True,'capabilities':['music_generation']}))
+        base={'title':'Reserved worker','lyrics':'Original words','caption':'Dry guitar','cluster':'Rock','style':'Rock'}
+        saved=owner.post('/api/cloud-generation/inputs',json={**base,'expected_revision':0}).json()
+        batch=owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':1,'priority':2})
+        assert batch.is_success,batch.text
+        work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
+        assert pod.post('/api/cloud-generation/claim',json=work).json()['job'] is None
+        trial=owner.post('/api/cloud-generation/bench',json={'id':uuid.uuid4().hex,'input':saved['id'],'revision':1,'baseline':base,'edited':{**base,'lyrics':'Bench words'},'parameters':{'duration':45},'priority':-1})
+        assert trial.is_success,trial.text
+        assert pod.post('/api/cloud-generation/claim',json=work).json()['job']['metadata']['lyrics']=='Bench words'
+        assert spare.post('/api/cloud-generation/claim',json=work).json()['job']['metadata']['lyrics']=='Original words'
+        rows=run(core.db.all('SELECT priority FROM gbr_cloud_generation_queue ORDER BY priority DESC'))
+        assert [r['priority'] for r in rows]==[2,-1]

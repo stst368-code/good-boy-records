@@ -314,6 +314,11 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_run_affinity (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cloud_run_pair ON generation_runs(song_id,variant_id,template_id,status);
+CREATE INDEX IF NOT EXISTS idx_cloud_legacy_pair ON generation_metadata(
+ CAST(json_extract(CASE WHEN json_valid(parsed_json) THEN parsed_json ELSE '{}' END,'$.song_id') AS TEXT),
+ CAST(json_extract(CASE WHEN json_valid(parsed_json) THEN parsed_json ELSE '{}' END,'$.variant_id') AS TEXT),
+ coalesce(json_extract(CASE WHEN json_valid(parsed_json) THEN parsed_json ELSE '{}' END,'$.caption_template_id'),json_extract(CASE WHEN json_valid(parsed_json) THEN parsed_json ELSE '{}' END,'$.template_id'))
+) WHERE json_valid(parsed_json);
 
 
 -- Research file-lineage joins must seek by the current page's file digests.
@@ -339,3 +344,136 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_job_slots (
  queue TEXT NOT NULL, job TEXT NOT NULL, position REAL NOT NULL, subposition INTEGER NOT NULL,
  PRIMARY KEY(queue,job)
 );
+
+
+-- Research change index: one latest change per PCM identity, not an ever-growing
+-- event log. An explicit UPSERT allocates a new monotonic sequence number.
+CREATE TABLE IF NOT EXISTS gbr_research_changes (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, audio_id TEXT NOT NULL UNIQUE
+);
+CREATE TRIGGER IF NOT EXISTS gbr_research_generations_insert
+ AFTER INSERT ON generations
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generations_update
+ AFTER UPDATE ON generations
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generations_delete
+ AFTER DELETE ON generations
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(OLD.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_reviews_insert
+ AFTER INSERT ON reviews
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_reviews_update
+ AFTER UPDATE ON reviews
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_reviews_delete
+ AFTER DELETE ON reviews
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(OLD.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_analyses_insert
+ AFTER INSERT ON analyses
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_analyses_update
+ AFTER UPDATE ON analyses
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_analyses_delete
+ AFTER DELETE ON analyses
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(OLD.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_audio_analysis_insert
+ AFTER INSERT ON gbr_cloud_audio_analysis
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_audio_analysis_update
+ AFTER UPDATE ON gbr_cloud_audio_analysis
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_audio_analysis_delete
+ AFTER DELETE ON gbr_cloud_audio_analysis
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(OLD.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_media_files_insert
+ AFTER INSERT ON media_files
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_media_files_update
+ AFTER UPDATE ON media_files
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_media_files_delete
+ AFTER DELETE ON media_files
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(OLD.audio_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_metadata_insert
+ AFTER INSERT ON generation_metadata
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_metadata_update
+ AFTER UPDATE ON generation_metadata
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_metadata_delete
+ AFTER DELETE ON generation_metadata
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_publishing_selection_insert
+ AFTER INSERT ON publishing_selection
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_publishing_selection_update
+ AFTER UPDATE ON publishing_selection
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_publishing_selection_delete
+ AFTER DELETE ON publishing_selection
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_catalogue_recording_assignments_insert
+ AFTER INSERT ON gbr_catalogue_recording_assignments
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_catalogue_recording_assignments_update
+ AFTER UPDATE ON gbr_catalogue_recording_assignments
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_catalogue_recording_assignments_delete
+ AFTER DELETE ON gbr_catalogue_recording_assignments
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_output_links_insert
+ AFTER INSERT ON generation_output_links
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.review_generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_output_links_update
+ AFTER UPDATE ON generation_output_links
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.review_generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_output_links_delete
+ AFTER DELETE ON generation_output_links
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.review_generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_review_defects_insert
+ AFTER INSERT ON gbr_cloud_review_defects
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_review_defects_update
+ AFTER UPDATE ON gbr_cloud_review_defects
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_review_defects_delete
+ AFTER DELETE ON gbr_cloud_review_defects
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_catalogue_songs_update
+ AFTER UPDATE ON catalogue_songs WHEN OLD.title IS NOT NEW.title
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_catalogue_songs_delete
+ AFTER DELETE ON catalogue_songs
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_catalogue_variants_update
+ AFTER UPDATE ON catalogue_variants WHEN OLD.metadata_json IS NOT NEW.metadata_json
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_catalogue_variants_delete
+ AFTER DELETE ON catalogue_variants
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_catalogue_caption_identity_update
+ AFTER UPDATE ON gbr_catalogue_caption_identity WHEN OLD.root IS NOT NEW.root OR OLD.style IS NOT NEW.style OR OLD.version IS NOT NEW.version
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_catalogue_caption_identity_delete
+ AFTER DELETE ON gbr_catalogue_caption_identity
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_release_tasks_insert
+ AFTER INSERT ON processing_tasks WHEN NEW.kind IN ('release_prepare','release_publish','showcase_move') AND NEW.status='done'
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_review_tags_insert
+ AFTER INSERT ON review_tags
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM reviews WHERE id=NEW.review_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_release_tasks_update
+ AFTER UPDATE ON processing_tasks WHEN NEW.kind IN ('release_prepare','release_publish','showcase_move') AND NEW.status='done'
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_review_tags_update
+ AFTER UPDATE ON review_tags
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM reviews WHERE id=NEW.review_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_release_tasks_delete
+ AFTER DELETE ON processing_tasks WHEN OLD.kind IN ('release_prepare','release_publish','showcase_move') AND OLD.status='done'
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_review_tags_delete
+ AFTER DELETE ON review_tags
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM reviews WHERE id=OLD.review_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
