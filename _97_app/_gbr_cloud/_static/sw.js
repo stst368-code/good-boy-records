@@ -27,7 +27,13 @@ self.addEventListener('fetch',event=>{
    if(response.ok&&response.status===200&&(!api||(response.headers.get('X-GBR-Offline')==='1'&&response.headers.get('content-type')?.includes('application/json')))){const cache=await caches.open(api?DATA:SHELL);await cache.put(request,response.clone());}
    return response;
   }catch(error){
-   const cached=await caches.match(new Request(request.url));if(!cached)throw error;
+   let cached=await caches.match(new Request(request.url));
+   // Previously downloaded recording lists predate the default bookmark scope.
+   // Keep them usable offline without treating a filtered list as unfiltered.
+   if(!cached&&url.pathname==='/api/preparation/projects'&&url.searchParams.get('bookmark_filter')==='any'){
+    const legacy=new URL(url);legacy.searchParams.delete('bookmark_filter');cached=await caches.match(new Request(legacy.href));
+   }
+   if(!cached)throw error;
    const range=request.headers.get('range');
    if(range&&cached.status===200){const blob=await cached.blob(),match=/^bytes=(\d+)-(\d*)$/.exec(range);if(match){const start=Number(match[1]),end=Math.min(blob.size-1,match[2]?Number(match[2]):blob.size-1);if(start> end)return new Response(null,{status:416});return new Response(blob.slice(start,end+1),{status:206,headers:{'Content-Type':cached.headers.get('content-type')||'application/octet-stream','Content-Length':String(end-start+1),'Content-Range':`bytes ${start}-${end}/${blob.size}`,'Accept-Ranges':'bytes'}});}}
    return cached;

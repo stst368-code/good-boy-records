@@ -408,7 +408,7 @@ q('offlineDownload').onclick=async()=>{
    ...['song-project','waveform','yaml','editorial','identity'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
    ...value.assets.filter(a=>a.kind!=='source_audio').map(a=>'/api/preparation/artifacts/'+encodeURIComponent(a.id)),
    ...value.assets.filter(a=>a.kind==='sound_clip').map(a=>'/api/preparation/sounds/'+encodeURIComponent(a.id)+'/audio')];
-  for(const isPublished of [false,true])for(const flagged of [false,true])for(const focused of ['',gid])paths.push('/api/preparation/projects?'+new URLSearchParams({focused,published:String(isPublished),flagged_only:String(flagged)}));
+  for(const isPublished of [false,true])for(const flagged of [false,true])for(const focused of ['',gid])paths.push('/api/preparation/projects?'+new URLSearchParams({focused,published:String(isPublished),flagged_only:String(flagged),bookmark_filter:'any'}));
   let done=0;for(const path of paths){button.textContent=`Downloading ${++done}/${paths.length}`;const response=await fetch(path);if(!response.ok)throw Error('A required file could not be downloaded');await cache.put(path,response);}
   localStorage.setItem('gbr-cloud-offline-recordings',JSON.stringify([...new Set([...offlineRecordings(),gid])]));
   toast('Recording downloaded for offline editing on this device.');
