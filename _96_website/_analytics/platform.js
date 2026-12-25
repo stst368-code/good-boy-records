@@ -119,9 +119,12 @@ function publishedRecordings(catalogue, records) {
     const suffix=/^gbr-.+-([0-9a-f]{16})$/i.exec(track.id)?.[1].toLowerCase();
     const recording=pcm.get(suffix)||porto.get(track.legacy_id||track.id);
     const cluster=recording?.cluster;
+    const rawArt=track.artwork_url||track.artwork?.url||track.artwork?.src||(typeof track.artwork==='string'?track.artwork:null);
+    let artwork=null;
+    if(rawArt)try{const base=globalThis.GBR_SHOWCASE_ROOT||new URL('../showcase/',document.baseURI).href;artwork=new URL(rawArt.replace(/^showcase\//,''),base).href;}catch{}
     return {title:track.displayTitle||track.title||track.id,group:track.group_title||track.title,
       cluster:cluster&&cluster!=='Unclassified'?cluster:analyticsGenre(track.genre?.parent_genre),version:track.version||track.variant,
-      recording,alignment:track.alignment_analysis};
+      recording,recording_id:recording?.id,hash:suffix,release_date:[track.release_date,globalThis.GBRReleaseDates?.[track.id],globalThis.GBRReleaseDates?.[track.legacy_id]].filter(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)).sort()[0],artwork_url:artwork,alignment:track.alignment_analysis};
   });
 }
 

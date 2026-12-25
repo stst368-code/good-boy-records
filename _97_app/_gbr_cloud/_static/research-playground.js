@@ -150,8 +150,9 @@ export function initPlayground({send,toast}){
  highlight.onchange=sensitivity.onchange=()=>redraw();
  const controls=el('div',null,'pg-transport');controls.append(clock,play,seek,labelled('Loop',loop),start,end,loopLabel,labelled('Volume',volume));
  const top=el('div',null,'pg-top');top.append(labelled('Find song',catalogueSearch),labelled('Song',song),labelled('Variant',variant),button('Refresh',async()=>{loaded=false;await open();if(song.value&&variant.value)await loadRows();}),status);
+ const age=el('select'),order=el('select');for(const [v,l] of [['','All time'],['1','Last 24 hours'],['7','Last 7 days'],['30','Last 30 days'],['90','Last 90 days'],['365','Last year']])age.add(new Option(l,v));order.add(new Option('Newest','new'));order.add(new Option('Oldest','old'));age.onchange=order.onchange=()=>paintResults();
  const filters=el('section',null,'research-panel');filters.append(el('h2','Comparison candidates'),filterGrid);
- const selectBar=el('div',null,'pg-selectbar');selectBar.append(labelled('Match known baseline except',lock),button('Clear filters',()=>{Object.values(filterInputs).forEach(s=>s.value='');lock.value='';paintResults();}),button('Add first 10 matches',()=>{for(const r of matching())if(picks.size<10&&!picks.has(r.id))add(r);}),button('Add nearest',addNearest),button('Clear comparison',clear),selectCount);
+ const selectBar=el('div',null,'pg-selectbar');selectBar.append(labelled('Match known baseline except',lock),button('Clear filters',()=>{Object.values(filterInputs).forEach(s=>s.value='');lock.value='';age.value='';order.value='new';paintResults();}),button('Add first 10 matches',()=>{for(const r of matching())if(picks.size<10&&!picks.has(r.id))add(r);}),button('Add nearest',addNearest),button('Clear comparison',clear),selectCount);
  filters.append(selectBar,results);root.append(top,filters,overlay,ruler,stack,difference,lyricTiming,controls);
  lock.append(new Option('No parameter lock',''),...Object.entries(fields).map(([k,v])=>new Option(v,k)));lock.onchange=paintResults;
  const total=()=>Math.max(0,...[...picks.values()].map(p=>p.duration||0));
@@ -308,7 +309,7 @@ export function initPlayground({send,toast}){
   const candidate=matching().filter(r=>!picks.has(r.id)).sort((a,b)=>parameterDistance(base,a)-parameterDistance(base,b)||String(b.generated_at).localeCompare(String(a.generated_at))||a.id.localeCompare(b.id))[0];
   if(!candidate){toast('No further matching recordings.');return;}add(candidate);
  }
- function matching(){const base=picks.get(baseline)?.record;return rows.filter(r=>Object.entries(filterInputs).every(([k,s])=>!s.value||key(value(r,k))===s.value)&&(!lock.value||!base||Object.keys(fields).every(k=>k===lock.value||(value(base,k)==null||key(value(base,k))===key(value(r,k))))));}
+ function matching(){const base=picks.get(baseline)?.record;return rows.filter(r=>(!age.value||globalThis.GBRResearchExplorer.inRange(globalThis.GBRResearchExplorer.date({generation_datetime:r.generated_at}),age.value))&&Object.entries(filterInputs).every(([k,s])=>!s.value||key(value(r,k))===s.value)&&(!lock.value||!base||Object.keys(fields).every(k=>k===lock.value||(value(base,k)==null||key(value(base,k))===key(value(r,k)))))).sort((a,b)=>globalThis.GBRResearchExplorer.chronological({generation_datetime:a.generated_at},{generation_datetime:b.generated_at},order.value));}
  function paintResults(){
   const matches=matching();selectCount.textContent=picks.size+' / 10 selected · '+matches.length+' of '+rows.length+' matching';
   renderMatrix(results,matches,{levels:[{key:r=>r.root,title:r=>r.root||'Unknown root'},{key:r=>r.caption,title:r=>r.caption||'Unknown caption'}],leafClass:'pg-candidate-tiles',empty:rows.length?'No matching recordings':'Choose a song and variant',leaf:r=>{
@@ -316,7 +317,7 @@ export function initPlayground({send,toast}){
   }});
 
  }
- function buildFilters(){filterGrid.replaceChildren();filterInputs={};for(const [k,name] of Object.entries(fields)){const s=el('select'),values=[...new Map(rows.map(r=>[key(value(r,k)),value(r,k)])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),undefined,{numeric:true}));options(s,values.map(([k,v])=>[k,label(k,v)]),'Any');s.onchange=paintResults;filterInputs[k]=s;filterGrid.append(labelled(name,s));}paintResults();}
+ function buildFilters(){filterGrid.replaceChildren(labelled('Date range',age),labelled('Order',order));filterInputs={};for(const [k,name] of Object.entries(fields)){const s=el('select'),values=[...new Map(rows.map(r=>[key(value(r,k)),value(r,k)])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),undefined,{numeric:true}));options(s,values.map(([k,v])=>[k,label(k,v)]),'Any');s.onchange=paintResults;filterInputs[k]=s;filterGrid.append(labelled(name,s));}paintResults();}
  function songs(){const q=catalogueSearch.value.trim().toLowerCase(),previous=song.value,groups=new Map();for(const v of catalogue.filter(v=>v.title.toLowerCase().includes(q))){const row=groups.get(v.song_id)||{title:v.title,count:0};row.count+=v.recording_count||0;groups.set(v.song_id,row);}options(song,[...groups].map(([id,v])=>[id,v.title+' · '+v.count+' recordings']),'Choose song');if(previous&&previous!==song.value)variants();}
  function variants(reload=true){options(variant,catalogue.filter(v=>v.song_id===song.value).map(v=>[v.variant_id,(v.variant_name||'Variant '+v.variant_id)+' · '+(v.recording_count??0)+' recordings']),'Choose variant');if(variant.options.length===2)variant.selectedIndex=1;if(reload)void loadRows();}
  catalogueSearch.oninput=songs;song.onchange=()=>variants();variant.onchange=loadRows;

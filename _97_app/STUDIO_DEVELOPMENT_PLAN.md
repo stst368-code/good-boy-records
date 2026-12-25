@@ -35,7 +35,7 @@ Caption source classification: only affirmative official provenance is Official;
 
 - [ ] Shared hierarchical track/caption browsers; compact one-row Library with contextual inspector.
 - [ ] Persist selection, filters, and scroll position; simplify navigation without large landing screens; preserve timeline space and all existing functionality/shortcuts.
-- [ ] Mobile fit and consistent typography, spacing, and selection controls.
+- [ ] Mobile fit and consistent typography, spacing, and selection controls. Research control strip compacted; player and Studio Research/Library calendar filters replaced with relative date ranges and chronological sorting, including Playground candidates. Player release-date range slider preserved.
 - [ ] Official caption names and validated genre-root classification audit; no blind root reassignment.
 
 Explicitly deferred earlier: remove nested Playground scroll regions; reconcile persistent caption linkage; reconcile duplicate/ungrouped song variants with reviewable merge decisions before destructive changes.
@@ -44,7 +44,9 @@ Explicitly deferred earlier: remove nested Playground scroll regions; reconcile 
 
 - [x] Library Compare and same-variant nearest-neighbour baseline comparisons.
 - [x] Shared interactive research visualizations for Studio/public player, song lineage with variant branches, hardware/cost and model/parameter/sampler comparisons.
-- [ ] Caption similarity vs rating; deeper parameter sensitivity, quality-cost analysis and under-tested combinations; evidence-based recommendations.
+- [x] Zoomable song-lineage and activity timelines, chronological/depth views, clustered events, release artwork and verified release dates. Shared public/Studio explorer; Studio reads the live public catalogue and does not infer publication from generation dates.
+- [x] Matched lyric-variant official/custom rating comparison and under-tested sampler/scheduler coverage (observed pairs with fewer than five rated recordings; no compatibility inference).
+- [ ] Caption similarity vs rating; deeper parameter sensitivity, quality-cost analysis and evidence-based recommendations.
 - [ ] Automated audio-quality measures, alignment accuracy, manual intervention statistics.
 
 ## Live verification

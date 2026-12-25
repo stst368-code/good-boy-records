@@ -4,7 +4,7 @@ const labels=globalThis.GBRGenerationLabels;
 import {initPlayground} from './research-playground.js';
 const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
-const date=r=>String(r.generation_timestamp||'').slice(0,10);
+const explorer=globalThis.GBRResearchExplorer;
 export function initResearch({root,send,toast}){
  let loadError='',data=null,account=null,active='Overview',sortRows=[],request=0,loading=false,complete=false,visible=false,resumeCursor='',loadedPages=0,changeVersion=0,changeLoading=false,lastChangeCheck=0;
  const playground=initPlayground({send,toast});
@@ -37,19 +37,19 @@ export function initResearch({root,send,toast}){
   catch(error){toast(error.message);}
   finally{backfillButton.disabled=false;}
  };
- const filters=el('div',null,'research-controls'),rootFilter=el('select'),from=el('input'),to=el('input'),search=el('input'),review=el('select');
- from.type=to.type='date';search.type='search';search.placeholder='Find song, genre, model or GPU';
- rootFilter.setAttribute('aria-label','Genre root');from.setAttribute('aria-label','From date');to.setAttribute('aria-label','To date');search.setAttribute('aria-label','Search recordings');
+ const filters=el('div',null,'research-controls'),rootFilter=el('select'),age=el('select'),order=el('select'),search=el('input'),review=el('select');
+ for(const [v,l] of explorer.ranges)age.add(new Option(l,v));order.add(new Option('Newest','new'));order.add(new Option('Oldest','old'));search.type='search';search.placeholder='Find song, genre, model or GPU';
+ rootFilter.setAttribute('aria-label','Genre root');age.setAttribute('aria-label','Date range');order.setAttribute('aria-label','Chronological order');search.setAttribute('aria-label','Search recordings');
  review.append(new Option('All recordings',''),new Option('Rated','rated'),new Option('Unrated','unrated'),new Option('Published','published'));
- filters.append(rootFilter,from,to,review,search);
+ filters.append(rootFilter,age,order,review,search);
  const tabs=el('nav',null,'research-tabs'),body=el('div',null,'research-body');
  const names=['Overview','Hardware & cost','Models & parameters','Sampler & scheduler','Ratings','Caption components','Song lineage','Recordings','Playground'];
  for(const name of names){const button=el('button',name);button.onclick=()=>{if(active!==name)playground.close();active=name;paint();if(name!=='Playground'){if(!complete&&!loading)void load();else if(complete)void refreshChanges();}};tabs.append(button);}
  root.replaceChildren(header,filters,tabs,body);
- [rootFilter,from,to,review,search].forEach(input=>input.addEventListener(input===search?'input':'change',paint));
+ [rootFilter,age,order,review,search].forEach(input=>input.addEventListener(input===search?'input':'change',paint));
  function selected(){
   const q=search.value.trim().toLowerCase();return (data?.generations||[]).filter(r=>
-   (!rootFilter.value||r.cluster===rootFilter.value)&&(!from.value||date(r)>=from.value)&&(!to.value||date(r)<=to.value)&&
+   (!rootFilter.value||r.cluster===rootFilter.value)&&explorer.inRange(explorer.date(r),age.value)&&
    (!review.value||review.value==='rated'&&finite(r.quality_score)||review.value==='unrated'&&!finite(r.quality_score)||review.value==='rejected'&&r.publishing_status==='rejected'||review.value==='published'&&r.published)&&
    (!q||[r.title,r.cluster,r.version,r.model,r.dit,r.text_encoder,r.gpu_name,r.sampler,r.scheduler].some(x=>String(x||'').toLowerCase().includes(q))));
  }
@@ -60,7 +60,10 @@ export function initResearch({root,send,toast}){
   if(isPlayground){if(!body.contains(playground.root))body.replaceChildren(playground.root);void playground.open();return;}
   if(!data){body.replaceChildren(el('p',loadError||'Loading research data…','subtle'));return;}
   const views={'Overview':'overview','Hardware & cost':'hardware','Models & parameters':'parameters','Sampler & scheduler':'sampler','Ratings':'ratings','Caption components':'captions','Song lineage':'timeline','Recordings':'archive'};
-  globalThis.GBRResearchExplorer.render(body,selected(),views[active]);
+  const recordings=selected(),hashes=new Set(recordings.map(r=>String(r.audio_hash||'').slice(0,16)).filter(Boolean));
+  const filtered=!!(rootFilter.value||review.value||search.value.trim());
+  const releases=(data.releases||[]).filter(r=>explorer.inRange(Date.parse(r.release_date),age.value)&&(!filtered||hashes.has(r.hash)));
+  explorer.render(body,recordings,views[active],{externalDates:true,filterKey:[rootFilter.value,review.value,search.value,age.value].join('|'),order:order.value,releases});
   if(!complete)body.prepend(el('p','Partial results · more recordings are loading.','subtle'));
  }
  function updateDerived(next){

@@ -356,3 +356,14 @@ def test_idle_publication_uses_change_index_instead_of_rescanning_ledger(cloud,m
     changed=run(research.publish(core,only_changed=True))
     assert changed['ledger_change_version']>snapshot['ledger_change_version']
     assert changed['sha256']!=snapshot['sha256']
+
+
+def test_research_release_dates_are_actual_publication_dates():
+    from _gbr_cloud.research import research_releases
+    rows=research_releases({'tracks':[
+        {'id':'gbr-song-0123456789abcdef','displayTitle':'Released','release_date':'2026-12-22','artwork_url':'https://example.com/cover.jpg'},
+        {'id':'gbr-hidden','visibility':'hidden','release_date':'2026-12-21'},
+        {'id':'gbr-undated','generation_datetime':'2026-12-20'},
+        {'id':'gbr-withdrawn','release_date':'2026-12-19'},
+    ],'withdrawn':['gbr-withdrawn']})
+    assert rows==[{'title':'Released','hash':'0123456789abcdef','release_date':'2026-12-22','artwork_url':'https://example.com/cover.jpg'}]

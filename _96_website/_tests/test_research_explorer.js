@@ -19,3 +19,21 @@ assert.equal(groups.length,1);assert.equal(groups[0].count,2);assert.equal(group
 assert.equal(stats(rows).count,3);assert.equal(stats(rows).rated,3);
 assert.equal(stats([{quality_score:null,overall_score:5}]).rated,0);
 console.log('Research aggregation checks passed');
+const {date,inRange,chronological}=globalThis.GBRResearchExplorer;
+const now=Date.parse('2026-12-25T12:00:00Z');
+assert.equal(date({generation_datetime:'2612241200'}),now-86400000);
+assert.equal(inRange(now-86400000,'1',now),true);
+assert.equal(inRange(now-86400001,'1',now),false);
+assert.equal(inRange(null,'',now),true);
+assert.equal(inRange(null,'7',now),false);
+assert.ok(chronological({generation_datetime:'2612241200'},{generation_datetime:'2612251200'},'new')>0);
+assert.ok(chronological({generation_datetime:'2612241200'},{generation_datetime:'2612251200'},'old')<0);
+
+const matched=globalThis.GBRResearchExplorer.pairedCaptionStats([
+ {song_id:'a',variant_id:'1',caption_source:'official',quality_score:2},
+ {song_id:'a',variant_id:'1',caption_source:'unknown',quality_score:4},
+ {song_id:'b',variant_id:'1',caption_source:'official',quality_score:5},
+ {song_id:'b',variant_id:'1',caption_source:'custom',quality_score:3},
+ {song_id:'b',variant_id:'1',caption_source:'custom',quality_score:3},
+ {song_id:'unmatched',variant_id:'1',caption_source:'custom',quality_score:5}]);
+assert.deepEqual(matched,{variants:2,official:3.5,custom:3.5,officialCount:2,customCount:3,difference:0});

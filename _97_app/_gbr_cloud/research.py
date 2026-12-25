@@ -3,6 +3,7 @@ from collections import defaultdict
 import json
 import time
 import math
+import re
 from pathlib import PureWindowsPath
 
 from fastapi import APIRouter,HTTPException,Request
@@ -10,9 +11,28 @@ from .codec import canonical,sha,MAX_JSON,unpack
 from .core import Conflict,now
 from .publication import PUBLIC_BASE
 from _gbr_generation_lineage import rank_history,public_lineage
-from _gbr_preparation.release_catalogue import destination
+from _gbr_preparation.release_catalogue import destination, historical_release_dates, release_day
 from _gbr_writing.caption_fields import split_caption
 from _gbr_writing.caption_components import terms,SENTENCE
+
+def research_releases(catalogue):
+    history=historical_release_dates()
+    result=[]
+    withdrawn=set(catalogue.get('withdrawn',[]))
+    for track in catalogue.get('tracks',[]):
+        identifier=track.get('id','')
+        if identifier in withdrawn or track.get('visibility','public')!='public':
+            continue
+        dates=[release_day(v) for v in (track.get('release_date'),history.get(identifier),history.get(track.get('legacy_id')))]
+        dates=[v for v in dates if v]
+        if not dates:
+            continue
+        suffix=re.search(r'-([0-9a-f]{16})$',identifier)
+        result.append({'title':track.get('displayTitle') or track.get('title') or identifier,
+                       'hash':suffix.group(1) if suffix else None,'release_date':min(dates),
+                       'artwork_url':track.get('artwork_url')})
+    return result
+
 
 METRICS=('audio_quality','composition','consistency','realism')
 PARAMETERS=('model','dit','text_encoder','encoder_cfg','encoder_seed','top_k','sampler','scheduler','sampler_cfg','sampler_seed','sampler_steps')
@@ -716,6 +736,12 @@ def router(studio,body):
             payload['runs']=await s.db.all('SELECT status,count(*) count FROM generation_runs GROUP BY status')
             raw,_=await s.public.read_version(POINTER,MAX_JSON) if s.public else (None,None)
             snapshot=obj(raw.decode() if raw else None)
+            # Only real public catalogue dates and artwork. Never infer a release from generation time.
+            payload['releases']=[]
+            if s.public:
+                path,_=destination('public')
+                catalogue,_=await s.public.read_version(path,MAX_JSON)
+                payload['releases']=research_releases(obj(catalogue.decode() if catalogue else None))
             payload['published_snapshot']={k:snapshot.get(k) for k in ('recordings','generated_at','url')} if snapshot else None
         return payload
     @routes.post('/publish')

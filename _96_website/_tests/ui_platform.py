@@ -25,8 +25,18 @@ def check_timeline(page):
     page.get_by_role('button',name='All songs',exact=True).click()
     assert page.locator('.rx-histogram').is_visible()
     page.locator('.rx-bin').first.click()
-    assert page.get_by_role('button',name='Clear chart filters').is_visible()
-    page.get_by_role('button',name='Clear chart filters').click()
+    assert page.get_by_role('button',name='Zoom out',exact=True).is_enabled()
+    page.get_by_role('button',name='Fit all',exact=True).click()
+    assert page.get_by_role('button',name='Zoom out',exact=True).is_disabled()
+    assert page.locator('input[type=date]').count()==0
+    assert page.locator('.rx-release-card').count()>=1
+    page.get_by_role('button',name='Depth view',exact=True).click()
+    assert page.locator('.rx-depth-scene').is_visible()
+    assert page.locator('.rx-depth-card').count()>=1
+    page.get_by_role('button',name='Track view',exact=True).click()
+    page.get_by_role('button',name='Zoom in',exact=True).click()
+    assert page.get_by_role('button',name='Zoom out',exact=True).is_enabled()
+    page.get_by_role('button',name='Fit all',exact=True).click()
 
 
 
@@ -60,7 +70,7 @@ def main():
         def catalogue(values):
             return dict(format='gbr-public-releases-v1', tracks=[
                 dict(id=track_id,displayTitle=title,visibility=visibility,genre=dict(parent_genre=genre),
-                     audio=dict(sources=dict(mp3='https://example.com/audio.mp3')))
+                     release_date='2026-11-03',artwork_url='https://example.com/cover.jpg',audio=dict(sources=dict(mp3='https://example.com/audio.mp3')))
                 for track_id,title,visibility,genre in values
             ], withdrawn=['withdrawn'])
         live=catalogue([(public_id,'Updated release','public','opera'),
@@ -112,8 +122,8 @@ def main():
                     page.locator('[data-view="precision"]').click()
                     assert 'A40' in page.locator('#viewContent').inner_text()
                     assert '48.0 GiB' in page.locator('#viewContent').inner_text()
-                    assert '30.0' in page.locator('#viewContent').inner_text()
-                    assert 'Median time' not in page.locator('#viewContent').inner_text()
+                    assert '0 min 30 sec' in page.locator('#viewContent').inner_text(),page.locator('#viewContent').inner_text()
+                    assert 'Median time per minute of audio' in page.locator('#viewContent').inner_text()
                     assert 'Median device peak' not in page.locator('#viewContent').inner_text()
                     page.locator('[data-view="audio"]').click()
                     assert 'Integrated loudness' in page.locator('#viewContent').inner_text()

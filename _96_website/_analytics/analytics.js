@@ -7,8 +7,10 @@ const fixed=(value,places=2)=>Number.isFinite(value)?value.toFixed(places):'—'
 const average=values=>values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN;
 const empty=message=>`<p class="notice">${safe(message)}</p>`;
 const nav=[...$('nav').querySelectorAll('[data-view]')];
-const filters=['search','song','cluster','captionSource','grade'];
+const filters=['search','song','cluster','captionSource','grade','age'];
 const countPerPage=40;
+for(const [v,l] of GBRResearchExplorer.ranges)$('age').add(new Option(l,v));
+$('chronology').onchange=()=>apply();
 let rows=[],filtered=[],releases=null,filteredReleases=null,page=0,view='overview',alignmentReports=[];
 
 document.body.classList.toggle('embedded',parent!==window);
@@ -172,7 +174,7 @@ function render() {
   $('responseLabel').hidden=!usesReviewResponse();
   $('filters').hidden=view==='alignment';
   if(['overview','timeline','parameters','hardware','sampler','ratings','captions','archive'].includes(view)){
-    GBRResearchExplorer.render($('viewContent'),filtered,view,{openRecord:r=>detail(r.id)});
+    GBRResearchExplorer.render($('viewContent'),filtered,view,{openRecord:r=>detail(r.id),externalDates:true,filterKey:filters.map(id=>$(id).value).join('|'),order:$('chronology').value,releases:filteredReleases||[]});
     return;
   }
   $('viewContent').innerHTML=views[view]();
@@ -207,9 +209,9 @@ function apply() {
   };
   const matchesSong=(...titles)=>!songKey||titles.some(title=>searchKey(title)===songKey);
   const matchesQuery=(...fields)=>!query||fields.some(field=>searchKey(field).includes(query));
-  filtered=rows.filter(row=>matchesSong(row.title)&&(!genre||row.cluster===genre)&&matchesReview(row)&&
-    matchesQuery(row.title,row.version,row.audio_file,row.cluster,row.sampler,row.scheduler));
-  filteredReleases=releases?.filter(({title,group,cluster,version,recording})=>
+  filtered=rows.filter(row=>GBRResearchExplorer.inRange(GBRResearchExplorer.date(row),$('age').value)&&matchesSong(row.title)&&(!genre||row.cluster===genre)&&matchesReview(row)&&
+    matchesQuery(row.title,row.version,row.audio_file,row.cluster,row.sampler,row.scheduler)).sort((a,b)=>GBRResearchExplorer.chronological(a,b,$('chronology').value));
+  filteredReleases=releases?.filter(({title,group,cluster,version,recording,release_date})=>GBRResearchExplorer.inRange(Date.parse(release_date),$('age').value)&&
     matchesSong(title,group,recording?.title)&&(!genre||cluster===genre)&&matchesReview(recording)&&
     matchesQuery(title,group,cluster,version,recording?.audio_file,recording?.sampler,recording?.scheduler))??null;
   const active=filters.filter(id=>$(id).value).length;
