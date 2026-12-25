@@ -134,6 +134,53 @@ def device(core,name='Laptop',low=False):
     return identifier,token
 
 
+def test_releases_bounded_browser_focus_and_filters(cloud):
+    core,payload=cloud
+    # Equal dates/titles exercise the cursor tie-breaker; also include an
+    # unuploaded flagged recording and a private bookmark.
+    for gid in ('a-release','b-release','private-bookmark','published-release'):
+        run(core.db.batch([("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at)
+            SELECT ?,audio_id,song_id,?,original_filename,original_directory,created_at FROM generations WHERE id='generation'""",(gid,gid+'-meta'))]))
+        if gid!='private-bookmark':
+            run(core.db.batch([("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES(?,?,?)",
+                (gid,'published' if gid=='published-release' else 'selected','2026-12-06'))]))
+        else:
+            bookmarked=deepcopy(payload);bookmarked['recording']['generation_id']=gid
+            run(core.ingest(bookmarked,bookmark=True))
+    for order in ('az','za','new','old'):
+        cursor='';ids=[]
+        for _ in range(4):
+            page=run(core.projects(paged=True,order=order,limit=1,page_cursor=cursor))
+            assert len(page['projects'])==1
+            ids.append(page['projects'][0]['generation_id'])
+            cursor=page['next_cursor']
+            if not cursor:break
+        assert len(ids)==len(set(ids))==3 and set(ids)=={'a-release','b-release','generation'}
+        assert cursor is None
+    page=run(core.projects(paged=True,search='a release'))
+    assert [r['generation_id'] for r in page['projects']]==['a-release']
+    assert not page['projects'][0]['ready']
+    assert not run(core.projects(paged=True,search='no such title'))['projects']
+    assert [r['generation_id'] for r in run(core.projects(published=True,paged=True))['projects']]==['published-release']
+    bookmark=run(core.projects(paged=True,flagged_only=False,bookmark_filter='all'))['projects']
+    assert [r['generation_id'] for r in bookmark]==['private-bookmark']
+    assert not run(core.projects('private-bookmark',focused_only=True))['projects']
+    focused=run(core.projects('private-bookmark',flagged_only=False,focused_only=True))['projects']
+    assert len(focused)==1 and focused[0]['ready']
+    # An unassigned/scoped collaborator must not acquire private access.
+    assert not run(core.projects(paged=True,flagged_only=False,member='unassigned'))['projects']
+    assert not run(core.projects('generation',focused_only=True,member='unassigned'))['projects']
+    run(core.db.batch([("UPDATE generations SET generation_timestamp='2000-01-01T00:00:00Z'",()),
+        ("UPDATE generations SET generation_timestamp=datetime('now','-2 hours') WHERE id='b-release'",())]))
+    assert [r['generation_id'] for r in run(core.projects(paged=True,age=1))['projects']]==['b-release']
+    assert run(core.projects(paged=True,order='new',limit=1))['projects'][0]['generation_id']=='b-release'
+    assert run(core.projects(paged=True,order='old',limit=1))['projects'][0]['generation_id']!='b-release'
+    with pytest.raises(ValueError,match='cursor'):
+        run(core.projects(paged=True,page_cursor='invalid'))
+    with pytest.raises(ValueError,match='filters'):
+        run(core.projects(paged=True,limit=61))
+
+
 def test_shared_project_conflict_preserves_word_attributes_and_original(cloud):
     core,payload=cloud;original=deepcopy(payload['song']['project']);value=save(core)
     before=deepcopy(value['project']);changed=deepcopy(before)

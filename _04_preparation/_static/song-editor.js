@@ -169,7 +169,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   const unplaced=document?.words.filter(w=>!w.omitted&&w.start==null)||[];
   q('songUnplaced').hidden=!unplaced.length;q('songUnplaced').textContent=unplaced.length+' unplaced · select next';
   const uncertain=uncertainWords();q('songUncertain').hidden=!uncertain.length;q('songUncertain').textContent=uncertain.length+' uncertain · select next';q('songUncertain').title='Unconfirmed estimated, unplaced or confidence below 0.5; checked words are excluded.';
-  q('songLyricState').textContent=document?.approved?'approved':'not approved';q('songApprove').textContent=document?.approved?'Lyrics approved ✓':'Approve lyrics';q('songApprove').setAttribute('aria-pressed',String(Boolean(document?.approved)));
+  q('songLyricState').textContent=document?.approved?'approved':'not approved';q('songApprove').textContent=document?.approved?'Lyrics approved ✓':'Approve lyrics';q('songApprove').setAttribute('aria-pressed',String(Boolean(document?.approved)));root.dispatchEvent(new Event('gbr-release-readiness'));
  }
  function changed(before,{inspectSelection=true}={}){
   if(document.poi!=null)document.poi=Math.min(document.poi,Math.max(0,duration(document)-.001));
@@ -1291,6 +1291,12 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  function isCurrentRender(task){
   return task.recipe.song_project_id===revision&&(!document.tempo||!data?.release_tempo_version||task.recipe.tempo_render_version===data.release_tempo_version);
  }
+ function releaseChecks(){
+  const saved=Boolean(document&&data&&!dirty&&!pendingWordField()&&!renderBusy&&!loadingProject);
+  const master=Boolean(saved&&releaseMaster&&(releaseMaster===data.reused_master_id||row?.tasks?.some(t=>t.kind==='mix_master'&&t.status==='done'&&isCurrentRender(t)&&t.artifacts.some(a=>a.id===releaseMaster&&a.available))));
+  const layers=Object.keys(document?.artwork_layers||{});
+  return {saved,master,approved:Boolean(document?.approved),layers:!layers.length||['background','middle','foreground'].every(role=>layers.includes(role))};
+ }
  function renders(){
   if(!row||!document)return;const tasks=(row.tasks||[]).filter(isCurrentRender);
   const active=tasks.filter(t=>['queued','running'].includes(t.status)),pending=tasks.find(t=>t.id===renderPending)||active[0];
@@ -1313,6 +1319,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    if(latest&&!dirty&&(!releaseMaster||latest.task===renderPending)){releaseMaster=latest.id;q('songMasterChoice').value=releaseMaster;renderPending='';sourceChanged(releaseMaster).catch(error=>toast(error.message));}
    q('songRenderState').textContent=dirty?'Save and render to include these edits.':(chosen?.current||latest?.id===releaseMaster)?'Current timeline master selected for release.':latest?'Current timeline master ready. Choose it for release.':revision?'Render a master of this timeline before finishing preparation.':'';
   }
+  root.dispatchEvent(new Event('gbr-release-readiness'));
  }
  q('songRestore').onclick=guard(async()=>{const request=ticket;const value=await api(endpoint('/song-project')+'?'+new URLSearchParams({revision:q('songVersions').value}));if(request!==ticket)return;mutate(()=>{document=clone(value.project);syncMix();});});
  q('songReload').onclick=guard(async()=>{
@@ -1341,7 +1348,8 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   processingStatus(status){processingItems=new Map((status.items||[]).map(item=>[item.id,item]));updateAlignment();},
   artifact:()=>releaseMaster,chooseSource:chooseMaster,onSourceChange:fn=>sourceChanged=fn,canSwitch:()=>!renderBusy,
   poiSeconds(){return document?.poi==null?null:releaseTempoClock(document.tempo).output(document.poi);},
-  releaseReady(){if(!document||!data||dirty||pendingWordField()||renderBusy||loadingProject)throw Error('Save the song timeline before finishing preparation');if(revision&&releaseMaster!==data.reused_master_id&&!row?.tasks.some(t=>t.kind==='mix_master'&&t.status==='done'&&isCurrentRender(t)&&t.artifacts.some(a=>a.id===releaseMaster&&a.available)))throw Error('Render and select a master of the latest saved song timeline before finishing');},
+  releaseChecks,
+  releaseReady(){if(!releaseChecks().saved)throw Error('Save the song timeline before finishing preparation');if(revision&&releaseMaster!==data.reused_master_id&&!row?.tasks.some(t=>t.kind==='mix_master'&&t.status==='done'&&isCurrentRender(t)&&t.artifacts.some(a=>a.id===releaseMaster&&a.available)))throw Error('Render and select a master of the latest saved song timeline before finishing');},
   time:player.time,play:player.play,pause:()=>{player.pause();audition.pause();},seek:player.seek,isPlaying:player.active,
   range:()=>{if(range.end<=range.start)throw Error('Select a range on the song timeline first');const fade=Math.min(.1,(range.end-range.start)/4);return {...range,fade_in:fade,fade_out:fade};},
   duration:()=>duration(document),source:()=>data?.source_artifact_id||null,

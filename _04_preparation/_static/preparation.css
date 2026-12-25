@@ -192,3 +192,6 @@
 #preparationView.timeline-workbench .prep-project-cards button{min-height:40px;padding:4px 9px}
 #preparationView.timeline-workbench .prep-project-cards button small{font-size:11px}
 @media(max-width:650px){#preparationView.timeline-workbench .prep-project-bar>.prep-search-recording{flex:0 1 115px;min-width:86px}#preparationView.timeline-workbench .prep-project-cards{order:0;flex:1 1 0}}
+
+.prep-readiness{grid-column:1/-1;list-style:none;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));font-size:.83rem}.prep-readiness[hidden]{display:none}.prep-readiness li[data-ready=true]{color:#89c29a}.prep-readiness li[data-ready=false]{color:var(--muted)}
+#prepTrackSidebar #prepProjectMore,#prepTrackSidebar #prepProjectCount{order:2;flex:0 0 auto}#prepProjectCount{font-size:12px;color:var(--muted)}

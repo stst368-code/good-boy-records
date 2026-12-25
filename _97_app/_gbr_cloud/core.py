@@ -230,11 +230,11 @@ class CloudStudio:
             return identifier+'-0'
         return None
 
-    async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any'):
+    async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any',focused_only=False,paged=False,search='',order='az',age=0,page_cursor='',limit=60):
         from .review_ledger import FULL_RATING_SQL
         from .identity_sql import joins
         identity_join,identity=joins(take='identity_take',m='identity_meta')
-        rows=await self.db.all(f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
+        query=f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
             EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,g.generation_timestamp,g.created_at,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
@@ -252,7 +252,23 @@ class CloudStudio:
                     SELECT 1 FROM gbr_cloud_review_takes take WHERE take.generation_id=g.id))))
               AND (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks m ON m.song_key=t.song_key
                     WHERE t.generation_id=g.id AND t.shared=1 AND m.username=?))
-            ORDER BY c.updated_at DESC,g.id''',(member,member,reviewer,flagged_only,member,member,focused,member,member))
+            '''
+        args=(member,member,reviewer,flagged_only,member,member,focused,member,member)
+        if focused_only:
+            if not focused:raise ValueError('Choose a focused recording')
+            query+=' AND g.id=?';args+= (focused,)
+        next_cursor=None
+        if paged:
+            from .release_catalogue import paged_query
+            if focused_only:raise ValueError('Choose focused detail or catalogue paging')
+            query,args,limit=paged_query(query,args,published,bookmark_filter,search,order,age,page_cursor,limit)
+            rows=await self.db.all(query,args)
+            if len(rows)>limit:
+                from .release_catalogue import cursor_for
+                rows=rows[:limit];next_cursor=cursor_for(order,rows[-1])
+            for r in rows:
+                for key in ('sort_value','effective_title','event_day'):r.pop(key,None)
+        else:rows=await self.db.all(query+' ORDER BY c.updated_at DESC,g.id',args)
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
         for row in rows:
@@ -272,7 +288,7 @@ class CloudStudio:
             elif row.get('display_name'):value['title']=row['display_name']
             if row.get('variant_key'):value['variant_id']=row['variant_key']
             if row.get('caption_root'):value.update(cluster=row['caption_root'],style=row['caption_style'])
-            if ready and detailed==row['generation_id']:
+            if ready and not paged and detailed==row['generation_id']:
                 if published and row['published_task_id'] and not row['published_visibility']:
                     release=await self.task(row['published_task_id'])
                     value['published_visibility']=release['recipe'].get('release_options',{}).get('visibility')
@@ -290,7 +306,7 @@ class CloudStudio:
                 value['masters']=[{'id':a['id'],'created_at':row['updated_at']} for a in assets if a['kind']=='master_candidate']
                 value['artworks']=[{'id':a['id'],'created_at':row['updated_at']} for a in assets if a['kind'] in {'cover_artwork','album_artwork'}]
             result.append(value)
-        return {'enabled':True,'projects':result,'ffmpeg':True,'cloud':True,'reference_root':'','worker_root':''}
+        return {'enabled':True,'projects':result,'ffmpeg':True,'cloud':True,'reference_root':'','worker_root':'',**({'next_cursor':next_cursor} if paged else {})}
 
     async def select_recording(self,gid,value):
         # Source selection remains a private publication flag until a release job succeeds.

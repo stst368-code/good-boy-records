@@ -59,6 +59,13 @@ def scrub_waveform(page,mobile):
     assert page.locator('#songPlay').get_attribute('aria-label')=='Play song'
 
 
+def navigate(page,selector):
+    target=page.locator(selector)
+    if not target.is_visible():
+        page.locator('#cloudNavToggle').click()
+    target.click()
+
+
 def main():
     from fastapi.responses import FileResponse,Response
     import uvicorn
@@ -140,6 +147,20 @@ AudioContext.prototype.createBufferSource=function(...args){
                 assert page.locator('#songTimeline').is_visible()
                 assert page.locator('#songLyricPreview').is_visible()
                 assert page.locator('#prepPairWorker').is_hidden()
+                # Search the bounded catalogue without changing the active recording.
+                if not page.locator('#prepTrackSidebar').is_visible():page.locator('#prepTrackPicker').click()
+                page.locator('#prepProjectSearch').fill('waiting-upload')
+                expect(page.locator('#prepProjectCards [data-id=waiting-upload]')).to_have_count(1)
+                expect(page.locator('#prepProjectCards [data-id=generation]')).to_have_count(0)
+                expect(page.locator('#prepProjectCount')).to_have_text('1 loaded matching recordings')
+                assert page.locator('#prepTrackPicker').inner_text().endswith('Example')
+                page.locator('#prepProjectSearch').fill('')
+                expect(page.locator('#prepProjectCards [data-id=generation]')).to_have_count(1)
+                page.locator('#prepPickerClose').click()
+                page.locator('.workbench-primary [data-mode=publish]').click()
+                expect(page.locator('#prepReadiness')).to_contain_text('Render and select a master')
+                expect(page.locator('#prepReadiness')).to_contain_text('Timeline saved')
+                page.locator('.workbench-primary [data-mode=edit]').click()
                 # Preparation opens its recording browser by default. Close
                 # it before interacting with the timeline underneath it.
                 if page.locator('#prepTrackSidebar').is_visible():
@@ -235,14 +256,10 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
                 second_transport.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*2**30,
                     'scratch_available_bytes':32*2**30,'audio_realtime_factor':2})
-                if not page.locator('#workersButton').is_visible():
-                    page.locator('#cloudNavToggle').click()
-                page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
+                navigate(page,'#workersButton');page.locator('#cloudWorkersDialog').wait_for(state='visible')
                 capability=page.locator('tr').filter(has_text='Dorne').get_by_role('checkbox',name='Dorne · Audio render')
                 capability.wait_for();assert capability.is_checked()
-                if not page.locator('#schedulerButton').is_visible():
-                    page.locator('#cloudNavToggle').click()
-                page.locator('#schedulerButton').click()
+                navigate(page,'#schedulerButton')
                 job=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Mix master')
                 job.get_by_role('checkbox',name='Select Example').check()
                 page.get_by_label('Selected jobs priority').select_option('2')
@@ -253,14 +270,12 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
                 queued=transport.request('/api/cloud/worker-queue')['jobs'][0]
                 assert queued['priority']==2 and queued['target_worker_id']==second
-                if not page.locator('#preparationTab').is_visible():
-                    page.locator('#cloudNavToggle').click()
-                page.locator('#preparationTab').click()
-                page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
+                navigate(page,'#preparationTab')
+                navigate(page,'#cloudSettings');page.locator('#cloudDictionary').click()
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()
                 page.locator('#cloudDeviceDialog [data-close]').click()
                 # Download once, then reopen the complete editor with no network.
-                page.locator('#cloudSettings').click();page.locator('#cloudOfflineDownload').click()
+                navigate(page,'#cloudSettings');page.locator('#cloudOfflineDownload').click()
                 page.wait_for_function("()=>document.getElementById('toast')?.textContent.includes('downloaded for offline')")
                 context.set_offline(True)
                 page.reload()
@@ -289,6 +304,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 if mobile:
                     # Selecting a recording not uploaded yet must not leave the
                     # previous recording's floating play/save controls active.
+                    if not page.locator('#prepTrackSidebar').is_visible():page.locator('#prepTrackPicker').click()
                     page.locator('#prepProjectCards [data-id=waiting-upload]').click()
                     page.locator('#prepWorkspace').wait_for(state='hidden')
                     assert page.locator('#songPlay').is_hidden() and page.locator('#songSave').is_hidden()
@@ -314,7 +330,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#toast')).to_contain_text('Save all four ratings')
                 assert page.locator('#prepComplete').is_hidden()
                 assert not transport.request('/api/preparation/projects?published=true')['projects']
-                page.locator('#cloudSettings').click()
+                navigate(page,'#cloudSettings')
                 page.locator('#cloudTeamButton').click()
                 team=page.locator('#cloudTeamDialog')
                 page.wait_for_function("()=>Array.from(document.getElementById('teamTrack').options).some(o=>o.value==='11')")
@@ -329,7 +345,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 team.get_by_role('button',name='Close',exact=True).click()
                 core.db.connection.execute("INSERT INTO gbr_cloud_review_takes VALUES('another-take','11',0,'2026-12-17T00:00:00Z')")
                 core.db.connection.commit()
-                page.locator('#cloudReviewTab').click()
+                navigate(page,'#cloudReviewTab')
                 page.locator('#jumpQueue').wait_for(state='attached')
                 if page.locator('#jumpQueue').is_visible():
                     page.locator('#jumpQueue').click()
@@ -395,7 +411,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                     assert guest.locator('#reviewCard .player').bounding_box()['width'] >= args.width-42
                 guest.get_by_role('button',name='Flag for label').click()
                 expect(guest.locator('#distributionFlag')).to_have_attribute('aria-pressed','true')
-                page.locator('#cloudLibraryTab').click()
+                navigate(page,'#cloudLibraryTab')
                 page.locator('#libState').select_option('label')
                 expect(page.locator('.library-take')).to_have_count(1)
                 expect(page.locator('.library-label-recommendation')).to_contain_text('Flagged for label by')
@@ -403,14 +419,14 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.get_by_text('Good candidate',exact=False).wait_for()
                 page.get_by_role('button',name='Mark handled').click()
                 expect(page.locator('.library-take')).to_have_count(0)
-                page.locator('#cloudWritingTab').click()
+                navigate(page,'#cloudWritingTab')
                 page.locator('#writingLyricsTab').click()
                 writing=page.locator('#hostedWritingForm')
                 writing.get_by_label('Song title',exact=True).fill('Hosted browser fixture')
                 writing.get_by_label('Lyrics',exact=True).fill('A test verse')
                 page.locator('#hostedSaveLyrics').click()
                 expect(page.locator('#hostedWritingStatus')).to_have_text('Saved revision 1.')
-                page.locator('#cloudGenerationTab').click()
+                navigate(page,'#cloudGenerationTab')
                 page.locator('#generationStudio').click()
                 page.locator('#hostedTrackTable .generation-branch').filter(has_text='Hosted browser fixture').locator('.generation-card').first.click()
                 page.locator('#hostedCaptionSearch').fill('UK Drill')
@@ -419,9 +435,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#hostedQueueStatus')).to_have_text('1 / 1 takes queued.')
                 guest.close()
                 page.bring_to_front()
-                if not page.locator('#schedulerButton').is_visible():
-                    page.locator('#cloudNavToggle').click()
-                page.locator('#schedulerButton').click()
+                navigate(page,'#schedulerButton')
                 hosted=page.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Hosted browser fixture')
                 expect(hosted).to_contain_text('waiting')
                 job=transport.request('/api/cloud-generation/claim',{'gpu':'NVIDIA A40','parameter_schema':2,

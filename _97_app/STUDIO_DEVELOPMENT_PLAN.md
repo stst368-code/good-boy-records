@@ -1,6 +1,6 @@
 # Studio development plan
 
-Updated 25 December 2026 after the reliability follow-up and first catalogue/Releases/UI-state implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
+Updated 25 December 2026 after the reliability follow-up, exports and bounded Releases catalogue implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
 
 ## 1. Reliability and performance
 
@@ -12,6 +12,7 @@ Updated 25 December 2026 after the reliability follow-up and first catalogue/Rel
 - [x] Target catalogue song/caption identity changes to affected recording projections. Bookmark-only edits should not require rebuilding statistical research.
 - [x] Library: server-side filtering, stable keyset pagination (up to 60 recordings), continuous scroll, retained selections across filters and compact rows with contextual inspection. Legacy API remains compatible.
 - [x] Research and Library exports: CSV or typed Parquet, active filters, full matching dataset; chart summaries, caption-component membership, release events and selected Playground comparison data. See POWER_BI.md for direct read-only D1 SQL via Power Query.
+- [x] Releases: bounded catalogue search, relative dates, chronological/title ordering, keyset pages and selected-recording-only background refresh; retain legacy local desktop API.
 - [ ] Extend bounded search and pagination to other large catalogue browsers; measure actual performance on the production catalogue.
 - [ ] Verify continuous scheduling, persistent jobs, worker failure/recovery and dispatch under live load.
 
@@ -30,6 +31,7 @@ Caption source classification: only affirmative official provenance is Official;
 ## 3. Unified Releases workspace
 
 - [x] Cloud Studio: one Releases workspace for Preparation and Published, with Edit, Master, Details and Publish views integrated with the existing editor, playback/timeline and permissions. Preserve deep links and existing local desktop navigation.
+- [x] Publish view: reactive readiness checklist for source, release flag, saved timeline, matching master, preview point, website destination, song/variant linkage, artwork layer completeness and lyric approval. Existing server-side release validation remains authoritative.
 - [ ] Extend the unified workspace beyond its existing editing, mastering, metadata and publishing controls (advanced signal chain, credits/grouping and detailed readiness as needed).
 - [ ] Direct timeline trim/fade/crossfade, region-specific speed, automatic lyric and lighting retiming, overlapping lead/backing lanes, contextual shortcuts.
 - [ ] Adjustable/bypassable automatic mastering, loudness-matched original/master comparison.
@@ -41,6 +43,7 @@ Caption source classification: only affirmative official provenance is Official;
 - [ ] Consolidate the remaining browsers into the same reusable components; server-side pagination where required.
 - [x] Shared account-scoped browser preferences; Library/Writing/Generation filters and scroll, Releases mode and browser preferences; Library selections survive filtering/navigation during the session. Bulk selections are not restored across sessions to avoid accidental stale operations.
 - [x] Research remembers external filters and selected tab per account.
+- [x] Releases: separate account-scoped preferences and last selected recording for Preparation and Published, including search, sort, relative dates and bookmark filters.
 - [ ] Expand persistence and reusable browser state to remaining Studio pages and verify all navigation, selection, scroll and shortcuts on live desktop/mobile.
 - [ ] Mobile fit and consistent typography, spacing, and selection controls. Research control strip compacted; player and Studio Research/Library calendar filters replaced with relative date ranges and chronological sorting, including Playground candidates. Player release-date range slider preserved.
 - [x] Read-only official caption name/provenance and genre-root audit in Writing; no blind root reassignment. Static reference audit: 1,000 official captions, 33 custom, 18 roots, no flagged official issues.
