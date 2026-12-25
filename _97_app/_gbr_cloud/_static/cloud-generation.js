@@ -1,3 +1,4 @@
+import {browserState} from './browser-state.js';
 import {renderMatrix,captionTileTitle} from '/static/catalogue-table.js';
 import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
@@ -456,7 +457,16 @@ export function initHostedGeneration({send,toast=()=>{}}){
   queue.reset();selected.clear();selectedCaptions.clear();queue.elements.caption_mode.onchange();paintTracks();paintCaptions();void captionVersions();count();paintRemixes();
  };
  writingBaseline=snapshot();updateWritingState();
+ const browseIds=['hostedTrackSearch','hostedTrackAge','hostedTrackSort','hostedCaptionSearch','hostedCaptionAge','hostedCaptionSort','hostedCaptionRoot','hostedCaptionSource','hostedWritingSearch','hostedWritingAge','hostedWritingSort'];
+ let browseState=null,browseAccount=null;
+ function setAccount(profile){
+  const key=profile.username||profile.login;
+  if(key===browseAccount)return;
+  browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
+ }
+ for(const id of browseIds){q(id)?.addEventListener('change',()=>browseState?.saveFields(browseIds,q));q(id)?.addEventListener('input',()=>browseState?.saveFields(browseIds,q));}
  return {
+  setAccount,
   async openWriting(){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
@@ -496,7 +506,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    await activateRemix(0);
   },
   async open(profile){
-   account=profile;
+   setAccount(profile);account=profile;
    const staff=['owner','studio'].includes(account.role);
    q('generationManageJobs').hidden=!staff;q('hostedScopedQueue').hidden=staff;q('hostedWorkerLabel').hidden=!staff;q('hostedCaptionBrowser').hidden=!staff;if(!staff)selectedCaptions.clear();
    if(staff){try{captions=(await send('/writing/caption-library')).captions;for(const id of selectedCaptions)if(!captions.some(r=>r.id===id&&r.enabled!==0&&r.enabled!==false))selectedCaptions.delete(id);options(q('hostedCaptionRoot'),[['','All roots'],...[...new Set(captions.map(c=>c.cluster))].sort(titleCompare).map(v=>[v,v])]);paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];

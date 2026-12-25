@@ -259,7 +259,7 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             submissions=[];reads=[]
             def records(route):
                 reads.append(route.request.url)
-                route.fulfill(json={'takes':rows,'next_before':None})
+                route.fulfill(json={'takes':rows,'next_cursor':None,'facets':{'roots':['Rock'],'variants':['1']}})
             def details(route):
                 gid=route.request.url.split('/')[-2]
                 row=next(r for r in rows if r['generation_id']==gid)
@@ -278,10 +278,11 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             page.locator('#cloudLibraryTab').click()
             expect(page.locator('.library-take')).to_have_count(24)
             page.locator('#libSearch').fill('Song')
+            expect(page.locator('.library-take')).to_have_count(24)
             first=page.locator('.library-take[data-id="fixture-00000020"] input[type=checkbox]')
             second=page.locator('.library-take[data-id="fixture-00000021"] input[type=checkbox]')
             first.check();second.check()
-            assert len(reads)==1
+            assert len(reads)==2
             # Trigger the toolbar from a scrolled position without autoscroll.
             page.evaluate('window.scrollTo(0,500)')
             before=page.evaluate('window.scrollY')
@@ -311,7 +312,7 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             page.locator('#cloudLibraryTab').click()
             expect(page.locator('#libSearch')).to_have_value('Song')
             expect(first).to_be_checked();expect(second).to_be_checked()
-            assert len(reads)==1
+            assert len(reads)==2
             page.wait_for_function('(before)=>Math.abs(window.scrollY-before)<4',arg=before)
             assert not errors,errors
             browser.close()

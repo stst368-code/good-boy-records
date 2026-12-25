@@ -4,7 +4,7 @@ import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
 import {initWorkbench} from './workbench.js';
 import {initVideoStudio} from './video-studio.js';
-export function initPreparation({api,toast,access=null}){
+export function initPreparation({api,toast,access=null,unified=false,preferences=null,onSwitchMode=null}){
  const root=document.getElementById('preparationView');
  const scoped=access!==null,can=permission=>!scoped||access.includes(permission);
  root.innerHTML=`
@@ -116,6 +116,12 @@ export function initPreparation({api,toast,access=null}){
  const q=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  q('prepControls').innerHTML=controls.map(([key,label,min,max,step,value])=>`<label>${label}<input type="range" data-mix="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-value="${key}">${value}</output></label>`).join('');
  let gallery=false,gallerySignature='';
+ const modeMemory=new Map();
+ const browseFields=['prepProjectSearch','prepProjectSort','prepFlaggedOnly','prepBookmarkScope'];
+ if(unified){const modes=document.createElement('div');modes.className='release-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Release catalogue');
+ for(const [mode,label,permission] of [['drafts','Preparation','prepare'],['published','Published','edit_published']]){const b=document.createElement('button');b.type='button';b.id=mode==='drafts'?'prepModeDrafts':'prepModePublished';b.dataset.mode=mode;b.textContent=label;b.hidden=!can(permission);b.onclick=()=>void onSwitchMode?.(mode).catch(error=>toast(error.message));modes.append(b);}
+ root.querySelector('.prep-header-actions').prepend(modes);
+ }
  let projects=[],selected='',timer,lastPreview=null,lastBrief=null,previewStart=0,libraryMode=false,back=null,yamlFor='',yamlSequence=0,identity=null;
  let releaseDestinationFor='',cloudProjects=false;
  let openSequence=0,refreshSequence=0,polling=false,configured=false,historySignature='',projectSignature='';
@@ -165,7 +171,7 @@ export function initPreparation({api,toast,access=null}){
  historyButtons();
  q('prepHistoryHeading').before(q('prepComplete').closest('section'));
  const video=initVideoStudio({root,api,toast,getArtwork:()=>q('prepReleaseArtwork').value,getAudio:()=>timeline.artifact(),pauseSong:()=>timeline.pause()});
- const workbench=initWorkbench(root,timeline,{scoped});
+ const workbench=initWorkbench(root,timeline,{scoped,unified});
  if(scoped){
   root.querySelector('#prepHistoryHeading a').hidden=true;
   root.querySelector('.workbench-workers').hidden=true;
@@ -471,8 +477,8 @@ export function initPreparation({api,toast,access=null}){
  function pickerOpen(open){root.dataset.trackPicker=String(open);q('prepTrackSidebar').hidden=!open;q('prepTrackPicker').setAttribute('aria-expanded',String(open));}
  q('prepTrackPicker').onclick=()=>pickerOpen(root.dataset.trackPicker!=='true');
  q('prepPickerClose').onclick=()=>pickerOpen(false);
- q('prepProjectSearch').oninput=projectCards;
- q('prepProjectSort').onchange=projectCards;
+ q('prepProjectSearch').oninput=()=>{projectCards();preferences?.saveFields(browseFields,q);};
+ q('prepProjectSort').onchange=()=>{projectCards();preferences?.saveFields(browseFields,q);};
  q('prepBookmarkScope').onchange=handle(()=>refresh());
  async function yamlDetails(p){
   const id=p.generation_id,key=id+':'+(p.yaml_sha256||'')+':'+libraryMode;
@@ -751,7 +757,9 @@ export function initPreparation({api,toast,access=null}){
    configured=false;
    q('prepWorkspace').inert=true;q('prepProject').disabled=true;
    startPolling();
-   libraryMode=Boolean(options.published||options.library);gallery=false;root.dataset.publishedGallery=String(gallery);q('prepPublishedLibrary').hidden=!gallery;gallerySignature='';
+   libraryMode=Boolean(options.published||options.library);
+   if(unified){const mode=libraryMode?'published':'drafts';const saved=modeMemory.get(mode);selected=saved?.selected||'';preferences?.restoreFields(browseFields,q);for(const b of root.querySelectorAll('.release-modes button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));}
+   gallery=false;root.dataset.publishedGallery=String(gallery);q('prepPublishedLibrary').hidden=!gallery;gallerySignature='';
    back=options.onBack||null;
    const recording=options.recording||options.published;
    if(recording)selected=recording;
@@ -760,7 +768,7 @@ export function initPreparation({api,toast,access=null}){
    if (options.artwork_id && !coverChoices.has(selected)) coverChoices.set(selected, options.artwork_id);
    q('prepBackLibrary').hidden=!libraryMode;
    q('prepFlagFilter').hidden=libraryMode;
-   root.querySelector('h1').textContent=libraryMode?'Edit published recording':'Preparation';
+   root.querySelector('h1').textContent=unified?'Releases':libraryMode?'Edit published recording':'Preparation';
    q('prepComplete').textContent=libraryMode?'Update published recording':'Finish & publish';
    const [library, catalogue] = await Promise.all([
     api('/releases/library/settings'), effectPresets.size ? null : api('/preparation/effects'),
@@ -782,6 +790,7 @@ export function initPreparation({api,toast,access=null}){
    if(sequence!==openSequence)return;
   },
   close(){
+   if(unified){modeMemory.set(libraryMode?'published':'drafts',{selected});preferences?.saveFields(browseFields,q);}
    ++openSequence;++refreshSequence;++yamlSequence;
    timeline.close();studio.close();video.close();clearInterval(timer);q('prepRaw').pause();q('prepProcessed').pause();
   },

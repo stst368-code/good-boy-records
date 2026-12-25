@@ -335,3 +335,16 @@
 @media(max-width:650px){#preparationView.timeline-workbench #prepTrackSidebar:not([hidden]){width:calc(100% - 8px);max-height:calc(100dvh - 85px)}#preparationView.timeline-workbench #prepTrackPicker{max-width:160px}}
 
 .timeline-workbench .song-word-selection [data-object="wordApprove"][aria-pressed="true"]{background:#214536;border-color:#72ab83;color:#b6edbb}
+/* Cloud Releases keeps a single timeline and editor underneath four tool modes. */
+.release-modes{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.release-modes button[aria-pressed=true]{background:#453720;color:#f3d08b;border-color:#a18045}
+#preparationView[data-prep-mode=details] .workbench-body,#preparationView[data-prep-mode=publish] .workbench-body{display:block}
+#preparationView[data-prep-mode=details] .workbench-inspector,#preparationView[data-prep-mode=publish] .workbench-inspector{display:none}
+#preparationView[data-prep-mode=details] .workbench-content,#preparationView[data-prep-mode=publish] .workbench-content{height:100%}
+@media(max-width:600px){.workbench-primary{flex-wrap:wrap}.release-modes button{font-size:12px;padding:6px}}
+/* On short/narrow screens the dock participates in normal document flow;
+   do not let a multi-row toolbar shrink underneath the render footer. */
+@media(max-width:1079px),(max-height:649px){
+ #preparationView.timeline-workbench .song-workspace,#preparationView.timeline-workbench .song-timeline-stage,#preparationView.timeline-workbench .workbench-body{flex:none;height:auto;min-height:0;max-height:none}
+ #preparationView.timeline-workbench .workbench-content,#preparationView.timeline-workbench .workbench-inspector{flex:none;height:auto;min-height:0;max-height:none;overflow:visible}
+}

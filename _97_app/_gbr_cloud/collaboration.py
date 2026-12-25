@@ -112,9 +112,10 @@ def router(studio,body,media):
         return {'indexed':True,'count':len(rows),'more':len(rows)==100}
 
     @routes.get('/takes')
-    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False):
+    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False,paged:bool=False):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
         if queue=='label' or library:curator(request)
+        if paged and (not library or queue!='all' or before is not None):raise ValueError('Paged filtering is only available in Library')
         if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None,'label_queue_count':0}
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
@@ -153,7 +154,7 @@ def router(studio,body,media):
             coalesce({identity['caption_style']},nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.style'),''),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{{}}' END,'$.style'),s.genre) style,
             coalesce({identity['caption_root']},CASE WHEN json_type(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') IN ('text','null') THEN json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.cluster') ELSE s.cluster END) AS cluster,
             CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=t.generation_id) ELSE '[]' END bookmark_reviewers,
-            CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(json_object('reviewer',u.display_name,'username',u.name_key,'audio_quality',rating.audio_quality,'composition',rating.composition,'consistency',rating.consistency,'realism',rating.realism))
+            CASE WHEN {1 if library else 0} THEN (SELECT json_group_array(json_object('reviewer',u.display_name,'username',u.name_key,'audio_quality',rating.audio_quality,'composition',rating.composition,'consistency',rating.consistency,'realism',rating.realism,'note',rating.reason))
               FROM latest_reviewer_reviews rating JOIN reviewers u ON u.id=rating.reviewer_id WHERE rating.audio_id=g.audio_id) ELSE '[]' END team_ratings,
             CASE WHEN p.status='published' AND {1 if library else 0} THEN NOT EXISTS(SELECT 1 FROM processing_tasks task WHERE task.generation_id=g.id AND task.kind='release_prepare' AND task.status='done' AND nullif(json_extract(CASE WHEN json_valid(task.recipe_json) THEN task.recipe_json ELSE '{{}}' END,'$.track.artwork_url'),'') IS NOT NULL) ELSE 0 END artwork_unverified,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
@@ -199,7 +200,11 @@ def router(studio,body,media):
             ORDER BY cursor DESC LIMIT 31'''
         else:
             query=f'''{take_sql} AND (? IS NULL OR {cursor}<?) ORDER BY {cursor} DESC LIMIT {151 if library else 31}'''
-        rows=await s.db.all(query,args)
+        next_cursor=None;facets=None
+        if paged:
+            from .library_page import page
+            rows,next_cursor,facets=await page(s.db,take_sql,args[:-2],request.query_params)
+        else:rows=await s.db.all(query,args)
         # Use the same eligibility predicate as the queue, without its cursor
         # or selected track. Do not populate the picker from completed history.
         filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title,count(DISTINCT coalesce(nullif(a.pcm_sha256,''),g.id)) pending_count
@@ -226,6 +231,7 @@ def router(studio,body,media):
             row['team_ratings']=json.loads(row['team_ratings'] or '[]')
             row['label_reviewers']=json.loads(row['label_reviewers'] or '[]')
             if not allowed(profile,'publish'):row['master_id']=None
+        if paged:return {'takes':rows,'next_cursor':next_cursor,'facets':facets}
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)
             WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full and not library else None

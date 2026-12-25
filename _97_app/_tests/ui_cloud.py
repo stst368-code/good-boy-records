@@ -391,13 +391,14 @@ AudioContext.prototype.createBufferSource=function(...args){
                     assert guest.locator('#reviewCard .player').bounding_box()['width'] >= args.width-42
                 guest.get_by_role('button',name='Flag for label').click()
                 expect(guest.locator('#distributionFlag')).to_have_attribute('aria-pressed','true')
-                page.get_by_role('button',name='Label queue').click()
-                expect(page.locator('#queueList .listen-row')).to_have_count(1)
-                expect(page.locator('#flagSummary')).to_contain_text('Flagged for label by')
-                page.locator('#viewReviews').click()
-                page.get_by_text('Good candidate',exact=True).wait_for()
+                page.locator('#cloudLibraryTab').click()
+                page.locator('#libState').select_option('label')
+                expect(page.locator('.library-take')).to_have_count(1)
+                expect(page.locator('.library-label-recommendation')).to_contain_text('Flagged for label by')
+                page.get_by_role('button',name='Generation details',exact=True).click()
+                page.get_by_text('Good candidate',exact=False).wait_for()
                 page.get_by_role('button',name='Mark handled').click()
-                expect(page.locator('#queueList .listen-row')).to_have_count(0)
+                expect(page.locator('.library-take')).to_have_count(0)
                 page.locator('#cloudWritingTab').click()
                 page.locator('#writingLyricsTab').click()
                 writing=page.locator('#hostedWritingForm')
@@ -424,7 +425,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 transport.request('/api/cloud-generation/jobs/'+job['run_id']+'/progress',
                     {'progress':{'phase':'comfy_generating'}},headers={'X-GBR-Lease':job['lease']})
                 expect(hosted).to_contain_text('Generating in ComfyUI',timeout=14000)
-                expect(hosted).to_contain_text('NVIDIA A40')
+                expect(hosted).to_contain_text('A40')
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()

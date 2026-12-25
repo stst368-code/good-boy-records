@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
+import threading
 
 import pytest
 
@@ -25,11 +26,13 @@ from _gbr_preparation.mastering import DEFAULT_MIX
 class Database:
     def __init__(self,path):
         self.connection=sqlite3.connect(path,check_same_thread=False)
+        self.lock=threading.RLock()
         self.connection.row_factory=sqlite3.Row
         self.connection.execute('PRAGMA foreign_keys=ON')
-    async def all(self,sql,args=()):return [dict(r) for r in self.connection.execute(sql,args)]
+    async def all(self,sql,args=()):
+        with self.lock, self.connection:return [dict(r) for r in self.connection.execute(sql,args)]
     async def batch(self,statements):
-        with self.connection:
+        with self.lock, self.connection:
             for sql,args in statements:self.connection.execute(sql,args)
 
 

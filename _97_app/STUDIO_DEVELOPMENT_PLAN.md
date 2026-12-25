@@ -1,6 +1,6 @@
 # Studio development plan
 
-Updated 25 December 2026 from Simon's prior plan. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
+Updated 25 December 2026 after the reliability follow-up and first catalogue/Releases/UI-state implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
 
 ## 1. Reliability and performance
 
@@ -8,9 +8,10 @@ Updated 25 December 2026 from Simon's prior plan. Implementation status is disti
 - [x] Incremental Research updates and persistent private projections.
 - [x] Historical projection backfill with bounded pages, durable progress, pause/resume, retries and coverage validation before public publication. Includes metadata-only generations; playable candidates still require a usable media registration.
 - [x] Continuous generation scheduling fixes, separate Studio/Test Bench priority and eligibility, dedicated Test Bench workers, per-submission priority overrides, explicit sampler/scheduler pairings.
-- [ ] Profile actual production D1 usage (calls, statements, rows read/written, time); request counters implemented, production measurements pending.
+- [ ] Profile actual production D1 usage (calls, statements, rows read/written, time). Request counters and authenticated staff Settings → Performance view implemented; measurements from real production traffic pending.
 - [x] Target catalogue song/caption identity changes to affected recording projections. Bookmark-only edits should not require rebuilding statistical research.
-- [ ] Move large catalogue filtering to the server with continuous scroll and retained selection.
+- [x] Library: server-side filtering, stable keyset pagination (up to 60 recordings), continuous scroll, retained selections across filters and compact rows with contextual inspection. Legacy API remains compatible.
+- [ ] Extend bounded search and pagination to other large catalogue browsers; measure actual performance on the production catalogue.
 - [ ] Verify continuous scheduling, persistent jobs, worker failure/recovery and dispatch under live load.
 
 Caption source classification: only affirmative official provenance is Official; unknown, missing and legacy custom sources are always Custom. Preserve other fields' unknowns as unknown.
@@ -20,23 +21,28 @@ Caption source classification: only affirmative official provenance is Official;
 - [x] Preserve confirmed word times, highlight second-pass timing changes in blue, retain unmatched recognition and use vocal-activity windows.
 - [ ] Automatic musical structure segmentation, global matching of repeated/reordered/omitted/invented words; keep written and performed lyrics separate.
 - [ ] Independent lead/backing vocal alignment and better phoneme-based vowel splits.
-- [ ] Confidence-driven manual correction only where unresolved; optional line-start keypress/autocue with adjustable reaction-time margin.
+- [x] Confidence-driven manual navigation to the next unresolved, estimated or low-confidence word; preserve confirmed timings and report alignment coverage.
+- [ ] Optional line-start keypress/autocue with adjustable reaction-time margin and further confidence calibration.
 - [ ] Measure original generation lyric arrivals on demand, with worker priority and cached results tied to exact source lyric revision.
 - [ ] Benchmark against manual checks without overwriting them.
 
 ## 3. Unified Releases workspace
 
-- [ ] Merge Preparation and Published into four views: Edit (timeline, audio, lyrics, lighting, effects), Master (signal chain, EQ, dynamics, stereo, limiting), Details (artwork, titles, artists, grouping, credits), Publish (readiness, status, publish, unpublish, retire).
+- [x] Cloud Studio: one Releases workspace for Preparation and Published, with Edit, Master, Details and Publish views integrated with the existing editor, playback/timeline and permissions. Preserve deep links and existing local desktop navigation.
+- [ ] Extend the unified workspace beyond its existing editing, mastering, metadata and publishing controls (advanced signal chain, credits/grouping and detailed readiness as needed).
 - [ ] Direct timeline trim/fade/crossfade, region-specific speed, automatic lyric and lighting retiming, overlapping lead/backing lanes, contextual shortcuts.
 - [ ] Adjustable/bypassable automatic mastering, loudness-matched original/master comparison.
 - No scheduled release functionality.
 
 ## 4. Studio-wide UI
 
-- [ ] Shared hierarchical track/caption browsers; compact one-row Library with contextual inspector.
-- [ ] Persist selection, filters, and scroll position; simplify navigation without large landing screens; preserve timeline space and all existing functionality/shortcuts.
+- [x] Compact one-row Library with contextual inspector; shared existing track/caption hierarchy in Writing and Generation.
+- [ ] Consolidate the remaining browsers into the same reusable components; server-side pagination where required.
+- [x] Shared account-scoped browser preferences; Library/Writing/Generation filters and scroll, Releases mode and browser preferences; Library selections survive filtering/navigation during the session. Bulk selections are not restored across sessions to avoid accidental stale operations.
+- [ ] Expand persistence and reusable browser state to remaining Studio pages and verify all navigation, selection, scroll and shortcuts on live desktop/mobile.
 - [ ] Mobile fit and consistent typography, spacing, and selection controls. Research control strip compacted; player and Studio Research/Library calendar filters replaced with relative date ranges and chronological sorting, including Playground candidates. Player release-date range slider preserved.
-- [ ] Official caption names and validated genre-root classification audit; no blind root reassignment.
+- [x] Read-only official caption name/provenance and genre-root audit in Writing; no blind root reassignment. Static reference audit: 1,000 official captions, 33 custom, 18 roots, no flagged official issues.
+- [ ] Run the audit against the live catalogue and review any flagged corrections.
 
 Explicitly deferred earlier: remove nested Playground scroll regions; reconcile persistent caption linkage; reconcile duplicate/ungrouped song variants with reviewable merge decisions before destructive changes.
 
@@ -51,4 +57,6 @@ Explicitly deferred earlier: remove nested Playground scroll regions; reconcile 
 
 ## Live verification
 
-Cloudflare deployment and D1 migration, GitHub Actions, browser checks and updated worker images must be verified before marking the related work operational.
+Cloudflare deployment and D1 migration, GitHub Actions, browser checks and updated worker images must be verified before marking the related work operational. Historical backfill completion, continuous scheduling/recovery under real worker load, live caption provenance and D1 performance remain production verification tasks. No live GPU workload or standalone alignment/mastering experiment is part of this increment.
+
+Reliability follow-up: offline shell cache version is updated by the deployment builder; threaded SQLite test fixtures are serialized; finishing the last review keeps the recording available for flagging; staff label recommendations remain accessible in Library with the review note and Mark handled action.

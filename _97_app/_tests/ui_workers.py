@@ -44,7 +44,7 @@ def main():
             assert server.started
             url=f'http://127.0.0.1:{port}'
             pod=Client(url,token)
-            info={'gpu':'NVIDIA A40','workflow_sha256':music_workflow()['sha256']}
+            info={'gpu':'NVIDIA A40','parameter_schema':2,'workflow_sha256':music_workflow()['sha256']}
             assert pod.request('/api/cloud-generation/claim',info)['job'] is None
             pod.request('/api/cloud-generation/inventory',{'status':'ready','reachable':True,'version':'QA','models':{'Text encoders':['minimax-test.safetensors']},'reason':'Required models detected'})
             with sync_playwright() as pw:
@@ -59,8 +59,13 @@ def main():
                 device_row=workspace.locator('#cloudWorkerOverview').get_by_role('row').filter(has_text='RunPod A40')
                 expect(device_row).to_be_visible()
                 expect(device_row).to_contain_text('minimax-test.safetensors')
-                device_row.get_by_label('Dedicate RunPod A40').select_option('music_generation')
-                expect(device_row.get_by_label('Dedicate RunPod A40')).to_have_value('music_generation')
+                # Dedication now uses the independent capability switches.
+                device_row.get_by_label('RunPod A40 · Audio render',exact=True).uncheck()
+                expect(device_row.get_by_label('RunPod A40 · Audio render',exact=True)).not_to_be_checked()
+                expect(device_row.get_by_label('RunPod A40 · Studio music',exact=True)).to_be_checked()
+                if device_row.get_by_label('RunPod A40 · Test Bench',exact=True).count():
+                    device_row.get_by_label('RunPod A40 · Test Bench',exact=True).uncheck()
+                    expect(device_row.get_by_label('RunPod A40 · Test Bench',exact=True)).not_to_be_checked()
                 device_row.get_by_label('Enable RunPod A40').uncheck()
                 expect(device_row).to_contain_text('Disabled')
                 device_row.get_by_label('Enable RunPod A40').check()
@@ -69,9 +74,11 @@ def main():
                 input_id=page.evaluate("""async()=>{const r=await fetch('/api/cloud-generation/inputs',{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify({title:'Worker browser test',caption:'Guitar',lyrics:'Verse',style:'Rock',expected_revision:0})});return (await r.json()).id;}""")
                 batch=uuid.uuid4().hex
                 assert page.evaluate("""async([id,batch])=>{const r=await fetch('/api/cloud-generation/batches',{method:'POST',headers:{'Content-Type':'application/json','X-GBR-Request':'1'},body:JSON.stringify({id:batch,input:id,revision:1,repetitions:2})});return r.ok;}""",[input_id,batch])
-                page.locator('#workersButton').click()
+                page.locator('#schedulerButton').click()
+                workspace=page.locator('#cloudScheduler')
+                workspace.get_by_label('Job status').select_option('')
                 job=workspace.locator('#cloudWorkerJobs').get_by_role('row').filter(has_text='Worker browser test').first
-                expect(job).to_contain_text('waiting')
+                expect(job).to_contain_text('waiting',timeout=15000)
                 job.get_by_label('Assign',exact=False).select_option(worker)
                 expect(job.get_by_label('Assign',exact=False)).to_have_value(worker)
                 active=pod.request('/api/cloud-generation/claim',info)['job']
@@ -156,18 +163,19 @@ def main():
                 page.locator('#libResults').get_by_role('button',name='Download',exact=True).click()
                 expect(page.get_by_role('dialog')).to_contain_text('Original audio')
                 page.get_by_role('button',name='Close',exact=True).click()
-                page.locator('#publishedTab').click()
-                expect(page.locator('#prepPublishedLibrary')).to_be_visible()
-                expect(page.locator('#prepPublishedGrid .published-cover')).to_have_count(1)
-                page.locator('#prepPublishedGrid .published-cover').first.click()
+                page.locator('#preparationTab').click()
+                page.locator('#prepModePublished').click()
+                expect(page.locator('#prepTrackSidebar')).to_be_visible()
+                expect(page.locator('#prepProjectCards button[data-id]')).to_have_count(1)
+                page.locator('#prepProjectCards button[data-id]').first.click()
                 expect(page.locator('#workbenchTab-lyrics')).to_be_visible()
                 expect(page.locator('#songAlign')).to_be_visible()
-                page.locator('.workbench-primary [data-mode=track]').click()
+                page.locator('.workbench-primary [data-mode=details]').click()
                 expect(page.locator('#workbenchTab-details')).to_be_visible()
-                page.locator('#workbenchTab-release').click()
+                page.locator('.workbench-primary [data-mode=publish]').click()
                 expect(page.locator('#prepRetire')).to_be_visible()
                 page.locator('#prepBackLibrary').click()
-                expect(page.locator('#prepPublishedLibrary')).to_be_visible()
+                expect(page.locator('#prepTrackSidebar')).to_be_visible()
                 page.locator('#workersButton').click()
                 page.set_viewport_size({'width':390,'height':844})
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

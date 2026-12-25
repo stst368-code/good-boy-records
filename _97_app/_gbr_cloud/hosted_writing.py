@@ -96,6 +96,30 @@ def folder(state):
     write_if_changed(base/'custom-components.json',canonical(bricks+state['bricks']))
     return base,rows
 
+def caption_catalogue_audit(state):
+    """Review names and roots against the original official reference taxonomy.
+
+    Custom roots are reported for review, not overwritten. Explicit saved
+    identity changes are preserved, including intentional genre reclassification.
+    """
+    from _gbr_genre_roots import canonical_root
+    _,original,_,_=seed()
+    canonical={canonical_root(r['cluster']) for r in original if r['template_source']=='minimax'}
+    _,rows=folder(state)
+    issues=[];counts={};official=0
+    for identifier,row in rows.items():
+        root=row.get('cluster','');name=(row.get('version') or '').strip()
+        is_official=row.get('template_source')=='minimax';official+=is_official
+        count=counts.setdefault(root,{'official':0,'custom':0});count['official' if is_official else 'custom']+=1
+        flags=[]
+        if root!=canonical_root(root):flags.append('Legacy root label')
+        if canonical_root(root) not in canonical:flags.append('Root outside official taxonomy; review intended custom root')
+        if is_official and (not name or name==identifier or re.fullmatch(r'[a-z0-9_-]+_[0-9]+',name)):
+            flags.append('Official display name missing or raw identifier')
+        if flags:issues.append({'id':identifier,'name':name or row.get('style_primary') or identifier,'root':root,'source':'official' if is_official else 'custom','issues':flags})
+    return {'official':official,'custom':len(rows)-official,'roots':counts,'issues':issues}
+
+
 def _family(state,rows,identifier):
     record=state['captions'].get(identifier) or {}
     if record.get('family'):return record['family']
@@ -292,6 +316,9 @@ def router(studio,body):
             item=stats.get(row['id'],{})
             row.update(average_score=item.get('average_score'),generation_count=item.get('generation_count',0))
         return result
+    @routes.get('/caption-audit')
+    async def caption_audit(request:Request):
+        state,_=await stored(studio(request));return caption_catalogue_audit(state)
     @routes.get('/caption-library/{identifier}')
     async def open_caption(identifier:str,request:Request,revision:str|None=None):
         state,_=await stored(studio(request));return document(state,identifier,revision)

@@ -216,7 +216,13 @@ def position_missing(words,duration):
 def prepare_alignment(words,duration):
     clean,measurements=ordered_timings(words,duration)
     placed=position_missing(clean,duration)
-    measurements['unresolved_words']=sum(not w.get('omitted') and not timed(w,duration) for w in placed)
+    active=[w for w in placed if not w.get('omitted')]
+    measurements['unresolved_words']=sum(not timed(w,duration) for w in active)
+    measurements['estimated_words']=sum(timed(w,duration) and bool(w.get('estimated')) for w in active)
+    measurements['measured_words']=sum(timed(w,duration) and not w.get('estimated') and not w.get('confirmed') for w in active)
+    measurements['confirmed_words']=sum(bool(w.get('confirmed')) for w in active)
+    measurements['low_confidence_words']=sum(not w.get('confirmed') and not w.get('estimated') and timed(w,duration)
+        and isinstance(w.get('confidence'),Real) and not isinstance(w.get('confidence'),bool) and 0<=w['confidence']<.5 for w in active)
     return placed,measurements
 
 

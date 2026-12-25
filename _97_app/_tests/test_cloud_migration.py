@@ -966,3 +966,20 @@ def test_music_worker_can_be_reserved_for_lab_and_submission_overrides_defaults(
         assert spare.post('/api/cloud-generation/claim',json=work).json()['job']['metadata']['lyrics']=='Original words'
         rows=run(core.db.all('SELECT priority FROM gbr_cloud_generation_queue ORDER BY priority DESC'))
         assert [r['priority'] for r in rows]==[2,-1]
+
+
+def test_paged_library_api_filters_and_legacy_compatibility(cloud):
+    core,_=cloud
+    from fastapi.testclient import TestClient
+    from _gbr_cloud.api import create_app
+    from _gbr_cloud.auth import password_hash
+    with TestClient(create_app(core.db,core.bucket,secret='test',password=password_hash('test-password-only')),base_url='https://studio.test') as owner:
+        assert owner.post('/api/cloud/login',json={'password':'test-password-only'},headers={'Origin':'https://studio.test'}).is_success
+        assert owner.post('/api/collaboration/library/index',json={},headers={'Origin':'https://studio.test'}).is_success
+        legacy=owner.get('/api/collaboration/takes?queue=all&library=true').json()['takes']
+        result=owner.get('/api/collaboration/takes?queue=all&library=true&paged=true&facets=true&limit=1')
+        assert result.is_success,result.text
+        assert len(result.json()['takes'])==min(1,len(legacy))
+        assert 'facets' in result.json()
+        assert owner.get('/api/collaboration/takes?queue=all&library=true&paged=true&search=nonexistent-unique').json()['takes']==[]
+        assert owner.get('/api/collaboration/takes?queue=all&library=true&paged=true&order=garbage').status_code==400

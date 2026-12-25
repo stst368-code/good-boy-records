@@ -5,14 +5,17 @@ const toolPanels=[
 
 // Keep one editor, transport and playhead. Existing tools are docked below it,
 // retaining their state and handlers instead of building competing editors.
-export function initWorkbench(root,timeline,{scoped=false}={}){
- const panels=scoped?toolPanels.filter(([name])=>name!=='video'):toolPanels;
+export function initWorkbench(root,timeline,{scoped=false,unified=false}={}){
+ const available=unified?toolPanels.map(([key,label])=>[key,key==='release'?'Artwork':label]).concat([['publish','Publish settings']]):toolPanels;
+ const panels=scoped?available.filter(([name])=>name!=='video'):available;
  const find=selector=>root.querySelector(selector),editor=find('.song-editor');
  const dock=document.createElement('div');dock.className='workbench-dock';
  const tabs=document.createElement('div');tabs.className='workbench-tabs';tabs.role='tablist';tabs.setAttribute('aria-label','Editor tools');
  const primary=document.createElement('div');primary.className='workbench-primary';primary.setAttribute('role','group');primary.setAttribute('aria-label','Editor mode');
- const groupOf=name=>['sounds','effects','lyrics','video'].includes(name)?'timeline':'track';
- for(const [mode,label] of [['timeline','Timeline tools'],['track','Track & release']]){
+ const groupOf=name=>unified?(['sounds','lyrics','video'].includes(name)?'edit':name==='effects'?'master':['release','details','versions'].includes(name)?'details':'publish'):['sounds','effects','lyrics','video'].includes(name)?'timeline':'track';
+ const modes=unified?[['edit','Edit'],['master','Master'],['details','Details'],['publish','Publish']]:[['timeline','Timeline tools'],['track','Track & release']];
+ const defaultPane={edit:'lyrics',master:'effects',details:'details',publish:'publish',timeline:'lyrics',track:'details'};
+ for(const [mode,label] of modes){
   const b=document.createElement('button');b.type='button';b.dataset.mode=mode;b.textContent=label;primary.append(b);
  }
  const navigation=document.createElement('div');navigation.className='workbench-navigation';navigation.append(primary,tabs);
@@ -42,7 +45,7 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  const releaseFields=document.createElement('div');releaseFields.className='workbench-release-options';
  releaseOptions.querySelector('h2').remove();
  for(const node of [...releaseOptions.children])if(node!==finish&&node!==flag)releaseFields.append(node);
- sources.release.append(releaseFields);
+ if(unified){sources.publish=releaseFields;releaseFields.prepend(find('#prepRetire'));}else sources.release.append(releaseFields);
  releaseOptions.remove();
  const history=flatten(find('#prepHistoryHeading'));sources.queue.append(history);
  for(const [name,label] of panels){
@@ -124,7 +127,7 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
   try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
   root.dispatchEvent(new CustomEvent('preppanechange',{detail:name}));
  };
- primary.onclick=event=>{const mode=event.target.closest('button')?.dataset.mode;if(mode)setPane(mode==='timeline'?'lyrics':'details');};
+ primary.onclick=event=>{const mode=event.target.closest('button')?.dataset.mode;if(mode)setPane(defaultPane[mode]);};
  tabs.onclick=event=>{const tab=event.target.closest('[role=tab]');if(tab)setPane(tab.dataset.pane);};
  tabs.onkeydown=event=>{
   const group=panels.filter(([name])=>groupOf(name)===root.dataset.prepMode);const index=group.findIndex(([name])=>name===root.dataset.prepPane);
@@ -145,5 +148,8 @@ export function initWorkbench(root,timeline,{scoped=false}={}){
  for(const node of [root,document.querySelector('#workspaceHeader'),document.querySelector('.cloud-nav')].filter(Boolean))observer.observe(node);
  new MutationObserver(fit).observe(root,{attributes:true,attributeFilter:['hidden']});
  window.addEventListener('resize',fit);fit();
+ // On phones the render/actions strip belongs next to the lower transport,
+ // before the long editing dock, rather than below several screens of tools.
+ if(unified){const narrow=matchMedia('(max-width:1079px),(max-height:649px)');const placeActions=()=>{if(narrow.matches)stage.insertBefore(footer,dock);else editor.append(footer);};narrow.addEventListener('change',placeActions);placeActions();}
  return {setPane};
 }

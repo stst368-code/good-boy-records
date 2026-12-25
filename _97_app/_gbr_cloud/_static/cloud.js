@@ -1,3 +1,5 @@
+import {d1Profiler} from './d1-profile.js';
+import {browserState} from './browser-state.js';
 import {initPreparation} from '/tools/preparation/preparation.js';
 import {initActivity} from '/static/studio-ui.js';
 import {initWorkerStatus} from '/static/worker-status.js';
@@ -15,7 +17,7 @@ const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
 function queued(){try{return JSON.parse(localStorage.getItem('gbr-cloud-outbox')||'{}');}catch{return {};}}
 function offlineRecordings(){try{return JSON.parse(localStorage.getItem('gbr-cloud-offline-recordings')||'[]');}catch{return [];}}
-const pendingReads=new Map();
+const pendingReads=new Map(),profiler=d1Profiler();
 function send(path,body){
  if(body!==undefined)return requestAPI(path,body);
  if(pendingReads.has(path))return pendingReads.get(path);
@@ -38,6 +40,7 @@ async function requestAPI(path,body){
  try{response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});}
  catch(cause){const error=Error('Connection to Studio interrupted: '+path.split('?')[0],{cause});error.network=true;throw error;}
 
+ if(staff()&&navigator.onLine)profiler.record(path,response.headers.get('Server-Timing'),response.status);
  const value=await response.json().catch(error=>{if(response.ok)throw error;return {};});
  if(!response.ok){
   const error=Error(value.detail||'Studio request failed ('+response.status+'): '+path.split('?')[0]);error.status=response.status;error.retryAfter=Number(response.headers.get('Retry-After'))||0;
@@ -104,11 +107,14 @@ function view(tab){
  q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');navToggle.textContent=q(tab).textContent.trim()+' ▾';navOpen(false);
 }
 async function showPreparation(options={}){
- const published=Boolean(options.published||options.library);
+ const preferences=browserState('releases',session);
+ const explicit=!!(options.published||options.library||options.recording||options.mode);
+ const published=explicit?Boolean(options.published||options.library||options.mode==='published'):(!can('prepare')||preferences.read().mode==='published'&&can('edit_published'));
  if(!can(published?'edit_published':'prepare'))throw Error('This account cannot edit this recording.');
- view(published?'publishedTab':'preparationTab');
- prep||=initPreparation({api,toast,access:staff()?null:session.permissions});
- await prep.open(options);
+ view('preparationTab');preferences.write({mode:published?'published':'drafts'});
+ prep||=initPreparation({api,toast,access:staff()?null:session.permissions,unified:true,preferences,
+   onSwitchMode:mode=>showPreparation({mode,library:mode==='published'})});
+ await prep.open({...options,library:published});
 }
 async function showReview(){
  view('cloudReviewTab');
@@ -129,7 +135,7 @@ function lockSession(){
 function paintAccess(){
  q('cloudLogin').hidden=true;navToggle.hidden=false;q('cloudReviewTab').hidden=false;
  q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
- q('preparationTab').hidden=!can('prepare');q('publishedTab').hidden=!can('edit_published');
+ q('preparationTab').hidden=!can('prepare')&&!can('edit_published');q('publishedTab').hidden=true;
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
  q('cloudTeamButton').hidden=session.role!=='owner';q('schedulerButton').hidden=!staff();
@@ -141,13 +147,13 @@ function paintAccess(){
  network();
 }
 async function show(account){
- session=account;
+ session=account;generation.setAccount(account);
  if(staff())localStorage.setItem('gbr-cloud-offline-access','1');
  else await clearOffline();
  paintAccess();
  await (location.hash==='#generation'&&can('generate')?showGeneration():staff()?showPreparation():showReview());await flush();
 }
-const activity=initActivity({api,toast,navigate:()=>showPreparation().catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
+const activity=initActivity({api,toast,navigate:()=>showPreparation({mode:'drafts'}).catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
 const generation=initHostedGeneration({send,toast});
@@ -282,17 +288,23 @@ q('cloudRosterTab').onclick=async()=>{
  } catch(error) { toast(error.message); }
 };
 q('cloudResearchTab').onclick=async()=>{try{if(!staff())return;view('cloudResearchTab');if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}if(!q('cloudResearch').hidden)await research.open(session);}catch(error){toast(error.message);}};
+q('captionAuditRun').onclick=async()=>{
+ const status=q('captionAuditStatus'),results=q('captionAuditResults');results.replaceChildren();status.textContent='Checking caption names and roots…';q('captionAuditRun').disabled=true;
+ try{const data=await send('/writing/caption-audit');status.textContent=data.official+' official · '+data.custom+' custom · '+data.issues.length+' to review';
+ for(const item of data.issues){const line=document.createElement('p');line.textContent=item.name+' · '+item.root+' · '+item.issues.join('; ');results.append(line);}}catch(error){status.textContent=error.message;}finally{q('captionAuditRun').disabled=false;}
+};
 const site=q('cloudSite');
 site.innerHTML='<header class="library-heading"><h1>Site / Storage</h1><div class="actions"><button id="siteRefresh">Refresh</button><button id="siteScan">Scan R2 buckets</button><button id="siteOptimise">Queue eligible archives</button></div></header><div id="siteSummary" class="site-summary"></div><div class="site-grid"><section><h2>Registered media</h2><div id="siteCategories"></div></section><section><h2>Archive jobs</h2><div id="siteJobs"></div><p id="siteStatus" role="status"></p></section></div><section><h2>R2 object inventory</h2><p class="subtle">Includes unregistered objects, manifests and public media. Scan to calculate actual stored bytes.</p><div id="siteInventory" class="site-grid"></div></section><section><h2>Traffic</h2><p class="subtle">Cloudflare traffic analytics are not connected. Storage scans do not measure visits or bandwidth.</p></section>';
 const siteContent=document.createElement('section');siteContent.id='settingsStorage';siteContent.append(...site.childNodes);
 const general=q('cloudDeviceDialog');general.hidden=false;
 const settingsParams=document.createElement('section');settingsParams.id='settingsParams';settingsParams.hidden=true;
-const settingsHeader=document.createElement('div');settingsHeader.className='worker-global-tabs';settingsHeader.innerHTML='<button data-settings="general">General</button><button data-settings="storage">Site & storage</button><button data-settings="parameters">Worker Parameters</button>';
-site.append(settingsHeader,general,siteContent,settingsParams);
+const performancePanel=document.createElement('section');performancePanel.id='settingsPerformance';performancePanel.hidden=true;
+const settingsHeader=document.createElement('div');settingsHeader.className='worker-global-tabs';settingsHeader.innerHTML='<button data-settings="general">General</button><button data-settings="storage">Site & storage</button><button data-settings="parameters">Worker Parameters</button><button data-settings="performance">Performance</button>';
+site.append(settingsHeader,general,siteContent,settingsParams,performancePanel);
 let parameterState=null,parametersDirty=false;
 async function settingsTab(name){
  for(const b of settingsHeader.querySelectorAll('button')){b.hidden=b.dataset.settings!=='general'&&!staff();b.setAttribute('aria-selected',String(b.dataset.settings===name));}
- general.hidden=name!=='general';siteContent.hidden=name!=='storage';settingsParams.hidden=name!=='parameters';
+ general.hidden=name!=='general';siteContent.hidden=name!=='storage';settingsParams.hidden=name!=='parameters';performancePanel.hidden=name!=='performance';if(name==='performance')profiler.render(performancePanel);
  if(name==='storage')await siteRefresh();
  if(name==='parameters'&&!parameterState)await loadParameters();
 }

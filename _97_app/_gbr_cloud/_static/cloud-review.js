@@ -199,7 +199,7 @@ export function initCloudReview({send,api}){
  for(const [id,key] of [['autoSubmit','review-autosave'],['autoplayNext','review-autoplay']]){
   q(id).onchange=()=>{try{localStorage.setItem('gbr:'+key,q(id).checked?'1':'0');}catch{}};
  }
- async function load(before=null){
+ async function load(before=null,keepResolved=false){
   const ticket=++sequence;
   const query=new URLSearchParams({queue:'unreviewed'});
   if(track.value)query.set('track',track.value);
@@ -215,6 +215,7 @@ export function initCloudReview({send,api}){
    takes=data.takes;next=data.next_before;
    const current=takes.find(t=>t.generation_id===gid);
    if(current){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
+   else if(keepResolved&&selected===lastSaved&&!takes.length){actions();paintScores();}
    else select(takes[0]||null);
    list();
   }else{const seen=new Set(takes.map(t=>t.generation_id));takes.push(...data.takes.filter(t=>!seen.has(t.generation_id)));next=data.next_before;list();}
@@ -283,7 +284,7 @@ export function initCloudReview({send,api}){
   removeResolved(take);
   // Keep the freshly reviewed item available via Previous.
   // Re-read the server only once a pending queue is exhausted, not after each rating.
-  if(selected===take&&!takes.length&&next===null){select(null);await load();}
+  if(selected===take&&!takes.length&&next===null){actions();paintScores();await load(null,true);}
   else if(selected===take&&takes.length)select(takes[0]);
   status.textContent='Review saved.';
  }
