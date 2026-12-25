@@ -1,4 +1,4 @@
-const SHELL='gbr-cloud-shell-v3',DATA='gbr-cloud-offline-v1';
+const SHELL='gbr-cloud-shell-v4',DATA='gbr-cloud-offline-v1';
 const PUBLIC_ASSETS=new Set(['/api/censorship/matcher.js','/api/preparation/lyric-assets/lyric-presentation.js','/api/preparation/lyric-assets/lyric-view.css','/api/preparation/lyric-assets/lighting.js']);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const response=await fetch('/shell-assets.json',{cache:'no-store'});if(!response.ok)throw Error('Offline app files are unavailable');

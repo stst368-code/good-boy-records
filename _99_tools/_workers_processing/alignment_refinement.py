@@ -76,7 +76,7 @@ def refinement_windows(words,duration,default='en',only_missing=False,window_sec
         current=[]
         for index,word in enumerate(placed):
             if lane(word)!=backing:continue
-            if word.get('omitted') or anchor(word):
+            if word.get('omitted') or anchor(word) or word.get('start') is None or word.get('end') is None:
                 if current:groups.append(current);current=[]
                 continue
             language=(word.get('language') or default).split('-')[0]

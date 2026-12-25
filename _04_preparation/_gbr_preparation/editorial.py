@@ -49,6 +49,10 @@ def position_lyrics(words,duration):
         following=active[index] if index<len(active) else None
         left=previous['end'] if previous else 0
         right=following['start'] if following else duration
+        from _gbr_alignment import plausible_interval
+        if index-first>=3 and (previous is not None or following is not None or any(w.get('estimated') for w in active[first:index])) and not plausible_interval(index-first,right-left):
+            for word in active[first:index]:word.update(start=None,end=None,estimated=True,confirmed=False)
+            continue
         if right<=left:
             # Recognition anchors can overlap. Keep them intact and put the
             # missing words nearby so they remain visible and draggable.

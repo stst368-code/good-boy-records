@@ -222,3 +222,16 @@ def test_private_projection_reuses_rows_and_refreshes_only_changed_identity(clou
     run(core.db.batch([("INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq",())]))
     run(research.cached_private_projection(core))
     assert len(calls)==3
+
+
+def test_lyric_arrivals_uses_source_time_and_excludes_guesses():
+    from _gbr_cloud.research import lyric_arrivals
+    words=[{'id':'w00000','text':'one','start':10,'estimated':False},
+           {'id':'w00001','text':'two','start':20,'estimated':True},
+           {'id':'w00002','text':'three','start':25,'estimated':True,'confirmed':True},
+           {'id':'w00003','text':'four','start':30,'omitted':True},
+           {'id':'manual_123','text':'extra','start':15}]
+    arrivals=lyric_arrivals(words,100,'same-source')
+    assert arrivals['lyrics_sha256']=='same-source'
+    assert [w['start'] for w in arrivals['words']]==[10,None,25,None]
+    assert [w['relative'] for w in arrivals['words']]==[10,None,25,None]

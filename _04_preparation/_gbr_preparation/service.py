@@ -746,6 +746,9 @@ class Preparation:
         warnings=list(result.get('alignment_warnings',[]))
         if order['rejected_timings']:
             warnings.append(str(order['rejected_timings'])+' automatic timings conflict with current checked edits; those words remain source-ordered estimates')
+        if order['unresolved_words']:
+            message=f"{order['unresolved_words']} words left unplaced: no plausible timing window"
+            if message not in warnings:warnings.append(message)
         return {**result,'words':words,'approved':False,'alignment_warnings':warnings,
                 'timed_words':sum(w.get('start') is not None and not w.get('estimated') and not w.get('omitted') for w in words)}
 

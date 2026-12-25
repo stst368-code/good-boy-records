@@ -70,6 +70,22 @@
     return {scale,lead,backing,gap,cover,dockHeight,lyricWidth,layout:landscape?'landscape':mobile?'portrait':'desktop'};
   }
   // The player and Studio share the actual DOM renderer, not an imitation.
+  function visualParts(word){
+    const parts=word.parts;
+    return Array.isArray(parts)&&parts.length&&parts.map(p=>p.text).join('')===word.text&&parts.every(p=>Number.isFinite(Number(p.start))&&Number.isFinite(Number(p.end))&&p.end>p.start)
+      ?parts:[{text:word.text,start:0,end:1,emphasis:100}];
+  }
+  function partVisual(part,time,start,end,contrast=1){
+    const span=end-start;
+    if(!Number.isFinite(span)||span<=0)return {progress:0,brightness:1};
+    const a=start+span*Number(part.start),b=start+span*Number(part.end),length=b-a;
+    const clamp=x=>Math.max(0,Math.min(1,x));
+    const smooth=x=>{x=clamp(x);return x*x*(3-2*x);};
+    const progress=clamp((time-a)/length);
+    const envelope=time<a?0:time<b?smooth((time-a)/Math.min(.08,length*.4)):1-smooth((time-b)/.16);
+    const emphasis=clamp(Number(part.emphasis??100)/200)*2;
+    return {progress,brightness:Math.max(0,1+(emphasis-1)*contrast*envelope)};
+  }
   function createRenderer(root){
     root.classList.add('gbr-lyric-view');root.dataset.gbrLyrics='';
     let source=null,mask=null;const frames={},empty=[];
@@ -112,9 +128,9 @@
           const current=document.createElement('span');current.className='karaoke-current';
           words.forEach((word,i)=>{
             const span=document.createElement('span');span.className='word future';span.dataset.word=String(i);
-            if(Array.isArray(word.parts)&&word.parts.map(p=>p.text).join('')===word.text){
-              span.dataset.parts='true';word.parts.forEach((part,j)=>{const piece=document.createElement('span');piece.className='word-part';piece.dataset.part=String(j);piece.textContent=scope.GBRCensor.display(word,mode,part.text,mask.flags);span.append(piece);});
-            }else span.textContent=scope.GBRCensor.display(word,mode,word.text,mask.flags);
+            const parts=visualParts(word);
+            if(parts===word.parts)span.dataset.parts='true';
+            parts.forEach((part,j)=>{const piece=document.createElement('span');piece.className='word-part';piece.dataset.part=String(j);piece.textContent=scope.GBRCensor.display(word,mode,part.text,mask.flags);span.append(piece);});
             current.append(span);if(i<words.length-1)current.append(' ');
           });
           row.replaceChildren(current);frames[lane]={key,words};
@@ -122,10 +138,8 @@
         row.style.opacity=String(data.items.length&&!row.hidden?state.opacity:0);
         row.querySelectorAll('.word').forEach((span,i)=>{
           const word=words[i];span.className='word '+(i===state.word?'current':time>=Number(word.end)?'past':'future');
-          const position=(time-Number(word.start))/(Number(word.end)-Number(word.start));
-          span.querySelectorAll('.word-part').forEach(piece=>{const part=word.parts[Number(piece.dataset.part)],fraction=(position-Number(part.start))/(Number(part.end)-Number(part.start)),progress=Math.max(0,Math.min(1,fraction));
-            const emphasis=Math.max(0,Math.min(2,Number(part.emphasis??100)/100)),active=i===state.word&&fraction>=0&&fraction<1;
-            const brightness=active?Math.max(0,1+(emphasis-1)*contrast*Math.min(1,progress*4)):1;
+          const parts=visualParts(word);
+          span.querySelectorAll('.word-part').forEach(piece=>{const part=parts[Number(piece.dataset.part)],{progress,brightness}=partVisual(part,time,Number(word.start),Number(word.end),contrast);
             piece.style.setProperty('--part-progress',(100*progress)+'%');
             piece.style.setProperty('--part-brightness',brightness.toFixed(3));
             piece.style.setProperty('--part-glow',Math.max(0,(brightness-1)*5).toFixed(2)+'px');});
@@ -136,5 +150,5 @@
     document.fonts?.addEventListener('loadingdone',()=>{for(const cur of root.querySelectorAll('.karaoke-current'))delete cur._fit;fit();});
     return {render,fit};
   }
-  scope.GBRLyrics={gapOpacity,timeline,frame,lanes,fontFor,geometry,createRenderer};
+  scope.GBRLyrics={gapOpacity,timeline,frame,lanes,fontFor,geometry,visualParts,partVisual,createRenderer};
 })(globalThis);

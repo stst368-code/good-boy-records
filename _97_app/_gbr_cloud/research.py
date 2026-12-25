@@ -601,6 +601,37 @@ async def playground_analysis(s,gid):
     return {'metrics':{k:metrics[k] for k in ANALYSIS_FIELDS if number(metrics.get(k))},'events':events}
 
 
+
+def lyric_arrivals(words,duration,lyrics_sha256):
+    """Measured starts on the original generation, not the edited release timeline."""
+    import re
+    result=[]
+    for word in words:
+        identifier=word.get('id','')
+        if not re.fullmatch(r'w[0-9]+',identifier):continue
+        start=word.get('start')
+        measured=not word.get('omitted') and (word.get('confirmed') or not word.get('estimated')) and number(start) and 0<=start<duration
+        result.append({'id':identifier,'source_text':word.get('source_text') or word.get('text'),'line':word.get('line'),
+            'section':word.get('section'),'start':start if measured else None,
+            'relative':start/duration*100 if measured else None,
+            'confirmed':bool(word.get('confirmed')) if measured else False})
+    return {'lyrics_sha256':lyrics_sha256,'duration':duration,'words':result}
+
+
+async def playground_lyrics(s,gid):
+    try:project=await s.project(gid)
+    except KeyError:return {'words':[],'status':'No source project'}
+    words=project['project']['words'];duration=project['source_duration'];digest=project.get('lyrics_sha256')
+    result=lyric_arrivals(words,duration,digest)
+    if not any(w['start'] is not None for w in result['words']):
+        # Read an existing alignment only; never start GPU jobs from a research view.
+        try:
+            aligned=await s.alignment(gid)
+            result=lyric_arrivals(aligned['words'],duration,digest)
+        except (KeyError,ValueError):pass
+    result['status']='Measured timings' if any(w['start'] is not None for w in result['words']) else 'No measured alignment'
+    return result
+
 def router(studio,body):
     routes=APIRouter(prefix='/api/research')
     @routes.get('/playground/catalogue')
@@ -616,6 +647,10 @@ def router(studio,body):
     async def playground_metrics(request:Request,gid:str):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await playground_analysis(studio(request),gid)
+    @routes.get('/playground/lyrics/{gid}')
+    async def playground_lyric_timing(request:Request,gid:str):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        return await playground_lyrics(studio(request),gid)
     @routes.get('/changes')
     async def changes(request:Request,after:int=0):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')

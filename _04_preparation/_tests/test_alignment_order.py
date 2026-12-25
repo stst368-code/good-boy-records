@@ -268,3 +268,15 @@ def test_vocal_gap_bounds_refinement_without_losing_words():
     windows=module.refinement_windows(words,3,gaps=gaps)
     assert [w['indexes'] for w in windows]==[[0,1],[2,3]]
     assert windows[0]['end']<=windows[1]['start']
+
+
+def test_dense_missing_lyrics_are_left_unplaced_instead_of_packed():
+    words=lyric_words('first ' + ' '.join(['missing']*296) + ' final')
+    words[0].update(start=245,end=246,confirmed=True)
+    words[-1].update(start=250,end=251,confirmed=True)
+    placed,info=prepare_alignment(words,282)
+    assert info['unresolved_words']==296
+    assert placed[0]==words[0] and placed[-1]==words[-1]
+    assert all(w['start'] is None and w['end'] is None for w in placed[1:-1])
+    assert not worker('alignment_refinement').refinement_windows(placed,282)
+    assert not alignment_result({'words':placed,'approved':True},words,282)['approved']

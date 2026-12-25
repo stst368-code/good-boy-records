@@ -163,6 +163,12 @@ def ordered_timings(words,duration):
     return result,{'rejected_timings':int(rejected)}
 
 
+def plausible_interval(count,seconds):
+    # Conservative ceiling for interpolation, not a constraint on observed singing.
+    # A dense unmatched run is evidence of a missing/reordered lyric passage.
+    return seconds>0 and (count<3 or count/seconds<=12)
+
+
 def position_missing(words,duration):
     result=deepcopy(words)
     context=backing_context(result,duration)
@@ -174,7 +180,9 @@ def position_missing(words,duration):
             first=index
             while index<len(active) and not timed(active[index],duration):index+=1
             lo=active[first-1]['end'] if first else 0.;hi=active[index]['start'] if index<len(active) else duration
-            if hi<=lo:continue
+            if not plausible_interval(index-first,hi-lo):
+                for w in active[first:index]:w.update(start=None,end=None,estimated=True,confidence=None,confirmed=False)
+                continue
             if backing and any(i in context for i in indices[first:index]):
                 # Allocate each phrase in its own neighbourhood where possible,
                 # with disjoint boundaries even if two search contexts overlap.
@@ -192,6 +200,10 @@ def position_missing(words,duration):
                         upper=min(upper,(left+right+next_left+next_right)/4)
                     upper=max(cursor+len(group)*reserve,upper)
                     start=min(upper-len(group)*reserve,max(cursor,left));end=max(start+len(group)*reserve,min(upper,right))
+                    if not plausible_interval(len(group),end-start):
+                        for i in group:result[i].update(start=None,end=None,estimated=True,confidence=None,confirmed=False)
+                        cursor=end
+                        continue
                     step=(end-start)/len(group)
                     for offset,i in enumerate(group):result[i].update(start=start+offset*step,end=start+(offset+.9)*step,estimated=True,confidence=None,confirmed=False)
                     cursor=end
@@ -203,7 +215,9 @@ def position_missing(words,duration):
 
 def prepare_alignment(words,duration):
     clean,measurements=ordered_timings(words,duration)
-    return position_missing(clean,duration),measurements
+    placed=position_missing(clean,duration)
+    measurements['unresolved_words']=sum(not w.get('omitted') and not timed(w,duration) for w in placed)
+    return placed,measurements
 
 
 def alignment_result(data,expected,duration):
@@ -211,8 +225,11 @@ def alignment_result(data,expected,duration):
     words,order=prepare_alignment(bind_words(expected,data.get('words')),duration)
     refinement=deepcopy(data.get('refinement') or {});warnings=list(refinement.get('warnings') or [])
     if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting automatic timings replaced with source-ordered estimates; run alignment again to measure them')
+    if order['unresolved_words']:
+        message=f"{order['unresolved_words']} words have no plausible timing window; left unplaced rather than compressed into a short gap"
+        if message not in warnings:warnings.append(message)
     refinement.update(order,warnings=warnings)
-    return {**data,'words':words,'refinement':refinement,'approved':bool(data.get('approved')) and not order['rejected_timings']}
+    return {**data,'words':words,'refinement':refinement,'approved':bool(data.get('approved')) and not order['rejected_timings'] and not order['unresolved_words']}
 
 
 def merge_alignment(current,aligned,duration):

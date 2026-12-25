@@ -10,7 +10,8 @@
     return GBRLyrics.geometry(innerWidth,innerHeight);
   }
   function layout(width,height,anchor,{top=0,bottom=0,worldAnchored=false,coverZoom=1}={}) {
-    // The camera moves the galaxy behind the screen-space player.
+    // Fit the player at the home position, then translate with the projected galaxy centre.
+    const projected=anchor;
     if(worldAnchored)anchor={x:width/2,y:height/2};
     const m=sizes(),inset=16,lyricHeight=m.lead+m.backing;
     const scaledCover=m.cover*Math.max(.2,Math.min(2,Number(coverZoom)||1));
@@ -33,6 +34,10 @@
       const cy=mobile()?clamp(anchor.y,top+size/2,height-bottom-size/2-between-lyricHeight-8):anchor.y;
       cover={x:cx-size/2,y:cy-size/2,width:size,height:size};
       lyrics={x:cx-lyricWidth/2,y:cy+size/2+between,width:lyricWidth,height:lyricHeight};
+    }
+    if(worldAnchored){
+      const dx=projected.x-anchor.x,dy=projected.y-anchor.y;
+      for(const rect of [cover,lyrics]){rect.x+=dx;rect.y+=dy;}
     }
     const left=Math.min(cover.x,lyrics.x),upper=Math.min(cover.y,lyrics.y);
     return {cover,lyrics,leadHeight,backingHeight:lyrics.height-leadHeight,

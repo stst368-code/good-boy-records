@@ -649,6 +649,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         words,order=merge_alignment(current,result['words'],result['duration'])
         warnings=list(result.get('alignment_warnings',[]))
         if order['rejected_timings']:warnings.append(str(order['rejected_timings'])+' conflicting timings retained as source-ordered estimates')
+        if order['unresolved_words']:
+            message=f"{order['unresolved_words']} words left unplaced: no plausible timing window"
+            if message not in warnings:warnings.append(message)
         return {**result,'words':words,'approved':False,'alignment_warnings':warnings,'timed_words':sum(w.get('start') is not None and not w.get('estimated') and not w.get('omitted') for w in words)}
 
     async def media(request,identifier):

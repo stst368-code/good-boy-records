@@ -382,7 +382,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 guest.locator('#reviewDefects summary').click()
                 guest.get_by_role('button',name='Mark review complete').click()
                 guest.get_by_text('Complete · No defects',exact=True).wait_for()
-                guest.locator('#reviewCard').get_by_label('Reason',exact=True).fill('Good candidate')
+                guest.locator('#reviewCard').get_by_label('Optional Comment',exact=True).fill('Good candidate')
                 guest.get_by_role('button',name='Save review').click()
                 guest.get_by_text('Review saved.',exact=True).wait_for()
                 expect(guest.locator('#reviewCard .player')).to_be_visible()

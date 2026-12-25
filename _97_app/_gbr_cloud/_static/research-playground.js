@@ -93,7 +93,54 @@ export function initPlayground({send,toast}){
  volume.type='range';volume.min='0';volume.max='1';volume.step='.05';volume.value='1';loop.type=changesOnly.type='checkbox';changesOnly.checked=true;
  catalogueSearch.type='search';catalogueSearch.placeholder='Find song';
  let catalogue=[],rows=[],picks=new Map(),filterInputs={},baseline=null,active=null,position=0,running=false,raf=0,ticket=0,loaded=false,loading=false,opening=null,visible=false,loadedIdentity='',work=Promise.resolve(),loopStart=0,loopEnd=0;
- const waveCache=new Map();
+ const waveCache=new Map(),lyricCache=new Map();
+ const lyricTiming=el('section',null,'research-panel'),lyricOutput=el('div'),lyricStatus=el('p','','subtle'),lyricMode=el('select'),lyricGranularity=el('select');
+ let lyricRequest=0,lyricVisible=false;
+ lyricMode.append(new Option('Time from start','absolute'),new Option('Position in track (%)','relative'));
+ lyricGranularity.append(new Option('Line arrivals','line'),new Option('Every word','word'));
+ const loadLyricButton=button('Compare lyric timing',loadLyricTiming);
+ lyricTiming.append(el('div',null,'pg-selectbar'),lyricStatus,lyricOutput);
+ lyricTiming.firstChild.append(loadLyricButton,labelled('Show',lyricMode),labelled('Detail',lyricGranularity));
+ lyricTiming.hidden=true;
+ lyricMode.onchange=lyricGranularity.onchange=paintLyricTiming;
+ async function loadLyricTiming(){
+  lyricVisible=true;const run=++lyricRequest,chosen=[...picks.values()];loadLyricButton.disabled=true;
+  lyricStatus.textContent='Loading available alignments…';lyricOutput.replaceChildren();
+  for(const p of chosen){
+   if(run!==lyricRequest)return;
+   if(!lyricCache.has(p.id)){
+    try{lyricCache.set(p.id,await send('/research/playground/lyrics/'+encodeURIComponent(p.id)));}
+    catch(e){lyricCache.set(p.id,{words:[],status:e.message});}
+   }
+  }
+  if(run!==lyricRequest)return;
+  loadLyricButton.disabled=false;paintLyricTiming();
+ }
+ function paintLyricTiming(){
+  if(!lyricVisible)return;
+  lyricOutput.replaceChildren();
+  const chosen=[...picks.values()],base=lyricCache.get(baseline);
+  if(!base?.words?.length){lyricStatus.textContent='Baseline has no available lyric timing. Align it first.';return;}
+  const source=base.words;
+  const matches=p=>{const item=lyricCache.get(p.id);return item?.words?.length===source.length&&(!base.lyrics_sha256||!item.lyrics_sha256||base.lyrics_sha256===item.lyrics_sha256)&&source.every((w,i)=>w.id===item.words[i].id&&w.source_text===item.words[i].source_text)?item:null;};
+  const byTake=chosen.map(matches),relative=lyricMode.value==='relative',field=relative?'relative':'start';
+  const table=el('table'),head=table.createTHead().insertRow();head.append(el('th','Source lyric'));
+  for(const p of chosen)head.append(el('th',(p.id===baseline?'Baseline · ':'')+displayDate(p.record.generated_at)));
+  const groups=[];
+  source.forEach((w,i)=>{const last=groups.at(-1);if(lyricGranularity.value==='line'&&last&&last.line===w.line&&last.section===w.section)last.indexes.push(i);else groups.push({line:w.line,section:w.section,indexes:[i]});});
+  const format=v=>v==null?'—':relative?v.toFixed(2)+'%':time(v);
+  for(const group of groups){
+   const tr=table.insertRow();tr.append(el('th',group.indexes.map(i=>source[i].source_text).join(' ')));
+   // Compare the same source token (line start), not an arbitrary later matched word.
+   const i=group.indexes[0],reference=base.words[i]?.[field];
+   for(const item of byTake){const v=item?.words[i]?.[field],cell=el('td',format(v));
+    if(v!=null&&reference!=null&&Math.abs(v-reference)>.001){const delta=v-reference;cell.append(el('small',(delta>0?' +':' ')+delta.toFixed(2)+(relative?' pp':' s')));if(Math.abs(delta)>=(relative?1:.5))cell.classList.add('pg-changed');}
+    tr.append(cell);}
+  }
+  lyricStatus.textContent='Original audio timing · estimates excluded · '+chosen.map((p,i)=>byTake[i]?((byTake[i].words.filter(w=>w.start!=null).length)+' / '+source.length+' measured'):lyricCache.get(p.id)?.status||'Not loaded').join(' · ');
+  lyricOutput.append(table);
+ }
+
  const start=button('Set loop start',()=>{loopStart=position;updateLoop();}),end=button('Set loop end',()=>{loopEnd=position;updateLoop();}),loopLabel=el('small','');
  const ruler=el('div',null,'pg-ruler'),ticks=el('div',null,'pg-ticks');ruler.append(el('span','Shared time'),ticks);
  const overlay=el('div',null,'pg-overlay-controls'),highlight=el('input'),sensitivity=el('select');
@@ -105,7 +152,7 @@ export function initPlayground({send,toast}){
  const top=el('div',null,'pg-top');top.append(labelled('Find song',catalogueSearch),labelled('Song',song),labelled('Variant',variant),button('Refresh',async()=>{loaded=false;await open();if(song.value&&variant.value)await loadRows();}),status);
  const filters=el('section',null,'research-panel');filters.append(el('h2','Comparison candidates'),filterGrid);
  const selectBar=el('div',null,'pg-selectbar');selectBar.append(labelled('Match known baseline except',lock),button('Clear filters',()=>{Object.values(filterInputs).forEach(s=>s.value='');lock.value='';paintResults();}),button('Add first 10 matches',()=>{for(const r of matching())if(picks.size<10&&!picks.has(r.id))add(r);}),button('Add nearest',addNearest),button('Clear comparison',clear),selectCount);
- filters.append(selectBar,results);root.append(top,filters,overlay,ruler,stack,difference,controls);
+ filters.append(selectBar,results);root.append(top,filters,overlay,ruler,stack,difference,lyricTiming,controls);
  lock.append(new Option('No parameter lock',''),...Object.entries(fields).map(([k,v])=>new Option(v,k)));lock.onchange=paintResults;
  const total=()=>Math.max(0,...[...picks.values()].map(p=>p.duration||0));
  const playable=p=>p?.audio.getAttribute('src')&&!p.audioFailed;
@@ -174,7 +221,9 @@ export function initPlayground({send,toast}){
  function redraw(){const duration=total();ruler.hidden=overlay.hidden=!picks.size;ticks.replaceChildren(...Array.from({length:6},(_,i)=>el('span',time(duration*i/5))));for(const p of picks.values())renderWave(p);updateClock();}
  const resize=new ResizeObserver(redraw);resize.observe(stack);
  function comparison(){
-  const base=picks.get(baseline)?.record;difference.replaceChildren();if(!base)return;
+  const base=picks.get(baseline)?.record;difference.replaceChildren();lyricTiming.hidden=!base;
+  if(!base){lyricOutput.replaceChildren();lyricStatus.textContent='';return;}
+  if(lyricVisible)paintLyricTiming();
   const chosen=[...picks.values()],h=el('div',null,'pg-selectbar');h.append(el('h2','Comparison'),labelled('Parameter differences only',changesOnly));difference.append(h);
   const table=el('table'),thead=table.createTHead().insertRow();thead.append(el('th','Parameter / measurement'));
   for(const p of chosen){const th=el('th');const date=new Date(p.record.generated_at||NaN);th.append(el('div',Number.isFinite(+date)?date.toLocaleDateString():'Unknown date'),el('small',Number.isFinite(+date)?date.toLocaleTimeString():'—'));thead.append(th);}
@@ -210,7 +259,7 @@ export function initPlayground({send,toast}){
  }changesOnly.onchange=comparison;
  function setBaseline(id){baseline=id;for(const p of picks.values())p.base.classList.toggle('primary',p.id===id);comparison();paintResults();redraw();}
  function remove(id){const p=picks.get(id);if(!p)return;p.abort?.abort();p.audio.pause();p.audio.removeAttribute('src');p.audio.load();p.row.remove();picks.delete(id);if(active===id){active=null;if(picks.size)select(picks.keys().next().value);}if(baseline===id)baseline=picks.keys().next().value||null;if(!picks.size)pause();position=Math.min(position,total());if(baseline)setBaseline(baseline);else comparison();redraw();paintResults();}
- function clear(){pause();for(const id of [...picks.keys()])remove(id);position=loopStart=loopEnd=0;active=baseline=null;updateClock();}
+ function clear(){++lyricRequest;lyricVisible=false;lyricCache.clear();loadLyricButton.disabled=false;lyricOutput.replaceChildren();lyricStatus.textContent='';pause();for(const id of [...picks.keys()])remove(id);position=loopStart=loopEnd=0;active=baseline=null;updateClock();}
  function add(record){
   if(variant.value==='__unassigned__'){toast('Assign the recording to a verified song variant in Library before comparing.');return;}if(picks.size>=10||picks.has(record.id))return;if(running)pause();
   const id=record.id,row=el('article',null,'pg-track'),info=el('div',null,'pg-track-info'),head=el('div',null,'pg-wave-head'),wave=el('button',null,'pg-wave'),canvas=el('canvas'),cursor=el('div',null,'pg-cursor'),analysis=el('div',null,'pg-analysis'),message=el('small','Loading waveform…','subtle'),audio=new Audio();

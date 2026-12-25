@@ -116,6 +116,12 @@ def main():
                     assert metrics['lyrics']['bottom'] <= metrics['rack']['y'], metrics
                 else:
                     assert metrics['cover']['width'] == (900 if width == 3840 else 450), metrics
+                if (width,height)==(1440,1000):
+                    before=page.locator('#playingCoverScreen').bounding_box()
+                    page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x+180/openingCoverZoom;camera.y=camera.targetY=playingAnchor.y-90/openingCoverZoom;}')
+                    page.wait_for_function('''before=>{const r=ui.playingCoverScreen.getBoundingClientRect();return Math.abs(r.x-before.x+180)<2&&Math.abs(r.y-before.y-90)<2&&Math.abs(r.width-before.width)<1}''',arg=before)
+                    page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;}')
+                    page.wait_for_function('''before=>Math.abs(ui.playingCoverScreen.getBoundingClientRect().x-before.x)<2''',arg=before)
                 if (width, height) == (844, 320):
                     assert metrics['cover']['width']>=145 and metrics['lyrics']['height']>=119, metrics
                     assert page.locator('[data-vocal-lane=primary]').evaluate('row=>parseFloat(getComputedStyle(row).fontSize)')>=25

@@ -31,7 +31,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  ${transport("Bottom")}
  <p id="songHint" class="song-hint">Drag the ruler to select a range. Music sections carry their lyrics and attached clips when moved.</p>
  <div class="song-bottom"><section class="song-library" aria-label="Reusable sound library"><div class="song-library-heading"><h3>Sound library <span id="songSoundCount"></span></h3><label class="song-import">＋ Import audio<input id="songImport" type="file" accept="audio/*,.wav,.flac,.mp3,.ogg,.m4a,.aiff" multiple></label></div><input id="songSoundSearch" type="search" placeholder="Search your sounds…" aria-label="Search sound library"><p class="song-hint" id="songImportStatus" role="status">Drop clips onto the timeline, or add at the playhead. Imports stay in your library.</p><div id="songSoundList"></div></section><section class="song-inspector" aria-label="Selected timeline object"><h3 id="songInspectorTitle">Selection</h3><select id="songObjectPick" aria-label="Select a timeline object"></select><div id="songInspector"></div></section></div>
- <details class="song-lyrics"><summary>Lyrics · <span id="songLyricState">not approved</span></summary><div class="song-lyric-toolbar"><button id="songAlign" class="secondary">Run lyric alignment</button><button id="songRefine" class="secondary">Fine-tune unchecked words</button><button id="songSyllables" class="secondary">Split unsplit words</button><button id="songLoadAlignment" class="secondary">Load latest alignment</button><label>Alignment window<select id="songAlignmentWindow"><option value="6">6 seconds</option><option value="12">12 seconds</option><option value="24" selected>24 seconds</option><option value="36">36 seconds</option></select></label><button id="songExportAlignment" class="secondary">Export alignment comparison</button><button id="songSeparateVocals" class="secondary">Separate vocals (Demucs)</button><output id="songVocalStatus" role="status"></output><button id="songClearChecks" class="secondary" title="Let a later alignment change selected timings">Clear selected timing checks</button><button id="songAddWords" class="secondary">＋ Words at playhead</button><button id="songCopyWords" class="secondary" title="Copy selected lyrics · Ctrl+C">Copy lyrics</button><button id="songPasteWords" class="secondary" title="Paste at the playhead · Ctrl+V; overlapping words move right">Paste lyrics</button><output id="songClipboardStatus" role="status"></output><button id="songApprove">Approve lyrics</button><label>Languages<input id="songLanguage" maxlength="500" value="en" placeholder="en, ro"></label><output id="songAlignmentStatus" role="status"></output></div></details>
+ <details class="song-lyrics"><summary>Lyrics · <span id="songLyricState">not approved</span></summary><div class="song-lyric-toolbar"><button id="songAlign" class="secondary">Run lyric alignment</button><button id="songRefine" class="secondary">Fine-tune unchecked words</button><button id="songSyllables" class="secondary">Split unsplit words</button><button id="songLoadAlignment" class="secondary">Load latest alignment</button><label>Alignment window<select id="songAlignmentWindow"><option value="6">6 seconds</option><option value="12">12 seconds</option><option value="24" selected>24 seconds</option><option value="36">36 seconds</option></select></label><button id="songExportAlignment" class="secondary">Export alignment comparison</button><button id="songSeparateVocals" class="secondary">Separate vocals (Demucs)</button><output id="songVocalStatus" role="status"></output><button id="songClearChecks" class="secondary" title="Let a later alignment change selected timings">Clear selected timing checks</button><button id="songAddWords" class="secondary">＋ Words at playhead</button><button id="songCopyWords" class="secondary" title="Copy selected lyrics · Ctrl+C">Copy lyrics</button><button id="songPasteWords" class="secondary" title="Paste at the playhead · Ctrl+V; overlapping words move right">Paste lyrics</button><output id="songClipboardStatus" role="status"></output><button id="songUnplaced" class="secondary" hidden>Unplaced words</button><button id="songApprove">Approve lyrics</button><label>Languages<input id="songLanguage" maxlength="500" value="en" placeholder="en, ro"></label><output id="songAlignmentStatus" role="status"></output></div></details>
  <footer class="song-render"><div><strong>Ready to hear the full mix?</strong><p class="song-hint">Draft playback auditions edits and clips. Render to hear mastering effects and automation.</p></div><button id="songPreview">Render range preview</button><button id="songMaster" class="primary">Render master</button><select id="songMasterChoice" aria-label="Release master"><option value="">Choose release master…</option></select><output id="songRenderState" role="status"></output></footer>
  <details class="song-versions"><summary>Saved versions</summary><div class="prep-actions"><select id="songVersions" aria-label="Saved song version"></select><button id="songRestore" class="secondary">Restore as draft</button><button id="songReload" class="secondary">Reload latest saved</button></div></details>`;
  root.querySelector('#prepWorkspace').prepend(host);
@@ -165,6 +165,8 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   if(document)tempoPanel.show(document.tempo,duration(document));
   q('songSaveState').textContent=dirty?(localDraftStored?'Unsaved edits · local draft':'Unsaved edits · kept in this session; save a version'):revision?'Saved · '+revision.slice(0,8):'Original audio · ready to edit';
   for(const suffix of suffixes){q('songUndo'+suffix).disabled=!undo.length;q('songRedo'+suffix).disabled=!redo.length;}q('songSave').disabled=renderBusy||(!dirty&&!!revision&&!pendingWordField());
+  const unplaced=document?.words.filter(w=>!w.omitted&&w.start==null)||[];
+  q('songUnplaced').hidden=!unplaced.length;q('songUnplaced').textContent=unplaced.length+' unplaced · select next';
   q('songLyricState').textContent=document?.approved?'approved':'not approved';q('songApprove').textContent=document?.approved?'Lyrics approved ✓':'Approve lyrics';q('songApprove').setAttribute('aria-pressed',String(Boolean(document?.approved)));
  }
  function changed(before,{inspectSelection=true}={}){
@@ -482,6 +484,7 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
    panel.innerHTML=`<label>Name<input data-key="label" value="${esc(object.label)}"></label><div class="song-fields">${input('Timeline start / s','position',absolute,0,duration(document))+input('Clip trim in / s','trim',object.trim,0,clip?.duration||120)+input('Length / s','duration',object.duration,.01,clip?.duration||120)+input('Volume / dB','gain_db',object.gain_db,-60,12,.5)+input('Fade in / s','fade_in',object.fade_in,0,object.duration)+input('Fade out / s','fade_out',object.fade_out,0,object.duration)+input('Duck music / dB','duck_db',object.duck_db,-36,0,.5)+input('Pan · L −1 / R +1','pan',object.pan,-1,1,.1)}</div><label class="prep-checkbox"><input type="checkbox" data-key="anchor" ${object.segment_id?'checked':''}>Follow the music section underneath</label><div class="prep-actions"><button data-object="duplicateSound" class="secondary">Duplicate</button><button data-object="remove" class="secondary">Remove</button></div>`;
   }else if(selected.kind==='word'){
    const occurrence=wordOccurrence(selected.id),word=document.words.find(w=>w.id===occurrence?.source_id);if(!word){selected=null;wordSelection.clear();wordAnchor=null;return inspect();}
+   const chosen=document.words.filter(w=>wordIds().has(w.id)),allApproved=chosen.every(w=>w.confirmed);
    const count=wordIds().size,annotation=censorAnnotations.get(word.id),dictionary=currentDictionary();
    q('songInspectorTitle').textContent=count>1?count+' words · '+word.text:'Fine tune · '+word.text;
    let phrase='',phraseError='';try{phrase=censorPhrase(document,wordIds());}catch(error){phraseError=error.message;}
@@ -498,7 +501,9 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
       <button type="button" data-object="lineSplitAfter">Break after selection</button><button type="button" data-object="lineJoinNext">Join next line</button><button type="button" data-object="muteWords">Remove vocal audio</button>
       <button id="songWordLight" type="button" data-object="wordLight" ${selectedCueWord()?'':'disabled'}>Add light cue for word</button>
       <button type="button" data-object="applyConfiguration">Apply configuration to all</button>
+      <button type="button" data-object="wordApprove" aria-pressed="${allApproved}" ${!allApproved&&chosen.some(w=>w.omitted||w.start==null||w.end==null)?'disabled':''}>${allApproved?'Unapprove timing':'Approve timing'}</button>
      </div>
+     ${word.start==null?'<button type="button" data-object="placeWord">Place selected word at playhead</button>':''}
      <label>Language${count>1?' · all selected':''}<input data-key="language" value="${esc(word.language||document.language.split(',')[0].trim())}" maxlength="8" placeholder="en"></label>
     </fieldset>
     <fieldset class="song-emphasis"><legend>Word editor</legend>
@@ -770,6 +775,19 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
   if(action==='listenWord'){const word=wordOccurrence(selected.id);if(!word||word.outside)throw Error('This word is outside the song arrangement');player.pause();player.seek(word.start);player.setStop(word.end);await player.play();return;}
   if(action==='revealEffect'){root.querySelector('#prepEffectChain').children[selected.id]?.scrollIntoView({behavior:'smooth',block:'center'});return;}
   mutate(()=>{
+   if(action==='placeWord'){
+    const word=document.words.find(w=>w.id===wordOccurrence(selected.id)?.source_id),start=sourceTime(document,player.time());
+    if(start==null||start>=data.source_duration-.01)throw Error('Move the playhead into an uncut music section.');
+    const end=Math.min(data.source_duration,start+.25);
+    if(document.words.some(w=>w.id!==word.id&&!w.omitted&&w.start!=null&&Boolean(w.backing)===Boolean(word.backing)&&w.start<end&&w.end>start))throw Error('Choose a free interval in this lyric lane.');
+    Object.assign(word,{start,end,estimated:true,confirmed:false});document.approved=false;
+   }
+   if(action==='wordApprove'){
+    const words=document.words.filter(w=>wordIds().has(w.id)),approve=!words.every(w=>w.confirmed);
+    if(approve&&words.some(w=>w.omitted||w.start==null||w.end==null||w.end<=w.start))throw Error('Set a valid word timing before approving.');
+    for(const word of words){word.confirmed=approve;if(approve)word.estimated=false;}
+    document.approved=false;
+   }
    if(action==='lineSplit')editLyricBlocks(document,wordIds(),'split');
    if(action==='lineJoin')editLyricBlocks(document,wordIds(),'join');
    if(action==='lineSplitAfter')editLyricBlocks(document,wordIds(),'splitAfter');
@@ -1036,7 +1054,8 @@ export function initSongEditor({root,api,toast,scoped=false,getMix,setMix,getArt
  q('songLanguage').onchange=()=>mutate(()=>{document.language=q('songLanguage').value;document.approved=false;});
  q('songSensitivity').oninput=()=>{q('songSensitivityValue').value=Number(q('songSensitivity').value).toFixed(2)+'×';};
  q('songSensitivity').onchange=()=>mutate(()=>{const value=Number(q('songSensitivity').value);if(!Number.isFinite(value)||value<.25||value>3)throw Error('Use sensitivity from 0.25 to 3');document.lighting.sensitivity=value;});
- q('songApprove').onclick=guard(async()=>{mutate(()=>{document.approved=true;});await save('Lyric approval');});
+ q('songUnplaced').onclick=()=>{const unplaced=document.words.filter(w=>!w.omitted&&w.start==null);if(!unplaced.length)return;const current=unplaced.findIndex(w=>w.id===wordOccurrence(selected?.id)?.source_id);selectWord(wordOccurrence('source_'+unplaced[(current+1)%unplaced.length].id));};
+ q('songApprove').onclick=guard(async()=>{if(document.words.some(w=>!w.omitted&&w.start==null))throw Error('Resolve unplaced words before approving lyrics.');mutate(()=>{document.approved=true;});await save('Lyric approval');});
  function focusWordEditor(){
   if(!document)return;
   if(selected?.kind!=='word'&&selected?.kind!=='new-words')return addWordsAtPlayhead();

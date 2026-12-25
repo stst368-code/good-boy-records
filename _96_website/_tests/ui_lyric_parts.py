@@ -26,6 +26,8 @@ def main():
             values=page.locator('.word-part').evaluate_all("parts=>parts.map(p=>parseFloat(p.style.getPropertyValue('--part-progress')))")
             assert len(values)==3 and all(abs(a-b)<.01 for a,b in zip(values,expected)),(seconds,values)
             assert page.locator('.word').inner_text()=='built'
+        page.evaluate('audio.currentTime=1.91;updateLyrics()')
+        assert float(page.locator('#lyric .word-part[data-part="1"]').first.evaluate("e=>e.style.getPropertyValue('--part-brightness')"))>1.6
         page.evaluate('audio.currentTime=1.5;updateLyrics()')
         mid=page.locator('#lyric .word-part[data-part="1"]').first
         assert float(mid.evaluate("e=>e.style.getPropertyValue('--part-brightness')"))>1
@@ -37,6 +39,7 @@ def main():
             page.evaluate('t=>{audio.currentTime=t;updateLyrics()}',seconds)
             actual=page.locator('[data-vocal-lane=primary]').evaluate('e=>Number(e.style.opacity)')
             assert abs(actual-opacity)<.0001,(seconds,actual,opacity)
+            if seconds==1.5:assert abs(float(page.locator('[data-vocal-lane=primary] .word-part').first.evaluate("e=>parseFloat(e.style.getPropertyValue('--part-progress'))"))-50)<.01
             if seconds in (2.25,2.49,9.3,9.9):assert page.locator('.word.current').count()==0
         assert page.locator('[data-vocal-lane=primary] .word').inner_text()=='fluff'
         assert page.locator('[data-vocal-lane=secondary] .word').inner_text()=='echo'

@@ -49,6 +49,19 @@ assert.equal(frame(data.secondary.items,3).opacity,0);
 assert.equal(frame(data.primary.items,.5).opacity,0);
 """, 'lyric-presentation.js')
 
+    def test_word_fill_and_emphasis_release(self):
+        self.run_js("""
+const assert=require('node:assert/strict');require(process.argv[1]);
+const {visualParts,partVisual}=GBRLyrics;
+const [plain]=visualParts({text:'hello'});
+assert.equal(partVisual(plain,2.5,2,3).progress,.5);
+assert.equal(partVisual(plain,3,2,3).progress,1);
+const part={text:'hel',start:0,end:.5,emphasis:180};
+assert.ok(partVisual(part,2.49,2,3).brightness>1.7);
+assert.ok(partVisual(part,2.51,2,3).brightness>1.7);
+assert.equal(partVisual(part,2.67,2,3).brightness,1);
+""", 'lyric-presentation.js')
+
     def test_mobile_lanes_are_clear_of_art_and_dock(self):
         self.run_js("""
 const assert=require('node:assert/strict');global.window=global;
@@ -78,7 +91,7 @@ assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
 global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);
 """, 'display.js', lyrics=True)
 
-    def test_camera_pan_keeps_featured_cover_centred_and_zoom_scales(self):
+    def test_camera_pan_moves_featured_cover_with_galaxy_and_zoom_scales(self):
         self.run_js("""
 const assert=require('node:assert/strict');global.window=global;
 global.addEventListener=()=>{};
@@ -89,11 +102,11 @@ for(const [w,h] of [[390,844],[844,390],[1920,1080]]){
   const opts={top:35,bottom:130,worldAnchored:true};
   const initial=GBRDisplay.layout(w,h,{x:w/2,y:h/2},opts);
   const moved=GBRDisplay.layout(w,h,{x:w/2-700,y:h/2+280},opts);
-  assert.deepEqual(moved,initial);
-  const smaller=GBRDisplay.layout(w,h,{x:0,y:0},{...opts,coverZoom:.5});
+  for(const key of ["cover","lyrics","bounds"]){assert.equal(moved[key].x-initial[key].x,-700);assert.equal(moved[key].y-initial[key].y,280);assert.equal(moved[key].width,initial[key].width);assert.equal(moved[key].height,initial[key].height);}
+  const smaller=GBRDisplay.layout(w,h,{x:w/2,y:h/2},{...opts,coverZoom:.5});
   assert.ok(smaller.cover.width<initial.cover.width);
   const zoomedPan=GBRDisplay.layout(w,h,{x:800,y:1200},{...opts,coverZoom:.5});
-  assert.deepEqual(zoomedPan,smaller);
+  assert.equal(zoomedPan.cover.x-smaller.cover.x,800-w/2);assert.equal(zoomedPan.cover.y-smaller.cover.y,1200-h/2);
   if(w===1920){assert.equal(smaller.cover.width,initial.cover.width/2);assert.equal(smaller.cover.x+smaller.cover.width/2,w/2);}
 
 }

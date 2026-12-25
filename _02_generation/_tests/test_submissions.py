@@ -11,14 +11,20 @@ import pytest
 import test_app_generation
 from test_comfy_execution import server
 import test_execution
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"_97_app"))
 from _gbr_generation.executor import execute
 from _gbr_generation.jobs import Jobs
 from _gbr_generation.planner import verify_plan
 
 
 @pytest.fixture
-def app():
+def app(monkeypatch):
+    from types import SimpleNamespace
     fixture=test_app_generation.GenerationAppTests('runTest');fixture.setUp()
+    from _gbr_cloud.client import Client
+    config=fixture.generation.cloud_device
+    config.parent.mkdir(parents=True,exist_ok=True);config.write_text('{}',encoding='utf-8')
+    monkeypatch.setattr(Client,'load',lambda path:SimpleNamespace(url='https://cloud-review.test',request=lambda endpoint:{'cloud_review':True,'paired':True}))
     try:yield fixture
     finally:fixture.doCleanups()
 
@@ -95,23 +101,26 @@ def test_invalid_input_does_not_block_valid_inputs_and_only_errors_are_returned(
     assert f.source.read_bytes()==f.original
 
 
-def test_cloud_review_is_opt_in_and_uses_its_own_staging(app,monkeypatch):
+def test_production_requires_cloud_and_uses_its_own_staging(app,monkeypatch):
     from types import SimpleNamespace
     from _gbr_cloud.client import Client
     from _review.metadata_identity import worker_intermediate
 
-    local=complete(app,submit(app)['id'])
+    app.generation.cloud_device.unlink()
+    rejected=app.client.post('/api/generation/submit',headers=app.headers,json={'input_root':str(app.built),'all_inputs':True,'connection':{'backend':'local'},'caption_mode':'yaml'})
+    assert rejected.status_code==400 and 'Pair this desktop' in rejected.text
+    local=complete(app,submit(app,purpose='experiment')['id'])
     assert local['status']=='complete',local
     ordinary=verify_plan(app.generation.runtime/'batches'/local['batch_id']/'manifest.json')
     assert 'cloud_review_origin' not in ordinary['specification']
-    assert Path(ordinary['output_root'])==app.generation.generated
+    assert Path(ordinary['output_root']).parent==app.generation.experimental
 
     config=app.generation.cloud_device
     config.parent.mkdir(parents=True,exist_ok=True)
     config.write_text('{}',encoding='utf-8')
     origin='https://cloud-review.test'
     monkeypatch.setattr(Client,'load',lambda path:SimpleNamespace(url=origin,request=lambda endpoint:{'cloud_review':True,'paired':True}))
-    synced=complete(app,submit(app,cloud_review=True)['id'])
+    synced=complete(app,submit(app)['id'])
     assert synced['status']=='complete' and synced['queued']==1,synced['issues'] or synced['error']
     manifest=verify_plan(app.generation.runtime/'batches'/synced['batch_id']/'manifest.json')
     assert manifest['specification']['cloud_review_origin']==origin
