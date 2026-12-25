@@ -343,5 +343,8 @@ export function initPlayground({send,toast}){
   if(picks.size>=10&&!picks.has(candidate.id)){toast('Remove a recording before adding another.');return;}
   if(!picks.has(candidate.id))add(candidate);setBaseline(candidate.id);
  }
- redraw();return {root,open,openRecording,close(){visible=false;pause();},reset(){++ticket;clear();rows=[];catalogue=[];loadedIdentity='';loaded=false;loading=false;song.replaceChildren();variant.replaceChildren();buildFilters();}};
+ redraw();return {root,open,openRecording,exportData(){
+ if(!loadedIdentity||loadedIdentity!==song.value+'|'+variant.value)throw Error('Choose a song and wait for all of its recordings to load.');
+ return {candidates:matching(),selected:[...picks.values()].map(p=>({...p.record,baseline:p.id===baseline,analysis:p.measurements,analysis_provenance:p.provenance}))};
+ },close(){visible=false;pause();},reset(){++ticket;clear();rows=[];catalogue=[];loadedIdentity='';loaded=false;loading=false;song.replaceChildren();variant.replaceChildren();buildFilters();}};
 }

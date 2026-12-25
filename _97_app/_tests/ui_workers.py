@@ -128,6 +128,8 @@ def main():
                 expect(page.locator('#hostedWritingStatus')).to_contain_text('Saved revision 2.')
                 page.locator('#hostedWritingRevision').select_option('1')
                 expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('Verse')
+                if not page.locator('#hostedWritingLibraryPane').is_visible():
+                    page.locator('#hostedWritingLibraryToggle').click()
                 page.locator('#hostedWritingLibrary [data-id="'+input_id+'"]').click()
                 expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('An unsaved draft')
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')

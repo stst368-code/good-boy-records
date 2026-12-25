@@ -69,7 +69,7 @@ const node=(tag,cls,content)=>{const n=document.createElement(tag);if(cls)n.clas
 const btn=(label,fn,cls)=>{const n=node('button',cls,label);n.type='button';n.onclick=fn;return n;};
 const select=(options,value,change,label)=>{const n=node('select');n.setAttribute('aria-label',label);for(const [v,l] of options)n.add(new Option(l,v));n.value=value;n.onchange=()=>change(n.value);return n;};
 const section=(title,sub)=>{const n=node('section','rx-panel');n.append(node('h2','',title));if(sub)n.append(node('p','rx-note',sub));return n;};
-const states=new WeakMap();
+const states=new WeakMap(),exportsByRoot=new WeakMap();
 function render(root,source,view,options={}){
  let state=states.get(root);if(!state){state={metric:'rating',minimum:1,filters:new Map(),songs:new Set(),search:'',range:'',order:'new',viewport:null,depth:false,recordLimit:30,expanded:new Set()};states.set(root,state);}
  const again=()=>render(root,source,view,options);
@@ -77,6 +77,16 @@ function render(root,source,view,options={}){
  const values=(r,k)=>k==='components'?r.components||[]:k==='song'?song(r):k==='ratingBin'?valid(score(r))?Math.round(score(r)):null:k==='affinity'?valid(r.sample_affinity)?Math.min(90,Math.floor(r.sample_affinity/10)*10):null:canonical(k,r[k]);
  const match=(r,k,v)=>{const a=values(r,k);return Array.isArray(a)?a.includes(v):a===v;};
  const rows=source.filter(r=>[...state.filters].every(([k,v])=>match(r,k,v))&&inRange(date(r),state.range));
+ const selectedRows=view==='timeline'&&state.songs.size?rows.filter(r=>state.songs.has(song(r))):rows;
+ const exportRows=options.exportable?[...selectedRows].sort((a,b)=>chronological(a,b,options.order||state.order)).map(r=>({...r,
+  caption_source:canonical('caption_source',r.caption_source)==='sample'?'Official':'Custom',
+  observed_at:date(r)==null?null:new Date(date(r)).toISOString(),estimated_cost_usd:cost(r),
+  compute_seconds_per_audio_minute:valid(r.wall_seconds??r.compute_seconds)&&r.duration>0?(r.wall_seconds??r.compute_seconds)*60/r.duration:null,
+  usd_per_audio_minute:valid(cost(r))&&r.duration>0?cost(r)*60/r.duration:null,
+  ...Object.fromEntries(['model','dit','text_encoder','vae','gpu_name','sampler','scheduler','sampler_steps','sampler_cfg','encoder_cfg','top_k'].map(k=>['normalized_'+k,canonical(k,r[k])]))
+ })):[];
+ const chartRows=[],exportState={recordings:exportRows,charts:chartRows,releases:[]};exportsByRoot.set(root,exportState);
+ const chart=(name,category,g,measure=state.metric)=>{if(!options.exportable)return;const {items,...metrics}=g;chartRows.push({chart:name,category,measure,value:g[measure]??null,minimum_sample:state.minimum,...metrics});};
  const toggle=(key,v)=>{if(state.filters.get(key)===v)state.filters.delete(key);else state.filters.set(key,v);again();};
  const wrap=node('div','rx-explorer'), controls=node('div','rx-controls');
  const statsAll=stats(rows),kpis=node('div','rx-kpis');
@@ -93,6 +103,7 @@ function render(root,source,view,options={}){
   const panel=section(title,'Click a category to filter all views. Values are calculated from matching recordings.');
   const size=g=>measure==='count'?g.count:sample(g);
   let groups=group(rows,r=>values(r,key)).filter(g=>size(g)>=state.minimum&&valid(g[measure])).sort((a,b)=>key==='ratingBin'||key==='affinity'?a.name-b.name:measure==='speed'||measure==='cost'?a[measure]-b[measure]:b[measure]-a[measure]);
+  for(const g of groups)chart(title,custom?custom(g.name):String(g.name),g,measure);
   const max=measure==='rating'?5:measure==='published'?100:Math.max(1,...groups.map(g=>g[measure]));
   const b=node('div','rx-bars');
   for(const g of groups.slice(0,state.expanded.has(key)?groups.length:24)){const row=btn('',()=>toggle(key,g.name),'rx-bar');row.title=size(g)+' measured / '+g.count+' recordings';row.setAttribute('aria-pressed',String(state.filters.get(key)===g.name));const track=node('span','rx-bar-track'),fill=node('span','rx-bar-fill');fill.style.width=100*g[measure]/max+'%';track.append(fill);row.append(node('span','rx-bar-name',custom?custom(g.name):String(g.name)),track,node('strong','',(measure==='count'?fmt(g.count):display(g[measure]))),node('small','',fmt(size(g))+' samples'));b.append(row);}
@@ -113,6 +124,7 @@ function render(root,source,view,options={}){
   const selected=lineage&&state.songs.size?rows.filter(r=>state.songs.has(song(r))):rows, dated=selected.filter(r=>date(r)!=null).sort((a,b)=>date(a)-date(b));
   const ids=new Set(selected.map(r=>r.id)),hashes=new Set(selected.map(r=>String(r.audio_hash||'').slice(0,16)).filter(Boolean));
   const releases=(options.releases||[]).filter(r=>Number.isFinite(Date.parse(r.release_date||''))&&inRange(Date.parse(r.release_date),state.range)&&(!state.songs.size||!lineage||ids.has(r.recording_id)||hashes.has(r.hash))).sort((a,b)=>Date.parse(a.release_date)-Date.parse(b.release_date));
+  exportState.releases=releases;
   const times=[...dated.map(date),...releases.map(r=>Date.parse(r.release_date))];
   if(!times.length){panel.append(node('p','rx-note','No dated events in this selection.'));layout.append(panel);return;}
   const min=times.reduce((a,b)=>Math.min(a,b),Infinity),max=times.reduce((a,b)=>Math.max(a,b),-Infinity),full=Math.max(60000,max-min+60000);
@@ -182,14 +194,14 @@ function render(root,source,view,options={}){
  }
  function captionComparison(){
   const p=section('Official vs custom — matched lyric variants','Each linked lyric variant contributes equally, and must have ratings from both sources. Other parameters can still differ.');
-  const result=pairedCaptionStats(rows);if(!result.variants)p.append(node('p','rx-note','No lyric variants have rated recordings from both caption sources.'));
+  const result=pairedCaptionStats(rows);chartRows.push({chart:'Matched lyric variants',category:'Official vs Custom',...result});if(!result.variants)p.append(node('p','rx-note','No lyric variants have rated recordings from both caption sources.'));
   else{const cards=node('div','rx-kpis');for(const [key,value] of [['Matched variants',result.variants],['Official',fmt(result.official)+' / 5 · '+result.officialCount+' takes'],['Custom',fmt(result.custom)+' / 5 · '+result.customCount+' takes'],['Custom − official',fmt(result.difference)+' points']]){const card=node('div','rx-stat');card.append(node('span','',key),node('strong','',String(value)));cards.append(card);}p.append(cards);}
   layout.append(p);
  }
  function reviewDimensions(){
   const p=section('Four review scores','Each dimension is averaged separately over its available ratings.');
   const b=node('div','rx-bars');for(const [key,label] of [['audio_quality','Audio quality'],['composition','Composition'],['consistency','Consistency'],['realism','Realism']]){
-   const measured=rows.map(r=>r.review_metrics?.[key]).filter(valid),v=mean(measured),row=node('div','rx-bar'),track=node('span','rx-bar-track'),fill=node('span','rx-bar-fill');fill.style.width=(valid(v)?v*20:0)+'%';track.append(fill);row.append(node('span','',label),track,node('strong','',fmt(v)),node('small','',measured.length+' samples'));b.append(row);
+   const measured=rows.map(r=>r.review_metrics?.[key]).filter(valid),v=mean(measured);chartRows.push({chart:'Four review scores',category:label,measure:'rating',value:v,rated:measured.length});const row=node('div','rx-bar'),track=node('span','rx-bar-track'),fill=node('span','rx-bar-fill');fill.style.width=(valid(v)?v*20:0)+'%';track.append(fill);row.append(node('span','',label),track,node('strong','',fmt(v)),node('small','',measured.length+' samples'));b.append(row);
   }p.append(b);layout.append(p);
  }
  function scatter(){
@@ -203,6 +215,7 @@ function render(root,source,view,options={}){
  function matrix(){
   const p=section('Sampler × scheduler','Choose a pair to isolate it. Unmeasured pairings stay blank.');
   const gs=group(rows,r=>{const a=values(r,'sampler'),b=values(r,'scheduler');return a&&b?a+' / '+b:null;}).filter(g=>valid(g[metric])&&sample(g)>=state.minimum);
+  for(const g of gs)chart('Sampler × scheduler',g.name,g);
   const grid=node('div','rx-matrix');const max=metric==='rating'?5:Math.max(1,...gs.map(g=>g[metric]));
   const samplers=[...new Set(gs.map(g=>g.name.split(' / ')[0]))].sort(),schedulers=[...new Set(gs.map(g=>g.name.split(' / ')[1]))].sort(), lookup=new Map(gs.map(g=>[g.name,g]));
   for(const sampler of samplers){
@@ -213,6 +226,7 @@ function render(root,source,view,options={}){
   const coverage=group(rows,r=>{const a=values(r,'sampler'),b=values(r,'scheduler');return a&&b?a+' / '+b:null;});
   const observed=new Map(coverage.map(g=>[g.name,g])),sa=[...new Set(coverage.map(g=>g.name.split(' / ')[0]))],sc=[...new Set(coverage.map(g=>g.name.split(' / ')[1]))];
   const gaps=[];for(const a of sa)for(const b of sc){const g=observed.get(a+' / '+b);if(!g||g.rated<5)gaps.push({a,b,count:g?.count||0,rated:g?.rated||0});}
+  if(options.exportable)for(const g of gaps)chartRows.push({chart:'Under-tested sampler / scheduler pairs',category:g.a+' / '+g.b,sampler:g.a,scheduler:g.b,count:g.count,rated:g.rated});
   if(gaps.length){const panel=section('Under-tested sampler / scheduler pairs','Fewer than five rated recordings in the current selection. Unobserved pairs are not evidence of worker compatibility.');const list=node('div','rx-records');for(const g of gaps.sort((a,b)=>a.rated-b.rated||a.count-b.count).slice(0,24)){const card=node('div','rx-record');card.append(node('strong','',g.a+' / '+g.b),node('small','',g.count+' observed · '+g.rated+' rated'));if(g.count)card.append(btn('Inspect evidence',()=>{state.filters.set('sampler',g.a);state.filters.set('scheduler',g.b);again();}));list.append(card);}panel.append(list);layout.append(panel);}
   if(!gs.length)p.append(node('p','rx-note','No measured combinations.'));layout.append(p);
  }
@@ -230,5 +244,5 @@ function render(root,source,view,options={}){
  wrap.append(node('p','rx-note','Unknown or unresolved values are excluded only from the corresponding comparison. Overall totals retain those recordings. Observational comparisons are not evidence of causation.'));
  root.replaceChildren(wrap);
 }
-global.GBRResearchExplorer={canonical,group,stats,render,date,ranges,inRange,chronological,pairedCaptionStats};
+global.GBRResearchExplorer={canonical,group,stats,render,date,ranges,inRange,chronological,pairedCaptionStats,exportData:root=>exportsByRoot.get(root),reset:root=>{states.delete(root);exportsByRoot.delete(root);}};
 })(globalThis);

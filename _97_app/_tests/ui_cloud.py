@@ -253,6 +253,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#cloudWorkerJobs').get_by_text('Job updated.',exact=True).wait_for()
                 queued=transport.request('/api/cloud/worker-queue')['jobs'][0]
                 assert queued['priority']==2 and queued['target_worker_id']==second
+                if not page.locator('#preparationTab').is_visible():
+                    page.locator('#cloudNavToggle').click()
                 page.locator('#preparationTab').click()
                 page.locator('#cloudSettings').click();page.locator('#cloudDictionary').click()
                 page.locator('#censorshipDialog').wait_for();page.locator('#censorshipDialog [data-close]').click()

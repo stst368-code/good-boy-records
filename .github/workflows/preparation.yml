@@ -91,6 +91,7 @@ jobs:
       - run: python -m pip install -r _03_review/_generation_review/requirements-dev.txt
       - run: python -m pytest _98_database/_tests -q
       - run: python -m pytest _01_writing/_tests _04_preparation/_tests _02_generation/_tests/test_layout.py -q
+      - run: python -m pip install pyarrow
       - run: python -m pytest _97_app/_tests -q
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/cloud-controls.js
       - run: node --input-type=module --check < _97_app/_gbr_cloud/_static/cloud.js

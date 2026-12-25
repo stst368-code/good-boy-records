@@ -1,3 +1,4 @@
+import {exportDialog} from './data-export.js';
 import {browserState} from './browser-state.js';
 import {renderMatrix} from '/static/catalogue-table.js';
 import '/static/generation-labels.js';
@@ -10,7 +11,7 @@ const state=r=>r.publication_status==='published'?'published':r.publication_stat
 const average=r=>r.review&&SCORES.every(([k])=>Number.isFinite(r.review[k]))?SCORES.reduce((a,[k])=>a+r.review[k],0)/4:null;
 export function initLibrary({send,toast,openPreparation,remix,openResearch}){
  const root=document.getElementById('cloudLibrary'),q=id=>document.getElementById(id);
- root.innerHTML=`<header class="library-heading"><h1>Library</h1><div class="actions"><button id="libRecordings" aria-pressed="true">Recordings</button><button id="libExceptions" aria-pressed="false">Exceptions</button><button id="libRefresh">Refresh</button></div></header>
+ root.innerHTML=`<header class="library-heading"><h1>Library</h1><div class="actions"><button id="libRecordings" aria-pressed="true">Recordings</button><button id="libExceptions" aria-pressed="false">Exceptions</button><button id="libRefresh">Refresh</button><button id="libExport">Export data</button></div></header>
  <div class="library-filters"><label>Track / style / UID<input type="search" id="libSearch" placeholder="Search library"></label><label>Variant<select id="libVariant"><option value="">All variants</option></select></label><label>Root<select id="libRoot"><option value="">All roots</option></select></label><label>Status<select id="libState"><option value="">All statuses</option><option value="reviewed">Reviewed reference</option><option value="unreviewed">Unreviewed</option><option value="approved">Approved</option><option value="published">Published</option><option value="label">Label recommendations</option></select></label><label>Date range<select id="libAge"><option value="">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><label>Order<select id="libSort"><option value="title">Track A–Z</option><option value="title-desc">Track Z–A</option><option value="new">Newest</option><option value="old">Oldest</option><option value="score">Highest score</option></select></label>
  <div class="library-score-filter"><label>Minimum <output id="libMinValue">0</output><input id="libMin" aria-label="Minimum average rating" type="range" min="0" max="5" step=".25" value="0"></label><label>Maximum <output id="libMaxValue">5</output><input id="libMax" aria-label="Maximum average rating" type="range" min="0" max="5" step=".25" value="5"></label></div><label class="library-check"><input id="libUnrated" type="checkbox" checked> Include unrated</label><label>Bookmarks<select id="libBookmarks"><option value="any">All recordings</option><option value="all">All users’ bookmarks</option><option value="mine">My bookmarks</option></select></label></div>
  <div class="library-actions"><strong id="libCount"></strong><button id="libAll">Select loaded</button><button id="libClear">Clear selection</button><button id="libRemixSelected" disabled>Remix selected</button><button data-bulk="unflagged">Remove publish flags</button><button data-bulk="approved">Approve selected</button><button id="libUndo" disabled>Undo last action / batch</button><output id="libStatus" role="status"></output></div>
@@ -142,6 +143,18 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
   }catch(e){if(request===ticket)status.textContent=e.message;}
   finally{if(request===ticket){loadingPage=false;q('libMore').disabled=false;q('libMore').hidden=loaded||exceptionMode;buttons();}}
  }
+ q('libExport').onclick=()=>{
+  const params=filters(),accountAtStart=account;
+  const datasets=exceptionMode?[{id:'library-exceptions',label:'All matching catalogue exceptions',rows:async()=>{if(!exceptionData)throw Error('Wait for catalogue exceptions to load.');return [...exceptionVisible];}}]:[
+   {id:'library-recordings',label:'All recordings matching Library filters',rows:async(progress,cancelled)=>{
+    const result=new Map();let cursor=null;const seen=new Set();
+    do{if(cancelled()||account!==accountAtStart)return [];if(cursor)params.set('page_cursor',cursor);const page=await send('/collaboration/takes?'+params);if(cancelled()||account!==accountAtStart)return [];
+     for(const r of page.takes)result.set(r.generation_id,r);progress(result.size);cursor=page.next_cursor??null;if(cursor&&seen.has(cursor))throw Error('Library paging did not advance. Please retry.');seen.add(cursor);if(cursor)await new Promise(r=>setTimeout(r,100));
+    }while(cursor);return [...result.values()];
+   }},
+   ...(selection.size?[{id:'library-selected',label:'Selected recordings ('+selection.size+')',rows:async()=>[...selection.values()]}]:[])
+  ];exportDialog({title:'Export Library',datasets,toast});
+ };
  q('libMore').onclick=()=>load({resume:true});
  const observer=globalThis.IntersectionObserver?new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!root.hidden&&!exceptionMode&&!loadingPage&&!loaded)void load({resume:true});},{rootMargin:'180px'}):null;
  observer?.observe(q('libMore'));

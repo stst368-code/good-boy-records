@@ -1,5 +1,6 @@
 """Exercise the built Studio shell in a real browser before releasing UI changes."""
 import os
+from pathlib import Path
 import socket
 import threading
 import time
@@ -204,6 +205,13 @@ def test_playground_recovers_missing_waveform_and_compares_measurements(cloud,tm
             expect(table).not_to_contain_text('Caption ID')
             expect(table).not_to_contain_text('cudaMallocAsync')
             expect(table.locator('tr').filter(has_text='Clipped samples').locator('.pg-bad')).to_have_text('2')
+            page.get_by_role('button',name='Export data',exact=True).click()
+            dialog=page.locator('.gbr-export-dialog')
+            dialog.get_by_label('Dataset').select_option('playground-comparison')
+            with page.expect_download() as downloaded:
+                dialog.get_by_role('button',name='Export',exact=True).click()
+            assert 'generation' in Path(downloaded.value.path()).read_text(encoding='utf-8-sig')
+
             page.wait_for_function("""()=>{const c=document.querySelector('.pg-wave canvas');if(!c?.width)return false;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]===130&&d[i+1]===186&&d[i+2]===197)return true;return false;}""",timeout=10000)
             result=page.evaluate("""async()=>{
                 const {baselineDifferences,decodeSignature}=await import('/research-playground.js');
@@ -224,6 +232,18 @@ def test_playground_recovers_missing_waveform_and_compares_measurements(cloud,tm
             assert result['same']['windows']==[]
             assert result['envelope']['windows'][1]['score']>.28
             assert result['decoded']==50
+            page.get_by_role('button',name='Ratings',exact=True).click()
+            expect(page.locator('.research-body .rx-kpis')).to_be_visible()
+            expect(page.locator('.research-body').get_by_text('Partial results',exact=False)).to_have_count(0)
+            expect(page.get_by_role('button',name='Refresh D1 data')).to_be_enabled()
+            page.get_by_role('button',name='Export data',exact=True).click()
+            dialog=page.locator('.gbr-export-dialog')
+            dialog.get_by_label('Export format').select_option('parquet')
+            with page.expect_download() as downloaded:
+                dialog.get_by_role('button',name='Export',exact=True).click()
+            binary=Path(downloaded.value.path()).read_bytes()
+            assert downloaded.value.suggested_filename.endswith('.parquet')
+            assert binary[:4]==binary[-4:]==b'PAR1'
             assert not errors,errors
             browser.close()
     finally:server.should_exit=True;thread.join(timeout=10)
@@ -283,6 +303,26 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             second=page.locator('.library-take[data-id="fixture-00000021"] input[type=checkbox]')
             first.check();second.check()
             assert len(reads)==2
+            # Export requests must use the active filter and traverse every page.
+            def export_pages(route):
+                from urllib.parse import urlsplit,parse_qs
+                params=parse_qs(urlsplit(route.request.url).query)
+                assert params['search']==['Song']
+                second_page=params.get('page_cursor')==['next-page']
+                route.fulfill(json={'takes':rows[12:] if second_page else rows[:12],'next_cursor':None if second_page else 'next-page'})
+            page.unroute('**/api/collaboration/takes?queue=all&library=true*',records)
+            page.route('**/api/collaboration/takes?queue=all&library=true*',export_pages)
+            page.locator('#libExport').click()
+            dialog=page.locator('.gbr-export-dialog')
+            with page.expect_download() as downloaded:
+                dialog.get_by_role('button',name='Export',exact=True).click()
+            import csv
+            with open(downloaded.value.path(),encoding='utf-8-sig',newline='') as f:
+                exported=list(csv.DictReader(f))
+            assert {r['generation_id'] for r in exported}=={r['generation_id'] for r in rows}
+            page.unroute('**/api/collaboration/takes?queue=all&library=true*',export_pages)
+            page.route('**/api/collaboration/takes?queue=all&library=true*',records)
+
             # Trigger the toolbar from a scrolled position without autoscroll.
             page.evaluate('window.scrollTo(0,500)')
             before=page.evaluate('window.scrollY')

@@ -11,6 +11,7 @@ Updated 25 December 2026 after the reliability follow-up and first catalogue/Rel
 - [ ] Profile actual production D1 usage (calls, statements, rows read/written, time). Request counters and authenticated staff Settings → Performance view implemented; measurements from real production traffic pending.
 - [x] Target catalogue song/caption identity changes to affected recording projections. Bookmark-only edits should not require rebuilding statistical research.
 - [x] Library: server-side filtering, stable keyset pagination (up to 60 recordings), continuous scroll, retained selections across filters and compact rows with contextual inspection. Legacy API remains compatible.
+- [x] Research and Library exports: CSV or typed Parquet, active filters, full matching dataset; chart summaries, caption-component membership, release events and selected Playground comparison data. See POWER_BI.md for direct read-only D1 SQL via Power Query.
 - [ ] Extend bounded search and pagination to other large catalogue browsers; measure actual performance on the production catalogue.
 - [ ] Verify continuous scheduling, persistent jobs, worker failure/recovery and dispatch under live load.
 
@@ -39,6 +40,7 @@ Caption source classification: only affirmative official provenance is Official;
 - [x] Compact one-row Library with contextual inspector; shared existing track/caption hierarchy in Writing and Generation.
 - [ ] Consolidate the remaining browsers into the same reusable components; server-side pagination where required.
 - [x] Shared account-scoped browser preferences; Library/Writing/Generation filters and scroll, Releases mode and browser preferences; Library selections survive filtering/navigation during the session. Bulk selections are not restored across sessions to avoid accidental stale operations.
+- [x] Research remembers external filters and selected tab per account.
 - [ ] Expand persistence and reusable browser state to remaining Studio pages and verify all navigation, selection, scroll and shortcuts on live desktop/mobile.
 - [ ] Mobile fit and consistent typography, spacing, and selection controls. Research control strip compacted; player and Studio Research/Library calendar filters replaced with relative date ranges and chronological sorting, including Playground candidates. Player release-date range slider preserved.
 - [x] Read-only official caption name/provenance and genre-root audit in Writing; no blind root reassignment. Static reference audit: 1,000 official captions, 33 custom, 18 roots, no flagged official issues.
