@@ -111,6 +111,11 @@ def stage(root, target):
     analytics_assets = ('analytics.js', 'analytics.css', 'platform.js', 'timeline.js')
     for name in analytics_assets:
         shutil.copyfile(root / '_analytics' / name, target / 'analytics' / name)
+    shared_research = ('research-explorer.js', 'research-explorer.css')
+    shared_source = Path(__file__).resolve().parents[1]/'_97_app/_gbr_cloud/_static'
+    for name in shared_research:
+        shutil.copyfile(shared_source/name, target/'analytics'/name)
+    analytics_assets += shared_research
     # Unlisted standalone story: independent of the existing Analytics workspace.
     story_target = target / 'analytics-story'
     story_target.mkdir()

@@ -17,24 +17,17 @@ from ui_website import Routes
 
 def check_timeline(page):
     page.locator('[data-view="timeline"]').click()
-    day=page.locator('#timelineDay')
-    date=page.locator('#timelineDate')
-    count=page.locator('#timelineCount')
     assert page.locator('#responseLabel').is_hidden()
-    assert page.locator('.timeline .cap small').inner_text()=='2 takes · 3 days'
-    assert date.get_attribute('datetime')=='2026-10-22'
-    assert page.locator('.timeline-breakdown [data-rating="5"] dd').inner_text()=='1'
-    day.press('Home')
-    assert date.get_attribute('datetime')=='2026-10-20'
-    assert page.locator('.timeline-breakdown [data-rating="3"] dd').inner_text()=='1'
-    day.press('ArrowRight')
-    assert date.get_attribute('datetime')=='2026-10-21'
-    assert count.inner_text()=='0 generations'
-    page.locator('#filters summary').click()
-    page.locator('#grade').select_option('3')
-    assert page.locator('.timeline .cap small').inner_text()=='1 take · 3 days'
-    assert page.locator('.timeline-bar').count()==1
-    page.locator('#reset').click()
+    assert page.locator('.rx-histogram').is_visible()
+    assert page.locator('.rx-song-picker .rx-chip').count()>=1
+    page.locator('.rx-song-picker .rx-chip').first.click()
+    assert page.locator('.rx-lane').count()>=1
+    page.get_by_role('button',name='All songs',exact=True).click()
+    assert page.locator('.rx-histogram').is_visible()
+    page.locator('.rx-bin').first.click()
+    assert page.get_by_role('button',name='Clear chart filters').is_visible()
+    page.get_by_role('button',name='Clear chart filters').click()
+
 
 
 def main():
@@ -91,8 +84,8 @@ def main():
                     page.wait_for_function('rows.length===2')
                     assert page.locator('#researchSource').count()==0
                     assert '2 takes matched to Porto' in page.locator('#dataStamp').inner_text()
-                    assert page.locator('.overview-stats dd').all_text_contents()[:3]==['2','2','3']
-                    assert page.locator('.instrument').filter(has_text='Takes by genre').get_by_role('row',name='Rock 2 2 3.75 2').is_visible()
+                    assert page.locator('.rx-stat strong').first.inner_text()=='2'
+                    assert page.get_by_role('heading',name='Genre roots').is_visible()
                     assert page.locator('#viewContent').get_by_text('Four review scores').is_visible()
                     assert page.locator('[data-view="alignment"]').is_hidden()
                     assert page.locator('[data-view="tags"]').count()==0
@@ -113,9 +106,9 @@ def main():
                     page.locator('#filters summary').click()
                     check_timeline(page)
                     page.locator('[data-view="parameters"]').click()
-                    assert '1 / 1 rated' in page.locator('.matrix').inner_text()
-                    page.locator('#compareRows').select_option('text_encoder')
-                    assert 'bf16' in page.locator('.matrix').inner_text()
+                    assert page.get_by_role('heading',name='Text encoder').is_visible()
+                    page.locator('[data-view="sampler"]').click()
+                    assert page.locator('.rx-matrix').is_visible()
                     page.locator('[data-view="precision"]').click()
                     assert 'A40' in page.locator('#viewContent').inner_text()
                     assert '48.0 GiB' in page.locator('#viewContent').inner_text()

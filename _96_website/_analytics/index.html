@@ -6,15 +6,20 @@
 <meta name="theme-color" content="#121110">
 <title>Analytics · Good Boy Records</title>
 <link rel="stylesheet" href="./analytics.css">
+<link rel="stylesheet" href="./research-explorer.css">
 <script src="../display.js"></script>
 </head>
 <body>
-<header class="analytics-top"><h1>Analytics</h1><a class="control home-link" href="../">Back to player</a></header>
+<header class="analytics-top"><h1>Research</h1><a class="control home-link" href="../">Back to player</a></header>
 <main class="analytics-main">
   <nav id="nav" class="analytics-nav" aria-label="Analytics views">
     <button type="button" data-view="overview">Overview</button>
-    <button type="button" data-view="timeline">Timeline</button>
-    <button type="button" data-view="parameters">Experiments</button>
+    <button type="button" data-view="timeline">Song lineage</button>
+    <button type="button" data-view="parameters">Models &amp; parameters</button>
+    <button type="button" data-view="hardware">Hardware &amp; cost</button>
+    <button type="button" data-view="sampler">Sampler &amp; scheduler</button>
+    <button type="button" data-view="ratings">Ratings</button>
+    <button type="button" data-view="captions">Caption components</button>
     <button type="button" data-view="audio">Audio</button>
     <button type="button" data-view="precision" hidden>Compute</button>
     <button type="button" data-view="archive">Recordings</button>
@@ -43,6 +48,7 @@
 <script src="../releases.js"></script>
 <script src="./timeline.js" defer></script>
 <script src="./platform.js" defer></script>
+<script src="./research-explorer.js" defer></script>
 <script src="./analytics.js" defer></script>
 </body>
 </html>

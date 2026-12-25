@@ -171,8 +171,8 @@ function render() {
   nav.forEach(button=>button.setAttribute('aria-current',button.dataset.view===view?'page':'false'));
   $('responseLabel').hidden=!usesReviewResponse();
   $('filters').hidden=view==='alignment';
-  if(view==='timeline'){
-    renderTimeline($('viewContent'),rows,filtered);
+  if(['overview','timeline','parameters','hardware','sampler','ratings','captions','archive'].includes(view)){
+    GBRResearchExplorer.render($('viewContent'),filtered,view,{openRecord:r=>detail(r.id)});
     return;
   }
   $('viewContent').innerHTML=views[view]();

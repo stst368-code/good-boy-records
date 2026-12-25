@@ -163,15 +163,15 @@ def main():
                 page.wait_for_function('typeof tracks!=="undefined"&&!easter&&tracks.length>0')
                 page.locator('#gbrAnalyticsButton').click()
                 frame = page.frame_locator('#gbrObservatory iframe')
-                frame.locator('.overview-stats').wait_for()
-                assert int(frame.locator('.overview-stats dd').first.inner_text().replace(',',''))==len(recordings)
+                frame.locator('.rx-kpis').wait_for()
+                assert int(frame.locator('.rx-stat strong').first.inner_text().replace(',',''))==len(recordings)
                 for view in ['parameters','audio','archive','overview','timeline']:
                     frame.locator('[data-view="'+view+'"]').click()
                     assert frame.locator('#viewContent').inner_text().strip()
                     if view=='audio':
                         assert frame.get_by_role('heading',name='Audio measurements').is_visible()
                     if view=='timeline':
-                        assert 'no generation dates' in frame.locator('#viewContent').inner_text()
+                        assert 'No dated generations' in frame.locator('#viewContent').inner_text()
                 frame.locator('[data-view="archive"]').click()
                 frame.locator('#filters summary').click()
                 frame.locator('#search').fill('__not_a_real_track__')

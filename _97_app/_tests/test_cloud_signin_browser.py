@@ -189,6 +189,7 @@ def test_playground_recovers_missing_waveform_and_compares_measurements(cloud,tm
             page.route('**/api/research/playground/analysis/generation',lambda route:route.fulfill(status=200,content_type='application/json',body='{"metrics":{"clipped_samples":2,"true_peak_dbtp_4x":0.3},"events":[]}'))
             page.goto(f'http://127.0.0.1:{port}/');page.locator('#loginPassword').fill('ui-test-password-only');page.get_by_role('button',name='Sign in',exact=True).click()
             page.locator('#cloudResearchTab').click()
+            page.get_by_role('button',name='Playground',exact=True).click()
             page.locator('.pg-top select').first.select_option('research-song')
             expect(page.locator('.pg-candidate')).to_have_count(1)
             page.locator('.pg-candidate').click()

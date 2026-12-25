@@ -135,12 +135,12 @@ def main():
                     assert page.locator('#playingCoverScreen').bounding_box()['width'] == sleeve['width']
                 page.locator('#gbrAnalyticsButton').click()
                 frame = page.frame_locator('#gbrObservatory iframe')
-                frame.locator('.overview-stats').wait_for()
+                frame.locator('.rx-kpis').wait_for()
                 if width > 900:
                     layout = frame.locator('.analytics-main').bounding_box()
                     assert layout['width'] >= page.locator('#sidePanel').bounding_box()['width'] - 40
                     frame.locator('[data-view="parameters"]').click()
-                    controls = frame.locator('.experiment-controls').bounding_box()
+                    controls = frame.locator('.rx-controls').first.bounding_box()
                     assert controls['x'] >= 0 and controls['x']+controls['width'] <= width+1
                     assert controls['y'] >= 0 and controls['y']+controls['height'] <= height+1
                 page.locator('#panelClose').click()

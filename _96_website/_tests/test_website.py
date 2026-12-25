@@ -29,6 +29,10 @@ class BuildTests(unittest.TestCase):
         labels=Path('_03_review/_generation_review/_review/_static/generation-labels.js')
         destination=self.base/labels;destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT.parent/labels,destination)
+        for name in ('research-explorer.js','research-explorer.css'):
+            source=Path('_97_app/_gbr_cloud/_static')/name
+            target=self.base/source;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(ROOT.parent/source,target)
 
     def test_fresh_build_preserves_public_catalogue_and_excludes_private_files(self):
         (self.root / 'config.json').write_text('{"secret":"private"}')
