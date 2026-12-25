@@ -235,6 +235,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('#activityDialog [aria-label="Close activity"]').click()
                 second_transport.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*2**30,
                     'scratch_available_bytes':32*2**30,'audio_realtime_factor':2})
+                if not page.locator('#workersButton').is_visible():
+                    page.locator('#cloudNavToggle').click()
                 page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
                 capability=page.locator('tr').filter(has_text='Dorne').get_by_role('checkbox',name='Dorne · Audio render')
                 capability.wait_for();assert capability.is_checked()

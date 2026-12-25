@@ -110,9 +110,12 @@ def main():
                 page.locator('#cloudWritingTab').click()
                 page.locator('#writingCaptionsTab').click()
                 expect(page.locator('#cloudCaptionDesigner')).to_be_visible()
+                page.locator('#captionClear').click()
                 page.locator('#captionCluster').select_option('Hip-Hop & Rap')
                 expect(page.locator('#captionComponents')).to_be_visible()
                 page.locator('#writingLyricsTab').click()
+                if not page.locator('#hostedWritingLibraryPane').is_visible():
+                    page.locator('#hostedWritingLibraryToggle').click()
                 page.locator('#hostedWritingLibrary [data-id="'+input_id+'"]').click()
                 expect(page.locator('#hostedWritingRevision')).to_have_value('1')
                 expect(page.locator('#hostedWritingForm textarea[name=lyrics]')).to_have_value('Verse')
