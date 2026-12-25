@@ -236,7 +236,8 @@ AudioContext.prototype.createBufferSource=function(...args){
                 second_transport.request('/api/cloud/heartbeat',{'capabilities':['audio_render'],'memory_available_bytes':8*2**30,
                     'scratch_available_bytes':32*2**30,'audio_realtime_factor':2})
                 page.locator('#workersButton').click();page.locator('#cloudWorkersDialog').wait_for(state='visible')
-                page.locator('tr').filter(has_text='Dorne').get_by_role('cell',name='Audio render supported').wait_for()
+                capability=page.locator('tr').filter(has_text='Dorne').get_by_role('checkbox',name='Dorne · Audio render')
+                capability.wait_for();assert capability.is_checked()
                 if not page.locator('#schedulerButton').is_visible():
                     page.locator('#cloudNavToggle').click()
                 page.locator('#schedulerButton').click()
@@ -381,7 +382,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 guest.locator('#reviewDefects summary').click()
                 guest.get_by_role('button',name='Mark review complete').click()
                 guest.get_by_text('Complete · No defects',exact=True).wait_for()
-                guest.locator('#reviewCard').get_by_label('Optional Comment',exact=True).fill('Good candidate')
+                guest.locator('#reviewCard').get_by_label('Reason',exact=True).fill('Good candidate')
                 guest.get_by_role('button',name='Save review').click()
                 guest.get_by_text('Review saved.',exact=True).wait_for()
                 expect(guest.locator('#reviewCard .player')).to_be_visible()

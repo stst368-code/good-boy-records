@@ -34,4 +34,10 @@ class Default(asgi.entrypoint(app)):
         except Exception:
             import logging
             logging.getLogger(__name__).exception('Caption link repair failed; research publication continues')
+        try:
+            from _gbr_cloud.research import refresh_private_projection
+            await refresh_private_projection(studio)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Research cache refresh failed; publication continues')
         await publish(studio,only_changed=True)

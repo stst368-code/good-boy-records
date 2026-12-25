@@ -9,15 +9,16 @@
   function sizes() {
     return GBRLyrics.geometry(innerWidth,innerHeight);
   }
-  function layout(width,height,anchor,{top=0,bottom=0,worldAnchored=false}={}) {
+  function layout(width,height,anchor,{top=0,bottom=0,worldAnchored=false,coverZoom=1}={}) {
     // The camera moves the galaxy behind the screen-space player.
     if(worldAnchored)anchor={x:width/2,y:height/2};
     const m=sizes(),inset=16,lyricHeight=m.lead+m.backing;
+    const scaledCover=m.cover*Math.max(.2,Math.min(2,Number(coverZoom)||1));
     const clamp=(value,low,high)=>Math.max(low,Math.min(Math.max(low,high),value));
     let cover,lyrics,leadHeight=m.lead;
     if(landscape()){
       const between=18,available=Math.max(1,height-top-bottom-8);
-      const size=Math.min(m.cover,available,Math.max(1,width-inset*2-between-140));
+      const size=Math.min(scaledCover,available,Math.max(1,width-inset*2-between-140));
       const lyricWidth=Math.min(700,width-size-between-inset*2),rows=Math.min(lyricHeight,available);
       const rowHeight=Math.max(size,rows);
       leadHeight=Math.round(rows*m.lead/lyricHeight);
@@ -27,7 +28,7 @@
       lyrics={x:left+size+between,y:cy-rows/2,width:lyricWidth,height:rows};
     }else{
       const between=m.gap;
-      const size=Math.min(m.cover,width-inset*2),lyricWidth=mobile()?Math.min(width-inset*2,Math.max(size,width*.9)):size;
+      const size=Math.min(scaledCover,width-inset*2,mobile()?Math.max(1,height-top-bottom-between-lyricHeight-8):Math.max(m.cover,(height/2-between-lyricHeight-8)*2)),lyricWidth=mobile()?Math.min(width-inset*2,Math.max(size,width*.9)):size;
       const cx=mobile()?clamp(anchor.x,lyricWidth/2+inset,width-lyricWidth/2-inset):anchor.x;
       const cy=mobile()?clamp(anchor.y,top+size/2,height-bottom-size/2-between-lyricHeight-8):anchor.y;
       cover={x:cx-size/2,y:cy-size/2,width:size,height:size};

@@ -197,3 +197,28 @@ def test_research_changes_only_projects_changed_pcm(cloud):
         assert change['generations'][0]['published']
         assert owner.get('/api/research/changes',params={'after':change['version']}).json()['ids']==[]
         assert len(run(core.db.all('SELECT * FROM gbr_research_changes WHERE audio_id=?',('audio',))))==1
+
+
+def test_private_projection_reuses_rows_and_refreshes_only_changed_identity(cloud,monkeypatch):
+    from _gbr_cloud import research
+    core,_=cloud
+    calls=[]
+    original=research.project
+    async def counted(*args,**kwargs):
+        calls.append(kwargs.get('audio_ids'))
+        return await original(*args,**kwargs)
+    monkeypatch.setattr(research,'project',counted)
+    first=run(research.cached_private_projection(core))
+    assert first['count']==1 and calls==[['audio']]
+    second=run(research.cached_private_projection(core))
+    assert second['generations']==first['generations'] and calls==[['audio']]
+    run(core.db.batch([("UPDATE audio SET duration=12 WHERE id='audio'",())]))
+    assert run(research.refresh_private_projection(core))==1
+    assert calls==[['audio'],['audio']]
+    third=run(research.cached_private_projection(core))
+    assert third['generations'][0]['duration']==12 and len(calls)==2
+    assert run(research.refresh_private_projection(core))==0
+    # Broad identity changes invalidate even previously cached rows.
+    run(core.db.batch([("INSERT INTO gbr_research_changes(audio_id) VALUES('*') ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq",())]))
+    run(research.cached_private_projection(core))
+    assert len(calls)==3

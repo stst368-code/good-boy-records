@@ -4332,9 +4332,7 @@ body:not([data-view="knowledge"]) .knowledge-world-cards{display:none}
 
 
 <style id="v10108-world-anchor-cluster-labels">
-/* v10.10.8: the playing sleeve is fixed-size SCREEN geometry at a fixed WORLD
-   coordinate (playingAnchor). Panning/zooming the galaxy moves the world past
-   the viewport; it does not turn the sleeve into viewport-following HUD. */
+/* Playing sleeve remains centred in the viewport while the galaxy pans. */
 .center-stack{position:absolute!important;zoom:1!important}
 /* GAS LIGHT typography is deliberately independent of genre accent. */
 body .album-light-column .desktop-switch-label{color:#ffb15b!important}
@@ -4451,8 +4449,7 @@ body .album-light-column .dial-scale span,body .album-light-column .desktop-dial
 <!-- GBR_BUILD: v10.10.14.1 MOBILE_COLLAPSE_GENRE_LYRICS_REPAIR -->
 <style id="v101011-playing-cover-architecture-fix">
 /* v10.10.11: playing artwork is a DOM image overlay, deliberately NOT a canvas.
-   Only its screen position comes from the world->screen projection. Its box size
-   is constant CSS pixels and never multiplies by camera.zoom. */
+   Its centre stays fixed and its size follows galaxy zoom. */
 #fixedCover.playing-cover-overlay{
   position:absolute!important;
   display:block!important;
@@ -4770,9 +4767,7 @@ body[data-view="knowledge"] #easterStoryOverlay{display:none!important}
 </style>
 
 <style id="v10126-galaxy-anchor-star-clouds">
-/* GBR v10.12.6 — the playing sleeve + karaoke are WORLD-ANCHORED at
-   playingAnchor but SCREEN-SIZED. Camera pan/zoom changes their projected
-   centre only; it never changes their CSS-pixel dimensions. */
+/* The artwork and karaoke use a centred responsive layout. */
 #playingCoverViewport{transform:none!important;zoom:1!important}
 #playingCoverScreen{width:360px!important;height:360px!important;min-width:360px!important;max-width:360px!important;min-height:360px!important;max-height:360px!important;transform:translate(-50%,-50%)!important;zoom:1!important}
 @media(max-width:900px){#playingCoverScreen{width:252px!important;height:252px!important;min-width:252px!important;max-width:252px!important;min-height:252px!important;max-height:252px!important}}
@@ -5021,6 +5016,7 @@ deskGenreZones:$('deskGenreZones'),deskAlbumLight:$('deskAlbumLight'),deskPower:
 deskFormatToggle:$('deskFormatToggle'),
 deskSensitivity:$('deskSensitivity'),deskSensitivityValue:$('deskSensitivityValue'),
 deskVolume:$('deskVolume'),deskTest:$('deskTest')};
+let openingCoverZoom=1;
 let tracks=[],mainTracks=[],easterTracks=[],index=0,audioCandidateIndex=0,preferredAudioFormat='flac',power=true,easter=false,nodes=[],dpr=1,ac=null,analyser=null,source=null,freq=null,timeData=null,phase=0,volume=.5,lamp=.5,fxSensitivity=.333,genreZonesEnabled=true,albumLightEnabled=true,testMode=false,parentLanes=[],hoverIndex=-1,activeParent=null,lyricLines=[],coverImages=new Map(),spectrumCtx=null,starCtx=null,powerCycleCount=0,powerCycleTimer=null,stars=[],lyricState={line:-1,word:-2};let playbackVisualCache=new Map(),activePlaybackVisuals=null,playbackVisualToken=0;let world={w:1800,h:1100},playingAnchor={x:900,y:550},camera={x:900,y:550,zoom:1,targetX:900,targetY:550,targetZoom:1},pointer={down:false,id:null,startX:0,startY:0,camX:0,camY:0,moved:false},touches=new Map(),pinch=null;
 let portraitGalaxy=false,viewMode='tracks',knowledgeReady=false,knowledgeLoading=false,knowledgeManifest=[],knowledgeNodes=[],knowledgeEdges=[],knowledgeHoverId=null,knowledgeSelectedId=null,knowledgeAlpha=0,trackCameraSnapshot=null;
 let knowledgeDensity='overview',knowledgeExpanded=new Set(),knowledgeReaderPinned=false,knowledgeReaderMode='peek';
@@ -5793,13 +5789,14 @@ function fitCamera(immediate=false,focus=false){
   const zoom=Math.min(view.width/width,view.height/(2*Math.max(y-minY,maxY-y,1)))*(easter?.96:.93);
   // The opening view is a little closer than the full overview. Reserve
   // breathing room for the fixed-size sleeve, even if the outer rim is offscreen.
-  const centred=playingLayout(view.width,view.height,{x:view.width/2,y:view.height/2});
+  const centred=playingLayout(view.width,view.height,{x:view.width/2,y:view.height/2},1);
   const extent=Math.max(...[centred.bounds.x,centred.bounds.x+centred.bounds.width].map(v=>Math.abs(v-view.width/2)),
     ...[centred.bounds.y,centred.bounds.y+centred.bounds.height].map(v=>Math.abs(v-view.height/2)));
   const inner=Math.min(...nodes.map(n=>Math.hypot(n.baseX-x,n.baseY-y)));
   const focused=!easter&&focus?Math.max(zoom*1.22,(extent+55)/Math.max(1,inner)):zoom;
   camera.targetZoom=Math.max(easter?.30:cameraMinZoom(),Math.min(2.2,focused));
   camera.targetX=x;camera.targetY=y;
+  if(!easter&&focus)openingCoverZoom=camera.targetZoom;
   if(immediate){camera.x=camera.targetX;camera.y=camera.targetY;camera.zoom=camera.targetZoom}
   updateZoomLabel()
 }
@@ -7242,12 +7239,12 @@ function resize(){
   updateZoomLabel()
 }
 
-function playingLayout(w,h,anchor){
+function playingLayout(w,h,anchor,coverZoom=easter?1:camera.zoom/openingCoverZoom){
   const mobile=GBRDisplay.mobile,collapsed=document.body.classList.contains('rack-collapsed');
   const bottom=GBRDisplay.landscape
     ? collapsed?rackCollapse.offsetHeight:hardwareRack.offsetHeight+Math.max(ui.utilityNav.offsetHeight,rackCollapse.offsetHeight)
     : mobile&&!collapsed?(document.body.dataset.rackPage==='controls'?136:88)+78:0;
-  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom,worldAnchored:!easter});
+  return GBRDisplay.layout(w,h,anchor,{top:mobile?35:0,bottom,worldAnchored:!easter,coverZoom});
 }
 function coverBoxes(w,h,reserved){
   const zoom=camera.zoom;

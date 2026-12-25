@@ -93,10 +93,11 @@ def main():
             page.evaluate("()=>{window.GBRReleaseDates['layout-fixture']='2026-12-01'}")
             page.wait_for_function('audio.readyState>=1&&audio.duration>100')
             page.wait_for_function('audio.seekable.length&&audio.seekable.end(0)>100')
-            page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=1;audio.pause()}')
+            page.evaluate('()=>{camera.x=camera.targetX=playingAnchor.x;camera.y=camera.targetY=playingAnchor.y;camera.zoom=camera.targetZoom=openingCoverZoom;audio.pause()}')
             for width, height in [(1440, 1000), (1920, 1080), (3840, 2160), (390, 844), (844, 390), (844, 320), (932, 430), (1024, 600), (667, 375), (320, 568)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 page.wait_for_function('viewport=>innerWidth===viewport.width&&innerHeight===viewport.height&&GBRDisplay.scale===(GBRDisplay.mobile?1:Math.max(1,Math.min(2.5,innerWidth/1920,innerHeight/1080)))', arg={'width': width, 'height': height})
+                page.evaluate('camera.zoom=camera.targetZoom=openingCoverZoom')
                 page.wait_for_function('''()=>{
                     const cover=document.querySelector('#playingCoverScreen'),c=cover.getBoundingClientRect(),l=ui.lyric.getBoundingClientRect();
                     const expected=playingLayout(innerWidth,innerHeight,viewToScreen(playingAnchor.x,playingAnchor.y));

@@ -477,3 +477,119 @@ CREATE TRIGGER IF NOT EXISTS gbr_research_release_tasks_delete
 CREATE TRIGGER IF NOT EXISTS gbr_research_review_tags_delete
  AFTER DELETE ON review_tags
  BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM reviews WHERE id=OLD.review_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+-- Persistent staff-only projection; source ledger remains authoritative.
+-- A null JSON value records that an audio identity has no generation.
+CREATE TABLE IF NOT EXISTS gbr_research_projection (
+ audio_id TEXT PRIMARY KEY, local_seq INTEGER NOT NULL, global_seq INTEGER NOT NULL,
+ computed_at INTEGER NOT NULL, payload_json TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_runs_insert
+ AFTER INSERT ON generation_runs
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_runs_update
+ AFTER UPDATE ON generation_runs
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_runs_delete
+ AFTER DELETE ON generation_runs
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=OLD.id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_attempts_insert
+ AFTER INSERT ON generation_attempts
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_attempts_update
+ AFTER UPDATE ON generation_attempts
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_attempts_delete
+ AFTER DELETE ON generation_attempts
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=OLD.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_timing_spans_insert
+ AFTER INSERT ON generation_timing_spans
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=NEW.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_timing_spans_update
+ AFTER UPDATE ON generation_timing_spans
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=NEW.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_timing_spans_delete
+ AFTER DELETE ON generation_timing_spans
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=OLD.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_resource_measurements_insert
+ AFTER INSERT ON generation_resource_measurements
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=NEW.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_resource_measurements_update
+ AFTER UPDATE ON generation_resource_measurements
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=NEW.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_generation_resource_measurements_delete
+ AFTER DELETE ON generation_resource_measurements
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=(SELECT run_id FROM generation_attempts WHERE id=OLD.attempt_id)
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_run_affinity_insert
+ AFTER INSERT ON gbr_cloud_run_affinity
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_run_affinity_update
+ AFTER UPDATE ON gbr_cloud_run_affinity
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=NEW.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_run_affinity_delete
+ AFTER DELETE ON gbr_cloud_run_affinity
+ BEGIN INSERT INTO gbr_research_changes(audio_id)
+ SELECT DISTINCT g.audio_id FROM generation_output_links l JOIN generations g ON g.id=l.review_generation_id
+ WHERE l.run_id=OLD.run_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_audio_update
+ AFTER UPDATE ON audio
+ BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;

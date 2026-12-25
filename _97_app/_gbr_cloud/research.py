@@ -314,6 +314,82 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
     return result,lineage_rows,ranks,receipts
 
 
+# Private projections are disposable derived records, never used to publish.
+# TTL also covers external catalogue changes or legacy imports without triggers.
+PROJECTION_TTL=7*24*60*60
+PROJECTION_MAX_BYTES=256*1024
+PROJECTION_BATCH=40
+PROJECTION_ROWS="""SELECT a.id,coalesce(c.seq,0) local_seq,
+    coalesce((SELECT seq FROM gbr_research_changes WHERE audio_id='*'),0) global_seq,
+    p.local_seq cached_local,p.global_seq cached_global,p.computed_at,
+    p.payload_json
+    FROM audio a LEFT JOIN gbr_research_changes c ON c.audio_id=a.id
+    LEFT JOIN gbr_research_projection p ON p.audio_id=a.id"""
+
+
+async def cached_private_projection(studio,*,after='',page_size=40,audio_ids=None,force=False):
+    """Read persisted rows; recompute only missing, changed or expired identities."""
+    db=studio.db
+    if audio_ids is None:
+        rows=await db.all(PROJECTION_ROWS+' WHERE a.id>? ORDER BY a.id LIMIT ?',(after,page_size))
+    else:
+        rows=await db.all(PROJECTION_ROWS+' WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id',(canonical(audio_ids),))
+    timestamp=int(time.time())
+    stale=[r for r in rows if force or r['cached_local']!=r['local_seq'] or r['cached_global']!=r['global_seq']
+           or (r['computed_at'] or 0)<timestamp-PROJECTION_TTL]
+    fresh={}
+    if stale:
+        projected,_,_,_=await project(studio,private=True,audio_ids=[r['id'] for r in stale])
+        fresh={r['id']:r for r in projected['generations']}
+        statements=[]
+        for r in stale:
+            raw=canonical(fresh.get(r['id']))
+            if len(raw.encode())>PROJECTION_MAX_BYTES:continue
+            # Store the version observed before reading source data. If a change
+            # raced the projection, the next request still sees a stale row.
+            statements.append(("""INSERT INTO gbr_research_projection(audio_id,local_seq,global_seq,computed_at,payload_json)
+                VALUES(?,?,?,?,?) ON CONFLICT(audio_id) DO UPDATE SET
+                local_seq=excluded.local_seq,global_seq=excluded.global_seq,
+                computed_at=excluded.computed_at,payload_json=excluded.payload_json
+                WHERE excluded.local_seq>=gbr_research_projection.local_seq
+                AND excluded.global_seq>=gbr_research_projection.global_seq
+                AND excluded.computed_at>=gbr_research_projection.computed_at""",
+                (r['id'],r['local_seq'],r['global_seq'],timestamp,raw)))
+        if statements:
+            # Cache writes must never make the underlying research unavailable.
+            try:await db.batch(statements)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Research projection cache write failed')
+    stale_ids={r['id'] for r in stale}
+    output=[]
+    for r in rows:
+        value=fresh.get(r['id']) if r['id'] in stale_ids else json.loads(r['payload_json'])
+        if value is not None:output.append(value)
+    return {'format':'gbr-platform-analytics-v1','generated_at':now(),'review_model':'four-metric-0-5',
+            'recording_scope':'one row per PCM recording; D1 synced ledger','review_scope':'latest reviewer revisions',
+            'count':len(output),'review_count':sum(r['review_count'] for r in output),'generations':output,
+            'hidden_count':sum(bool(r.get('hidden')) for r in output),'cache_misses':len(stale),
+            'tag_definitions':await db.all('SELECT id,category,label,active FROM review_tag_definitions ORDER BY category_order,sort_order,id'),
+            'next_cursor':rows[-1]['id'] if audio_ids is None and len(rows)==page_size else None}
+
+
+async def refresh_private_projection(studio,limit=PROJECTION_BATCH):
+    """Warm a bounded number of dirty or new rows without an open browser."""
+    limit=max(1,min(PROJECTION_BATCH,int(limit)))
+    rows=await studio.db.all("""SELECT a.id FROM audio a
+        LEFT JOIN gbr_research_changes c ON c.audio_id=a.id
+        LEFT JOIN gbr_research_projection p ON p.audio_id=a.id
+        WHERE p.audio_id IS NULL OR p.local_seq<>coalesce(c.seq,0)
+          OR p.global_seq<>coalesce((SELECT seq FROM gbr_research_changes WHERE audio_id='*'),0)
+          OR p.computed_at<?
+        ORDER BY CASE WHEN c.seq IS NOT NULL AND p.local_seq IS NOT NULL AND c.seq<>p.local_seq THEN 0
+                      WHEN p.audio_id IS NULL THEN 1 ELSE 2 END,a.id LIMIT ?""",
+        (int(time.time())-PROJECTION_TTL,limit))
+    if rows:await cached_private_projection(studio,audio_ids=[r['id'] for r in rows])
+    return len(rows)
+
+
 async def publish(studio,*,allow_smaller=False,only_changed=False):
     if not studio.public:raise ValueError('Public research storage is unavailable')
     old,etag=await studio.public.read_version(POINTER,MAX_JSON)
@@ -550,7 +626,7 @@ def router(studio,body):
         ids=[e['audio_id'] for e in events]
         if '*' in ids:return {'reset':True,'version':version}
         if not ids:return {'version':version,'ids':[],'generations':[],'more':False}
-        payload,_,_,_=await project(s,private=True,audio_ids=ids)
+        payload=await cached_private_projection(s,audio_ids=ids)
         return {'version':version,'ids':ids,'generations':payload['generations'],'more':len(events)==40}
     @routes.get('')
     async def research(request:Request,cursor:str|None=None,limit:int=40):
@@ -559,7 +635,7 @@ def router(studio,body):
         # Capture before the first page so any changes during the initial load
         # are replayed on the next incremental refresh.
         version=await s.one('SELECT coalesce(max(seq),0) version FROM gbr_research_changes') if not cursor else None
-        payload,_,_,_=await project(s,private=True,after=cursor or '',page_size=max(5,min(80,limit)))
+        payload=await cached_private_projection(s,after=cursor or '',page_size=max(5,min(80,limit)))
         if version is not None:payload['change_version']=version['version']
         if cursor in (None,''):
             payload['inventory']=await s.one("""SELECT

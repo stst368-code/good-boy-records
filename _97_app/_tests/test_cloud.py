@@ -11,7 +11,7 @@ import time
 import pytest
 
 ROOT=Path(__file__).resolve().parents[2]
-for directory in [ROOT,ROOT/'_97_app',ROOT/'_04_preparation',ROOT/'_98_database',ROOT/'_03_review/_generation_review']:
+for directory in [ROOT,ROOT/'_97_app',ROOT/'_01_writing',ROOT/'_04_preparation',ROOT/'_98_database',ROOT/'_03_review/_generation_review']:
     sys.path.insert(0,str(directory))
 from _gbr_cloud.api import create_app
 from _gbr_cloud.auth import password_hash

@@ -134,7 +134,11 @@ export function initResearch({root,send,toast}){
     cursor=page.next_cursor;resumeCursor=cursor;data=next;state.textContent='Reading '+next.generations.length+' recordings…';
     if(++loadedPages===1||loadedPages%8===0) {if(active!=='Playground')paint();}
     if(cursor&&(!visible||active==='Playground'))return;
-    if(cursor)await new Promise(r=>setTimeout(r,250));
+    if(cursor){
+     // Larger pages only when the durable projection is warm; cold pages stay bounded.
+     const warm=page.cache_misses===0;limit=warm?80:40;
+     await new Promise(r=>setTimeout(r,warm?150:250));
+    }
    }while(cursor);
    updateDerived(next);data=next;
    const previous=rootFilter.value;rootFilter.replaceChildren(new Option('All roots',''),...[...new Set(data.generations.map(r=>r.cluster).filter(Boolean))].sort().map(v=>new Option(v,v)));rootFilter.value=previous;

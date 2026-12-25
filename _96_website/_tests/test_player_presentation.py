@@ -78,7 +78,7 @@ assert.equal(GBRDisplay.coverSize,450);assert.equal(GBRDisplay.scale,1);
 global.innerWidth=3840;global.innerHeight=2160;resize();assert.equal(GBRDisplay.coverSize,900);
 """, 'display.js', lyrics=True)
 
-    def test_camera_keeps_featured_cover_and_lyrics_fixed(self):
+    def test_camera_pan_keeps_featured_cover_centred_and_zoom_scales(self):
         self.run_js("""
 const assert=require('node:assert/strict');global.window=global;
 global.addEventListener=()=>{};
@@ -90,6 +90,11 @@ for(const [w,h] of [[390,844],[844,390],[1920,1080]]){
   const initial=GBRDisplay.layout(w,h,{x:w/2,y:h/2},opts);
   const moved=GBRDisplay.layout(w,h,{x:w/2-700,y:h/2+280},opts);
   assert.deepEqual(moved,initial);
+  const smaller=GBRDisplay.layout(w,h,{x:0,y:0},{...opts,coverZoom:.5});
+  assert.ok(smaller.cover.width<initial.cover.width);
+  const zoomedPan=GBRDisplay.layout(w,h,{x:800,y:1200},{...opts,coverZoom:.5});
+  assert.deepEqual(zoomedPan,smaller);
+  if(w===1920){assert.equal(smaller.cover.width,initial.cover.width/2);assert.equal(smaller.cover.x+smaller.cover.width/2,w/2);}
 
 }
 """, 'display.js', lyrics=True)
