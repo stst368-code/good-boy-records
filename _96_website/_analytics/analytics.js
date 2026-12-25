@@ -201,7 +201,7 @@ function apply() {
   const songKey=searchKey(song);
   const matchesReview=row=>{
     if(!row)return !caption&&!grade;
-    if(caption&&(caption==='missing'?row.caption_source:row.caption_source!==caption))return false;
+    if(caption&&row.caption_source!==caption)return false;
     const rating=reviewScore(row);
     return !grade||(grade==='unrated'?!Number.isFinite(rating):Number.isFinite(rating)&&Math.round(rating)===Number(grade));
   };

@@ -187,7 +187,7 @@ def project(conn, style_sources=None):
         template_id = run['template_id'] if run else None
         source = (style_sources or {}).get(template_id) or metadata.get('caption_source')
         # Preserve the public site's historical "sample" category for MiniMax templates.
-        source = 'sample' if source == 'minimax' else source if source in ('sample', 'custom') else None
+        source = 'sample' if str(source or '').strip().lower() in ('sample', 'official', 'minimax') else 'custom'
         row = {'id': audio['id'], 'audio_hash': audio['pcm_sha256'],
             'generation_id': generation['id'], 'generation_ids': [g['id'] for g in choices],
             'run_id': run['id'] if run else None, 'ambiguous_run_link': len(links) > 1,

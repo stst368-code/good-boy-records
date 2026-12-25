@@ -10,7 +10,33 @@ export function initResearch({root,send,toast}){
  const playground=initPlayground({send,toast});
  const header=el('header',null,'research-header'),title=el('h1','Research');
  const controls=el('div',null,'research-controls'),refresh=el('button','Refresh D1 data'),publish=el('button','Publish public snapshot','primary'),state=el('span','', 'subtle');
- controls.append(refresh,publish,state);header.append(title,controls);
+ const backfillState=el('span','','subtle'),backfillButton=el('button','Pause historical backfill');
+ let backfill=null,backfillChecking=false,lastBackfillCheck=0;
+ controls.append(refresh,publish,state,backfillState,backfillButton);header.append(title,controls);
+ backfillButton.hidden=true;
+ function paintBackfill(){
+  const running=backfill?.state==='running',paused=backfill?.state==='paused';
+  backfillButton.hidden=account?.role!=='owner'||!running&&!paused;
+  backfillButton.textContent=paused?'Resume historical backfill':'Pause historical backfill';
+  backfillState.textContent=backfill?.state==='complete'
+   ?'Historical cache verified · '+(backfill.validation?.eligible??backfill.processed)+' recordings'
+   :backfill?.state==='pending'?'Historical backfill pending'
+   :backfill?'Historical backfill '+(paused?'paused':backfill.retry_at>Date.now()/1000?'retry scheduled':'running')+' · '+backfill.processed+' / '+backfill.target_count+' identities processed':'';
+  publish.disabled=!complete||account?.role!=='owner'||backfill?.state!=='complete';
+ }
+ async function checkBackfill(){
+  if(backfillChecking||Date.now()-lastBackfillCheck<15000)return;
+  backfillChecking=true;lastBackfillCheck=Date.now();
+  try{backfill=await send('/research/backfill');paintBackfill();}
+  catch(error){backfillState.textContent='Historical backfill status unavailable';}
+  finally{backfillChecking=false;}
+ }
+ backfillButton.onclick=async()=>{
+  backfillButton.disabled=true;
+  try{backfill=await send('/research/backfill',{action:backfill.state==='paused'?'resume':'pause'});paintBackfill();}
+  catch(error){toast(error.message);}
+  finally{backfillButton.disabled=false;}
+ };
  const filters=el('div',null,'research-controls'),rootFilter=el('select'),from=el('input'),to=el('input'),search=el('input'),review=el('select');
  from.type=to.type='date';search.type='search';search.placeholder='Find song, genre, model or GPU';
  rootFilter.setAttribute('aria-label','Genre root');from.setAttribute('aria-label','From date');to.setAttribute('aria-label','To date');search.setAttribute('aria-label','Search recordings');
@@ -42,6 +68,7 @@ export function initResearch({root,send,toast}){
   const counts=new Map();for(const r of [...next.generations].sort((a,b)=>String(a.generation_timestamp||'').localeCompare(String(b.generation_timestamp||''))||a.id.localeCompare(b.id))){r.lineage={};for(const [k,v] of Object.entries({overall:'all',song:r.song_id,variant:r.song_id+'|'+r.variant_id,cluster:r.cluster,style:r.cluster+'|'+r.version})){if(v==null)continue;const key=k+'|'+v,n=(counts.get(key)||0)+1;counts.set(key,n);r.lineage[k]=n;}}
  }
  async function refreshChanges(force=false){
+  if(visible)void checkBackfill();
   if(!data||!complete||changeLoading||loading||(!force&&Date.now()-lastChangeCheck<15000))return;
   const token=request;changeLoading=true;lastChangeCheck=Date.now();
   try{
@@ -63,6 +90,7 @@ export function initResearch({root,send,toast}){
  }
  async function load(force=false){
   if(loading)return;if(force){data=null;resumeCursor='';loadedPages=0;complete=false;}
+  void checkBackfill();
   const token=++request;loading=true;refresh.disabled=true;publish.disabled=true;state.textContent='Reading D1 ledger…';
   try{loadError='';complete=false;let cursor=resumeCursor,next=data,limit=40;
    do{
@@ -87,7 +115,7 @@ export function initResearch({root,send,toast}){
    complete=true;state.textContent=data.published_snapshot?`Public snapshot: ${data.published_snapshot.recordings} recordings · ${String(data.published_snapshot.generated_at).slice(0,10)}`:'No public research snapshot found';
    paint();
   }catch(error){loadError=error.message;state.textContent=(data?'Partial data · ':'')+error.message;if(active!=='Playground')paint();toast(error.message);}
-  finally{if(token===request){loading=false;refresh.disabled=false;publish.disabled=!complete||account?.role!=='owner';}}
+  finally{if(token===request){loading=false;refresh.disabled=false;paintBackfill();}}
  }
  refresh.onclick=()=>load(true);
  publish.onclick=async()=>{
@@ -96,10 +124,10 @@ export function initResearch({root,send,toast}){
   if(!confirm(smaller?`D1 has only ${publicCount} public-eligible recordings versus ${previous} previously published. Publishing will replace that snapshot. Continue?`:'Publish the complete D1 research snapshot to the public GBR site? Hidden recordings and raw lyrics/captions are excluded.'))return;
   publish.disabled=true;state.textContent='Publishing verified research snapshot…';
   try{const result=await send('/research/publish',{allow_smaller:smaller});toast('Published '+result.recordings+' recordings');await load(true);}
-  catch(error){state.textContent=error.message;toast(error.message);}finally{publish.disabled=false;}
+  catch(error){state.textContent=error.message;toast(error.message);}finally{paintBackfill();}
  };
- return {open(session){account=session;visible=true;publish.hidden=session.role!=='owner';paint();if(active!=='Playground'){if(!complete&&!loading)return load();if(complete)return refreshChanges();}},
+ return {open(session){account=session;visible=true;publish.hidden=session.role!=='owner';void checkBackfill();paint();if(active!=='Playground'){if(!complete&&!loading)return load();if(complete)return refreshChanges();}},
  async openRecording(session,record){account=session;visible=true;active='Playground';paint();await playground.openRecording(record);},
  close(){visible=false;playground.close();},
- reset(){visible=false;playground.reset();data=null;resumeCursor='';loadedPages=0;changeVersion=0;lastChangeCheck=0;complete=false;active='Playground';++request;loading=false;}};
+ reset(){visible=false;playground.reset();data=null;backfill=null;lastBackfillCheck=0;backfillState.textContent='';backfillButton.hidden=true;resumeCursor='';loadedPages=0;changeVersion=0;lastChangeCheck=0;complete=false;active='Playground';++request;loading=false;}};
 }

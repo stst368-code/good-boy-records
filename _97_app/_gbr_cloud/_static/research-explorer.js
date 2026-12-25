@@ -5,7 +5,7 @@ const valid=v=>typeof v==='number'&&Number.isFinite(v);
 const num=v=>v==null||String(v).trim()===''?null:Number.isFinite(Number(v))?Number(v):null;
 const known=v=>v!=null&&!/^(?:\s*|unknown|auto|default|worker default|unclassified|not measured|none|null|n\/a|—)$/i.test(String(v).trim());
 function canonical(key,value){
- if(key==='caption_source'&&!known(value))return 'custom';
+ if(key==='caption_source')return /^(sample|official|minimax)$/i.test(String(value??'').trim())?'sample':'custom';
  if(!known(value)||typeof value==='object')return null;
  let s=String(value).trim();
  if(key==='model'){
@@ -24,7 +24,7 @@ function canonical(key,value){
   return known(s)?s:null;
  }
  if(['sampler_steps','sampler_cfg','encoder_cfg','top_k'].includes(key))return num(value);
- if(['sampler','scheduler','caption_source'].includes(key))return s.toLowerCase().replace(/[ -]+/g,'_');
+ if(['sampler','scheduler'].includes(key))return s.toLowerCase().replace(/[ -]+/g,'_');
  return s;
 }
 const score=r=>valid(r.quality_score)?r.quality_score:null;
@@ -145,7 +145,7 @@ function render(root,source,view,options={}){
  }
  function records(){const p=section('Recordings','Search using the page filters. Select a recording for its details.');const list=node('div','rx-records');for(const r of [...rows].sort((a,b)=>(date(b)||0)-(date(a)||0)).slice(0,state.recordLimit)){const card=node('div','rx-record');card.append(node('strong','',r.title||'Untitled'),node('span','',[r.cluster,r.version].filter(known).join(' / ')),node('small','',(date(r)!=null?day(date(r)):'Date unavailable')+' · '+fmt(score(r))+' / 5'));if(options.openRecord){const inspect=btn('Inspect',()=>options.openRecord(r));inspect.dataset.record=r.id;card.append(inspect);}else card.append(node('small','',[canonical('model',r.model),canonical('gpu_name',r.gpu_name)].filter(Boolean).join(' · ')));list.append(card);}if(!rows.length)p.append(node('p','rx-note','No recordings match these filters.'));p.append(list);if(rows.length>state.recordLimit)p.append(btn('Show '+Math.min(30,rows.length-state.recordLimit)+' more',()=>{state.recordLimit+=30;again();}));layout.append(p);}
  switch(view){
- case 'overview':timeline(false);bars('Genre roots','cluster');bars('Caption source','caption_source');reviewDimensions();break;
+ case 'overview':timeline(false);bars('Genre roots','cluster');bars('Caption source','caption_source',v=>v==='sample'?'Official':'Custom');reviewDimensions();break;
  case 'hardware':scatter();bars('GPU comparison','gpu_name');break;
  case 'parameters':for(const [title,key] of [['Model family','model'],['Diffusion checkpoint','dit'],['Text encoder','text_encoder'],['VAE','vae'],['Steps','sampler_steps'],['Sampler CFG','sampler_cfg'],['Encoder CFG','encoder_cfg'],['Top K','top_k']])bars(title,key);break;
  case 'sampler':matrix();bars('Sampler','sampler');bars('Scheduler','scheduler');break;

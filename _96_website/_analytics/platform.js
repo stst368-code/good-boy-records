@@ -59,7 +59,7 @@ function mergePorto(records, archive) {
     const score=match?.quality_score;
     const portoGrade=Number.isFinite(score)&&score>=0&&score<=5?score:null;
     return {...row,cluster:analyticsGenre(row.cluster),porto_matched:!!match,porto_grade:portoGrade,
-      porto_catalogue_id:match?.catalogue_id,caption_source:row.caption_source??match?.caption_source,
+      porto_catalogue_id:match?.catalogue_id,caption_source:/^(sample|official|minimax)$/i.test(String(row.caption_source??'').trim())?'sample':'custom',
       overall_score:Number.isFinite(row.quality_score)?row.quality_score:portoGrade,
       generation_day:generationDay(row),
       porto_audio_analysis:Object.fromEntries(ARCHIVE_AUDIO_METRICS.map(([key])=>[key,match?.[key]]).filter(([,value])=>Number.isFinite(value))),

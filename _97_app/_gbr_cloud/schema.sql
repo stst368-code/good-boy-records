@@ -593,3 +593,11 @@ CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_run_affinity_delete
 CREATE TRIGGER IF NOT EXISTS gbr_research_audio_update
  AFTER UPDATE ON audio
  BEGIN INSERT INTO gbr_research_changes(audio_id) VALUES(NEW.id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+-- Durable one-time sweep. This checkpoint is independent of browser paging.
+CREATE TABLE IF NOT EXISTS gbr_research_backfill (
+ id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL, cursor TEXT NOT NULL,
+ target TEXT NOT NULL, target_count INTEGER NOT NULL, processed INTEGER NOT NULL DEFAULT 0,
+ attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL, validation_json TEXT
+);

@@ -11,12 +11,11 @@ assert.equal(canonical('dit','minimax_music3_dit_fp32.safetensors'),'fp32');
 assert.equal(canonical('text_encoder','prunted_int8_convrot'),'pruned_int8_convrot');
 assert.equal(canonical('sampler_cfg','1.70'),1.7);
 for(const v of ['Unknown','auto','not measured','',null])assert.equal(canonical('model',v),null);
+for(const v of ['Unknown','unknown','unclassified','',null,undefined,'custom','llm'])assert.equal(canonical('caption_source',v),'custom');
+for(const v of ['Official','minimax','sample'])assert.equal(canonical('caption_source',v),'sample');
 const rows=[{model:'minimax H3',quality_score:2,duration:60,wall_seconds:30,attempts:[{status:'succeeded',pricing_complete:true,estimated_cost_usd:.1}]},{model:'MiniMax-Music3',quality_score:4,duration:120,wall_seconds:120,attempts:[{status:'succeeded',pricing_complete:true,estimated_cost_usd:.2}]},{model:'Unknown',quality_score:5}];
 const groups=group(rows,r=>canonical('model',r.model));
 assert.equal(groups.length,1);assert.equal(groups[0].count,2);assert.equal(groups[0].rating,3);assert.equal(groups[0].speed,45);assert.ok(Math.abs(groups[0].cost-.1)<1e-9);
 assert.equal(stats(rows).count,3);assert.equal(stats(rows).rated,3);
 assert.equal(stats([{quality_score:null,overall_score:5}]).rated,0);
 console.log('Research aggregation checks passed');
-
-for(const v of ['Unknown','unknown','',null,undefined,'unclassified'])assert.equal(canonical('caption_source',v),'custom');
-assert.equal(canonical('caption_source','Official'),'official');

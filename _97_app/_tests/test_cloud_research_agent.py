@@ -21,6 +21,11 @@ def test_research_reads_d1_and_hides_private_aliases(cloud):
         response=owner.get('/api/research');assert response.is_success,response.text
         first=response.json()
         assert first['count']==1
+        # Opening Research only reads status; the scheduled job owns the sweep.
+        assert owner.get('/api/research/backfill').json()=={'state':'pending'}
+        assert owner.post('/api/research/publish',json={}).status_code==409
+        from _gbr_cloud.research_backfill import tick
+        run(tick(core));run(tick(core))
         result=owner.post('/api/research/publish',json={});assert result.is_success,result.text
         manifest=result.json()
         assert manifest['recordings']==1
@@ -235,3 +240,68 @@ def test_lyric_arrivals_uses_source_time_and_excludes_guesses():
     assert arrivals['lyrics_sha256']=='same-source'
     assert [w['start'] for w in arrivals['words']]==[10,None,25,None]
     assert [w['relative'] for w in arrivals['words']]==[10,None,25,None]
+
+
+def test_caption_source_unknown_always_custom(cloud):
+    from _gbr_cloud.research import caption_source,project,cached_private_projection
+    core,_=cloud
+    for value in (None,'','Unknown','unclassified','LLM','custom'):
+        assert caption_source(value)=='custom'
+    for value in ('official','MiniMax','sample'):
+        assert caption_source(value)=='sample'
+    data,_,_,_=run(project(core,private=True))
+    assert data['generations'][0]['caption_source']=='custom'
+    run(cached_private_projection(core))
+    # Simulate an old persisted projection from before the rule change.
+    run(core.db.batch([("UPDATE gbr_research_projection SET payload_json=json_set(payload_json,'$.caption_source',null)",())]))
+    assert run(cached_private_projection(core))['generations'][0]['caption_source']=='custom'
+
+
+def test_historical_backfill_resume_and_validation(cloud,monkeypatch):
+    from _gbr_cloud import research_backfill as backfill
+    from _gbr_cloud.research import publish
+    core,_=cloud
+    public=Bucket()
+    core=type(core)(core.db,core.bucket,public)
+    run(core.db.batch([
+        ("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'historical',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('f'*64,)),
+        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'historical','historical',song_id,'historical','historical.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
+    ]))
+    assert run(backfill.status(core)) is None
+    state=run(backfill.tick(core,1))
+    assert state['processed']==1 and state['cursor']=='audio'
+    assert run(backfill.control(core,'pause'))['state']=='paused'
+    assert run(backfill.tick(core,1))['processed']==1
+    with pytest.raises(ValueError,match='backfill'):run(publish(core))
+    run(backfill.control(core,'resume'))
+    original=backfill.cached_private_projection
+    async def failed(*args,**kwargs):raise RuntimeError('transient')
+    monkeypatch.setattr(backfill,'cached_private_projection',failed)
+    failed_state=run(backfill.tick(core,1))
+    assert failed_state['cursor']=='audio' and failed_state['attempts']==1 and failed_state['retry_at']>failed_state['updated_at']
+    monkeypatch.setattr(backfill,'cached_private_projection',original)
+    run(backfill.control(core,'resume'))
+    assert run(backfill.tick(core,1))['cursor']=='historical'
+    complete=run(backfill.tick(core,1))
+    assert complete['state']=='complete'
+    assert complete['validation']['eligible']==2 and complete['validation']['missing']==0
+    assert run(publish(core))['recordings']==2
+    from _gbr_cloud.research import playground_catalogue_rows
+    assert sum(r['recording_count'] for r in run(playground_catalogue_rows(core)))==1
+
+
+def test_backfill_repairs_insertions_behind_cursor_without_full_rescan(cloud,monkeypatch):
+    from _gbr_cloud import research_backfill as backfill
+    core,_=cloud
+    assert run(backfill.tick(core,1))['cursor']=='audio'
+    run(core.db.batch([("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'aaa',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('a'*64,))]))
+    calls=[]
+    original=backfill.cached_private_projection
+    async def capture(*args,**kwargs):
+        calls.append(kwargs.get('audio_ids'))
+        return await original(*args,**kwargs)
+    monkeypatch.setattr(backfill,'cached_private_projection',capture)
+    assert run(backfill.tick(core,1))['state']=='running'
+    result=run(backfill.tick(core,1))
+    assert calls==[['aaa']]
+    assert result['state']=='complete' and result['validation']['cached']==2

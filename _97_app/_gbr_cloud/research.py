@@ -34,6 +34,11 @@ def obj(value):
     except (ValueError,TypeError):return {}
 
 
+def caption_source(value):
+    # Official provenance requires affirmative evidence. Legacy/unknown is Custom.
+    return 'sample' if str(value or '').strip().lower() in ('sample','official','minimax') else 'custom'
+
+
 def number(v):return type(v) in (int,float) and math.isfinite(v)
 
 
@@ -263,7 +268,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             for artifact in artifacts[(run or {}).get('id')]:
                 details=obj(artifact['metadata_json']);encoding=obj(details.get('encoding'))
                 if details.get('attempt_id')==actual.get('attempt_id') and encoding.get('status') in ('hit','miss','disabled'):cache_status=encoding['status']
-            source=STYLE_SOURCES.get((run or {}).get('template_id')) or meta.get('caption_source');source='sample' if source in ('sample','official','minimax') else 'custom' if source in ('custom','llm') else None
+            source=caption_source(STYLE_SOURCES.get((run or {}).get('template_id')) or meta.get('caption_source'))
             row={'id':aid,'audio_hash':audio['pcm_sha256'],'generation_id':g['id'],'generation_ids':[item['id'] for item in choices],
                  'run_id':run['id'] if run else None,'ambiguous_run_link':len(linked)>1,'song_id':(run or {}).get('song_id') or meta.get('song_id') or g['song_id'],
                  'variant_id':(run or {}).get('variant_id') or meta.get('variant_id'),'title':(run or {}).get('title') or meta.get('title') or g['title'],
@@ -287,6 +292,8 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             if identity.get('catalogue_title'):row.update(title=identity['catalogue_title'],song_id=identity['song_key'])
             if identity.get('variant_key'):row['variant_id']=identity['variant_key']
             if identity.get('caption_root'):row.update(cluster=identity['caption_root'],version=identity['caption_style'])
+            if identity.get('caption_id') in STYLE_SOURCES:
+                row['caption_source']=caption_source(STYLE_SOURCES[identity['caption_id']])
             for field in ('caption','lyrics'):
                 value=effective.get(field) or meta.get(field) or embedded.get(field)
                 if isinstance(value,str):row[field+'_words']=len(value.split());row[field+'_chars']=len(value)
@@ -327,7 +334,7 @@ PROJECTION_ROWS="""SELECT a.id,coalesce(c.seq,0) local_seq,
     LEFT JOIN gbr_research_projection p ON p.audio_id=a.id"""
 
 
-async def cached_private_projection(studio,*,after='',page_size=40,audio_ids=None,force=False):
+async def cached_private_projection(studio,*,after='',page_size=40,audio_ids=None,force=False,strict=False):
     """Read persisted rows; recompute only missing, changed or expired identities."""
     db=studio.db
     if audio_ids is None:
@@ -344,7 +351,9 @@ async def cached_private_projection(studio,*,after='',page_size=40,audio_ids=Non
         statements=[]
         for r in stale:
             raw=canonical(fresh.get(r['id']))
-            if len(raw.encode())>PROJECTION_MAX_BYTES:continue
+            if len(raw.encode())>PROJECTION_MAX_BYTES:
+                if strict:raise ValueError('Research projection exceeds cache size limit')
+                continue
             # Store the version observed before reading source data. If a change
             # raced the projection, the next request still sees a stale row.
             statements.append(("""INSERT INTO gbr_research_projection(audio_id,local_seq,global_seq,computed_at,payload_json)
@@ -359,13 +368,16 @@ async def cached_private_projection(studio,*,after='',page_size=40,audio_ids=Non
             # Cache writes must never make the underlying research unavailable.
             try:await db.batch(statements)
             except Exception:
+                if strict:raise
                 import logging
                 logging.getLogger(__name__).exception('Research projection cache write failed')
     stale_ids={r['id'] for r in stale}
     output=[]
     for r in rows:
         value=fresh.get(r['id']) if r['id'] in stale_ids else json.loads(r['payload_json'])
-        if value is not None:output.append(value)
+        if value is not None:
+            value['caption_source']=caption_source(value.get('caption_source'))
+            output.append(value)
     return {'format':'gbr-platform-analytics-v1','generated_at':now(),'review_model':'four-metric-0-5',
             'recording_scope':'one row per PCM recording; D1 synced ledger','review_scope':'latest reviewer revisions',
             'count':len(output),'review_count':sum(r['review_count'] for r in output),'generations':output,
@@ -391,6 +403,10 @@ async def refresh_private_projection(studio,limit=PROJECTION_BATCH):
 
 
 async def publish(studio,*,allow_smaller=False,only_changed=False):
+    from .research_backfill import status
+    backfill=await status(studio)
+    if not backfill or backfill['state']!='complete':
+        raise Conflict('Historical research backfill must finish validation before publication.')
     if not studio.public:raise ValueError('Public research storage is unavailable')
     old,etag=await studio.public.read_version(POINTER,MAX_JSON)
     previous=obj(old.decode() if old else None)
@@ -400,7 +416,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
         tables={r['name'] for r in await studio.db.all("SELECT name FROM sqlite_master WHERE type='table'")}
         tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','gbr_cloud_audio_analysis','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
         # rowid catches inserts; selected timestamps catch in-place changes.
-        parts=[]
+        parts=['caption-source-custom-v2']
         for table in tracked:
             if table not in tables:continue
             columns={r['name'] for r in await studio.db.all('PRAGMA table_info('+table+')')}
@@ -651,6 +667,17 @@ def router(studio,body):
     async def playground_lyric_timing(request:Request,gid:str):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
         return await playground_lyrics(studio(request),gid)
+    @routes.get('/backfill')
+    async def backfill_status(request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')
+        from .research_backfill import status
+        return await status(studio(request)) or {'state':'pending'}
+    @routes.post('/backfill')
+    async def backfill_control(request:Request):
+        if not request.state.owner:raise HTTPException(403,'Owner sign-in required')
+        from .research_backfill import control
+        value=await body(request,1024)
+        return await control(studio(request),value.get('action'))
     @routes.get('/changes')
     async def changes(request:Request,after:int=0):
         if not request.state.staff:raise HTTPException(403,'Studio staff sign-in required')

@@ -169,6 +169,10 @@ class ProjectionTests(unittest.TestCase):
         labels=Path('_03_review/_generation_review/_review/_static/generation-labels.js')
         destination=self.root/labels;destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT.parent/labels,destination)
+        for name in ('research-explorer.js','research-explorer.css'):
+            shared=Path('_97_app/_gbr_cloud/_static')/name
+            destination=self.root/shared;destination.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(ROOT.parent/shared,destination)
         before = sha256(self.database.read_bytes()).hexdigest()
         result = subprocess.run([sys.executable,str(website/'build.py'),'--export-platform','--database',str(self.database)],
                                 cwd=self.root,capture_output=True,text=True,timeout=30)
@@ -177,6 +181,7 @@ class ProjectionTests(unittest.TestCase):
         self.assertIn('data-platform-export="available"',page)
         data = json.loads((website/'_site/data/analytics/platform.json').read_text())
         self.assertEqual(data['count'],2)
+        self.assertTrue(all(row['caption_source']=='custom' for row in data['generations']))
         self.assertEqual(sha256(self.database.read_bytes()).hexdigest(),before)
 
 
@@ -189,6 +194,7 @@ def test_completed_cloud_and_desktop_defect_counts_share_one_projection(tmp_path
     path = fixture(tmp_path / 'research.sqlite3')
     install(Database(path))
     with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript((ROOT.parent / '_98_database/_gbr_database/processing.sql').read_text())
         conn.executescript((ROOT.parent / '_97_app/_gbr_cloud/schema.sql').read_text())
         conn.execute('''INSERT INTO review_defects(generation_id,reviewer_id,revision,completed,markers_json,updated_at)
             SELECT 'generation-1',id,1,1,'[]','2026-12-18' FROM reviewers LIMIT 1''')
