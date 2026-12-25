@@ -5,6 +5,7 @@ const valid=v=>typeof v==='number'&&Number.isFinite(v);
 const num=v=>v==null||String(v).trim()===''?null:Number.isFinite(Number(v))?Number(v):null;
 const known=v=>v!=null&&!/^(?:\s*|unknown|auto|default|worker default|unclassified|not measured|none|null|n\/a|—)$/i.test(String(v).trim());
 function canonical(key,value){
+ if(key==='caption_source'&&!known(value))return 'custom';
  if(!known(value)||typeof value==='object')return null;
  let s=String(value).trim();
  if(key==='model'){
