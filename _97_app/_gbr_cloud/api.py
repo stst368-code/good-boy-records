@@ -31,7 +31,11 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if db is not None:return db,bucket,secret,password
         from .runtime import Database,Objects
         env=request.scope['env']
-        return Database(env.DB),Objects(env.PRIVATE),str(getattr(env,'SESSION_SECRET','')),str(getattr(env,'OWNER_PASSWORD_HASH',''))
+        # Authentication and endpoint queries share a counter on this request,
+        # not a process-global counter shared by concurrent staff.
+        if not hasattr(request.state,'gbr_bindings'):
+            request.state.gbr_bindings=(Database(env.DB),Objects(env.PRIVATE),str(getattr(env,'SESSION_SECRET','')),str(getattr(env,'OWNER_PASSWORD_HASH','')))
+        return request.state.gbr_bindings
 
     def studio(request):
         database,objects,_,_=bindings(request)
@@ -130,7 +134,10 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         response=await call_next(request)
         response.headers['Cache-Control']='private, no-store'
         response.headers['X-Content-Type-Options']='nosniff'
-        if request.state.staff:response.headers['X-GBR-Offline']='1'
+        if request.state.staff:
+            response.headers['X-GBR-Offline']='1'
+            if hasattr(database,'server_timing'):
+                response.headers['Server-Timing']=database.server_timing()
         return response
 
     @app.exception_handler(Conflict)

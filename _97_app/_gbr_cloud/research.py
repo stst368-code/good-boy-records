@@ -412,11 +412,17 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     previous=obj(old.decode() if old else None)
     # A scheduled no-change run must not rescan/hydrate the complete ledger.
     signature=None
+    ledger_version=None
     if only_changed:
+        ledger_version=(await studio.one('SELECT coalesce(max(seq),0) version FROM gbr_research_changes'))['version']
+        # The indexed sequence check avoids repeated table count/PRAGMA scans on
+        # idle ticks. Keep the existing hourly full verification for data sources
+        # outside the relational change index (including R2 release manifests).
+        if previous.get('ledger_change_version')==ledger_version and time.time()-previous.get('ledger_checked_at',0)<3600:return previous
         tables={r['name'] for r in await studio.db.all("SELECT name FROM sqlite_master WHERE type='table'")}
         tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','gbr_cloud_audio_analysis','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
         # rowid catches inserts; selected timestamps catch in-place changes.
-        parts=['caption-source-custom-v2']
+        parts=['caption-source-custom-v3',ledger_version]
         for table in tracked:
             if table not in tables:continue
             columns={r['name'] for r in await studio.db.all('PRAGMA table_info('+table+')')}
@@ -431,7 +437,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
         raise Conflict('D1 research has fewer recordings than the published snapshot. Finish historical reconciliation or explicitly confirm the smaller snapshot.')
     data_hash=sha(canonical({k:v for k,v in payload.items() if k!='generated_at'}).encode())
     if only_changed and previous.get('data_sha256')==data_hash:
-        checked={**previous,'ledger_signature':signature,'ledger_checked_at':time.time()}
+        checked={**previous,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time()}
         if not await studio.public.compare_put(POINTER,(canonical(checked)+'\n').encode(),etag):
             raise Conflict('Another research snapshot was published. Refresh and retry.')
         return checked
@@ -442,7 +448,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     by_gen={gid:r['id'] for r in payload['generations'] for gid in r['generation_ids']}
     resolved=[{'recording_id':by_gen[r['generation_id']],'release_id':r['release_id']} for r in receipts if r['generation_id'] in by_gen]
     manifest={'format':'gbr-public-research-v1','url':PUBLIC_BASE+'/'+key,'sha256':digest,'recordings':payload['count'],
-              'generated_at':payload['generated_at'],'data_sha256':data_hash,'ledger_signature':signature,'ledger_checked_at':time.time(),'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
+              'generated_at':payload['generated_at'],'data_sha256':data_hash,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time(),'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
     await studio.public.put(key,raw,'application/json')
     if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):
         raise Conflict('Another research snapshot was published. Refresh and retry.')

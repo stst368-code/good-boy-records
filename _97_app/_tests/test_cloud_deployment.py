@@ -177,3 +177,29 @@ def test_decision_audit_ignores_dates_and_probes_cloud_status(tmp_path):
     assert report['summary']['publishing_differences']=={'missing_row':1,'non_status_fields':1,'status_changed':1}
     assert report['summary']['status_transitions']=={'rejected -> published':1}
     assert report['summary']['missing_bookmarks']==1
+
+
+def test_d1_usage_measurement_handles_metadata_and_missing_values():
+    import asyncio
+    from types import SimpleNamespace
+    from _gbr_cloud.runtime import Database
+
+    class Binding:
+        def prepare(self,sql):return self
+        def bind(self,*args):return self
+        async def all(self):
+            return SimpleNamespace(success=True,results=[{'value':1}],meta={'rows_read':7,'rows_written':0})
+        async def batch(self,statements):
+            return [{'meta':{'rows_read':3,'rows_written':2}} for _ in statements]
+
+    async def measure():
+        db=Database(Binding())
+        assert await db.all('SELECT 1')==[{'value':1}]
+        await db.batch([('test',()),('test',())])
+        assert db.metrics['calls']==2 and db.metrics['statements']==3
+        assert db.metrics['rows_read']==13 and db.metrics['rows_written']==4
+        assert 'd1-rows-read;desc=13' in db.server_timing()
+        db.record(None,1,0)
+        assert 'd1-rows-read' not in db.server_timing()
+        assert 'd1-metadata-results;desc=3' in db.server_timing()
+    asyncio.run(measure())

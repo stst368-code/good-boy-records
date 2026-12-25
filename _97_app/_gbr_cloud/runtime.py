@@ -1,5 +1,6 @@
 """Thin Workers bindings. Imported only inside the Cloudflare Python runtime."""
 import hashlib
+import time
 
 
 def py(value):return value.to_py() if hasattr(value,'to_py') else value
@@ -11,20 +12,59 @@ def py(value):return value.to_py() if hasattr(value,'to_py') else value
 # automatically repeat arbitrary SQL on a transport failure.
 
 class Database:
-    def __init__(self,binding):self.binding=binding
+    def __init__(self,binding):
+        self.binding=binding
+        self.metrics={'calls':0,'statements':0,'rows_read':0,'rows_written':0,'metadata_results':0,'duration_ms':0.0,'errors':0}
+    def record(self,result,count,started):
+        self.metrics['calls']+=1
+        self.metrics['statements']+=count
+        self.metrics['duration_ms']+=(time.monotonic()-started)*1000
+        # D1 returns actual rows read/written in each result's meta. Missing
+        # metadata is distinguishable from a measured zero; never log SQL or binds.
+        try:
+            rows=result if isinstance(result,list) else [result]
+            for row in rows:
+                meta=py(row.get('meta') if isinstance(row,dict) else getattr(row,'meta',None))
+                if not isinstance(meta,dict):continue
+                if not all(type(meta.get(k)) in (int,float) for k in ('rows_read','rows_written')):continue
+                self.metrics['metadata_results']+=1
+                for key in ('rows_read','rows_written'):self.metrics[key]+=int(meta[key])
+        except Exception:
+            pass
+    def server_timing(self):
+        m=self.metrics
+        coverage=m['metadata_results']==m['statements'] and m['statements']>0
+        values=[f"d1;dur={m['duration_ms']:.2f}",f"d1-calls;desc={m['calls']}",f"d1-statements;desc={m['statements']}",
+            f"d1-metadata-results;desc={m['metadata_results']}",f"d1-errors;desc={m['errors']}"]
+        if coverage:values.extend(f"d1-{k.replace('_','-')};desc={m[k]}" for k in ('rows_read','rows_written'))
+        return ', '.join(values)
     def prepare(self,sql,args):
         # D1 INTEGERs can exceed JavaScript's safe Number range. Bind them as exact SQL text.
         values=[str(v) if type(v) is int and abs(v)>2**53-1 else v for v in args]
         return self.binding.prepare(sql).bind(*[bytes(v) if isinstance(v,bytearray) else v for v in values])
     async def all(self,sql,args=()):
-        response=await self.prepare(sql,args).all()
-        if not response.success:raise RuntimeError(str(response.error))
-        return py(response.results)
+        started=time.monotonic();response=None
+        try:
+            response=await self.prepare(sql,args).all()
+            if not response.success:raise RuntimeError(str(response.error))
+            return py(response.results)
+        except Exception:
+            self.metrics['errors']+=1
+            raise
+        finally:self.record(response,1,started)
     async def batch(self,statements):
         # The Workers SDK unwraps prepared statements. Pre-converting this list
         # creates borrowed Python proxies which expire before D1 consumes them.
-        response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
-        return py(response)
+        started=time.monotonic();result=None
+        statements=list(statements)
+        try:
+            response=await self.binding.batch([self.prepare(sql,args) for sql,args in statements])
+            result=py(response)
+            return result
+        except Exception:
+            self.metrics['errors']+=1
+            raise
+        finally:self.record(result,len(statements),started)
 
 
 class Objects:

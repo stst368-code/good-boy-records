@@ -305,3 +305,54 @@ def test_backfill_repairs_insertions_behind_cursor_without_full_rescan(cloud,mon
     result=run(backfill.tick(core,1))
     assert calls==[['aaa']]
     assert result['state']=='complete' and result['validation']['cached']==2
+
+
+def test_catalogue_rename_only_invalidates_matching_audio(cloud,monkeypatch):
+    from _gbr_cloud import research
+    core,_=cloud
+    run(core.db.batch([
+        ("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'other',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('e'*64,)),
+        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'other','other',song_id,'other','other.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
+        ("INSERT INTO catalogue_songs VALUES('local-song','First title','{}')",()),
+        ("INSERT INTO gbr_catalogue_caption_identity VALUES('caption1','Rock','Original','1')",()),
+        ("INSERT INTO gbr_catalogue_recording_assignments VALUES('generation',NULL,'caption1')",()),
+    ]))
+    first=run(research.cached_private_projection(core))
+    assert next(r for r in first['generations'] if r['id']=='audio')['title']=='First title'
+    calls=[]
+    original=research.project
+    async def counted(*args,**kwargs):
+        calls.append(kwargs.get('audio_ids'))
+        return await original(*args,**kwargs)
+    monkeypatch.setattr(research,'project',counted)
+    run(core.db.batch([("UPDATE catalogue_songs SET title='New title' WHERE song_id='local-song'",())]))
+    data=run(research.cached_private_projection(core))
+    assert calls==[['audio']]
+    assert next(r for r in data['generations'] if r['id']=='audio')['title']=='New title'
+    run(core.db.batch([("UPDATE gbr_catalogue_caption_identity SET style='New style' WHERE caption_id='caption1'",())]))
+    data=run(research.cached_private_projection(core))
+    assert calls==[['audio'],['audio']]
+    assert next(r for r in data['generations'] if r['id']=='audio')['version']=='New style'
+    assert not run(core.one("SELECT seq FROM gbr_research_changes WHERE audio_id='*'"))
+
+
+def test_idle_publication_uses_change_index_instead_of_rescanning_ledger(cloud,monkeypatch):
+    from _gbr_cloud import research,research_backfill
+    core,_=cloud
+    core.public=Bucket()
+    run(research_backfill.tick(core));run(research_backfill.tick(core))
+    snapshot=run(research.publish(core,only_changed=True))
+    queries=[]
+    original=core.db.all
+    async def tracked(sql,args=()):
+        queries.append(sql)
+        return await original(sql,args)
+    monkeypatch.setattr(core.db,'all',tracked)
+    assert run(research.publish(core,only_changed=True))==snapshot
+    assert len(queries)==2
+    assert any('max(seq)' in q for q in queries)
+    assert not any('PRAGMA' in q or 'sqlite_master' in q for q in queries)
+    run(core.db.batch([("UPDATE audio SET duration=22 WHERE id='audio'",())]))
+    changed=run(research.publish(core,only_changed=True))
+    assert changed['ledger_change_version']>snapshot['ledger_change_version']
+    assert changed['sha256']!=snapshot['sha256']
