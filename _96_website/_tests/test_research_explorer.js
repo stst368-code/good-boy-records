@@ -17,3 +17,6 @@ assert.equal(groups.length,1);assert.equal(groups[0].count,2);assert.equal(group
 assert.equal(stats(rows).count,3);assert.equal(stats(rows).rated,3);
 assert.equal(stats([{quality_score:null,overall_score:5}]).rated,0);
 console.log('Research aggregation checks passed');
+
+for(const v of ['Unknown','unknown','',null,undefined,'unclassified'])assert.equal(canonical('caption_source',v),'custom');
+assert.equal(canonical('caption_source','Official'),'official');
