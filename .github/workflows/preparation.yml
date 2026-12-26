@@ -95,6 +95,7 @@ jobs:
       - run: python -m pytest _97_app/_tests -q
       - run: node --input-type=module --check < _03_review/_generation_review/_review/_static/cloud-controls.js
       - run: node --input-type=module --check < _97_app/_gbr_cloud/_static/cloud.js
+      - run: node --test _97_app/_tests/writing_compare.test.mjs
       - run: node --input-type=module --check < _01_writing/_static/writing.js
       - run: node --input-type=module --check < _01_writing/_static/authoring.js
       - run: node --input-type=module --check < _01_writing/_static/caption-text.js

@@ -3,11 +3,15 @@ import {renderMatrix,captionTileTitle} from '/static/catalogue-table.js';
 import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
+import {initWritingCompare} from './writing-compare.js';
 import {writingCensorship} from './writing-censorship.js';
 export {captionTileTitle};
 export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
+ const comparison=initWritingCompare({send});
+ q('hostedCompareLyrics').onclick=()=>void comparison.open('lyrics');
+ q('hostedCompareCaptions').onclick=()=>void comparison.open('captions');
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
  let account,inputs=[],editing=null,timer,version=0,pending=null;
  let refreshing=false,batchRows=[];
@@ -462,7 +466,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  function setAccount(profile){
   const key=profile.username||profile.login;
   if(key===browseAccount)return;
-  browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
+  comparison.reset();browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
  }
  for(const id of browseIds){q(id)?.addEventListener('change',()=>browseState?.saveFields(browseIds,q));q(id)?.addEventListener('input',()=>browseState?.saveFields(browseIds,q));}
  return {
