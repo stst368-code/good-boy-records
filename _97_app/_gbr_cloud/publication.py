@@ -40,6 +40,43 @@ async def backfill_story_inputs(studio):
     raise Conflict('The public catalogue changed during the update. Try again.')
 
 
+async def release_listing(studio,gid,metadata,recording):
+    """Resolve the listing from current catalogue and Writing metadata without publication."""
+    from .hosted_inputs import current_authoring_metadata
+    meta=dict(metadata)
+    identity=await studio.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)) or {}
+    if identity.get('catalogue_title'):meta.update(title=identity['catalogue_title'],song_id=identity['song_key'])
+    if identity.get('variant_key'):meta['variant_id']=identity['variant_key']
+    if identity.get('caption_root'):
+        from .hosted_writing import stored
+        state,_=await stored(studio)
+        meta.update(cluster=identity['caption_root'],style=identity['caption_style'],subgroup=state.get('groups',{}).get(identity['caption_id']))
+    title=display_title(meta.get('title') or recording.get('title'))
+    authoring=await current_authoring_metadata(studio,str(meta.get('song_id') or ''),str(meta.get('variant_id') or ''))
+    meta={**meta,**authoring}
+    previous=await studio.one("SELECT rowid __rid,* FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
+    previous=await studio.hydrate('processing_tasks',previous)
+    old=json.loads(previous['recipe_json']).get('track',{}) if previous else {}
+    name=await studio.one("SELECT recipe_json FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
+    display=json.loads(name['recipe_json']).get('display_name') if name else None
+    listing={'title':display or title,'group_title':title if identity.get('catalogue_title') else old.get('group_title') or title,
+             'song_id':meta.get('song_id'),'variant_id':meta.get('variant_id'),
+             'variant_name':identity.get('variant_name'),
+             'album':{'name':meta.get('album_name'),'position':meta.get('album_position')}}
+    credit=await studio.one('''SELECT json_extract(input.value,'$.credits') credit
+        FROM gbr_desktop_host d JOIN gbr_desktop_catalogue c USING(device_id), json_each(c.inputs_json) input
+        WHERE d.slot=1 AND json_extract(input.value,'$.song_key')=?
+        AND json_extract(input.value,'$.variant_id') IN (?,'1') AND json_type(input.value,'$.credits')='object'
+        ORDER BY json_extract(input.value,'$.variant_id')=? DESC LIMIT 1''',
+        (str(meta.get('song_id') or ''),str(meta.get('variant_id') or ''),str(meta.get('variant_id') or '')))
+    if 'label' in authoring:
+        if authoring['label']:listing['credits']={'label':authoring['label'],'artists':authoring.get('artists',[])}
+    elif meta.get('label'):
+        listing['credits']={'label':meta['label'],'artists':meta.get('artists',[])}
+    elif credit:listing['credits']=json.loads(credit['credit'])
+    return listing,meta,old,identity
+
+
 async def options(studio,gid,value):
     current=await studio.project(gid);head,manifest=await studio.manifest(gid)
     if manifest['recording'].get('bookmarked') and not await studio.one(
@@ -122,30 +159,14 @@ async def publish(studio,public,task,assets,device,token):
         master_duration=lights['duration']
         await sidecar('playback.json',{k:lights[k] for k in ('format','duration','dance')})
     except KeyError:pass
-    from .hosted_inputs import current_authoring_metadata
-    meta=dict(settings['metadata']);recording=settings['recording']
-    identity=await studio.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)) or {}
-    if identity.get('catalogue_title'):meta.update(title=identity['catalogue_title'],song_id=identity['song_key'])
-    if identity.get('variant_key'):meta['variant_id']=identity['variant_key']
-    if identity.get('caption_root'):
-        from .hosted_writing import stored
-        state,_=await stored(studio)
-        meta.update(cluster=identity['caption_root'],style=identity['caption_style'],subgroup=state.get('groups',{}).get(identity['caption_id']))
-    title=display_title(meta.get('title') or recording.get('title'))
-    authoring=await current_authoring_metadata(studio,str(meta['song_id']),str(meta['variant_id']))
-    meta={**meta,**authoring}
-    identifier='gbr-'+str(meta['song_id'])+'-'+str(meta['variant_id'])+'-'+str(recording['audio_id'])[:16]
-    previous=await studio.one("SELECT rowid __rid,* FROM processing_tasks WHERE generation_id=? AND kind='release_prepare' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
-    previous=await studio.hydrate('processing_tasks',previous)
-    old=json.loads(previous['recipe_json']).get('track',{}) if previous else {}
-    if old.get('id'):identifier=old['id']
-    name=await studio.one("SELECT recipe_json FROM processing_tasks WHERE generation_id=? AND kind='recording_metadata' AND status='done' ORDER BY rowid DESC LIMIT 1",(gid,))
-    display=json.loads(name['recipe_json']).get('display_name') if name else None
-    track={'id':identifier,'displayTitle':display or title,'title':display or title,'group_title':title if identity.get('catalogue_title') else old.get('group_title') or title,
+    recording=settings['recording']
+    listing,meta,old,identity=await release_listing(studio,gid,settings['metadata'],recording)
+    identifier=old.get('id') or 'gbr-'+str(meta['song_id'])+'-'+str(meta['variant_id'])+'-'+str(recording['audio_id'])[:16]
+    track={'id':identifier,'displayTitle':listing['title'],'title':listing['title'],'group_title':listing['group_title'],
         'composition':str(meta['song_id']),'song_id':meta['song_id'],'variant_id':meta['variant_id'],
         'shareToken':old.get('shareToken') or share_token(identifier,'release'),'variant':str(meta.get('style') or meta.get('style_primary') or ''),
         'version':str(meta.get('style') or meta.get('style_primary') or ''),'language':project['language'],'explicit':meta.get('explicit'),
-        'duration':master_duration,'album':{'name':meta.get('album_name'),'position':meta.get('album_position')},'genre':release_genre(meta),
+        'duration':master_duration,'album':listing['album'],'genre':release_genre(meta),
         'audio':{'sources':{'mp3':urls['audio.mp3'],'flac':urls.get('audio.flac')}},'artwork_url':urls.get('cover.jpg'),
         'lyrics':{'raw':raw_lyrics(words)},'lyrics_url':urls.get('lyrics.json'),'playback_url':urls.get('playback.json'),
         'release_id':task['id'],'generation_datetime':meta.get('generation_datetime'),'visibility':settings['visibility']}
@@ -157,17 +178,7 @@ async def publish(studio,public,task,assets,device,token):
     original=await studio.one('SELECT rowid __rid,* FROM generation_metadata WHERE generation_id=?',(gid,))
     original=await studio.hydrate('generation_metadata',original)
     if original and (inputs:=generation_inputs(original.get('parsed_json'))):track['generation_inputs']=inputs
-    credit=await studio.one('''SELECT json_extract(input.value,'$.credits') credit
-        FROM gbr_desktop_host d JOIN gbr_desktop_catalogue c USING(device_id), json_each(c.inputs_json) input
-        WHERE d.slot=1 AND json_extract(input.value,'$.song_key')=?
-        AND json_extract(input.value,'$.variant_id') IN (?,'1') AND json_type(input.value,'$.credits')='object'
-        ORDER BY json_extract(input.value,'$.variant_id')=? DESC LIMIT 1''',
-        (str(meta['song_id']),str(meta['variant_id']),str(meta['variant_id'])))
-    if 'label' in authoring:
-        if authoring['label']:track['credits']={'label':authoring['label'],'artists':authoring.get('artists',[])}
-    elif meta.get('label'):
-        track['credits']={'label':meta['label'],'artists':meta.get('artists',[])}
-    elif credit:track['credits']=json.loads(credit['credit'])
+    if 'credits' in listing:track['credits']=listing['credits']
     if study:=settings.get('alignment_analysis'):track['alignment_analysis']=study
     lineage=projection(settings.get('generation_lineage'))
     previous_lineage=projection(old.get('generation_lineage'))

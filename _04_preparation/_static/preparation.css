@@ -195,3 +195,7 @@
 
 .prep-readiness{grid-column:1/-1;list-style:none;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));font-size:.83rem}.prep-readiness[hidden]{display:none}.prep-readiness li[data-ready=true]{color:#89c29a}.prep-readiness li[data-ready=false]{color:var(--muted)}
 #prepTrackSidebar #prepProjectMore,#prepTrackSidebar #prepProjectCount{order:2;flex:0 0 auto}#prepProjectCount{font-size:12px;color:var(--muted)}
+
+.prep-release-listing{grid-column:1/-1;border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}.prep-release-listing h3{margin:0;font-size:.95rem}.prep-release-listing dl{display:grid;grid-template-columns:minmax(95px,auto) 1fr;gap:6px 12px;margin:10px 0;font-size:.82rem}.prep-release-listing dt{color:var(--muted)}.prep-release-listing dd{margin:0;overflow-wrap:anywhere}.prep-release-listing p{margin:0}
+
+#prepRackControls[hidden]{display:none} #prepRackControls:not([hidden]){margin:8px 0;gap:8px} #prepRackStatus{margin-right:auto;color:var(--muted);font-size:12px}

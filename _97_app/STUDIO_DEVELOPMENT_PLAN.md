@@ -1,6 +1,6 @@
 # Studio development plan
 
-Updated 25 December 2026 after the reliability follow-up, exports and bounded Releases catalogue implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
+Updated 26 December 2026 after the reliability follow-up, exports and bounded Releases catalogue implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
 
 ## 1. Reliability and performance
 
@@ -14,6 +14,7 @@ Updated 25 December 2026 after the reliability follow-up, exports and bounded Re
 - [x] Research and Library exports: CSV or typed Parquet, active filters, full matching dataset; chart summaries, caption-component membership, release events and selected Playground comparison data. See POWER_BI.md for direct read-only D1 SQL via Power Query.
 - [x] Releases: bounded catalogue search, relative dates, chronological/title ordering, keyset pages and selected-recording-only background refresh; retain legacy local desktop API.
 - [ ] Extend bounded search and pagination to other large catalogue browsers; measure actual performance on the production catalogue.
+- [x] Recover expired preparation tasks without reassigning superseded revisions; recover hosted generation attempts with expired or missing leases. Local simulated-worker and stale-receipt tests.
 - [ ] Verify continuous scheduling, persistent jobs, worker failure/recovery and dispatch under live load.
 
 Caption source classification: only affirmative official provenance is Official; unknown, missing and legacy custom sources are always Custom. Preserve other fields' unknowns as unknown.
@@ -32,6 +33,7 @@ Caption source classification: only affirmative official provenance is Official;
 
 - [x] Cloud Studio: one Releases workspace for Preparation and Published, with Edit, Master, Details and Publish views integrated with the existing editor, playback/timeline and permissions. Preserve deep links and existing local desktop navigation.
 - [x] Publish view: reactive readiness checklist for source, release flag, saved timeline, matching master, preview point, website destination, song/variant linkage, artwork layer completeness and lyric approval. Existing server-side release validation remains authoritative.
+- [x] Display resolved release title, grouping, album and credits before publishing using the same resolver as the actual release. Whole-chain bypass/enable controls keep effect settings and order.
 - [ ] Extend the unified workspace beyond its existing editing, mastering, metadata and publishing controls (advanced signal chain, credits/grouping and detailed readiness as needed).
 - [ ] Direct timeline trim/fade/crossfade, region-specific speed, automatic lyric and lighting retiming, overlapping lead/backing lanes, contextual shortcuts.
 - [ ] Adjustable/bypassable automatic mastering, loudness-matched original/master comparison.
@@ -64,4 +66,4 @@ Explicitly deferred earlier: remove nested Playground scroll regions; reconcile 
 
 Cloudflare deployment and D1 migration, GitHub Actions, browser checks and updated worker images must be verified before marking the related work operational. Historical backfill completion, continuous scheduling/recovery under real worker load, live caption provenance and D1 performance remain production verification tasks. No live GPU workload or standalone alignment/mastering experiment is part of this increment.
 
-Reliability follow-up: offline shell cache version is updated by the deployment builder; threaded SQLite test fixtures are serialized; finishing the last review keeps the recording available for flagging; staff label recommendations remain accessible in Library with the review note and Mark handled action.
+Reliability follow-up: downloaded recordings use focused offline snapshots independently of catalogue filters and page cursors; offline searches are limited to explicitly downloaded recordings. offline shell cache version is updated by the deployment builder; threaded SQLite test fixtures are serialized; finishing the last review keeps the recording available for flagging; staff label recommendations remain accessible in Library with the review note and Mark handled action.

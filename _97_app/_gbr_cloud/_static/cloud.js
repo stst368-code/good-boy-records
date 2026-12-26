@@ -1,3 +1,4 @@
+import {offlineReleasePath,offlineReleases} from './offline-releases.js';
 import {d1Profiler} from './d1-profile.js';
 import {browserState} from './browser-state.js';
 import {initPreparation} from '/tools/preparation/preparation.js';
@@ -35,7 +36,9 @@ function send(path,body){
  pendingReads.set(path,promise);return promise;
 }
 async function requestAPI(path,body){
-
+ if(body===undefined&&!navigator.onLine&&path.startsWith('/preparation/projects?')&&staff()){
+  return offlineReleases(await caches.open('gbr-cloud-offline-v1'),offlineRecordings(),new URLSearchParams(path.split('?')[1]));
+ }
  let response;
  try{response=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:{'X-GBR-Request':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});}
  catch(cause){const error=Error('Connection to Studio interrupted: '+path.split('?')[0],{cause});error.network=true;throw error;}
@@ -421,10 +424,10 @@ q('offlineDownload').onclick=async()=>{
   const value=await send('/cloud/projects/'+gid+'/assets');
   const paths=['/api/releases/library/settings','/api/preparation/effects','/api/preparation/references','/api/preparation/sounds','/api/censorship/runtime',
    '/api/releases/projects/'+gid+'/display-name',
-   ...['song-project','waveform','yaml','editorial','identity'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
+   ...['song-project','waveform','yaml','editorial','identity','release-metadata'].map(s=>'/api/preparation/projects/'+gid+'/'+s),'/api/preparation/audio/'+gid,
    ...value.assets.filter(a=>a.kind!=='source_audio').map(a=>'/api/preparation/artifacts/'+encodeURIComponent(a.id)),
    ...value.assets.filter(a=>a.kind==='sound_clip').map(a=>'/api/preparation/sounds/'+encodeURIComponent(a.id)+'/audio')];
-  for(const isPublished of [false,true])for(const flagged of [false,true])for(const focused of ['',gid])paths.push('/api/preparation/projects?'+new URLSearchParams({focused,published:String(isPublished),flagged_only:String(flagged),bookmark_filter:'any'}));
+  for(const isPublished of [false,true])paths.push(offlineReleasePath(gid,isPublished));
   let done=0;for(const path of paths){button.textContent=`Downloading ${++done}/${paths.length}`;const response=await fetch(path);if(!response.ok)throw Error('A required file could not be downloaded');await cache.put(path,response);}
   localStorage.setItem('gbr-cloud-offline-recordings',JSON.stringify([...new Set([...offlineRecordings(),gid])]));
   toast('Recording downloaded for offline editing on this device.');

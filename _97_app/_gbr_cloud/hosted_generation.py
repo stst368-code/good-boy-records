@@ -390,7 +390,7 @@ async def claim(studio,device,value):
     pending=await studio.one("""SELECT 1 FROM generation_runs r JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
         WHERE r.status='queued' AND r.template_sha256=? UNION ALL
         SELECT 1 FROM generation_runs r JOIN gbr_cloud_generation_queue q ON q.run_id=r.id
-        WHERE r.status='running' AND q.lease_until<=? AND r.template_sha256=? LIMIT 1""",(reported,stamp,reported))
+        WHERE r.status='running' AND coalesce(q.lease_until,0)<=? AND r.template_sha256=? LIMIT 1""",(reported,stamp,reported))
     if not pending:
         await studio.db.batch([("""INSERT INTO gbr_cloud_generation_workers VALUES(?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
            workflow_sha256=excluded.workflow_sha256,last_seen=excluded.last_seen,gpu=excluded.gpu
@@ -409,7 +409,7 @@ async def claim(studio,device,value):
             worker_id=?,lease=?,lease_until=?,error=NULL
             WHERE run_id=(SELECT q.run_id FROM gbr_cloud_generation_queue q
               JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id JOIN generation_runs r ON r.id=q.run_id
-              WHERE (r.status='queued' OR (r.status='running' AND q.lease_until<=?))
+              WHERE (r.status='queued' OR (r.status='running' AND coalesce(q.lease_until,0)<=?))
                 AND r.template_sha256=? AND coalesce(CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END,?)=?
                 AND {MEMBER_VALID}
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=? AND

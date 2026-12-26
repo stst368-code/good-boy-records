@@ -126,7 +126,8 @@ def test_archived_take_supports_range_reads_and_restore_with_every_worker_offlin
         assert host.get(url).json()['stored_bytes']==len(raw)
 
 
-def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud):
+@pytest.mark.parametrize("expired_lease",[0,None])
+def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud,expired_lease):
     core,_=cloud
     owner,pod,standby=make_clients(core,'Pod','Spare')
     with owner,pod,standby:
@@ -149,7 +150,7 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         assert first['metadata']['lyrics']=='Old verse'
         assert first['parameters']['sampler_seed'].isdigit()
         assert not run(core.one('SELECT 1 FROM gbr_desktop_host'))
-        run(core.db.batch([('UPDATE gbr_cloud_generation_queue SET lease_until=0 WHERE run_id=?',(first['run_id'],))]))
+        run(core.db.batch([('UPDATE gbr_cloud_generation_queue SET lease_until=? WHERE run_id=?',(expired_lease,first['run_id']))]))
         same=standby.post('/api/cloud-generation/claim',json=work).json()['job']
         assert same['run_id']==first['run_id'] and same['attempt_id']!=first['attempt_id']
         assert same['parameters']==first['parameters']

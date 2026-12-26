@@ -559,6 +559,13 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
     async def waveform(gid:str,request:Request,artifact:str|None=None):return (await studio(request).manifest(gid))[1]['waveform']
     @app.get('/api/preparation/projects/{gid}/yaml')
     async def yaml(gid:str,request:Request):return {**(await studio(request).manifest(gid))[1]['yaml'],'cloud':True}
+    @app.get('/api/preparation/projects/{gid}/release-metadata')
+    async def release_metadata(gid:str,request:Request):
+        from .publication import release_listing
+        s=studio(request);_,manifest=await s.manifest(gid)
+        listing,_,_,_=await release_listing(s,gid,manifest['yaml']['metadata'],manifest['recording'])
+        return listing
+
     async def identity_choices(s,manifest):
         choices=manifest.get('identity') or {}
         if choices.get('songs'):

@@ -273,6 +273,20 @@ def test_claim_is_exclusive_and_expired_worker_cannot_complete(cloud):
     assert run(core.task(queued['id']))['status']=='running'
 
 
+def test_expired_render_of_superseded_timeline_is_never_reassigned(cloud):
+    core,_=cloud;value=save(core);first,_=device(core);second,_=device(core,'Spare')
+    job=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    task=run(core.claim(first))['task']
+    changed=deepcopy(value['project']);changed['mix']['gain_db']=-3
+    newer=run(core.save_project('generation',{'parent_revision_id':value['revision_id'],'source_sha256':value['source_sha256'],'input_artifact_id':None,'project':changed}))
+    run(core.db.batch([('UPDATE gbr_cloud_dispatch SET lease_until=0 WHERE task_id=?',(task['id'],)),('UPDATE gbr_cloud_devices SET last_seen=0 WHERE id=?',(first,))]))
+    updated=run(core.enqueue('generation','mix_master',{'song_project_id':newer['revision_id']}))
+    picked=run(core.claim(second))['task']
+    assert picked['id']==updated['id'] and run(core.task(job['id']))['status']=='cancelled'
+    assert run(core.one("SELECT status FROM gbr_cloud_worker_runs WHERE task_id=?",(job['id'],)))['status']=='interrupted'
+    with pytest.raises(Conflict):run(core.complete(job['id'],first,task['lease'],{'assets':[]}))
+
+
 def test_new_edit_blocks_old_render_from_becoming_current_master(cloud):
     core,_=cloud;value=save(core);identifier,_=device(core)
     queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
@@ -642,6 +656,8 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
             layers[role]=client.request('/api/preparation/projects/generation/artwork/import',{'layer':role,'content':base64.b64encode(layer.getvalue()).decode()})['id']
         saved=run(core.save_project('generation',{'parent_revision_id':saved['revision_id'],'source_sha256':value['source_sha256'],
             'input_artifact_id':None,'project':{**changed,'artwork_layers':layers,'poi':.12}}))
+        listing=web.get('/api/preparation/projects/generation/release-metadata').json()
+        assert listing['song_id']==98 and not public.files
         release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
         assert not public.files
         task=run(core.claim(identifier))['task'];assert task['id']==release['id']
@@ -649,6 +665,8 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
         catalogue=json.loads(public.files['gbr/v2/catalogue.json'])
         assert len(catalogue['tracks'])==1
         track=catalogue['tracks'][0]
+        for key,value in listing.items():
+            assert track.get(key)==value,(key,track.get(key),value)
         assert track['song_id']==98 and track['audio']['sources']['mp3'].startswith('https://pub-')
         assert track['generation_lineage']['scope']=='synced' and track['generation_lineage']['overall']==1
         from urllib.parse import urlsplit

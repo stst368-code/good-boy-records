@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 PERMISSIONS = ('review', 'flag', 'prepare', 'generate', 'publish', 'edit_published')
 PROJECT_READ = frozenset({'song-project', 'track-censorship', 'waveform', 'yaml', 'editorial',
-                          'render-advice', 'alignment-review'})
+                          'render-advice', 'alignment-review', 'release-metadata'})
 PROJECT_WRITE = frozenset({'song-project', 'track-censorship', 'jobs', 'artwork', 'artwork/import',
                            'alignment-preview', 'cleanup-previews'})
 PREPARATION_READ = frozenset({'/api/preparation/projects', '/api/preparation/effects', '/api/preparation/references',

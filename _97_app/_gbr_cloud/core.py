@@ -482,11 +482,16 @@ class CloudStudio:
 
     async def recover(self):
         stamp=time.time()
-        await self.db.batch([("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='A newer timeline version was saved; request a render of the current version' WHERE status='waiting' AND id IN (SELECT d.task_id FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id JOIN gbr_cloud_projects p ON p.generation_id=t.generation_id WHERE d.revision_id IS NOT p.head_id)",(now(),)),
-                             ("UPDATE gbr_cloud_worker_runs SET finished_at=?,status='interrupted' WHERE finished_at IS NULL AND attempt_id IN (SELECT lease_sha256 FROM gbr_cloud_dispatch WHERE lease_until<?)",(stamp,stamp)),
-                             ("UPDATE processing_tasks SET status='waiting',started_at=NULL,telemetry_json=? WHERE status='running' AND id IN (SELECT task_id FROM gbr_cloud_dispatch WHERE lease_until<?)",
-                              (canonical({'phase':'waiting_worker','message':'Previous machine disconnected; waiting for a suitable machine'}),stamp)),
-                             ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL,publishing=0 WHERE lease_until<?',(stamp,))])
+        # Return abandoned work to waiting first, then cancel obsolete
+        # revisions in the same transaction. A lost worker may otherwise
+        # immediately hand an old timeline back to a different worker.
+        await self.db.batch([
+            ("UPDATE gbr_cloud_worker_runs SET finished_at=?,status='interrupted' WHERE finished_at IS NULL AND attempt_id IN (SELECT lease_sha256 FROM gbr_cloud_dispatch WHERE lease_until<?)",(stamp,stamp)),
+            ("UPDATE processing_tasks SET status='waiting',started_at=NULL,telemetry_json=? WHERE status='running' AND id IN (SELECT task_id FROM gbr_cloud_dispatch WHERE lease_until<?)",
+             (canonical({'phase':'waiting_worker','message':'Previous machine disconnected; waiting for a suitable machine'}),stamp)),
+            ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL,publishing=0 WHERE lease_until<?',(stamp,)),
+            ("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='A newer timeline version was saved; request a render of the current version' WHERE status='waiting' AND id IN (SELECT d.task_id FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id JOIN gbr_cloud_projects p ON p.generation_id=t.generation_id WHERE d.revision_id IS NOT p.head_id)",(now(),))])
+
 
     async def claim(self,device_id):
         await self.recover()
@@ -522,7 +527,8 @@ class CloudStudio:
         try:
             await self.db.batch([
                 ("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
-                  WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.request_json=? AND d.worker_id IS NULL)
+                  WHERE t.id=? AND t.status='waiting' AND d.pickup='automatic' AND d.allow_low_power=? AND d.request_json=? AND d.worker_id IS NULL
+                  AND EXISTS(SELECT 1 FROM gbr_cloud_projects p WHERE p.generation_id=t.generation_id AND p.head_id IS d.revision_id))
                   AND NOT EXISTS(SELECT 1 FROM gbr_cloud_dispatch WHERE worker_id=? AND lease_until>?)
                   AND NOT EXISTS(SELECT 1 FROM gbr_cloud_generation_queue WHERE worker_id=? AND lease_until>?)
                   AND EXISTS(SELECT 1 FROM gbr_cloud_devices WHERE id=? AND revoked=0 AND last_seen>?

@@ -29,8 +29,8 @@ def scrub_waveform(page,mobile):
     page.locator('#songPlay').click()
     page.wait_for_function("()=>document.getElementById('songPlay').textContent.includes('Pause')")
     page.locator('#songPlay').click()
-    canvas=page.locator('#songTimeline');canvas.scroll_into_view_if_needed();rect=canvas.bounding_box()
-    start,span=ui.view(page)
+    canvas=page.locator('#songTimeline');canvas.evaluate("c=>c.scrollIntoView({block:'center',behavior:'instant'})")
+    start,span=ui.view(page);rect=canvas.bounding_box()
     height=float(canvas.get_attribute('data-logical-height'));music_y=(30+float(canvas.get_attribute('data-music-bottom')))/2
     def point(at):return {'x':rect['x']+90+(rect['width']-100)*(at-start)/span,'y':rect['y']+music_y*rect['height']/height}
     session=page.context.new_cdp_session(page) if mobile else None
@@ -43,7 +43,17 @@ def scrub_waveform(page,mobile):
     rates=[]
     try:
         for first,last,seconds in [(.3,.4,.3),(.4,3.4,.08),(3.4,.9,.12)]:
+            # Resolve the rectangle after each gesture; a mobile browser
+            # can shift the viewport while the player controls change.
+            canvas.evaluate("c=>c.scrollIntoView({block:'center',behavior:'instant'})")
+            # Responsive layout can still resize after scrolling or rotating.
+            rect=page.wait_for_function("""({first,start,span,musicY,height})=>{
+                const c=document.getElementById('songTimeline'),r=c.getBoundingClientRect();
+                const x=r.x+90+(r.width-100)*(first-start)/span,y=r.y+musicY*r.height/height;
+                return document.elementFromPoint(x,y)===c?{x:r.x,y:r.y,width:r.width,height:r.height}:null;
+            }""",arg={'first':first,'start':start,'span':span,'musicY':music_y,'height':height}).json_value()
             send('touchStart',first)
+            page.wait_for_function("()=>document.getElementById('songTimeline').dataset.scrubbing==='true'")
             for step in range(1,9):
                 page.wait_for_timeout(seconds/8*1000);send('touchMove',first+(last-first)*step/8)
             rates.append(float(canvas.get_attribute('data-scrub-rate')))
@@ -160,6 +170,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.locator('.workbench-primary [data-mode=publish]').click()
                 expect(page.locator('#prepReadiness')).to_contain_text('Render and select a master')
                 expect(page.locator('#prepReadiness')).to_contain_text('Timeline saved')
+                expect(page.locator('#prepListingFields')).to_contain_text('Example')
                 page.locator('.workbench-primary [data-mode=edit]').click()
                 # Preparation opens its recording browser by default. Close
                 # it before interacting with the timeline underneath it.
@@ -195,14 +206,10 @@ AudioContext.prototype.createBufferSource=function(...args){
                 # Double-clicking or double-tapping selects the word without changing timing.
                 first=ui.occurrence(page,0)
                 before_word=ui.project(page)['words'][0]
-                pos=ui.point(page,(first['start']+first['end'])/2)
+                position=ui.relative_point(page,(first['start']+first['end'])/2)
                 if mobile:
-                    touch=context.new_cdp_session(page)
-                    for _ in range(2):
-                        touch.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[dict(pos,id=1)]})
-                        touch.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});page.wait_for_timeout(70)
-                    touch.detach()
-                else:page.mouse.dblclick(**pos)
+                    for _ in range(2):page.locator('#songTimeline').tap(position=position)
+                else:page.locator('#songTimeline').dblclick(position=position)
                 assert page.locator('#songInlineWords').count()==0
                 assert ui.project(page)['words'][0]==before_word
                 ui.pick_word(page,0)
@@ -281,6 +288,12 @@ AudioContext.prototype.createBufferSource=function(...args){
                 page.reload()
                 page.wait_for_function("()=>document.getElementById('songSaveState')?.textContent.startsWith('Saved')")
                 assert page.locator('#songTimeline').is_visible()
+                if not page.locator('#prepTrackSidebar').is_visible():page.locator('#prepTrackPicker').click()
+                page.locator('#prepProjectSearch').fill('not-a-downloaded-recording')
+                expect(page.locator('#prepProjectCards [data-id=generation]')).to_have_count(0)
+                page.locator('#prepProjectSearch').fill('generation')
+                expect(page.locator('#prepProjectCards [data-id=generation]')).to_have_count(1)
+                page.locator('#prepProjectSearch').fill('')
                 if page.locator('#prepTrackSidebar').is_visible():
                     page.locator('#prepPickerClose').click()
                 page.locator('#workbenchTab-lyrics').click()

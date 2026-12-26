@@ -41,6 +41,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
      <h3>Add an effect</h3>
      <div id="prepEffectPresets" class="prep-presets" role="group" aria-label="Effect presets"></div>
      <p id="prepEffectsEmpty" class="prep-note">Pick a preset above to add it to the chain.</p>
+     <div id="prepRackControls" class="prep-effect-buttons" hidden><span id="prepRackStatus" role="status"></span><button type="button" id="prepBypassAll" class="secondary">Bypass all</button><button type="button" id="prepEnableAll" class="secondary">Enable all</button></div>
      <ol id="prepEffectChain" aria-label="Effect chain, applied top to bottom"></ol>
     </div>
     <details id="prepMixDetails" class="prep-disclosure">
@@ -96,6 +97,10 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    </div>
    <ul id="prepReadiness" class="prep-readiness" aria-label="Publication readiness" hidden></ul>
    <p id="prepReleaseAudio" class="prep-note"></p>
+   <section id="prepListing" class="prep-release-listing" hidden>
+    <div class="prep-card-heading"><h3>Release listing</h3><button type="button" id="prepListingRefresh" class="secondary">Refresh listing</button></div>
+    <dl id="prepListingFields"></dl><p id="prepListingStatus" class="prep-note" role="status"></p>
+   </section>
    <button id="prepFlagForPublishing" class="secondary" type="button" hidden>Flag for publishing</button>
    <button id="prepPublishPoi" type="button" class="secondary" hidden>Save website POI only</button>
    <button id="prepComplete" class="primary">Finish & publish</button>
@@ -240,6 +245,11 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
 
  function paintRack(focus) {
   q('prepEffectsEmpty').hidden = effects.length > 0 || !effectPresets.size;
+  const active=effects.filter(effect=>!effect.bypassed).length;
+  q('prepRackControls').hidden=!effects.length;
+  q('prepRackStatus').textContent=active+' of '+effects.length+' active';
+  q('prepBypassAll').disabled=!active;
+  q('prepEnableAll').disabled=active===effects.length;
   for (const button of q('prepEffectPresets').querySelectorAll('button')) button.disabled = effects.length >= maxEffects;
   q('prepEffectChain').innerHTML = effects.map((effect, index) => {
    const {name, description} = effectPresets.get(effect.preset);
@@ -259,6 +269,13 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   for(const row of q('prepEffectChain').children)studio.decorate(row,effects[Number(row.dataset.index)],effectPresets.get(effects[Number(row.dataset.index)].preset));
   if (focus != null) q('prepEffectChain').children[focus]?.querySelector('input').focus({preventScroll: true});
  }
+ function bypassRack(bypassed) {
+  for(const effect of effects) effect.bypassed=bypassed;
+  paintRack();
+  editMix();
+ }
+ q('prepBypassAll').onclick=()=>bypassRack(true);
+ q('prepEnableAll').onclick=()=>bypassRack(false);
  q('prepEffectChain').oninput = event => {
   const input = event.target;
   if(!input.matches('[data-strength]'))return;
@@ -550,8 +567,22 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    if(sid&&!identity.songs.some(r=>r.id===sid))q('prepIdentitySong').append(new Option('Unlisted song ID '+sid,sid));
    q('prepIdentitySong').value=sid||'';identityVariants();q('prepSaveIdentity').disabled=false;
   }
-  yamlFor=key;
+  yamlFor=key;if(unified)void loadListing();
  }
+ let listingRequest=0;
+ async function loadListing(){
+  if(!unified||!selected)return;
+  const ticket=++listingRequest,id=selected,status=q('prepListingStatus'),fields=q('prepListingFields');
+  q('prepListing').hidden=false;fields.replaceChildren();status.textContent='Loading release listing…';
+  try{
+   const data=await api('/preparation/projects/'+encodeURIComponent(id)+'/release-metadata');
+   if(ticket!==listingRequest||id!==selected)return;
+   const values=[['Display title',data.title],['Song group',data.group_title],['Song / variant',[data.song_id,data.variant_id].filter(Boolean).join(' / ')],['Variant name',data.variant_name],['Album',data.album?.name],['Album position',data.album?.position],['Label',data.credits?.label],['Artists',Array.isArray(data.credits?.artists)?data.credits.artists.join(', '):data.credits?.artists]];
+   for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'Not set';if(value==='')dd.textContent='Not set';fields.append(dt,dd);}
+   status.textContent='Current catalogue and Writing metadata. Edit grouping in Details and credits or album information in Writing.';
+  }catch(error){if(ticket===listingRequest&&id===selected)status.textContent='Listing unavailable: '+error.message;}
+ }
+ q('prepListingRefresh').onclick=()=>void loadListing();
  function paintGallery(){
   const genre=q('prepPublishedGenre'),previous=genre.value;
   const genres=[...new Set(projects.map(p=>p.preview_genre?.parent_genre||p.cluster).filter(Boolean))].sort();
@@ -608,7 +639,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    loadMix(draft?.mix||{},draft?.stems,draft?.start);
    mixUndo=[];mixRedo=[];lastMix=JSON.stringify(readMix());historyButtons();
    requestedPreview=requestedMaster='';lastBrief=null;
-   yamlFor='';++yamlSequence;identity=null;releaseIdentity=null;q('prepSaveIdentity').disabled=true;
+   yamlFor='';++yamlSequence;++listingRequest;q('prepListing').hidden=true;q('prepListingFields').replaceChildren();identity=null;releaseIdentity=null;q('prepSaveIdentity').disabled=true;
    q('prepYamlSource').textContent='Loading recording details…';
    q('prepYamlCaption').textContent=q('prepYamlLyrics').textContent=q('prepYamlRaw').textContent='';
    q('prepWorkspace').inert=true;

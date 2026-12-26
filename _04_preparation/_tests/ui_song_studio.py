@@ -131,6 +131,12 @@ def main():
             effect=page.locator('#prepEffectChain li').first
             effect.locator('[data-parameter=frequency]').fill('330');effect.locator('[data-parameter=frequency]').press('Tab')
             effect.locator('[data-parameter=gain_db]').fill('4');effect.locator('[data-parameter=gain_db]').press('Tab')
+            page.locator('#prepBypassAll').click()
+            assert effect.get_attribute('data-bypassed')=='true'
+            assert page.locator('#prepRackStatus').inner_text()=='0 of 1 active'
+            page.locator('#prepEnableAll').click()
+            assert effect.get_attribute('data-bypassed')=='false'
+            assert effect.locator('[data-parameter=gain_db]').input_value()=='4'
             effect.locator('[data-scope=selection]').click()
             assert effect.locator('.studio-automation [data-curve=rise]').is_visible();effect.locator('[data-curve=rise]').click()
             page.locator('.workbench-primary [data-mode=timeline]').click();page.locator('#workbenchTab-lyrics').click()

@@ -10,15 +10,20 @@ def view(page):
     g=geometry(page)
     return g['viewStart'],g['viewSpan']
 
-def point(page,at,lane='primary',offset=None):
+def relative_point(page,at,lane='primary',offset=None):
     g=geometry(page);r=g['rect']
     y={'ruler':12,'music':(30+g['musicBottom'])/2,
        'sounds':g['soundTop']+4,'primary':g['leadTop']+16+g['wordHeight']*.4,
        'secondary':g['backingTop']+16+g['wordHeight']*.4,
        'primary-empty':g['leadTop']+16+g['wordHeight']*.6,
        'lights':g['lightTop']+g['lightHeight']/2}[lane] if offset is None else offset
-    return {'x':r['x']+90+(r['width']-100)*(at-g['viewStart'])/g['viewSpan'],
-            'y':r['y']+y*r['height']/g['logicalHeight']}
+    return {'x':90+(r['width']-100)*(at-g['viewStart'])/g['viewSpan'],
+            'y':y*r['height']/g['logicalHeight']}
+
+def point(page,at,lane='primary',offset=None):
+    pos=relative_point(page,at,lane,offset)
+    rect=page.locator('#songTimeline').bounding_box()
+    return {'x':rect['x']+pos['x'],'y':rect['y']+pos['y']}
 
 def project(page):
     return page.evaluate("""async()=>{
@@ -60,9 +65,9 @@ def pick_word(page,which=0,modifiers=(),project_data=None):
         occupied[lane]=other['end']
         if other['id']==word['id']:break
     y=g['backingTop' if word.get('backing') else 'leadTop']+16+lane*g['wordPitch']+min(9,g['wordHeight']*.35)
-    p=point(page,middle,offset=y)
+    p=relative_point(page,middle,offset=y)
     for key in modifiers:page.keyboard.down(key)
-    try:page.mouse.click(**p)
+    try:page.locator('#songTimeline').click(position=p)
     finally:
         for key in modifiers:page.keyboard.up(key)
     return word
