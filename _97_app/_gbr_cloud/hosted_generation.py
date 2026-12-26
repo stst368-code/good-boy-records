@@ -165,12 +165,25 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
                 raise ValueError('This caption is disabled for generation')
             row=catalogue[cid];caption_identity=row
             incoming['caption_selection']={'id':cid,'revision':None}
+        elif text.strip():
+            # Legacy inline/recorded captions are authoring inputs too. Make
+            # them durable custom objects before any full generation is queued.
+            from .identity_repair import ensure_caption
+            cid,caption_identity=await ensure_caption(studio,text,incoming['metadata'].get('cluster'),incoming['metadata'].get('style'),selected=selected)
+            incoming['caption_selection']={'id':cid,'revision':None}
+            incoming['metadata']['cluster']=caption_identity['cluster']
         else:
             incoming.pop('caption_selection',None)
 
     if not incoming['metadata']['caption'].strip():
         raise ValueError('Choose an independent caption before queuing this lyric set (it has no legacy saved caption)')
     key=current['song_key'];variant=current['variant_key']
+    # A Writing input is authoritative even if the derived catalogue rows
+    # were lost during an earlier migration. Restore them, never replace them.
+    if bench is None:
+        meta=incoming['metadata'];projection=canonical({k:v for k,v in meta.items() if k not in ('lyrics','caption')})
+        await studio.db.batch([('INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)',(key,meta['title'],projection)),
+            ('INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)',(key,variant,key+'-'+variant+'.yaml',projection))])
     title=incoming['metadata']['title'];stamp=now()
     workflow=music_workflow()
     from .worker_parameters import load
@@ -496,6 +509,16 @@ async def complete(studio,gid,device,token,value):
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
     selection=frozen.get('caption_selection') or {}
+    if not selection.get('id') and metadata.get('caption'):
+        # Pre-upgrade queued jobs may have no caption ID. Preserve the finished
+        # recording even if its legacy root needs a human decision.
+        from .identity_repair import ensure_caption
+        try:
+            cid,info=await ensure_caption(studio,metadata['caption'],metadata.get('cluster'),metadata.get('style'))
+            selection={'id':cid}
+            await studio.db.batch([('INSERT OR IGNORE INTO gbr_catalogue_caption_identity VALUES(?,?,?,?)',(cid,info['cluster'],info['style'],info['version']))])
+        except ValueError:
+            pass
     if selection.get('id'):
         metadata['caption_template_id']=selection['id']
         if selection.get('revision'):metadata['caption_revision']=selection['revision']
@@ -545,8 +568,8 @@ async def complete(studio,gid,device,token,value):
          (artifact,gid,digest,'r2://gbr-studio-data/'+obj['key'],size,
           canonical({'attempt_id':row['attempt_id'],'cloud_generation_id':generation}))),
         ('INSERT OR IGNORE INTO generation_output_links VALUES(?,?,?)',(gid,generation,artifact)),
-        *([('INSERT OR IGNORE INTO gbr_catalogue_run_captions VALUES(?,?)',(gid,selection['id'])),
-           ('INSERT OR IGNORE INTO gbr_catalogue_recording_assignments(generation_id,variant_key,caption_id) VALUES(?,?,?)',(generation,row['variant_id'],selection['id']))] if selection.get('id') else []),
+        *([('INSERT OR IGNORE INTO gbr_catalogue_run_captions VALUES(?,?)',(gid,selection['id']))] if selection.get('id') else []),
+        ('INSERT OR IGNORE INTO gbr_catalogue_recording_assignments(generation_id,variant_key,caption_id) VALUES(?,?,?)',(generation,row['variant_id'],selection.get('id'))),
         ("UPDATE generation_attempts SET status='succeeded',completed_at=?,actual_models_json=? WHERE id=?",
          (stamp,canonical(models),row['attempt_id'])),
         *timing,

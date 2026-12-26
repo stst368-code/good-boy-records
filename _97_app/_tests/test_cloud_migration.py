@@ -168,6 +168,9 @@ def test_cloud_generation_freezes_writing_and_recovers_a_lost_worker_lease(cloud
         assert standby.post(url+'/complete',json=output,headers=headers).json()==receipt.json()
         assert pod.post(url+'/complete',json=output,headers={'X-GBR-Lease':first['lease']}).status_code==409
         gid=receipt.json()['generation_id']
+        identity=run(core.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,)))
+        assert identity['parent_exists'] and identity['variant_exists'] and identity['caption_root'],identity
+        assert identity['caption_id'].startswith('recovered-')
         assert owner.get('/api/collaboration/takes/'+gid+'/audio').content==RAW
         assert owner.get('/api/cloud-generation/batches/'+request['id']).json()['completed']==1
         outcome=owner.get('/api/cloud/worker-queue').json()['history'][0]
@@ -270,7 +273,7 @@ def test_desktop_batch_can_retry_after_the_hosted_writing_head_changes(cloud):
     owner,desktop,worker=make_clients(core)
     with owner,desktop,worker:
         assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
-        source={'song_id':'11','title':'Desktop title','caption':'Dry guitars','lyrics':'Original verse'}
+        source={'song_id':'11','title':'Desktop title','cluster':'Pop & Alternative Rock','caption':'Dry guitars','lyrics':'Original verse'}
         payload={'id':uuid.uuid4().hex,'source':source}
         path='/api/cloud-generation/device-batches'
         batch=desktop.post(path,json=payload)
@@ -408,7 +411,7 @@ def test_blank_checkpoint_controls_do_not_inherit_old_lyric_models(cloud):
     owner,pod,_=make_clients(core)
     with owner,pod:
         assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
-        source=owner.post('/api/cloud-generation/inputs',json={'title':'Old model fixture','lyrics':'Verse','caption':'Guitar',
+        source=owner.post('/api/cloud-generation/inputs',json={'title':'Old model fixture','cluster':'Pop & Alternative Rock','lyrics':'Verse','caption':'Guitar',
             'expected_revision':0,'parameters':{'dit':'unavailable.safetensors','text_encoder':'old.safetensors','vae':'old-vae.safetensors'}}).json()
         work={'gpu':'A40','workflow_sha256':music_workflow()['sha256'],'parameter_schema':2}
         for controls,expected in [({},'auto'),({'dit':'minimax_music3_dit_fp32.safetensors'},'minimax_music3_dit_fp32.safetensors')]:
@@ -766,7 +769,7 @@ def test_worker_defaults_and_legacy_schema_fence(cloud):
         assert owner.post('/api/cloud/admin/worker-parameters',json=update).is_success
         assert owner.post('/api/cloud/admin/worker-parameters',json=update).status_code==409
         assert owner.get(url).json()['jobs']['music_generation']['priority']==2
-        source=owner.post('/api/cloud-generation/inputs',json={'title':'Defaults test','caption':'Guitar','lyrics':'Verse','expected_revision':0,'parameters':{'sampler':'heun','scheduler':'karras'}}).json()
+        source=owner.post('/api/cloud-generation/inputs',json={'title':'Defaults test','cluster':'Pop & Alternative Rock','caption':'Guitar','lyrics':'Verse','expected_revision':0,'parameters':{'sampler':'heun','scheduler':'karras'}}).json()
         assert owner.post('/api/cloud-generation/batches',json={'id':uuid.uuid4().hex,'input':source['id'],'revision':1}).is_success
         worker={'gpu':'A40','workflow_sha256':music_workflow()['sha256']}
         assert pod.post('/api/cloud-generation/claim',json=worker).json()['job'] is None

@@ -732,6 +732,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         if not active or not request.state.device or active['device_id']!=request.state.device:
             raise HTTPException(403,'Only the paired desktop controller can import caption history')
         return await import_desktop(s,await body(request,1024**2))
+    from .identity_repair import router as identity_repair_router
+    app.include_router(identity_repair_router(studio,body))
     from .ledger_reconcile import router as ledger_router
     app.include_router(ledger_router(studio,body))
 

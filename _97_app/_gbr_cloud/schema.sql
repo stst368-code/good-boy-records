@@ -229,6 +229,13 @@ CREATE TABLE IF NOT EXISTS gbr_catalogue_run_captions (
 CREATE TABLE IF NOT EXISTS gbr_catalogue_recording_assignments (
  generation_id TEXT PRIMARY KEY REFERENCES generations(id), variant_key TEXT, caption_id TEXT
 );
+CREATE TABLE IF NOT EXISTS gbr_catalogue_recording_parents (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id), song_key TEXT NOT NULL REFERENCES catalogue_songs(song_id)
+);
+CREATE TABLE IF NOT EXISTS gbr_catalogue_identity_repair_log (
+ id INTEGER PRIMARY KEY,generation_id TEXT NOT NULL REFERENCES generations(id),applied_at TEXT NOT NULL,
+ before_json TEXT NOT NULL,after_json TEXT NOT NULL,evidence_sha256 TEXT NOT NULL
+);
 -- Reverse lineage lookups are performed for every library recording.
 CREATE INDEX IF NOT EXISTS idx_cloud_output_review ON generation_output_links(review_generation_id,run_id);
 CREATE INDEX IF NOT EXISTS idx_cloud_generation_lease ON gbr_cloud_generation_queue(lease) WHERE lease IS NOT NULL;
@@ -240,16 +247,17 @@ CREATE VIEW gbr_catalogue_recordings AS
         ci.root AS caption_root,ci.style AS caption_style,ci.version AS caption_version,
         cs.song_id IS NOT NULL AS parent_exists,cv.variant_id IS NOT NULL AS variant_exists
  FROM (
- SELECT c.generation_id,CAST(coalesce(t.song_key,json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_id'),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id'),'local-'||gen.song_id) AS TEXT) song_key,
+ SELECT gen.id AS generation_id,CAST(coalesce(t.song_key,px.song_key,json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_id'),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id'),'local-'||gen.song_id) AS TEXT) song_key,
  CAST(coalesce(x.variant_key,json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.variant_id'),json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.variant_id'),
- (SELECT CASE WHEN count(DISTINCT r.variant_id)=1 THEN min(r.variant_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=c.generation_id)) AS TEXT) variant_key,
+ (SELECT CASE WHEN count(DISTINCT r.variant_id)=1 THEN min(r.variant_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=gen.id)) AS TEXT) variant_key,
  coalesce(nullif(x.caption_id,''),
- (SELECT CASE WHEN count(DISTINCT rc.caption_id)=1 THEN min(rc.caption_id) END FROM generation_output_links l JOIN gbr_catalogue_run_captions rc ON rc.run_id=l.run_id WHERE l.review_generation_id=c.generation_id),
+ (SELECT CASE WHEN count(DISTINCT rc.caption_id)=1 THEN min(rc.caption_id) END FROM generation_output_links l JOIN gbr_catalogue_run_captions rc ON rc.run_id=l.run_id WHERE l.review_generation_id=gen.id),
  nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.caption_id'),''),nullif(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.caption_template_id'),''),nullif(nullif(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.template_id'),''),'gbr-music-full'),
- (SELECT CASE WHEN count(DISTINCT r.template_id)=1 THEN min(r.template_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=c.generation_id AND r.template_id<>'gbr-music-full')) caption_id
- FROM gbr_cloud_projects c LEFT JOIN gbr_cloud_review_takes t USING(generation_id) JOIN generations gen ON gen.id=c.generation_id
- LEFT JOIN generation_metadata m ON m.generation_id=c.generation_id
- LEFT JOIN gbr_catalogue_recording_assignments x ON x.generation_id=c.generation_id
+ (SELECT CASE WHEN count(DISTINCT r.template_id)=1 THEN min(r.template_id) END FROM generation_output_links l JOIN generation_runs r ON r.id=l.run_id WHERE l.review_generation_id=gen.id AND r.template_id<>'gbr-music-full')) caption_id
+ FROM generations gen LEFT JOIN gbr_cloud_projects c ON c.generation_id=gen.id LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=gen.id
+ LEFT JOIN gbr_catalogue_recording_parents px ON px.generation_id=gen.id
+ LEFT JOIN generation_metadata m ON m.generation_id=gen.id
+ LEFT JOIN gbr_catalogue_recording_assignments x ON x.generation_id=gen.id
  ) base
  LEFT JOIN catalogue_songs cs ON cs.song_id=base.song_key
  LEFT JOIN catalogue_variants cv ON cv.song_id=base.song_key AND cv.variant_id=base.variant_key
@@ -674,3 +682,10 @@ CREATE TABLE IF NOT EXISTS gbr_research_backfill (
  attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
  updated_at INTEGER NOT NULL, validation_json TEXT
 );
+
+CREATE TRIGGER IF NOT EXISTS gbr_research_parent_insert AFTER INSERT ON gbr_catalogue_recording_parents
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_parent_update AFTER UPDATE ON gbr_catalogue_recording_parents
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_parent_delete AFTER DELETE ON gbr_catalogue_recording_parents
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;

@@ -309,3 +309,24 @@ or hidden releases; publishing uses an immutable content hash and conditional
 pointer update. It will refuse to replace a larger previous snapshot without
 explicit confirmation. Legacy history must be reconciled to D1 for complete
 coverage; the new research workspace does not migrate missing records or audio.
+
+### One-time recording identity repair
+
+After deploying the current Studio, run from the paired desktop repository:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-repair-identities --report identity-repair-preview.json
+py -3 _97_app/run_gbr.py cloud-repair-identities --report identity-repair-preview.json --apply
+py -3 _97_app/run_gbr.py cloud-repair-identities --report identity-repair-verification.json
+```
+
+The first command is read-only, scans all ledger exceptions, and resumes an
+interrupted preview. It checks frozen generation inputs, original YAML and
+metadata, then embedded original FLAC workflow tags (private R2 or verified
+local originals). An optional `--limit 25` produces a pilot preview. Apply
+rechecks the original evidence and existing identity, matches exact contents,
+creates missing authoring inputs only when justified, and records a per-take
+audit in D1 and an applied JSON report locally. Conflicts and absent original
+evidence remain visible for review. Ratings, audio bytes, releases and public
+publication state are not altered. No full audio uploads or separate D1/R2
+credentials are required; the paired Studio device is used.

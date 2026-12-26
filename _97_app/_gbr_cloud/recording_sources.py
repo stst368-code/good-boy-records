@@ -89,14 +89,14 @@ async def register_source(studio,device,entry):
     gid,aid,sid=(row[name] for name in ('generation_id','audio_id','song_id'))
     digest,size=row['sha256'],row['size']
     existing=await studio.one("""SELECT g.audio_id,g.song_id,g.metadata_key,c.source_sha256,
-        t.song_key FROM generations g LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
-        LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id WHERE g.id=?""",(gid,))
+        coalesce(t.song_key,px.song_key) song_key FROM generations g LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
+        LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id LEFT JOIN gbr_catalogue_recording_parents px ON px.generation_id=g.id WHERE g.id=?""",(gid,))
     if existing and (existing['audio_id'],existing['song_id'],existing['metadata_key'])!=(aid,sid,row['metadata_key']):
         raise Conflict('The recording has a different identity in Cloud Studio')
     if existing and existing['source_sha256'] and existing['source_sha256']!=digest:
         raise Conflict('Cloud Studio already uses another byte representation of this take')
     stamp=row['created_at'] or now()
-    key=row['song_key']
+    key=existing['song_key'] if existing and existing['song_key'] and not existing['song_key'].startswith('local-') else row['song_key']
     title=row['title'] or row['original_filename'] or 'Untitled take'
     summary={'generation_id':gid,'audio_id':aid,'title':title,'song_key':key,
              'style':row['style'],'cluster':row['cluster']}

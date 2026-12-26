@@ -77,7 +77,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','exception_recovery.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -330,6 +330,19 @@ def main(command,arguments):
                                   limit=args.limit,client=Client.load(DEVICE) if args.upload else None,rejected_only=args.rejected_only,opus=args.opus,migrate=args.cloud_migrate)
         print(json.dumps(result,indent=2))
         return int(bool(result['errors']))
+    if command=='cloud-repair-identities':
+        parser=argparse.ArgumentParser(description='Preview and apply exact recording identity repairs, with original FLAC fallback.')
+        parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
+        parser.add_argument('--report',type=Path,default=Path('identity-repair-preview.json'))
+        parser.add_argument('--apply',action='store_true',help='Apply only actionable records in a completed preview')
+        parser.add_argument('--limit',type=int,help='Preview at most N exceptions for a pilot')
+        args=parser.parse_args(arguments)
+        if args.apply and args.limit:parser.error('Use the saved preview to limit an apply')
+        if args.limit is not None and args.limit<1:parser.error('Choose a positive preview limit')
+        from _gbr_cloud.client import Client
+        sys.path.insert(0,str(ROOT/'_01_writing'))
+        from _gbr_cloud.identity_repair_cli import run_repair
+        return run_repair(Client.load(DEVICE),args.database,args.report,apply=args.apply,limit=args.limit)
     if command=='cloud-reconcile':
         parser=argparse.ArgumentParser(description='Compare an operational GBR SQLite snapshot with live D1. Add missing history only when requested.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
