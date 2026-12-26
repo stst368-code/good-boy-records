@@ -192,10 +192,17 @@ def check(folder,url):
         client.request('/api/local-media/ranges/'+row['id'],local[:7],method='PUT',headers={'X-GBR-Lease':row['lease']})
         assert fetch.result(timeout=15)==local[:7]
     assert not client.request('/api/cloud/objects/'+registered['sha256'])
+    # The repair command must reach the actual deployed route, not just a
+    # CPython test app. Preview must also accept a paired workstation token.
+    preview=client.request('/api/cloud/identity-repair/preview',{'limit':1})
+    assert isinstance(preview['rows'],list) and len(preview['rows'])<=1 and 'next' in preview
+    single=client.request('/api/cloud/identity-repair/preview',{'generation_id':local_id})
+    assert single['rows'][0]['generation_id']==local_id
+    assert 'actions' in single['rows'][0] and 'evidence_sha256' in single['rows'][0]
     # Studio freezes a Writing version and assigns a generation with no desktop controller.
     from _gbr_cloud.hosted_generation import music_workflow
     written=owner.request('/api/cloud-generation/inputs',{'title':'Hosted runtime input','caption':'A test rhythm',
-        'lyrics':'A fixture verse','expected_revision':0},headers=owner_headers)
+        'lyrics':'A fixture verse','cluster':'Pop & Alternative Rock','expected_revision':0},headers=owner_headers)
     batch=owner.request('/api/cloud-generation/batches',{'id':uuid.uuid4().hex,'input':written['id'],
         'revision':1,'repetitions':2},headers=owner_headers)
     assert batch['takes']==2
@@ -207,6 +214,7 @@ def check(folder,url):
     assert music_ids()==before[::-1]
     job=client.request('/api/cloud-generation/claim',{'gpu':'Runtime test GPU','parameter_schema':2,'workflow_sha256':music_workflow()['sha256']})['job']
     assert job and job['run_id']==before[1] and job['parameters']['sampler_seed'].isdigit() and job['metadata']['lyrics']=='A fixture verse'
+    assert job['caption_selection']['id'].startswith('recovered-')
     client.request('/api/cloud-generation/jobs/'+job['run_id']+'/fail',{'error':'Synthetic test finished'},
                    headers={'X-GBR-Lease':job['lease']})
     print('Real Workers sign-in, D1 reviews and generation leases, private R2 uploads and worker media relay passed.')
