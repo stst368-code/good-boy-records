@@ -15,7 +15,11 @@ Run from the paired Dorne workstation with the approved `gbr-lyric-migration-pla
 
    The command checks the exact original lyric checksums, revisions, availability and catalogue titles. Staging writes private content-addressed R2 objects and migration rows only; live Writing and recording relationships remain unchanged. Expect 271 verified entries, 243 retained approved revisions and 128 variant heads. Any older revisions not in the export are preserved, appended as historical revisions, and counted separately. A mismatch is an error, not permission to delete data. Re-run staging after a transient failure; it is idempotent.
 
-5. Apply the verified plan:
+5. Apply the verified plan. If an earlier apply returned an error, inspect the commit marker without restaging:
+
+       py -3 _97_app/run_gbr.py cloud-migrate-lyrics "C:\path\gbr-lyric-migration-plan.json" --status
+
+   An `applied` object means D1 committed. Otherwise, a verified preview with no issues means the plan is staged and can be applied. Either way, the following command is safe to retry for the same plan:
 
        py -3 _97_app/run_gbr.py cloud-migrate-lyrics "C:\path\gbr-lyric-migration-plan.json" --apply
 

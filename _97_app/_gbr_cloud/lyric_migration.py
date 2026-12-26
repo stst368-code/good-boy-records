@@ -4,6 +4,7 @@ No media, raw YAML, generation request payloads or recording IDs are rewritten.
 Stage immutable R2 payloads first, then switch the D1 catalogue transactionally.
 """
 import json
+import logging
 import re
 from .codec import canonical, sha, get_json, put_json
 from .core import Conflict, now
@@ -112,6 +113,8 @@ async def check(s,plan):
     active=await s.one("SELECT count(*) n FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id WHERE r.status IN ('queued','running')")
     pairs=await s.one("SELECT count(*) n FROM gbr_cloud_pair_plans WHERE state IN ('active','staging')")
     if active['n'] or pairs['n']:issues.append({'issue':'Finish or cancel active generation jobs and pair plans','jobs':active['n'],'plans':pairs['n']})
+    publishing=await s.one("SELECT count(*) n FROM gbr_cloud_dispatch WHERE publishing=1 AND lease_until>unixepoch()")
+    if publishing['n']:issues.append({'issue':'Wait for active publishing to finish','publishing':publishing['n']})
     return rows,issues
 
 # These queries use an immutable staging table so swaps do not cascade.
@@ -132,6 +135,7 @@ def changes(plan):
        AND NOT EXISTS(SELECT 1 FROM {m} m LEFT JOIN gbr_cloud_writing_revisions r ON r.input_id=m.source_id AND r.revision=m.source_revision WHERE r.input_id IS NULL OR r.payload_key<>m.old_ref)
        AND NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_history h LEFT JOIN gbr_cloud_writing_revisions r ON r.input_id=h.source_id AND r.revision=h.source_revision WHERE h.plan_id=? AND (r.input_id IS NULL OR r.payload_key<>h.old_ref))
        THEN 1 ELSE 0 END""",plan,plan,plan)
+    add('INSERT INTO gbr_lyric_migration_in_progress VALUES(1)')
     add('''INSERT INTO gbr_lyric_migration_history_map
         SELECT h.plan_id,h.source_id,h.source_revision,m.target_id,m.target_song,
         (SELECT max(t.target_revision) FROM gbr_lyric_migration_stage t WHERE t.plan_id=h.plan_id AND t.target_id=m.target_id)
@@ -139,9 +143,11 @@ def changes(plan):
         FROM gbr_lyric_migration_history h JOIN gbr_lyric_migration_stage m USING(plan_id,source_id) WHERE h.plan_id=?''',plan)
     # Save all resolved pre-migration recording identities before changing any source IDs.
     add(f"""INSERT INTO gbr_lyric_migration_recordings
+       WITH identities AS MATERIALIZED (SELECT generation_id,song_key,variant_key FROM gbr_catalogue_recordings),
+       mapping AS MATERIALIZED (SELECT CAST(json_extract(spec,'$.source.song_id') AS TEXT) old_song,
+       CAST(json_extract(spec,'$.source.variant_id') AS TEXT) old_variant,target_song,target_variant FROM {m})
        SELECT v.generation_id,v.song_key,v.variant_key,m.target_song,m.target_variant
-       FROM gbr_catalogue_recordings v JOIN {m} m
-       ON v.song_key=CAST(json_extract(m.spec,'$.source.song_id') AS TEXT) AND v.variant_key=CAST(json_extract(m.spec,'$.source.variant_id') AS TEXT)""",plan)
+       FROM identities v JOIN mapping m ON v.song_key=m.old_song AND v.variant_key=m.old_variant""",plan)
     add(f"""INSERT INTO catalogue_songs SELECT DISTINCT target_song,json_extract(spec,'$.target.title'),'{{}}' FROM {m}
        WHERE keep=1 ON CONFLICT(song_id) DO UPDATE SET title=excluded.title,metadata_json=json_set(json_remove(catalogue_songs.metadata_json,'$.cluster','$.style'),'$.title',excluded.title)""",plan)
     add(f"""INSERT INTO catalogue_variants SELECT target_song,target_variant,target_song||'-'||target_variant||'.yaml',
@@ -185,6 +191,9 @@ def changes(plan):
        AND song_key NOT IN (SELECT song_id FROM catalogue_variants)""",plan)
     add(f"""DELETE FROM catalogue_songs WHERE song_id IN (SELECT CAST(json_extract(spec,'$.source.song_id') AS TEXT) FROM {m})
        AND song_id NOT IN (SELECT song_id FROM catalogue_variants) AND song_id NOT IN (SELECT song_key FROM gbr_catalogue_recording_parents)""",plan)
+    # Refresh every recording once: even previously unresolved identities may now resolve.
+    add('INSERT INTO gbr_research_changes(audio_id) SELECT DISTINCT audio_id FROM generations WHERE 1 ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq')
+    add('DELETE FROM gbr_lyric_migration_in_progress')
     add('INSERT INTO gbr_lyric_migration_applied VALUES(?,?)',plan,now())
     add('DELETE FROM gbr_cloud_guards')
     return q
@@ -247,8 +256,20 @@ def router(studio,body):
         if not applied:
             rows,issues=await check(s,plan)
             if issues:raise Conflict('Catalogue changed or contains unexported revisions; see preview')
-            await s.db.batch(changes(plan))
+            try:
+                await s.db.batch(changes(plan))
+            except Exception as error:
+                logging.getLogger(__name__).exception('Lyric migration D1 transaction failed')
+                # A lost response is not proof of rollback; the commit marker is authoritative.
+                applied=await s.one('SELECT * FROM gbr_lyric_migration_applied')
+                if not applied or applied['plan_id']!=plan:
+                    raise HTTPException(500,'Lyric migration database transaction did not commit: '+str(error)[:500]) from error
         from .catalogue_management import refresh_public
         ids={r['generation_id'] for r in await s.db.all('SELECT generation_id FROM gbr_lyric_migration_recordings')}
-        return {'applied':True,'recordings':len(ids),**await refresh_public(s,ids=ids)}
+        try:
+            publication=await refresh_public(s,ids=ids)
+        except Exception:
+            logging.getLogger(__name__).exception('Lyric migration public refresh failed after database commit')
+            publication={'published_updated':0,'publication_warning':'Database migration committed; public catalogue sync needs retry using --apply.'}
+        return {'applied':True,'recordings':len(ids),**publication}
     return routes

@@ -40,8 +40,16 @@ def test_approved_migration_swaps_and_history(cloud):
         await core.db.batch([('UPDATE gbr_cloud_writing_inputs SET revision=3 WHERE id=?',(ids[0],))])
         with pytest.raises(Exception,match='CHECK constraint'):await core.db.batch(changes(plan))
         assert not await core.one('SELECT 1 FROM gbr_lyric_migration_applied')
+        assert not await core.one('SELECT 1 FROM gbr_lyric_migration_in_progress')
         await core.db.batch([('UPDATE gbr_cloud_writing_inputs SET revision=2 WHERE id=?',(ids[0],))])
+        before=(await core.one("SELECT seq FROM gbr_research_changes WHERE audio_id='audio'"))['seq']
         await core.db.batch(changes(plan))
+        assert not await core.one('SELECT 1 FROM gbr_lyric_migration_in_progress')
+        after=(await core.one("SELECT seq FROM gbr_research_changes WHERE audio_id='audio'"))['seq']
+        assert after>before
+        # Ordinary edits still invalidate Research after the one-time migration.
+        await core.db.batch([("UPDATE catalogue_songs SET title='Edited title' WHERE song_id='1'",())])
+        assert (await core.one("SELECT seq FROM gbr_research_changes WHERE audio_id='audio'"))['seq']>after
         assert (await core.one('SELECT variant_key FROM gbr_catalogue_recordings WHERE generation_id=?',('generation',)))['variant_key']=='2'
         assert await resolve_legacy(core,'1','1','first lyric')==('1','2')
         assert await resolve_legacy(core,'1','2','second lyric')==('1','1')

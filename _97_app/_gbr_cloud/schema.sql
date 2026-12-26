@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_settings (
  key TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0,value_key TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS gbr_cloud_guards (ok INTEGER NOT NULL CHECK(ok=1));
+-- Only set inside the atomic lyric migration; never committed.
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_in_progress (ok INTEGER PRIMARY KEY CHECK(ok=1));
 CREATE TABLE IF NOT EXISTS gbr_cloud_login_limits (
  id TEXT PRIMARY KEY,window INTEGER NOT NULL,attempts INTEGER NOT NULL
 );
@@ -452,37 +454,37 @@ CREATE TRIGGER IF NOT EXISTS gbr_research_gbr_cloud_review_defects_delete
 -- Catalogue edits invalidate only the PCM identities resolved by the same Library identity view.
 DROP TRIGGER IF EXISTS gbr_research_catalogue_songs_insert;
 CREATE TRIGGER gbr_research_catalogue_songs_insert
- AFTER INSERT ON catalogue_songs
+ AFTER INSERT ON catalogue_songs WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=NEW.song_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 DROP TRIGGER IF EXISTS gbr_research_catalogue_songs_update;
 CREATE TRIGGER gbr_research_catalogue_songs_update
- AFTER UPDATE ON catalogue_songs WHEN OLD.title IS NOT NEW.title OR OLD.song_id IS NOT NEW.song_id
+ AFTER UPDATE ON catalogue_songs WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress) AND (OLD.title IS NOT NEW.title OR OLD.song_id IS NOT NEW.song_id)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=OLD.song_id) OR (r.song_key=NEW.song_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 DROP TRIGGER IF EXISTS gbr_research_catalogue_songs_delete;
 CREATE TRIGGER gbr_research_catalogue_songs_delete
- AFTER DELETE ON catalogue_songs
+ AFTER DELETE ON catalogue_songs WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=OLD.song_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 DROP TRIGGER IF EXISTS gbr_research_catalogue_variants_insert;
 CREATE TRIGGER gbr_research_catalogue_variants_insert
- AFTER INSERT ON catalogue_variants
+ AFTER INSERT ON catalogue_variants WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=NEW.song_id AND r.variant_key=NEW.variant_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 DROP TRIGGER IF EXISTS gbr_research_catalogue_variants_update;
 CREATE TRIGGER gbr_research_catalogue_variants_update
- AFTER UPDATE ON catalogue_variants WHEN OLD.metadata_json IS NOT NEW.metadata_json OR OLD.song_id IS NOT NEW.song_id OR OLD.variant_id IS NOT NEW.variant_id
+ AFTER UPDATE ON catalogue_variants WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress) AND (OLD.metadata_json IS NOT NEW.metadata_json OR OLD.song_id IS NOT NEW.song_id OR OLD.variant_id IS NOT NEW.variant_id)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=OLD.song_id AND r.variant_key=OLD.variant_id) OR (r.song_key=NEW.song_id AND r.variant_key=NEW.variant_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 DROP TRIGGER IF EXISTS gbr_research_catalogue_variants_delete;
 CREATE TRIGGER gbr_research_catalogue_variants_delete
- AFTER DELETE ON catalogue_variants
+ AFTER DELETE ON catalogue_variants WHEN NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_in_progress)
  BEGIN INSERT INTO gbr_research_changes(audio_id)
  SELECT DISTINCT g.audio_id FROM gbr_catalogue_recordings r JOIN generations g ON g.id=r.generation_id
  WHERE (r.song_key=OLD.song_id AND r.variant_key=OLD.variant_id) ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;

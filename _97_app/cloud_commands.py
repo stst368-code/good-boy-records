@@ -333,11 +333,13 @@ def main(command,arguments):
     if command=='cloud-migrate-lyrics':
         parser=argparse.ArgumentParser(description='Stage and apply the approved lyric catalogue migration.')
         parser.add_argument('plan',type=Path)
-        parser.add_argument('--apply',action='store_true')
+        mode=parser.add_mutually_exclusive_group()
+        mode.add_argument('--apply',action='store_true')
+        mode.add_argument('--status',action='store_true',help='Check staged or committed state without restaging or writing')
         args=parser.parse_args(arguments)
         from _gbr_cloud.client import Client
         from _gbr_cloud.lyric_migration_cli import run
-        return run(Client.load(DEVICE),args.plan,args.apply)
+        return run(Client.load(DEVICE),args.plan,args.apply,args.status)
     if command=='cloud-repair-identities':
         parser=argparse.ArgumentParser(description='Preview and apply exact recording identity repairs, with original FLAC fallback.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')
