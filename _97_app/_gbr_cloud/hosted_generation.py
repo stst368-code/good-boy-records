@@ -711,6 +711,12 @@ def router(studio,body):
             await cancel_runs(s,row['batch_id'],batch=True)
         return {'cancelled':True}
 
+    @routes.get('/writing-export')
+    async def writing_export(request:Request,fields:str,history:bool=False,offset:int=0):
+        from .writing_export import lyric_page
+        profile=generation_user(request)
+        return await lyric_page(studio(request),profile,request.state.staff,fields,history,offset)
+
     @routes.get('/inputs')
     async def inputs(request:Request):
         profile=generation_user(request);s=studio(request)

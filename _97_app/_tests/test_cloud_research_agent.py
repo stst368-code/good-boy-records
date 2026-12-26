@@ -367,3 +367,41 @@ def test_research_release_dates_are_actual_publication_dates():
         {'id':'gbr-withdrawn','release_date':'2026-12-19'},
     ],'withdrawn':['gbr-withdrawn']})
     assert rows==[{'title':'Released','hash':'0123456789abcdef','release_date':'2026-12-22','artwork_url':'https://example.com/cover.jpg'}]
+
+
+def test_writing_export_fields_history_and_disabled(cloud):
+    core,_=cloud
+    app=create_app(core.db,core.bucket,secret='fixture',password=password_hash(PASSWORD))
+    with TestClient(app,base_url=ORIGIN,headers={'Origin':ORIGIN}) as owner:
+        path='/api/cloud-generation/writing-export'
+        assert owner.get(path,params={'fields':'title'}).status_code==401
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        base={'title':'Export fixture','lyrics':'First lyric\n[chorus]\nLine','version_name':'Original','version_note':'First note','expected_revision':0}
+        saved=owner.post('/api/cloud-generation/inputs',json=base).json()
+        assert owner.post('/api/cloud-generation/inputs',json={**base,'song_id':saved['song_key'],'variant_id':saved['variant_key'],'lyrics':'New lyrics\nSecond line','version_name':'Current','expected_revision':1}).is_success
+        assert owner.post('/api/cloud-generation/availability',json={'kind':'lyrics','id':saved['id'],'enabled':False}).is_success
+        fields='input_id,title,song_id,variant_id,revision,is_current,enabled,version_name,version_note,lyrics'
+        current=owner.get(path,params={'fields':fields})
+        assert current.is_success,current.text
+        row=next(r for r in current.json()['rows'] if r['input_id']==saved['id'])
+        assert row['lyrics']=='New lyrics\nSecond line' and not row['enabled'] and row['is_current']
+        history=owner.get(path,params={'fields':fields,'history':True}).json()['rows']
+        revisions=[r for r in history if r['input_id']==saved['id']]
+        assert len(revisions)==2
+        assert revisions[0]['lyrics']==base['lyrics'] and revisions[0]['version_name']=='Original' and not revisions[0]['is_current']
+        assert revisions[1]['version_name']=='Current'
+        assert owner.get(path,params={'fields':'title'}).json()['rows'][0].keys()=={'title'}
+        assert owner.get(path,params={'fields':'payload_key'}).status_code==400
+        captions='/api/writing/caption-export'
+        fields='caption_id,revision,source,enabled,caption'
+        result=owner.get(captions,params={'fields':fields})
+        assert result.is_success,result.text
+        rows=result.json()['rows'];assert len(rows)==40
+        sample=rows[0]
+        original=owner.get('/api/writing/caption-library/'+sample['caption_id']).json()
+        assert sample['caption']==original['caption']
+        assert owner.post('/api/cloud-generation/availability',json={'kind':'caption','id':sample['caption_id'],'enabled':False}).is_success
+        rows=owner.get(captions,params={'fields':fields}).json()['rows']
+        assert not rows[0]['enabled']
+        next_page=owner.get(captions,params={'fields':'caption_id','offset':40}).json()
+        assert next_page['rows'] and next_page['rows'][0]['caption_id'] not in {r['caption_id'] for r in rows}

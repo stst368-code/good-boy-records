@@ -4,14 +4,16 @@ import {expression} from '/tools/generation/expressions.js';
 import {lyricEditor} from '/tools/writing/lyric-editor.js';
 import {captionDesigner} from '/tools/writing/caption-designer.js';
 import {initWritingCompare} from './writing-compare.js';
+import {writingExport} from './writing-export.js';
 import {writingCensorship} from './writing-censorship.js';
 export {captionTileTitle};
 export function initHostedGeneration({send,toast=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
- const comparison=initWritingCompare({send});
- q('hostedCompareLyrics').onclick=()=>void comparison.open('lyrics');
- q('hostedCompareCaptions').onclick=()=>void comparison.open('captions');
+ const lyricsCompare=initWritingCompare({send,kind:'lyrics',root:q('hostedWriting'),editor:writing.closest('.writing-lyrics-layout'),trigger:q('hostedCompareLyrics'),refreshSelection:()=>paintWritingLibrary()});
+ const captionsCompare=initWritingCompare({send,kind:'captions',root:q('writingCaptions'),editor:q('cloudCaptionDesigner'),trigger:q('hostedCompareCaptions'),refreshSelection:()=>designer?.refreshLibrary()});
+ q('hostedExportLyrics').onclick=()=>writingExport('lyrics',{send,toast});
+ q('hostedExportCaptions').onclick=()=>writingExport('captions',{send,toast});
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
  let account,inputs=[],editing=null,timer,version=0,pending=null;
  let refreshing=false,batchRows=[];
@@ -142,16 +144,17 @@ export function initHostedGeneration({send,toast=()=>{}}){
   const rows=inputs.filter(r=>(q('hostedShowDisabled').checked||r.enabled!==false&&r.enabled!==0)&&age(stamp(r),q('hostedWritingAge').value)&&tokens.every(token=>[r.title,r.version_name,r.variant_key,r.song_key].join(' ').toLowerCase().replaceAll('-',' ').includes(token.replaceAll('-',' ')))).sort((a,b)=>sort==='title'?titleCompare(displayTitle(a),displayTitle(b))||titleCompare(a.variant_key,b.variant_key):(sort==='new'?stamp(b)-stamp(a):stamp(a)-stamp(b))||titleCompare(displayTitle(a),displayTitle(b)));
   const list=q('hostedWritingLibrary');
   q('hostedWritingCount').textContent=rows.length+' / '+inputs.length;
-  renderMatrix(list,rows,{levels:[{key:r=>r.song_key,title:displayTitle}],leafClass:'writing-matrix-cells',empty:libraryReady?'No matching lyric sets.':'Loading lyric library…',leaf:row=>{
+  renderMatrix(list,rows,{levels:[{key:r=>r.song_key,title:displayTitle,control:(rows,name)=>lyricsCompare.groupSelector(rows,name)}],leafClass:'writing-matrix-cells',empty:libraryReady?'No matching lyric sets.':'Loading lyric library…',leaf:row=>{
    const button=document.createElement('button');button.type='button';button.dataset.id=row.id;button.setAttribute('aria-current',String(editing?.id===row.id));
    const title=document.createElement('strong');title.textContent=row.version_name||'Variant '+row.variant_key;
    const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+' · v'+row.revision;
    button.append(title,detail);button.onclick=()=>void loadSong(row.id);
    const wrapper=document.createElement('div');wrapper.className='writing-library-item';wrapper.dataset.disabled=String(row.enabled===0||row.enabled===false);
-   const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=wrapper.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-label',toggle.textContent+' for generation: '+row.title+' variant '+row.variant_key);toggle.setAttribute('aria-pressed',String(wrapper.dataset.disabled!=='true'));toggle.onclick=()=>availability(row,'lyrics',toggle);wrapper.append(button,toggle);return wrapper;
+   const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=wrapper.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-label',toggle.textContent+' for generation: '+row.title+' variant '+row.variant_key);toggle.setAttribute('aria-pressed',String(wrapper.dataset.disabled!=='true'));toggle.onclick=()=>availability(row,'lyrics',toggle);wrapper.append(lyricsCompare.selector(row),button,toggle);return wrapper;
   }});
  }
  function toggleSongLibrary(open){
+  lyricsCompare.close();
   const pane=q('hostedWritingLibraryPane'),tab=q('hostedWritingLibraryToggle');pane.hidden=!open;
   pane.closest('.writing-lyrics-layout').dataset.libraryOpen=String(open);tab.setAttribute('aria-expanded',String(open));tab.textContent=open?'Song library ▾':'Song library ▸';
   if(open)paintWritingLibrary();
@@ -466,7 +469,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  function setAccount(profile){
   const key=profile.username||profile.login;
   if(key===browseAccount)return;
-  comparison.reset();browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
+  lyricsCompare.reset();captionsCompare.reset();browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
  }
  for(const id of browseIds){q(id)?.addEventListener('change',()=>browseState?.saveFields(browseIds,q));q(id)?.addEventListener('input',()=>browseState?.saveFields(browseIds,q));}
  return {
@@ -475,7 +478,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
     censor=writingCensorship(writing.elements.lyrics,q('writingCensorPanel'),{api:send,toast,changed:updateWritingState});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,matrixBrowser:true,onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false||row.enabled===0}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,matrixBrowser:true,compareSelector:row=>captionsCompare.selector(row),onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false||row.enabled===0}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
    }
    // Fetch separately: a failed caption or roster request must not prevent
    // opening a saved lyric set. Do not reconstruct either editor on tab switch.

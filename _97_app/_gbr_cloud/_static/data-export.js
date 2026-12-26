@@ -55,17 +55,20 @@ export function exportDialog({title='Export data',datasets,toast}){
  for(const item of datasets)choose.add(new Option(item.label,item.id));
  const format=document.createElement('select');format.setAttribute('aria-label','Export format');format.add(new Option('CSV (.csv)','csv'));format.add(new Option('Parquet (.parquet)','parquet'));
  const message=document.createElement('p');message.setAttribute('role','status');message.textContent='Exports all matching data, not just the visible rows.';
+ const fieldset=document.createElement('fieldset');fieldset.className='export-fields';const selected=new Map();
+ function renderFields(){const item=datasets.find(d=>d.id===choose.value);fieldset.replaceChildren();fieldset.hidden=!item.fields;if(!item.fields)return;const legend=document.createElement('legend');legend.textContent='Include fields';fieldset.append(legend);const options=selected.get(item.id)||new Set(item.fields.filter(f=>f.default!==false).map(f=>f.key));selected.set(item.id,options);const all=document.createElement('button');all.type='button';all.textContent='Select all';all.onclick=()=>{for(const f of item.fields)options.add(f.key);renderFields();};const none=document.createElement('button');none.type='button';none.textContent='Clear all';none.onclick=()=>{options.clear();renderFields();};fieldset.append(all,none);for(const f of item.fields){const input=document.createElement('input');input.type='checkbox';input.checked=options.has(f.key);input.onchange=()=>{if(input.checked)options.add(f.key);else options.delete(f.key);};const label=document.createElement('label');label.append(input,document.createTextNode(f.label));fieldset.append(label);}}
+ choose.onchange=renderFields;renderFields();
  const actions=document.createElement('div');actions.className='actions';const download=document.createElement('button'),cancel=document.createElement('button');download.textContent='Export';download.className='primary';cancel.textContent='Cancel';
  const label=(name,input)=>{const l=document.createElement('label');l.append(name,input);return l;};
- actions.append(download,cancel);dialog.append(heading,label('Dataset',choose),label('Format',format),message,actions);document.body.append(dialog);
+ actions.append(download,cancel);dialog.append(heading,label('Dataset',choose),label('Format',format),fieldset,message,actions);document.body.append(dialog);
  let cancelled=false,busy=false;cancel.onclick=()=>{cancelled=true;dialog.close();};dialog.addEventListener('cancel',()=>{cancelled=true;});dialog.addEventListener('close',()=>dialog.remove(),{once:true});
- download.onclick=async()=>{if(busy)return;busy=true;download.disabled=choose.disabled=format.disabled=true;
-  try{const item=datasets.find(d=>d.id===choose.value),rows=await item.rows(n=>{message.textContent='Reading '+n+' rows…';},()=>cancelled);if(cancelled)return;
+ download.onclick=async()=>{if(busy)return;busy=true;download.disabled=choose.disabled=format.disabled=fieldset.disabled=true;
+  try{const item=datasets.find(d=>d.id===choose.value),fields=item.fields?.filter(f=>selected.get(item.id).has(f.key)).map(f=>f.key);if(fields&&!fields.length)throw Error('Select at least one field.');const rows=await item.rows(n=>{message.textContent='Reading '+n+' rows…';},()=>cancelled,fields);if(cancelled)return;
    if(!rows.length)throw Error('No matching rows to export.');
    message.textContent='Encoding '+rows.length+' rows…';await new Promise(r=>setTimeout(r,0));if(cancelled)return;
-   const flat=flattenRows(rows),ext=format.value,content=ext==='csv'?encodeCSV(flat):encodeParquet(flat);
+   const flat=flattenRows(rows),ext=format.value,content=ext==='csv'?encodeCSV(flat,fields):encodeParquet(flat,fields);
    const name='gbr-'+item.id+'-'+new Date().toISOString().slice(0,10)+'.'+ext,url=URL.createObjectURL(new Blob([content],{type:ext==='csv'?'text/csv;charset=utf-8':'application/vnd.apache.parquet'}));
    const link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);toast('Exported '+rows.length+' rows');dialog.close();
-  }catch(e){if(!cancelled)message.textContent=e.message;}finally{busy=false;download.disabled=choose.disabled=format.disabled=false;}
+  }catch(e){if(!cancelled)message.textContent=e.message;}finally{busy=false;download.disabled=choose.disabled=format.disabled=fieldset.disabled=false;}
  };dialog.showModal();return dialog;
 }

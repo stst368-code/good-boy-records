@@ -592,21 +592,11 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 @media(max-width:520px){#cloudLibrary .library-state{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Read-only saved writing comparison. Rows stay aligned across every column. */
-.writing-compare-dialog{width:min(96vw,1800px);max-width:96vw;max-height:92vh;margin:auto;padding:1rem;box-sizing:border-box;overflow:auto;background:#18212a;color:inherit;border:1px solid #394650;border-radius:8px}
-.writing-compare-dialog::backdrop{background:#080b10cc}
-.writing-compare-header,.writing-compare-controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.6rem}
-.writing-compare-header{justify-content:space-between}.writing-compare-header h2{margin:0}
+.writing-compare-controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.6rem}
 .writing-compare-controls>input[type=search]{flex:1;min-width:min(240px,100%)}
 .writing-compare-controls>label{display:flex;align-items:center;gap:.4rem;min-width:0}
 .writing-compare-controls select{max-width:min(440px,65vw)}
-.writing-compare-list{max-height:34vh;overflow:auto;border:1px solid #394650;border-radius:5px;margin-bottom:.7rem}
-.writing-compare-entry{padding:.4rem .6rem;border-bottom:1px solid #303e48}
-.writing-compare-entry-header{display:flex;align-items:center;gap:.6rem;justify-content:space-between}
-.writing-compare-entry-header>button{flex:none}
-.writing-compare-item{display:flex;align-items:center;gap:.6rem;min-width:0;cursor:pointer}
-.writing-compare-item>input{flex:none}.writing-compare-item>span{min-width:0;overflow-wrap:anywhere}
-.writing-compare-item small,.writing-compare-table th small{display:block;color:#aab6c2;font-size:.78rem;font-weight:400;overflow-wrap:anywhere}
-.writing-compare-history{padding:.4rem 0 .2rem 1.5rem;display:grid;gap:.3rem}
+.writing-compare-table th small{display:block;color:#aab6c2;font-size:.78rem;font-weight:400;overflow-wrap:anywhere}
 .writing-compare-result{margin-top:.8rem;border-top:1px solid #394650;padding-top:.8rem}
 .writing-compare-table-scroll{max-height:58vh;overflow:auto;border:1px solid #394650}
 .writing-compare-table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;min-width:max-content}
@@ -617,4 +607,21 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .writing-compare-table .diff-added{background:#204337;color:#c9f5d8;border-left:3px solid #72c996}
 .writing-compare-table .diff-empty{background:#101820}
 .writing-compare-match{color:#9de6b5;display:block}.writing-compare-table th .subtle{display:block}
-@media(max-width:600px){.writing-compare-dialog{padding:.6rem}.writing-compare-list{max-height:30vh}.writing-compare-table th,.writing-compare-table td{width:250px}}
+
+/* Comparison selection belongs to the existing catalogue cards. */
+.writing-library-item:has(.writing-compare-check),.caption-availability-item:has(.writing-compare-check){grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+.writing-library-grid .writing-library-item:has(.writing-compare-check)>button[data-id],.caption-availability-item:has(.writing-compare-check)>button[data-id]{min-width:0;min-height:39px;padding:6px 8px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;overflow-wrap:anywhere;align-self:stretch}
+#cloudWriting .writing-compare-check{width:18px!important;height:18px!important;min-height:18px!important;flex:none;margin:3px;accent-color:#e5b968}
+.writing-library-grid .matrix-heading:has(.writing-compare-check){display:flex;align-items:center;gap:5px}
+.writing-compare-result{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;margin:0;padding:0;border:0}
+.writing-compare-table-scroll{flex:1;min-height:0;max-height:none}
+.writing-compare-table{width:100%;min-width:100%}
+.writing-compare-table th,.writing-compare-table td{width:auto;min-width:240px;max-width:none}
+.writing-compare-controls{margin:0}
+.writing-compare-result .subtle{margin:0}
+#hostedWriting:has(.writing-compare-result:not([hidden])) :is(#hostedNewInput,#hostedNewVariant,#hostedSaveLyrics){display:none}
+@media(max-width:850px){.writing-compare-result{min-height:55vh}.writing-compare-table-scroll{max-height:65vh}}
+.gbr-export-dialog .export-fields{max-height:38vh;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;border:1px solid #52616b;border-radius:4px;padding:8px}
+.gbr-export-dialog .export-fields[hidden]{display:none}
+.gbr-export-dialog .export-fields label{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:13px;overflow-wrap:anywhere}
+.gbr-export-dialog .export-fields input[type=checkbox]{width:16px;height:16px;flex:none}

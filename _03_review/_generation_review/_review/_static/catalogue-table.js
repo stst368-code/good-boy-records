@@ -121,6 +121,7 @@ export function renderMatrix(root,rows,{levels=[],leaf,leafClass='',empty='No ma
     for(const {title,rows:members} of groups.values()){
       const section=node('section',null,'matrix-group matrix-level-'+depth);
       const header=node('header',null,'matrix-heading');
+      if(level.control)header.append(level.control(members,title));
       header.append(node('strong',title),node('small',String(members.length)));
       header.title=title;section.append(header);branch(section,members,depth+1);parent.append(section);
     }

@@ -306,6 +306,11 @@ def router(studio,body):
         value=Recipe.model_validate(await body(request,1024**2));s=studio(request);state,_=await stored(s);base,_=folder(state)
         disabled={r['identifier'] for r in await s.db.all("SELECT identifier FROM gbr_cloud_input_availability WHERE kind='caption' AND enabled=0")}
         result=render(base,value);result['context']=context(base,value,result['selected'],excluded_family(state,exclude_caption)|disabled);return result
+    @routes.get('/caption-export')
+    async def caption_export(request:Request,fields:str,history:bool=False,offset:int=0):
+        from .writing_export import caption_page
+        return await caption_page(studio(request),fields,history,offset)
+
     @routes.get('/caption-library')
     async def captions(request:Request):
         s=studio(request);state,_=await stored(s);result=listing(state)

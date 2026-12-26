@@ -76,7 +76,7 @@
       </button>
       <div class="writing-pane-content" id="hostedWriting" hidden>
         <header class="writing-workspace-header"><div><h1>Lyrics</h1><span id="hostedWritingState" class="writing-draft-state" role="status">New lyric set</span></div>
-          <div class="writing-workspace-actions"><button id="hostedWritingLibraryToggle" type="button" class="workspace-tab" aria-expanded="false" aria-controls="hostedWritingLibraryPane">Song library ▸</button><button id="hostedCompareLyrics" type="button">Compare lyrics</button><button id="hostedNewInput" type="button">New song</button><button id="hostedNewVariant" type="button" disabled>Save as new variant</button><button id="hostedSaveLyrics" type="submit" form="hostedWritingForm" class="primary">Save lyrics</button><button type="button" data-writing-overview>Overview</button></div>
+          <div class="writing-workspace-actions"><button id="hostedWritingLibraryToggle" type="button" class="workspace-tab" aria-expanded="false" aria-controls="hostedWritingLibraryPane">Song library ▸</button><button id="hostedCompareLyrics" type="button" disabled>Compare</button><button id="hostedExportLyrics" type="button">Export data</button><button id="hostedNewInput" type="button">New song</button><button id="hostedNewVariant" type="button" disabled>Save as new variant</button><button id="hostedSaveLyrics" type="submit" form="hostedWritingForm" class="primary">Save lyrics</button><button type="button" data-writing-overview>Overview</button></div>
         </header>
         <p id="hostedWritingStatus" role="status"></p>
         <div class="writing-lyrics-layout" data-library-open="false">
@@ -123,7 +123,7 @@
         <span class="writing-door-title">Captions</span><span class="writing-door-note">Design, import &amp; saved captions</span>
       </button>
       <div class="writing-pane-content writing-captions-content" id="writingCaptions" hidden>
-        <header class="writing-workspace-header"><div><h1>Captions</h1></div><div class="writing-workspace-actions"><button id="hostedCompareCaptions" type="button">Compare captions</button><button type="button" data-writing-overview>Overview</button></div></header>
+        <header class="writing-workspace-header"><div><h1>Captions</h1></div><div class="writing-workspace-actions"><button id="hostedCompareCaptions" type="button" disabled>Compare</button><button id="hostedExportCaptions" type="button">Export data</button><button type="button" data-writing-overview>Overview</button></div></header>
         <details id="captionAudit"><summary>Caption names &amp; genre-root audit</summary><button id="captionAuditRun" type="button">Run audit</button><output id="captionAuditStatus" role="status"></output><div id="captionAuditResults"></div></details><section id="cloudCaptionDesigner"></section>
       </div>
     </section>

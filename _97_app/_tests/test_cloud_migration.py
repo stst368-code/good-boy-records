@@ -507,6 +507,17 @@ def test_cloud_writing_revisions_and_independent_caption(cloud):
         assert owner.get('/api/writing/caption-library/'+caption_id,params={'revision':original['revision']}).json()['caption']==original['caption']
         listing=owner.get('/api/writing/caption-library').json()['captions']
         assert next(r for r in listing if r['id']==caption_id)['version_count']==2
+        exported=[];offset=0
+        while True:
+            response=owner.get('/api/writing/caption-export',params={'fields':'caption_id,revision,is_current,caption','history':True,'offset':offset})
+            assert response.is_success,response.text
+            page=response.json()
+            exported.extend(r for r in page['rows'] if r['caption_id']==caption_id)
+            if len(exported)==2 or page['next_offset'] is None:break
+            offset=page['next_offset']
+        assert len(exported)==2
+        assert next(r for r in exported if not r['is_current'])['caption']==original['caption']
+        assert next(r for r in exported if r['is_current'])['caption'].endswith('Production note: raw.')
         inp='/api/cloud-generation/inputs'
         saved=owner.post(inp,json={'title':'Cloud lyrics','lyrics':'First lyrics','caption':'Original song caption','version_name':'First','expected_revision':0}).json()
         assert owner.post(inp,json={'song_id':saved['song_key'],'title':'Cloud lyrics','lyrics':'New lyrics','caption':'Original song caption','version_name':'Second','expected_revision':1}).is_success
