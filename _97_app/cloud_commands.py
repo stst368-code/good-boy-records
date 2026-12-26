@@ -77,7 +77,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','writing_export.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','writing_export.py','lyric_migration.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -330,6 +330,14 @@ def main(command,arguments):
                                   limit=args.limit,client=Client.load(DEVICE) if args.upload else None,rejected_only=args.rejected_only,opus=args.opus,migrate=args.cloud_migrate)
         print(json.dumps(result,indent=2))
         return int(bool(result['errors']))
+    if command=='cloud-migrate-lyrics':
+        parser=argparse.ArgumentParser(description='Stage and apply the approved lyric catalogue migration.')
+        parser.add_argument('plan',type=Path)
+        parser.add_argument('--apply',action='store_true')
+        args=parser.parse_args(arguments)
+        from _gbr_cloud.client import Client
+        from _gbr_cloud.lyric_migration_cli import run
+        return run(Client.load(DEVICE),args.plan,args.apply)
     if command=='cloud-repair-identities':
         parser=argparse.ArgumentParser(description='Preview and apply exact recording identity repairs, with original FLAC fallback.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')

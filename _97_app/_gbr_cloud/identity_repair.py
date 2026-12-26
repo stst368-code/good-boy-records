@@ -322,6 +322,14 @@ async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_fla
     issues=[];actions=[];parent=identity['song_key'] if identity['parent_exists'] else None
     variant=identity['variant_key'] if identity['variant_exists'] else None
     cid=identity['caption_id'] if identity['caption_id'] in catalogue else None
+    # Historical YAML/FLAC IDs may now belong to another variant. Require exact lyrics.
+    if (not parent or not variant) and not set(conflicts)&{'lyrics','song_id','variant_id'}:
+        from .lyric_migration import resolve_legacy,resolve_missing_variant
+        migrated=await resolve_legacy(s,data.get('song_id'),data.get('variant_id'),data.get('lyrics'))
+        if not migrated:migrated=await resolve_missing_variant(s,data.get('song_id') or parent,data.get('lyrics'))
+        if migrated and migrated!=(parent,variant):
+            parent,variant=migrated
+            actions.extend(('parent','variant'))
     if not parent:
         explicit=numeric(data.get('song_id'))
         parents=await s.db.all('SELECT song_id,title FROM catalogue_songs')

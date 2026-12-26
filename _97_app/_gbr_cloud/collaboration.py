@@ -75,6 +75,8 @@ def router(studio,body,media):
                 # Another connection can finish the same upload while this one waits on R2.
                 if not await s.one("SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND source_sha256=? AND manifest_key<>''",(gid,digest)):raise
         elif saved['source_sha256']!=digest:raise Conflict('Cloud review already has a different source for this recording')
+        parent=await s.one('SELECT song_key FROM gbr_catalogue_recording_parents WHERE generation_id=?',(gid,))
+        if parent:key=parent['song_key']
         await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
             (gid,key,now()))])
         receipt=await s.one('''SELECT c.generation_id,c.source_sha256,o.key FROM gbr_cloud_projects c
@@ -88,6 +90,8 @@ def router(studio,body,media):
         if not request.state.device:raise HTTPException(403,'Register from a paired Studio machine')
         s=studio(request);head,manifest=await s.manifest(gid)
         key=song_key(manifest['yaml']['metadata'].get('song_id'))
+        parent=await s.one('SELECT song_key FROM gbr_catalogue_recording_parents WHERE generation_id=?',(gid,))
+        if parent:key=parent['song_key']
         await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
             (gid,key,now()))])
         return {'generation_id':gid,'source_sha256':head['source_sha256']}
@@ -101,7 +105,7 @@ def router(studio,body,media):
         # The old unbounded insert could fail on a single malformed legacy row
         # or hit D1's per-query execution limits on a mature catalogue.
         rows=await s.db.all("""INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at)
-            SELECT c.generation_id,coalesce(nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),''),
+            SELECT c.generation_id,coalesce((SELECT song_key FROM gbr_catalogue_recording_parents WHERE generation_id=c.generation_id),nullif(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_key'),''),
                 nullif(CAST(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.song_id') AS TEXT),''),
                 nullif(CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id') AS TEXT),''),'local-'||g.song_id),
                 coalesce(g.generation_timestamp,g.created_at,c.updated_at)

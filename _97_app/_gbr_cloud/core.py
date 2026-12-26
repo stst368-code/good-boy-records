@@ -744,7 +744,7 @@ class CloudStudio:
             raise ValueError('Bookmark sync accepts private drafts only')
         allowed={r['name'] for r in await self.db.all("""SELECT name FROM sqlite_schema WHERE type='table'
             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name NOT LIKE 'gbr_desktop_%'
-            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name NOT LIKE 'gbr_archive_%' AND name NOT LIKE 'gbr_catalogue_%' AND name<>'_gbr_payload_refs'""")}
+            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name NOT LIKE 'gbr_archive_%' AND name NOT LIKE 'gbr_catalogue_%' AND name NOT LIKE 'gbr_lyric_migration_%' AND name<>'_gbr_payload_refs'""")}
         pending_refs=[]
         for record in records:
             table=record['table']
@@ -752,6 +752,9 @@ class CloudStudio:
             columns={r['name'] for r in await self.db.all('PRAGMA table_info("'+table+'")')}
             values=record['values']
             if not isinstance(values,dict) or set(values)-columns:raise ValueError('Unknown source column')
+            if table in ('catalogue_songs','catalogue_variants'):
+                from .lyric_migration import retired_projection
+                if await retired_projection(self,table,values):continue
             primary=[r['name'] for r in await self.db.all('PRAGMA table_info("'+table+'")') if r['pk']]
             replace_stub=False
             if primary:
@@ -850,6 +853,15 @@ class CloudStudio:
             from .signal_analysis import statement
             signal.append(statement(gid,body['audio_analysis'],source))
         stamp=now()
+        if not finish:
+            from .lyric_migration import resolve_legacy
+            meta=body.get('yaml',{}).get('metadata',{})
+            alias=await resolve_legacy(self,meta.get('song_id'),meta.get('variant_id'),meta.get('lyrics'))
+            if alias:
+                finish=[
+                    ('INSERT INTO gbr_catalogue_recording_parents VALUES(?,?) ON CONFLICT(generation_id) DO NOTHING',(gid,alias[0])),
+                    ('INSERT INTO gbr_catalogue_recording_assignments(generation_id,variant_key) VALUES(?,?) ON CONFLICT(generation_id) DO NOTHING',(gid,alias[1])),
+                ]
         statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
                     ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_asset=excluded.source_asset,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
                      (gid,source['sha256'],source_id,canonical({**source,'recording':recording}),head,canonical(ref),stamp)),
@@ -865,7 +877,7 @@ class CloudStudio:
     async def processing(self,*,member=None):
         await self.recover()
         rows=await self.db.all('''SELECT t.id,t.generation_id,t.kind,t.status,t.created_at,t.started_at,t.completed_at,t.error,t.telemetry_json,
-            d.pickup,d.worker_id,s.title,
+            d.pickup,d.worker_id,coalesce(identity.catalogue_title,s.title) title,
             CASE WHEN t.kind='mix_master' AND t.status='done' AND c.head_id=d.revision_id AND
                 (p.status='selected' OR (coalesce(p.status,'not_selected')='not_selected' AND json_extract(c.source_json,'$.recording.bookmarked')=1))
             THEN (SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=t.generation_id AND a.kind='master_candidate'
@@ -873,6 +885,7 @@ class CloudStudio:
             FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=t.generation_id
+            LEFT JOIN gbr_catalogue_recordings identity ON identity.generation_id=t.generation_id
             LEFT JOIN publishing_selection p ON p.generation_id=t.generation_id
             WHERE (? IS NULL OR EXISTS(SELECT 1 FROM gbr_cloud_review_takes take JOIN gbr_cloud_member_tracks m ON m.song_key=take.song_key
                    WHERE take.generation_id=t.generation_id AND take.shared=1 AND m.username=?))

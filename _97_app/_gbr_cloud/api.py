@@ -734,6 +734,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         return await import_desktop(s,await body(request,1024**2))
     from .identity_repair import router as identity_repair_router
     app.include_router(identity_repair_router(studio,body))
+    from .lyric_migration import router as lyric_migration_router
+    app.include_router(lyric_migration_router(studio,body))
     from .ledger_reconcile import router as ledger_router
     app.include_router(ledger_router(studio,body))
 

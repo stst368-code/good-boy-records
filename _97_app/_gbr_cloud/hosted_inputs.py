@@ -161,7 +161,7 @@ async def allocate_song(studio,title):
     # Reserve the identity in the existing catalogue before storing its first variant.
     row=await studio.one("""INSERT INTO catalogue_songs(song_id,title,metadata_json)
         SELECT CAST(coalesce(MAX(CAST(song_id AS INTEGER)),0)+1 AS TEXT),?,'{}'
-        FROM catalogue_songs WHERE song_id NOT GLOB '*[^0-9]*' RETURNING song_id""",(title,))
+        FROM (SELECT song_id FROM catalogue_songs UNION SELECT CAST(json_extract(spec,'$.source.song_id') AS TEXT) FROM gbr_lyric_migration_stage JOIN gbr_lyric_migration_applied USING(plan_id)) WHERE song_id NOT GLOB '*[^0-9]*' RETURNING song_id""",(title,))
     return song_key(row['song_id'])
 
 
@@ -183,6 +183,20 @@ async def save_input(studio,value,editor,*,seed=False):
         key=await allocate_song(studio,clean['metadata']['title'])
         clean=recipe(value,key,variant,allow_draft=True)
     identifier=sha(canonical([key,variant]).encode())
+    # Known historical desktop YAMLs must not recreate retired inputs.
+    if seed:
+        from .lyric_migration import resolve_legacy
+        alias=await resolve_legacy(studio,key,variant,clean['metadata']['lyrics'])
+        if alias:
+            mapped=sha(canonical(list(alias)).encode())
+            existing=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(mapped,))
+            if existing:return {**existing,'seed_state':'migrated'}
+        retired=await studio.one('''SELECT 1 FROM gbr_lyric_migration_stage m JOIN gbr_lyric_migration_applied a USING(plan_id)
+          WHERE m.source_id=? AND NOT EXISTS(SELECT 1 FROM gbr_lyric_migration_stage t WHERE t.plan_id=m.plan_id AND t.target_id=m.source_id AND t.head=1)''',(identifier,))
+        if retired:raise ValueError('Retired lyric identity: use the migrated Writing catalogue')
+    from .lyric_migration import retired_projection
+    if await retired_projection(studio,'catalogue_variants',{'song_id':key,'variant_id':variant}):
+        raise ValueError('Retired lyric identity: choose a new variant number')
     current=await studio.one('SELECT * FROM gbr_cloud_writing_inputs WHERE id=?',(identifier,))
     if seed and current:
         # Never replace an existing cloud head with a desktop snapshot.

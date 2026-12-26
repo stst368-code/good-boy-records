@@ -689,3 +689,24 @@ CREATE TRIGGER IF NOT EXISTS gbr_research_parent_update AFTER UPDATE ON gbr_cata
  BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
 CREATE TRIGGER IF NOT EXISTS gbr_research_parent_delete AFTER DELETE ON gbr_catalogue_recording_parents
  BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=OLD.generation_id ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;
+
+-- Immutable, verified source snapshots and old-to-new lineage for the approved lyric migration.
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_stage (
+ plan_id TEXT NOT NULL,source_id TEXT NOT NULL,spec TEXT NOT NULL,old_ref TEXT NOT NULL,
+ old_head INTEGER NOT NULL,old_head_ref TEXT NOT NULL,old_enabled INTEGER NOT NULL,new_ref TEXT,
+ lyric_hash TEXT NOT NULL,snapshot TEXT NOT NULL,target_id TEXT NOT NULL,target_song TEXT NOT NULL,
+ target_variant TEXT NOT NULL,target_revision INTEGER NOT NULL,keep INTEGER NOT NULL,head INTEGER NOT NULL,
+ source_revision INTEGER NOT NULL,PRIMARY KEY(plan_id,source_id)
+);
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_applied (plan_id TEXT PRIMARY KEY,applied_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_recordings (
+ generation_id TEXT PRIMARY KEY,old_song TEXT,old_variant TEXT,new_song TEXT NOT NULL,new_variant TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_history (
+ plan_id TEXT NOT NULL,source_id TEXT NOT NULL,source_revision INTEGER NOT NULL,old_ref TEXT NOT NULL,
+ new_ref TEXT NOT NULL,lyric_hash TEXT NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(plan_id,source_id,source_revision)
+);
+CREATE TABLE IF NOT EXISTS gbr_lyric_migration_history_map (
+ plan_id TEXT NOT NULL,source_id TEXT NOT NULL,source_revision INTEGER NOT NULL,target_id TEXT NOT NULL,
+ target_song TEXT NOT NULL,target_revision INTEGER NOT NULL,PRIMARY KEY(plan_id,source_id,source_revision)
+);

@@ -114,6 +114,11 @@ async def compare(studio,table,rows,apply,probe=False):
             state='same' if checksum==fingerprint({k:current[k] for k in values},skip,refs) else 'conflict'
             results.append({'key':identity,'status':state})
             continue
+        if table in ('catalogue_songs','catalogue_variants'):
+            from .lyric_migration import retired_projection
+            if await retired_projection(studio,table,dict(zip(keys,identity))):
+                results.append({'key':identity,'status':'conflict','reason':'Retired by approved lyric migration'})
+                continue
         if not apply:
             results.append({'key':identity,'status':'missing'})
             continue
