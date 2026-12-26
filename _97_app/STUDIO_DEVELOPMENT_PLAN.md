@@ -14,7 +14,7 @@ Updated 26 December 2026 after the reliability follow-up, exports and bounded Re
 - [x] Research and Library exports: CSV or typed Parquet, active filters, full matching dataset; chart summaries, caption-component membership, release events and selected Playground comparison data. See POWER_BI.md for direct read-only D1 SQL via Power Query.
 - [x] Releases: bounded catalogue search, relative dates, chronological/title ordering, keyset pages and selected-recording-only background refresh; retain legacy local desktop API.
 - [ ] Extend bounded search and pagination to other large catalogue browsers; measure actual performance on the production catalogue.
-- [x] Recover expired preparation tasks without reassigning superseded revisions; recover hosted generation attempts with expired or missing leases. Local simulated-worker and stale-receipt tests.
+- [x] Recover expired or missing preparation leases without reassigning superseded revisions; recover hosted generation attempts with expired or missing leases. Local simulated-worker and stale-receipt tests.
 - [ ] Verify continuous scheduling, persistent jobs, worker failure/recovery and dispatch under live load.
 
 Caption source classification: only affirmative official provenance is Official; unknown, missing and legacy custom sources are always Custom. Preserve other fields' unknowns as unknown.
@@ -33,7 +33,7 @@ Caption source classification: only affirmative official provenance is Official;
 
 - [x] Cloud Studio: one Releases workspace for Preparation and Published, with Edit, Master, Details and Publish views integrated with the existing editor, playback/timeline and permissions. Preserve deep links and existing local desktop navigation.
 - [x] Publish view: reactive readiness checklist for source, release flag, saved timeline, matching master, preview point, website destination, song/variant linkage, artwork layer completeness and lyric approval. Existing server-side release validation remains authoritative.
-- [x] Display resolved release title, grouping, album and credits before publishing using the same resolver as the actual release. Whole-chain bypass/enable controls keep effect settings and order.
+- [x] Display resolved release title, grouping, album and credits before publishing using the same resolver as the actual release. Whole-chain bypass/enable controls keep effect settings and order. Edit the recording display title directly in the Publish view without renaming the composition.
 - [ ] Extend the unified workspace beyond its existing editing, mastering, metadata and publishing controls (advanced signal chain, credits/grouping and detailed readiness as needed).
 - [ ] Direct timeline trim/fade/crossfade, region-specific speed, automatic lyric and lighting retiming, overlapping lead/backing lanes, contextual shortcuts.
 - [ ] Adjustable/bypassable automatic mastering, loudness-matched original/master comparison.

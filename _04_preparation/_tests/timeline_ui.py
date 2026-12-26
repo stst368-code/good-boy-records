@@ -25,6 +25,28 @@ def point(page,at,lane='primary',offset=None):
     rect=page.locator('#songTimeline').bounding_box()
     return {'x':rect['x']+pos['x'],'y':rect['y']+pos['y']}
 
+def tap(page,locator,position=None):
+    """Touch events address the visual viewport, not the layout viewport."""
+    locator.wait_for(state='visible')
+    # Scroll the intended point (rather than the whole element, which may
+    # exceed a landscape phone's height) into the visible viewport.
+    for _ in range(4):
+        point=locator.evaluate("""(e,p)=>{
+            const r=e.getBoundingClientRect(),v=visualViewport;
+            const x=r.x+(p?.x??r.width/2),y=r.y+(p?.y??r.height/2);
+            const hit=document.elementFromPoint(x,y);
+            const pos={x:x-v.offsetLeft,y:y-v.offsetTop};
+            if((hit===e||e.contains(hit))&&!e.disabled&&pos.x>=0&&pos.y>=0&&pos.x<v.width&&pos.y<v.height)return pos;
+            window.scrollBy({top:pos.y-v.height/2,behavior:'instant'});
+            return null;
+        }""",position)
+        if point is not None:
+            page.touchscreen.tap(point['x'],point['y'])
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError('Touch point is obstructed')
+
+
 def project(page):
     return page.evaluate("""async()=>{
         const id=document.querySelector('#prepProject').value;
@@ -67,7 +89,9 @@ def pick_word(page,which=0,modifiers=(),project_data=None):
     y=g['backingTop' if word.get('backing') else 'leadTop']+16+lane*g['wordPitch']+min(9,g['wordHeight']*.35)
     p=relative_point(page,middle,offset=y)
     for key in modifiers:page.keyboard.down(key)
-    try:page.locator('#songTimeline').click(position=p)
+    try:
+        if not modifiers and page.evaluate('navigator.maxTouchPoints>0'):tap(page,page.locator('#songTimeline'),p)
+        else:page.locator('#songTimeline').click(position=p)
     finally:
         for key in modifiers:page.keyboard.up(key)
     return word

@@ -486,10 +486,10 @@ class CloudStudio:
         # revisions in the same transaction. A lost worker may otherwise
         # immediately hand an old timeline back to a different worker.
         await self.db.batch([
-            ("UPDATE gbr_cloud_worker_runs SET finished_at=?,status='interrupted' WHERE finished_at IS NULL AND attempt_id IN (SELECT lease_sha256 FROM gbr_cloud_dispatch WHERE lease_until<?)",(stamp,stamp)),
-            ("UPDATE processing_tasks SET status='waiting',started_at=NULL,telemetry_json=? WHERE status='running' AND id IN (SELECT task_id FROM gbr_cloud_dispatch WHERE lease_until<?)",
+            ("UPDATE gbr_cloud_worker_runs SET finished_at=?,status='interrupted' WHERE finished_at IS NULL AND attempt_id IN (SELECT lease_sha256 FROM gbr_cloud_dispatch WHERE coalesce(lease_until,0)<=?)",(stamp,stamp)),
+            ("UPDATE processing_tasks SET status='waiting',started_at=NULL,telemetry_json=? WHERE status='running' AND id IN (SELECT task_id FROM gbr_cloud_dispatch WHERE coalesce(lease_until,0)<=?)",
              (canonical({'phase':'waiting_worker','message':'Previous machine disconnected; waiting for a suitable machine'}),stamp)),
-            ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL,publishing=0 WHERE lease_until<?',(stamp,)),
+            ('UPDATE gbr_cloud_dispatch SET worker_id=NULL,lease_sha256=NULL,lease_until=NULL,publishing=0 WHERE (worker_id IS NOT NULL OR lease_sha256 IS NOT NULL OR publishing=1) AND coalesce(lease_until,0)<=?',(stamp,)),
             ("UPDATE processing_tasks SET status='cancelled',completed_at=?,error='A newer timeline version was saved; request a render of the current version' WHERE status='waiting' AND id IN (SELECT d.task_id FROM gbr_cloud_dispatch d JOIN processing_tasks t ON t.id=d.task_id JOIN gbr_cloud_projects p ON p.generation_id=t.generation_id WHERE d.revision_id IS NOT p.head_id)",(now(),))])
 
 

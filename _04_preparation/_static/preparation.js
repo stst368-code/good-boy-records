@@ -99,7 +99,10 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    <p id="prepReleaseAudio" class="prep-note"></p>
    <section id="prepListing" class="prep-release-listing" hidden>
     <div class="prep-card-heading"><h3>Release listing</h3><button type="button" id="prepListingRefresh" class="secondary">Refresh listing</button></div>
-    <dl id="prepListingFields"></dl><p id="prepListingStatus" class="prep-note" role="status"></p>
+    <form id="prepListingName" class="prep-actions" hidden>
+     <label>Recording display title<input id="prepListingNameInput" type="text" maxlength="200" placeholder="Use song title"></label>
+     <button type="submit" id="prepListingNameSave" class="secondary" disabled>Save title</button>
+    </form><dl id="prepListingFields"></dl><p id="prepListingStatus" class="prep-note" role="status"></p>
    </section>
    <button id="prepFlagForPublishing" class="secondary" type="button" hidden>Flag for publishing</button>
    <button id="prepPublishPoi" type="button" class="secondary" hidden>Save website POI only</button>
@@ -569,20 +572,41 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   }
   yamlFor=key;if(unified)void loadListing();
  }
- let listingRequest=0;
+ let listingRequest=0,listingName=null;
  async function loadListing(){
   if(!unified||!selected)return;
   const ticket=++listingRequest,id=selected,status=q('prepListingStatus'),fields=q('prepListingFields');
-  q('prepListing').hidden=false;fields.replaceChildren();status.textContent='Loading release listing…';
+  q('prepListing').hidden=false;fields.replaceChildren();status.textContent='Loading release listing…';listingName=null;q('prepListingName').hidden=true;q('prepListingNameSave').disabled=true;
   try{
    const data=await api('/preparation/projects/'+encodeURIComponent(id)+'/release-metadata');
    if(ticket!==listingRequest||id!==selected)return;
    const values=[['Display title',data.title],['Song group',data.group_title],['Song / variant',[data.song_id,data.variant_id].filter(Boolean).join(' / ')],['Variant name',data.variant_name],['Album',data.album?.name],['Album position',data.album?.position],['Label',data.credits?.label],['Artists',Array.isArray(data.credits?.artists)?data.credits.artists.join(', '):data.credits?.artists]];
    for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'Not set';if(value==='')dd.textContent='Not set';fields.append(dt,dd);}
    status.textContent='Current catalogue and Writing metadata. Edit grouping in Details and credits or album information in Writing.';
+   if(!scoped||can('prepare')||can('edit_published')){
+    try{
+     const name=await api('/releases/projects/'+encodeURIComponent(id)+'/display-name');
+     if(ticket!==listingRequest||id!==selected)return;
+     listingName=name;q('prepListingNameInput').value=name.display_name||'';
+     q('prepListingNameInput').placeholder=data.group_title||data.title||'Use song title';
+     q('prepListingName').hidden=false;
+    }catch{} // An older offline download may not have recording-name metadata.
+   }
   }catch(error){if(ticket===listingRequest&&id===selected)status.textContent='Listing unavailable: '+error.message;}
  }
  q('prepListingRefresh').onclick=()=>void loadListing();
+ q('prepListingNameInput').oninput=()=>{q('prepListingNameSave').disabled=!listingName||q('prepListingNameInput').value.trim()===(listingName.display_name||'');};
+ q('prepListingName').onsubmit=async event=>{
+  event.preventDefault();
+  if(!listingName||!selected||q('prepListingNameSave').disabled)return;
+  const id=selected,ticket=listingRequest,button=q('prepListingNameSave'),value=q('prepListingNameInput').value.trim();
+  button.disabled=true;
+  try{
+   await api('/releases/projects/'+encodeURIComponent(id)+'/display-name',{parent_id:listingName.id,display_name:value});
+   if(ticket!==listingRequest||id!==selected)return;
+   await loadListing();toast(libraryMode?'Title saved. Update the website release to publish the change.':'Recording title saved. Song grouping retained.');
+  }catch(error){if(ticket===listingRequest&&id===selected){button.disabled=false;toast(error.message);}}
+ };
  function paintGallery(){
   const genre=q('prepPublishedGenre'),previous=genre.value;
   const genres=[...new Set(projects.map(p=>p.preview_genre?.parent_genre||p.cluster).filter(Boolean))].sort();

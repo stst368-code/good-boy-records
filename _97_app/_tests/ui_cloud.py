@@ -46,12 +46,18 @@ def scrub_waveform(page,mobile):
             # Resolve the rectangle after each gesture; a mobile browser
             # can shift the viewport while the player controls change.
             canvas.evaluate("c=>c.scrollIntoView({block:'center',behavior:'instant'})")
+            # Touch coordinates use Chromium's composited viewport, which
+            # can lag the DOM after scrolling/rotation. Wait for two paints
+            # and the element to stop moving before issuing physical input.
+            canvas.evaluate("c=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+            page.wait_for_timeout(120)
             # Responsive layout can still resize after scrolling or rotating.
             rect=page.wait_for_function("""({first,start,span,musicY,height})=>{
                 const c=document.getElementById('songTimeline'),r=c.getBoundingClientRect();
                 const x=r.x+90+(r.width-100)*(first-start)/span,y=r.y+musicY*r.height/height;
-                return document.elementFromPoint(x,y)===c?{x:r.x,y:r.y,width:r.width,height:r.height}:null;
+                return document.elementFromPoint(x,y)===c?{x:r.x-(visualViewport?.offsetLeft||0),y:r.y-(visualViewport?.offsetTop||0),width:r.width,height:r.height}:null;
             }""",arg={'first':first,'start':start,'span':span,'musicY':music_y,'height':height}).json_value()
+
             send('touchStart',first)
             page.wait_for_function("()=>document.getElementById('songTimeline').dataset.scrubbing==='true'")
             for step in range(1,9):
@@ -171,6 +177,16 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('#prepReadiness')).to_contain_text('Render and select a master')
                 expect(page.locator('#prepReadiness')).to_contain_text('Timeline saved')
                 expect(page.locator('#prepListingFields')).to_contain_text('Example')
+                name=page.locator('#prepListingNameInput')
+                name.fill('Release test title')
+                if mobile:ui.tap(page,page.locator('#prepListingNameSave'))
+                else:page.locator('#prepListingNameSave').click()
+                expect(page.locator('#prepListingFields')).to_contain_text('Release test title')
+                expect(name).to_have_value('Release test title')
+                name.fill('')
+                expect(page.locator('#prepListingNameSave')).to_be_enabled()
+                name.press('Enter')
+                expect(page.locator('#prepListingFields')).not_to_contain_text('Release test title')
                 page.locator('.workbench-primary [data-mode=edit]').click()
                 # Preparation opens its recording browser by default. Close
                 # it before interacting with the timeline underneath it.
@@ -196,11 +212,6 @@ AudioContext.prototype.createBufferSource=function(...args){
                         args.screenshots.mkdir(parents=True,exist_ok=True)
                         page.locator('#songTimeline').scroll_into_view_if_needed()
                         page.screenshot(path=str(args.screenshots/f'mobile-lyrics-{args.width}x{args.height}.png'))
-                    context_page_size={'width':args.width,'height':args.height}
-                    page.set_viewport_size({'width':1400,'height':900})
-                    assert page.locator('.song-playback').count()==2
-                    page.set_viewport_size(context_page_size)
-                    assert page.locator('.song-playback').count()==2
                 page.locator('#songFit').click()
                 scrub_waveform(page,mobile)
                 # Double-clicking or double-tapping selects the word without changing timing.
@@ -208,7 +219,7 @@ AudioContext.prototype.createBufferSource=function(...args){
                 before_word=ui.project(page)['words'][0]
                 position=ui.relative_point(page,(first['start']+first['end'])/2)
                 if mobile:
-                    for _ in range(2):page.locator('#songTimeline').tap(position=position)
+                    for _ in range(2):ui.tap(page,page.locator('#songTimeline'),position)
                 else:page.locator('#songTimeline').dblclick(position=position)
                 assert page.locator('#songInlineWords').count()==0
                 assert ui.project(page)['words'][0]==before_word
@@ -457,6 +468,13 @@ AudioContext.prototype.createBufferSource=function(...args){
                     {'progress':{'phase':'comfy_generating'}},headers={'X-GBR-Lease':job['lease']})
                 expect(hosted).to_contain_text('Generating in ComfyUI',timeout=14000)
                 expect(hosted).to_contain_text('A40')
+                if mobile:
+                    navigate(page,'#preparationTab')
+                    context_page_size={'width':args.width,'height':args.height}
+                    page.set_viewport_size({'width':1400,'height':900})
+                    assert page.locator('.song-playback').count()==2
+                    page.set_viewport_size(context_page_size)
+                    assert page.locator('.song-playback').count()==2
                 assert not errors,errors
                 assert not failed,failed
                 browser.close()

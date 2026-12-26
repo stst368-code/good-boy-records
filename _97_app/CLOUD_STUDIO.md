@@ -87,6 +87,36 @@ service worker. Downloaded recordings and queued timeline edits are retained.
 Keep the local desktop app up to date with the same pull; restart its process
 to load Python changes. No GitHub-to-Cloudflare deployment token is configured.
 
+## Production verification after an update
+
+Once the update succeeds, use the existing paired workstation and verify the
+following before importing or rewriting any historical data:
+
+1. Settings → Performance: inspect D1 request counts, statements, rows
+   read/written and latency while opening Library, Releases and Research.
+2. Research: check the historical cache state and recording coverage. Resume
+   only if paused; do not publish a partial public research snapshot.
+3. Writing: run the official caption provenance audit against the live
+   catalogue. Unknown or missing sources must be Custom, not Official.
+4. Workers and Scheduler: confirm Dorne and intended RunPods report online,
+   compatible capabilities and current jobs. Watch an intended generation
+   finish and verify its recording appears in Review. Do not start a new GPU
+   pod or deliberately interrupt a real render just to test recovery.
+5. For a downloaded recording, open Releases offline, search for the generation
+   ID, reopen it, then reconnect. Check that edits and current master survive.
+
+If historical identity/review/publishing records are still missing, generate
+a read-only comparison on the workstation before deciding to import:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-reconcile --decisions-only --report reconcile-preview.json
+```
+
+The default reconciliation command reads local SQLite and the existing D1
+ledger; it does not apply changes to D1 or upload media. Review the report
+before using any apply or archive operation. The report can contain private
+recording identifiers and should not be committed.
+
 ## Laptop and mobile editing
 
 Sign in as **Simon** using the existing Studio password. To set up **Alex**, use

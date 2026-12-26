@@ -263,14 +263,39 @@ def test_diffusion_requires_reported_gpu_even_with_low_power_permission():
     assert assess({**worker,'gpu':{'name':'A40','vram_bytes':48*2**30}},required)['eligible']
 
 
-def test_claim_is_exclusive_and_expired_worker_cannot_complete(cloud):
+@pytest.mark.parametrize("expired_lease",[0,None])
+def test_claim_is_exclusive_and_expired_worker_cannot_complete(cloud,expired_lease):
     core,_=cloud;value=save(core);first,_=device(core);second,_=device(core,'Desktop')
     queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
     task=run(core.claim(first))['task'];assert run(core.claim(second))['task'] is None
-    run(core.db.batch([('UPDATE gbr_cloud_dispatch SET lease_until=0 WHERE task_id=?',(task['id'],))]))
+    run(core.db.batch([('UPDATE gbr_cloud_dispatch SET lease_until=? WHERE task_id=?',(expired_lease,task['id']))]))
     retry=run(core.claim(second))['task'];assert retry['id']==task['id'] and retry['lease']!=task['lease']
     with pytest.raises(Conflict):run(core.complete(task['id'],first,task['lease'],{'assets':[]}))
     assert run(core.task(queued['id']))['status']=='running'
+
+
+def test_simultaneous_claims_from_same_device_are_atomic(cloud):
+    from concurrent.futures import ThreadPoolExecutor
+    core,_=cloud;value=save(core);identifier,_=device(core)
+    queued=run(core.enqueue('generation','mix_master',{'song_project_id':value['revision_id']}))
+    original_batch=core.db.batch
+    claim_barrier=threading.Barrier(2,timeout=10)
+
+    async def competing_batch(statements):
+        # Force both dispatch requests to reach the guarded write with the
+        # same waiting snapshot, rather than just scheduling them sequentially.
+        if any(sql.startswith('INSERT INTO gbr_cloud_worker_runs') for sql,_ in statements):
+            claim_barrier.wait()
+        return await original_batch(statements)
+
+    core.db.batch=competing_batch
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:run(core.claim(identifier)),range(2)))
+    finally:core.db.batch=original_batch
+    tasks=[result['task'] for result in results if result['task']]
+    assert len(tasks)==1 and tasks[0]['id']==queued['id']
+    assert len(run(core.db.all('SELECT * FROM gbr_cloud_worker_runs WHERE task_id=?',(queued['id'],))))==1
 
 
 def test_expired_render_of_superseded_timeline_is_never_reassigned(cloud):
@@ -656,7 +681,13 @@ def test_real_cpu_render_shared_lyrics_reuse_and_explicit_publish(cloud,tmp_path
             layers[role]=client.request('/api/preparation/projects/generation/artwork/import',{'layer':role,'content':base64.b64encode(layer.getvalue()).decode()})['id']
         saved=run(core.save_project('generation',{'parent_revision_id':saved['revision_id'],'source_sha256':value['source_sha256'],
             'input_artifact_id':None,'project':{**changed,'artwork_layers':layers,'poi':.12}}))
+        name_path='/api/releases/projects/generation/display-name'
+        name=web.get(name_path).json()
+        renamed=web.post(name_path,headers=origin,json={'parent_id':name['id'],'display_name':'Example release edit'})
+        assert renamed.is_success,renamed.text
+        assert web.post(name_path,headers=origin,json={'parent_id':name['id'],'display_name':'Stale title'}).status_code==409
         listing=web.get('/api/preparation/projects/generation/release-metadata').json()
+        assert listing['title']=='Example release edit' and listing['group_title']=='Example'
         assert listing['song_id']==98 and not public.files
         release=client.request('/api/releases/projects/generation/finish',{'master_id':saved['reused_master_id'],'include_flac':True,'timed_lyrics':True,'visibility':'public'})
         assert not public.files
