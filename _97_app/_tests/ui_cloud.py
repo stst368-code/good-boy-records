@@ -440,7 +440,15 @@ AudioContext.prototype.createBufferSource=function(...args){
                 expect(page.locator('.library-take')).to_have_count(1)
                 library_row=page.locator('.library-take').bounding_box()
                 library_grid=page.locator('.library-grid').bounding_box()
-                assert library_row['width']>=library_grid['width']-2, (library_row,library_grid)
+                # The matrix grid has intentional padding. Compare the card
+                # edges with the content box, not the outer bounding box.
+                insets=page.locator('.library-grid').evaluate('''(el) => {
+                    const style=getComputedStyle(el), px=(key)=>parseFloat(style[key])||0;
+                    return {left:px('paddingLeft')+px('borderLeftWidth'),
+                            right:px('paddingRight')+px('borderRightWidth')};
+                }''')
+                assert abs(library_row['x']-library_grid['x']-insets['left'])<=2, (library_row,library_grid,insets)
+                assert abs(library_row['x']+library_row['width']-(library_grid['x']+library_grid['width']-insets['right']))<=2, (library_row,library_grid,insets)
                 assert page.locator('.library-state').evaluate('(el) => el.scrollWidth <= el.clientWidth+2')
                 expect(page.locator('.library-label-recommendation')).to_contain_text('Flagged for label by')
                 page.get_by_role('button',name='Generation details',exact=True).click()
