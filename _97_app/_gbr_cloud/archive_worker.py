@@ -94,6 +94,7 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                             compress=status['eligible'] and not status['archived']
                         else:
                             status={}
+                        if existing.get('stale_archive'):compress=False
                         if (existing['archived'] or existing['cloud_ready']) and not compress:
                             result['already_in_cloud']+=1
                             wave_url='/api/local-media/migrate/'+gid+'/waveform'
@@ -101,14 +102,12 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                                 from _gbr_preparation.waveform import source_waveform
                                 if client.request(wave_url,source_waveform(file,checksum)).get('updated'):result['waveforms_backfilled']+=1
                             continue
-                        if status.get('reference_unprotected',status.get('rejected_unprotected')) and not compress:
-                            # Wait for a verified rejection date rather than
-                            # uploading a lossless original during the grace period.
-                            result['deferred_rejects']+=1
-                            continue
                         from _gbr_preparation.waveform import source_waveform
                         manifest=source_bundle(db,row,source,source_waveform(file,checksum))
-                        if compress and manifest.get('yaml',{}).get('yaml'):
+                        # Missing provenance or a recent review is never a reason to leave
+                        # the only playable copy on an offline desktop.
+                        compress=bool(compress and manifest.get('yaml',{}).get('yaml'))
+                        if compress:
                             from .opus_worker import encode_opus
                             encoded=temporary/'reference.opus'
                             actual=encode_opus(file,encoded,row['duration'])
@@ -116,16 +115,14 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
                             saved=client.request(url,{'object_sha256':uploaded['sha256'],'encoding':'opus','manifest':manifest,'original_sha256':checksum,'duration':actual})
                             if not saved['archived'] or saved['original_sha256']!=checksum:raise ValueError('Cloud did not confirm Opus archive')
                             result['archived']+=1
-                        elif compress:
-                            result['deferred_rejects']+=1
-                            result['errors'].append({'generation_id':gid,'error':'Fully reviewed reference but original generation YAML is missing; original not uploaded'})
-                            continue
                         else:
                             uploaded=client.upload(file)
                             if uploaded['sha256']!=checksum:raise ValueError('Local original changed')
                             saved=client.request('/api/local-media/migrate/'+gid,manifest)
                             if not saved['ready']:raise ValueError('Cloud did not confirm original')
                             result['originals_uploaded']+=1
+                        verified=client.request('/api/local-media/archive/'+gid)
+                        if not (verified['cloud_ready'] or verified['archived']):raise ValueError('R2 verification failed after migration')
                         result['archive_bytes']+=uploaded['size']
                         print('Migrated '+gid+(' (Opus)' if compress and manifest.get('yaml',{}).get('yaml') else ' (original)'),flush=True)
                         continue
@@ -183,3 +180,22 @@ def archive_recordings(database,*,older_days=30,samples=12,limit=None,client=Non
     ratio=result['sample_archive_bytes']/result['sample_original_bytes'] if result['sample_original_bytes'] else 1
     result['estimated_archive_bytes']=round(result['unique_original_bytes']*ratio) if opus else round(result['unique_original_bytes']-result['unique_compressible_bytes']*(1-ratio))
     return result
+
+def audit_cloud(client,limit=None):
+    """Read-only proof of R2 byte availability, independent of Dorne."""
+    import sys
+    from urllib.parse import urlencode
+    rows=[];after=''
+    while True:
+        size=min(20,limit-len(rows)) if limit else 20
+        if size<=0:break
+        page=client.request('/api/local-media/archive/audit/cloud?'+urlencode({'after':after,'limit':size}))
+        rows.extend(page['rows'])
+        if len(rows)%200==0:print(f'Audited {len(rows)} recordings',file=sys.stderr,flush=True)
+        after=page['next_after']
+        if not after:break
+    missing=[row for row in rows if not row['cloud_available']]
+    return {'checked':len(rows),'cloud_available':len(rows)-len(missing),
+            'local_only':sum(bool(row['local_registered']) for row in missing),
+            'without_registered_local_copy':sum(not row['local_registered'] for row in missing),
+            'stale_references':sum(bool(row['stale_sources']) for row in rows),'unavailable':missing}

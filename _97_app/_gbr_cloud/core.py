@@ -728,8 +728,17 @@ class CloudStudio:
 
     async def register_object(self,digest,key,size,mime):
         if await self.one('SELECT 1 FROM gbr_archive_retired WHERE key=?',(key,)):raise Conflict('Retired object key; retry upload')
-        await self.db.batch([('INSERT OR IGNORE INTO gbr_cloud_objects VALUES(?,?,?,?,?)',(digest,key,size,mime,now()))])
-        return {'sha256':digest,'key':key,'size':size}
+        existing=await self.one('SELECT key,size_bytes FROM gbr_cloud_objects WHERE sha256=?',(digest,))
+        if existing and existing['size_bytes']!=size:raise Conflict('Immutable object size differs')
+        if existing and await self.bucket.object_size(existing['key'])!=size:
+            # Only a checksum-verified replacement can repair a stale storage pointer.
+            if await self.bucket.object_size(key)!=size:raise Conflict('Uploaded object is unavailable')
+            await self.db.batch([('UPDATE gbr_cloud_objects SET key=?,verified_at=? WHERE sha256=? AND key=? AND size_bytes=?',(key,now(),digest,existing['key'],size))])
+        else:
+            await self.db.batch([('INSERT OR IGNORE INTO gbr_cloud_objects VALUES(?,?,?,?,?)',(digest,key,size,mime,now()))])
+        saved=await self.one('SELECT key,size_bytes FROM gbr_cloud_objects WHERE sha256=?',(digest,))
+        if not saved or await self.bucket.object_size(saved['key'])!=size:raise Conflict('Uploaded object is unavailable')
+        return {'sha256':digest,'key':saved['key'],'size':size}
 
     async def ingest(self,body,*,bookmark=False,select=True,gate=None,finish=()):
         gid=body['recording']['generation_id']

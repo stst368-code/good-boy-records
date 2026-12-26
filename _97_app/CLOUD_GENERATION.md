@@ -39,8 +39,21 @@ py -3 _97_app/run_gbr.py cloud-archive --cloud-migrate --upload
 
 The migration asks D1 about each FLAC, uses verified historical rejection
 timestamps, skips existing cloud audio (backfilling waveforms as needed), and
-defers unprotected rejects still within the grace period or missing generation
-YAML. Protected takes retain original audio. Local media is never deleted.
+uploads the original if a reference is still within the grace period or lacks
+verified generation YAML. Protected takes retain original audio. Local media is never deleted.
+Run the read-only cloud audit before and after the migration:
+
+```powershell
+py -3 _97_app/run_gbr.py cloud-archive --audit-cloud > r2-audit.json
+```
+
+The audit checks actual R2 object size/existence for every D1 recording, including
+metadata-only entries and exact-source aliases. Zero unavailable entries is the
+cloud playback storage target; stale references must also be reconciled. It does
+not download or rehash every existing object. Close the legacy desktop for the
+final playback smoke test. Run only the paired hosted generation agent on Dorne
+for new generations; its local files are temporary compute outputs and the cloud
+queue acknowledges success only after the R2 object is verified.
 Ordinary lyric alignment only uploads the timing output; Demucs-only separation
 keeps both stems for editing. The scheduled cleanup retires old unused automatic
 alignment stems only after confirming a timing result and no active edit,

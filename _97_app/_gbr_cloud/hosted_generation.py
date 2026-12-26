@@ -483,7 +483,7 @@ async def complete(studio,gid,device,token,value):
     if source.get('sample_rate')!=44100 or source.get('channels')!=2:
         raise ValueError('Generation output must be canonical stereo FLAC')
     obj=await studio.one('SELECT key,size_bytes FROM gbr_cloud_objects WHERE sha256=?',(digest,))
-    if not obj or obj['size_bytes']!=size:raise ValueError('The generated audio has not verified in R2')
+    if not obj or obj['size_bytes']!=size or await studio.bucket.object_size(obj['key'])!=size:raise ValueError('The generated audio has not verified in R2')
     frozen=await get_json(studio.bucket,json.loads(row['payload_key']))
     expected=json.loads(row['effective_json']);stamp=now()
     generation=sha(('cloud-generation:'+gid).encode());song=sha(str(row['song_id']).encode())

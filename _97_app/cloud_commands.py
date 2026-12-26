@@ -318,14 +318,19 @@ def main(command,arguments):
         parser.add_argument('--samples',type=int,default=12,help='How many uncompressed recordings to benchmark in a dry run')
         parser.add_argument('--limit',type=int,help='Limit the number of eligible takes in this run')
         parser.add_argument('--opus',action='store_true',help='Encode eligible rejected FLACs to 160 kbps Opus before uploading; requires --rejected-only')
-        parser.add_argument('--cloud-migrate',action='store_true',help='Upload all Dorne-only takes, compress verified old rejects and preserve other originals')
+        parser.add_argument('--cloud-migrate',action='store_true',help='Upload all Dorne-only takes, compress verified old references and preserve other originals')
+        parser.add_argument('--audit-cloud',action='store_true',help='Read-only live R2 availability audit across all D1 recordings')
         parser.add_argument('--upload',action='store_true',help='Copy eligible recordings to the paired Studio archive; never delete local files')
         args=parser.parse_args(arguments)
         if not 0<=args.older_than_days<=36500 or not 0<=args.samples<=100 or (args.limit is not None and args.limit<=0):
             parser.error('Choose a valid archive age, sample count and limit')
         sys.path.insert(0,str(ROOT/'_03_review/_generation_review'))
-        from _gbr_cloud.archive_worker import archive_recordings
+        from _gbr_cloud.archive_worker import archive_recordings,audit_cloud
         from _gbr_cloud.client import Client
+        if args.audit_cloud:
+            if args.upload or args.cloud_migrate:parser.error('Audit is read-only; run migration separately')
+            result=audit_cloud(Client.load(DEVICE),limit=args.limit)
+            print(json.dumps(result,indent=2));return int(bool(result['unavailable']))
         result=archive_recordings(args.database,older_days=args.older_than_days,samples=args.samples,
                                   limit=args.limit,client=Client.load(DEVICE) if args.upload else None,rejected_only=args.rejected_only,opus=args.opus,migrate=args.cloud_migrate)
         print(json.dumps(result,indent=2))

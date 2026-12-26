@@ -332,11 +332,15 @@ def router(studio,body):
         head=await s.one("""SELECT c.* FROM gbr_cloud_projects c JOIN gbr_recording_sources r USING(generation_id)
             WHERE c.generation_id=? AND r.device_id=? AND r.sha256=c.source_sha256""",(gid,host))
         if not head:raise HTTPException(404,'Register the original first')
-        if head['source_asset'] and head['manifest_key']:return {'ready':True}
+        if head['source_asset'] and head['manifest_key']:
+            obj=await s.one('SELECT o.key,o.size_bytes FROM gbr_cloud_assets a JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE a.id=? AND a.sha256=?',(head['source_asset'],head['source_sha256']))
+            if not obj or await s.bucket.object_size(obj['key'])!=obj['size_bytes']:raise Conflict('Original object is still unavailable in R2')
+            return {'ready':True}
         if head['manifest_key'] or head['head_id']:raise Conflict('Cloud project already has a manifest; original not replaced')
         from .recording_archive import entry
         from .archive_optimization import opus_entry
-        if await entry(s,gid) or await opus_entry(s,gid):return {'ready':True}
+        for archive in (await entry(s,gid),await opus_entry(s,gid)):
+            if archive and await s.bucket.object_size(archive['key'])==archive['size_bytes']:return {'ready':True}
         summary=json.loads(head['source_json'])
         if value.get('source')!={k:v for k,v in summary.items() if k!='recording'} or value.get('recording',{}).get('generation_id')!=gid:
             raise Conflict('Original differs from registered recording')

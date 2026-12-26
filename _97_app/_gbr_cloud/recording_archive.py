@@ -53,8 +53,9 @@ async def original_chunks(bucket,row):
 async def archived_audio(studio,gid,request):
     from .archive_optimization import opus_entry
     compressed=await opus_entry(studio,gid)
+    if compressed and await studio.bucket.object_size(compressed['key'])!=compressed['size_bytes']:compressed=None
     row=compressed or await entry(studio,gid)
-    if not row:return None
+    if not row or await studio.bucket.object_size(row['key'])!=row['size_bytes']:return None
     size=row['size_bytes'] if compressed else row['original_size'];header=request.headers.get('range')
     try:start,end=range_bounds(header,size)
     except ValueError:return Response(status_code=416,headers={'Content-Range':f'bytes */{size}'})
@@ -105,6 +106,36 @@ async def protected(studio,gid):
 def router(studio,body):
     routes=APIRouter(prefix='/api/local-media/archive')
 
+    @routes.get('/audit/cloud')
+    async def cloud_audit(request:Request,after:str='',limit:int=20):
+        paired(request);s=studio(request)
+        if not 1<=limit<=20:raise ValueError('Audit page size must be 1–20')
+        rows=await s.db.all('''SELECT g.id generation_id,g.audio_id,c.source_sha256,
+            EXISTS(SELECT 1 FROM gbr_recording_sources r WHERE r.generation_id=g.id) local_registered
+            FROM generations g LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id
+            WHERE g.id>? ORDER BY g.id LIMIT ?''',(after,limit))
+        checked={}
+        for row in rows:
+            gid=row['generation_id'];digest=row['source_sha256']
+            candidates=await s.db.all('''SELECT 'original' kind,o.key,o.size_bytes FROM gbr_cloud_projects c
+                JOIN gbr_cloud_assets a ON a.id=c.source_asset JOIN gbr_cloud_objects o ON o.sha256=a.sha256
+                WHERE c.generation_id=? AND a.sha256=c.source_sha256
+                UNION ALL SELECT 'opus',o.key,o.size_bytes FROM gbr_recording_opus x
+                JOIN gbr_cloud_objects o ON o.sha256=x.object_sha256 WHERE x.generation_id=?
+                UNION ALL SELECT 'archive',o.key,o.size_bytes FROM gbr_recording_archives x
+                JOIN gbr_cloud_objects o ON o.sha256=x.object_sha256 WHERE x.generation_id=?
+                UNION ALL SELECT 'exact_copy',o.key,o.size_bytes FROM gbr_cloud_projects c
+                JOIN gbr_cloud_assets a ON a.id=c.source_asset JOIN gbr_cloud_objects o ON o.sha256=a.sha256
+                WHERE c.source_sha256=? AND a.sha256=c.source_sha256 AND c.manifest_key<>'' AND c.generation_id<>?
+                ''',(gid,gid,gid,digest,gid))
+            valid=[];stale=[]
+            for candidate in candidates:
+                key=candidate['key']
+                if key not in checked:checked[key]=await s.bucket.object_size(key)
+                (valid if checked[key]==candidate['size_bytes'] else stale).append(candidate['kind'])
+            row.update(cloud_available=bool(valid),verified_sources=sorted(set(valid)),stale_sources=sorted(set(stale)))
+        return {'rows':rows,'next_after':rows[-1]['generation_id'] if len(rows)==limit else None}
+
     @routes.get('/{gid}')
     async def status(gid:str,request:Request):
         host=paired(request);s=studio(request)
@@ -112,9 +143,10 @@ def router(studio,body):
         if not source:raise HTTPException(404,'Register the original recording first')
         from .archive_optimization import opus_entry
         row=await opus_entry(s,gid) or await entry(s,gid)
-        ready=await s.one("""SELECT 1 FROM gbr_cloud_projects c JOIN gbr_cloud_assets a ON a.id=c.source_asset
+        ready=await s.one("""SELECT o.key,o.size_bytes FROM gbr_cloud_projects c JOIN gbr_cloud_assets a ON a.id=c.source_asset
             JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE c.generation_id=? AND c.manifest_key<>'' AND a.sha256=c.source_sha256""",(gid,))
-        return {'cloud_ready':bool(ready),'archived':bool(row),'protected':bool(await protected(s,gid)),
+        valid=bool(row and await s.bucket.object_size(row['key'])==row['size_bytes'])
+        return {'cloud_ready':bool(ready and await s.bucket.object_size(ready['key'])==ready['size_bytes']),'archived':valid,'stale_archive':bool(row and not valid),'protected':bool(await protected(s,gid)),
                 'original_sha256':row['original_sha256'] if row else source['sha256'],
                 'stored_bytes':row['size_bytes'] if row else None}
 

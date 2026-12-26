@@ -43,7 +43,7 @@ def curator(request):
 async def review_source_copies(studio, gid, limit):
     # Review has already authorized this recording. A matching file digest
     # allows reusing its bytes and waveform without reusing its catalogue data.
-    return await studio.db.all(f'''SELECT copy.generation_id,copy.source_asset
+    return await studio.db.all(f'''SELECT copy.generation_id,copy.source_asset,object.key,object.size_bytes
         FROM gbr_cloud_projects c CROSS JOIN {R2_SOURCE_COPY}
         AND c.generation_id=? ORDER BY copy.generation_id LIMIT ?''', (gid,limit))
 
@@ -334,16 +334,18 @@ def router(studio,body,media):
         s=studio(request);profile=member(request)
         if not may_listen(profile):raise HTTPException(403,'This account cannot listen to takes')
         await shared_take(s,profile,gid,allow_unindexed=True)
-        head=await s.one('SELECT source_asset FROM gbr_cloud_projects WHERE generation_id=?',(gid,))
-        if head and head['source_asset']:
+        head=await s.one('''SELECT c.source_asset,o.key,o.size_bytes FROM gbr_cloud_projects c
+            JOIN gbr_cloud_assets a ON a.id=c.source_asset AND a.sha256=c.source_sha256
+            JOIN gbr_cloud_objects o ON o.sha256=a.sha256 WHERE c.generation_id=?''',(gid,))
+        if head and await s.bucket.object_size(head['key'])==head['size_bytes']:
             return await media(request,head['source_asset'])
         from .recording_archive import archived_audio
         response=await archived_audio(s,gid,request)
         if response is not None:
             return response
-        copies=await review_source_copies(s,gid,1)
-        if copies:
-            return await media(request,copies[0]['source_asset'])
+        for copy in await review_source_copies(s,gid,20):
+            if await s.bucket.object_size(copy['key'])==copy['size_bytes']:
+                return await media(request,copy['source_asset'])
         return await local_audio(s,gid,request)
 
     @routes.get('/takes/{gid}/waveform')

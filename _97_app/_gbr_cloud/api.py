@@ -313,7 +313,9 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
 
     @app.get('/api/cloud/objects/{digest}')
     async def object_info(digest:str,request:Request):
-        return await studio(request).one('SELECT sha256,size_bytes size,mime FROM gbr_cloud_objects WHERE sha256=?',(digest,)) or {}
+        s=studio(request);row=await s.one('SELECT sha256,key,size_bytes size,mime FROM gbr_cloud_objects WHERE sha256=?',(digest,))
+        if not row or await s.bucket.object_size(row['key'])!=row['size']:return {}
+        row.pop('key');return row
 
     @app.put('/api/cloud/objects/{digest}')
     async def upload(digest:str,request:Request):
@@ -325,7 +327,8 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         existing=await s.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(digest,))
         if existing:
             if existing['size_bytes']!=size:raise Conflict('Immutable object size differs')
-            return {'sha256':digest,'size':size,'reused':True}
+            if await s.bucket.object_size(existing['key'])==size:
+                return {'sha256':digest,'size':size,'reused':True}
         key='gbr/studio/objects/'+digest[:2]+'/'+digest
         if await s.one('SELECT 1 FROM gbr_archive_retired WHERE key=?',(key,)):key='gbr/studio/objects/'+digest[:2]+'/'+digest+'-'+uuid.uuid4().hex
         mime=request.headers.get('content-type','application/octet-stream')

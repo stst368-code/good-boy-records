@@ -152,3 +152,30 @@ def test_preview_does_not_hide_failed_recording(cloud,monkeypatch):
         assert item['generation_id']=='generation' and item['preview_failed'] and not item['actions']
         listing=host.post('/api/cloud/identity-repair/preview',json={'limit':1,'ids_only':True})
         assert listing.json()['rows']==[{'generation_id':'generation'}]
+
+
+def test_cloud_availability_audit_and_missing_object_reupload(cloud):
+    core,_=cloud
+    owner,host,other=make_clients(core)
+    with owner,host,other:
+        take=laptop_take('audit-local')
+        register(host,take)
+        def audit():
+            response=host.get('/api/local-media/archive/audit/cloud')
+            assert response.status_code==200,response.text
+            return next(r for r in response.json()['rows'] if r['generation_id']=='audit-local')
+        assert not audit()['cloud_available']
+        digest=take['sha256']
+        assert host.put('/api/cloud/objects/'+digest,content=RAW).status_code==200
+        source={k:take[k] for k in ('sha256','size','duration','sample_rate','channels')}
+        bundle=initial_bundle({'generation_id':'audit-local'},source,{'title':'Paired only'},'title: Paired only\n')
+        response=host.post('/api/local-media/migrate/audit-local',json=bundle)
+        assert response.status_code==200,response.text
+        assert audit()['cloud_available']
+        row=run(core.one('SELECT key FROM gbr_cloud_objects WHERE sha256=?',(digest,)))
+        run(core.bucket.delete(row['key']))
+        assert not audit()['cloud_available']
+        assert host.get('/api/cloud/objects/'+digest).json()=={}
+        assert not host.get('/api/local-media/archive/audit-local').json()['cloud_ready']
+        assert host.put('/api/cloud/objects/'+digest,content=RAW).status_code==200
+        assert audit()['cloud_available']

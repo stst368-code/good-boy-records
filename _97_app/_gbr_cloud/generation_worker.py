@@ -2,6 +2,7 @@
 import json
 import logging
 import random
+import shutil
 from pathlib import Path
 import sys
 import threading
@@ -52,7 +53,15 @@ def output_payload(job,attempt,result,directory,client):
         # Never lose a successful generation because optional CPU analysis
         # failed. The cloud background queue retries from the original FLAC.
         LOG.warning('Original audio analysis deferred: %s',error)
-    uploaded=client.upload(path)
+    # Retry the already generated audio, not the GPU generation, on transient
+    # transport failure. Failed attempts keep their local recovery files.
+    for retry in range(5):
+        try:
+            uploaded=client.upload(path)
+            break
+        except (CloudError,OSError) as error:
+            if retry==4 or isinstance(error,CloudError) and error.status not in (408,429,500,502,503,504):raise
+            time.sleep(min(30,2**(retry+1)))
     if uploaded['sha256']!=marker['files']['take.flac']:
         raise ValueError('Uploaded take differs from the verified Comfy output')
     elapsed=None
@@ -124,7 +133,10 @@ def execute(client,comfy,job,cache,stop):
             try:
                 receipt=client.request(url+'/complete',payload,headers=headers)
                 if receipt['status']!='succeeded':raise ValueError('Cloud Studio did not confirm this take')
-                try:comfy.acknowledge(attempt,directory)
+                try:
+                    comfy.acknowledge(attempt,directory)
+                    # Only hosted attempt scratch is removed, never Dorne's historical library.
+                    shutil.rmtree(directory)
                 except (OSError,ValueError,RuntimeError) as error:
                     LOG.info('Take saved in R2. Comfy output cleanup remains available: %s',error)
                 return receipt

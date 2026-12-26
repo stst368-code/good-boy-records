@@ -70,6 +70,9 @@ class Database:
 class Objects:
     def __init__(self,binding):self.binding=binding
     async def delete(self,key):await self.binding.delete(key)
+    async def object_size(self,key):
+        value=await self.binding.head(key)
+        return int(value.size) if value is not None else None
     async def inventory(self,cursor=''):
         options={'limit':1000}
         if cursor:options['cursor']=cursor
