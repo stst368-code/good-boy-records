@@ -1,5 +1,6 @@
 """One-time, evidence-based identity restoration; original audio/YAML are read-only."""
 import io
+import logging
 import json
 import re
 import zlib
@@ -289,23 +290,29 @@ async def ensure_caption(s,text,root,style,*,stamp=None,selected=None):
     return cid,catalogue[cid]
 
 
-async def variant_matches(s,parent,lyrics):
+async def variant_matches(s,parent,lyrics,cache=None):
     if lyrics is None:return set(),False
+    key=lyric_key(lyrics)
+    if cache is not None and parent in cache:
+        matches,complete=cache[parent]
+        return set(matches.get(key,())),complete
     rows=await s.db.all("""SELECT i.variant_key,r.payload_key FROM gbr_cloud_writing_inputs i
         JOIN gbr_cloud_writing_revisions r ON r.input_id=i.id WHERE i.song_key=?""",(parent,))
-    matches=set();complete=True
+    matches=defaultdict(set);complete=True
     for row in rows:
         try:
             value=(await get_json(s.bucket,json.loads(row['payload_key'])))['metadata'].get('lyrics')
-            if isinstance(value,str) and lyric_key(value)==lyric_key(lyrics):matches.add(row['variant_key'])
+            if isinstance(value,str):matches[lyric_key(value)].add(row['variant_key'])
         except (ValueError,KeyError,OSError):complete=False
     # Local catalogue snapshots sometimes embed the actual lyric text too.
     for row in await s.db.all('SELECT variant_id,metadata_json FROM catalogue_variants WHERE song_id=?',(parent,)):
         value=obj(row['metadata_json']).get('lyrics')
-        if isinstance(value,str) and lyric_key(value)==lyric_key(lyrics):matches.add(row['variant_id'])
-    return matches,complete
+        if isinstance(value,str):matches[lyric_key(value)].add(row['variant_id'])
+    if cache is not None:cache[parent]=(matches,complete)
+    return set(matches.get(key,())),complete
 
-async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_flac=False):
+async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_flac=False,variant_cache=None):
+    if variant_cache is None:variant_cache={}
     identity=await s.one('SELECT * FROM gbr_catalogue_recordings WHERE generation_id=?',(gid,))
     if not identity:raise KeyError('Recording unavailable')
     if catalogue is None:
@@ -326,7 +333,7 @@ async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_fla
                 exact=[]
                 if 'lyrics' in data and 'lyrics' not in conflicts:
                     for candidate in candidates:
-                        matches,complete=await variant_matches(s,candidate['song_id'],data['lyrics'])
+                        matches,complete=await variant_matches(s,candidate['song_id'],data['lyrics'],variant_cache)
                         if matches and complete:exact.append(candidate)
                 if len(exact)==1:parent=exact[0]['song_id']
                 else:issues.append('Duplicate parent title; exact lyric evidence not unique')
@@ -334,7 +341,7 @@ async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_fla
                 # Explicit missing IDs are not silently redirected to unrelated
                 # same-title songs. Require an exact lyric or no original ID.
                 candidate=candidates[0]['song_id']
-                matches,complete=await variant_matches(s,candidate,data.get('lyrics'))
+                matches,complete=await variant_matches(s,candidate,data.get('lyrics'),variant_cache)
                 if not explicit or (matches and complete):parent=candidate
                 else:issues.append('Original song ID and existing title disagree')
             elif title_key(data.get('title')) and 'lyrics' in data and 'lyrics' not in conflicts:
@@ -348,7 +355,7 @@ async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_fla
         else:
             lyrics=data.get('lyrics')
             explicit=numeric(data.get('variant_id')) if numeric(data.get('song_id')) in (None,parent) else None
-            matches,complete=await variant_matches(s,parent,lyrics) if parent!='__new__' else (set(),True)
+            matches,complete=await variant_matches(s,parent,lyrics,variant_cache) if parent!='__new__' else (set(),True)
             existing=await s.one('SELECT 1 FROM catalogue_variants WHERE song_id=? AND variant_id=?',(parent,explicit)) if explicit else None
             writing=await s.one('SELECT 1 FROM gbr_cloud_writing_inputs WHERE song_key=? AND variant_key=?',(parent,explicit)) if explicit else None
             if explicit and explicit in matches:variant=explicit
@@ -390,7 +397,7 @@ async def plan(s,gid,local=None,*,catalogue=None,index=None,valid=None,force_fla
     # If a catalogue match is still uncertain, consult the FLAC even when the
     # shared files contain some usable fields. Never use a similarity score.
     if issues and not force_flac and not any(x.startswith('original R2 FLAC') for x in sources):
-        return await plan(s,gid,local,catalogue=catalogue,index=index,valid=valid,force_flac=True)
+        return await plan(s,gid,local,catalogue=catalogue,index=index,valid=valid,force_flac=True,variant_cache=variant_cache)
     token=sha(canonical({'generation_id':gid,'data':data,'conflicts':conflicts}).encode())
     output={'generation_id':gid,'audio_id':row['audio_id'],'source_sha256':row.get('source_sha256'),'title':data.get('title'),
         'generated_at':row['generated_at'],'before':old,'target':{'song_key':parent,'variant_key':variant,'caption_id':cid},
@@ -490,12 +497,25 @@ def router(studio,body):
         limit=value.get('limit',10)
         if type(limit) is not int or not 1<=limit<=20:raise ValueError('Preview at most 20 recordings per page')
         rows,catalogue,index,valid=await candidates(s,str(value.get('after','')),limit)
-        results=[]
+        results=[];variant_cache={}
+        if value.get('ids_only') is True:
+            return {'rows':rows,'next':rows[-1]['generation_id'] if len(rows)==limit else None}
         for row in rows:
             try:
-                item,_=await plan(s,row['generation_id'],catalogue=catalogue,index=index,valid=valid)
+                item,_=await plan(s,row['generation_id'],catalogue=catalogue,index=index,valid=valid,variant_cache=variant_cache)
             except (ValueError,KeyError,OSError,Conflict) as error:
                 item={'generation_id':row['generation_id'],'actions':[],'issues':[str(error)[:500]],'needs_local':False}
+            except Exception as error:
+                # A legacy object or unexpected metadata shape must not hide
+                # the remainder of the catalogue. Do not convert a runtime
+                # failure into a proposed identity assignment.
+                message=str(error).lower()
+                if any(x in message for x in ('overloaded','too many resources','subrequest','cpu time')):
+                    raise
+                logging.getLogger(__name__).exception('Identity preview failed for %s',row['generation_id'])
+                item={'generation_id':row['generation_id'],'actions':[],
+                      'issues':['Preview failed; recording requires retry or original metadata inspection'],
+                      'needs_local':False,'preview_failed':True}
             results.append(item)
         return {'rows':results,'next':rows[-1]['generation_id'] if len(rows)==limit else None}
     @routes.post('/apply')

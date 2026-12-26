@@ -2,9 +2,10 @@
 import json
 import hashlib
 import sqlite3
+import time
 from pathlib import Path
 from contextlib import closing
-from .client import digest
+from .client import CloudError, digest
 from .identity_repair import clean, tag_evidence, source_yaml, merge_evidence
 
 
@@ -44,7 +45,36 @@ def save(path,data):
     temp.replace(path)
 
 
-def run_repair(client,database,report_path,*,apply=False,limit=None):
+def preview_page(client,prefix,cursor,size):
+    """Retry read-only requests without advancing a checkpoint on failure."""
+    while True:
+        for attempt in range(3 if size==1 else 2):
+            try:return client.request(prefix+'/preview',{'after':cursor,'limit':size}),size
+            except (CloudError,OSError) as error:
+                if isinstance(error,CloudError) and error.status not in (408,429,500,502,503,504):raise
+                print(f'Preview request failed at page size {size}: {error}; retrying',flush=True)
+                time.sleep(1+attempt*2)
+        if size==1:
+            # Isolate the recording using a lightweight candidate request.
+            # If the service itself is unavailable, leave the saved cursor
+            # untouched. Never infer an ID or skip a range of recordings.
+            page=client.request(prefix+'/preview',{'after':cursor,'limit':1,'ids_only':True})
+            if not page['rows']:return page,1
+            row,=page['rows']
+            if set(row)!={'generation_id'}:raise RuntimeError('Server requires the current identity repair API; checkpoint preserved')
+            gid=row['generation_id']
+            try:
+                item,=client.request(prefix+'/preview',{'generation_id':gid})['rows']
+            except (CloudError,OSError) as error:
+                if isinstance(error,CloudError) and error.status not in (408,429,500,502,503,504):raise
+                item={'generation_id':gid,'actions':[],'issues':['Preview request failed: '+str(error)],
+                      'preview_failed':True,'needs_local':False}
+            return {'rows':[item],'next':page['next']},1
+        size=max(1,size//2)
+        print('Reducing preview page size to',size,flush=True)
+
+
+def run_repair(client,database,report_path,*,apply=False,limit=None,page_size=5):
     path=Path(report_path);prefix='/api/cloud/identity-repair'
     if apply:
         report=json.loads(path.read_text(encoding='utf-8'))
@@ -74,9 +104,9 @@ def run_repair(client,database,report_path,*,apply=False,limit=None):
         previous=json.loads(path.read_text(encoding='utf-8'))
         if previous.get('format')=='gbr-identity-repair-v1' and not previous.get('complete'):report=previous
     while True:
-        remaining=limit-len(report['rows']) if limit else 10
+        remaining=limit-len(report['rows']) if limit else page_size
         if remaining<=0:break
-        page=client.request(prefix+'/preview',{'after':report['cursor'],'limit':min(10,remaining)})
+        page,page_size=preview_page(client,prefix,report['cursor'],min(page_size,remaining))
         for item in page['rows']:
             if item.get('needs_local'):
                 try:
@@ -93,5 +123,6 @@ def run_repair(client,database,report_path,*,apply=False,limit=None):
         if report['complete']:break
     report['complete']=True;save(path,report)
     print(json.dumps({'checked':len(report['rows']),'actionable':sum(bool(r.get('actions')) for r in report['rows']),
-        'unresolved':sum(bool(r.get('issues')) for r in report['rows']),'report':str(path)},indent=2))
+        'unresolved':sum(bool(r.get('issues')) for r in report['rows']),
+        'preview_failed':sum(bool(r.get('preview_failed')) for r in report['rows']),'report':str(path)},indent=2))
     return 0

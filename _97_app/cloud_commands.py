@@ -336,13 +336,14 @@ def main(command,arguments):
         parser.add_argument('--report',type=Path,default=Path('identity-repair-preview.json'))
         parser.add_argument('--apply',action='store_true',help='Apply only actionable records in a completed preview')
         parser.add_argument('--limit',type=int,help='Preview at most N exceptions for a pilot')
+        parser.add_argument('--page-size',type=int,choices=range(1,21),default=5,metavar='1-20',help='Start with this many recordings per request; automatically reduce on errors')
         args=parser.parse_args(arguments)
         if args.apply and args.limit:parser.error('Use the saved preview to limit an apply')
         if args.limit is not None and args.limit<1:parser.error('Choose a positive preview limit')
         from _gbr_cloud.client import Client
         sys.path.insert(0,str(ROOT/'_01_writing'))
         from _gbr_cloud.identity_repair_cli import run_repair
-        return run_repair(Client.load(DEVICE),args.database,args.report,apply=args.apply,limit=args.limit)
+        return run_repair(Client.load(DEVICE),args.database,args.report,apply=args.apply,limit=args.limit,page_size=args.page_size)
     if command=='cloud-reconcile':
         parser=argparse.ArgumentParser(description='Compare an operational GBR SQLite snapshot with live D1. Add missing history only when requested.')
         parser.add_argument('--database',type=Path,default=ROOT/'_98_database/gbr.sqlite3')

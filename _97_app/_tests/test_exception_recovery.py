@@ -94,3 +94,61 @@ def test_metadata_only_identity_repair(cloud):
     assert row['parent_exists'] and row['variant_exists'] and row['caption_root'],row
     assert run(core.one("SELECT 1 FROM gbr_cloud_review_takes WHERE generation_id='ledger-only'")) is None
     assert run(core.one("SELECT parsed_json FROM generation_metadata WHERE generation_id='ledger-only'"))['parsed_json']=='{}'
+
+
+def test_preview_resumes_and_isolates_failed_recording(tmp_path,monkeypatch):
+    import json
+    from _gbr_cloud import identity_repair_cli as cli
+    from _gbr_cloud.client import CloudError
+    monkeypatch.setattr(cli.time,'sleep',lambda seconds:None)
+    path=tmp_path/'preview.json'
+    path.write_text(json.dumps({'format':'gbr-identity-repair-v1','rows':[{'generation_id':'already-checked','actions':[]}],
+                                'cursor':'already-checked','complete':False}))
+    class Client:
+        def request(self,url,body):
+            assert url.endswith('/preview')
+            if body.get('generation_id')=='bad':raise CloudError(500,'single failed')
+            if body['after']=='already-checked':
+                if body.get('ids_only'):return {'rows':[{'generation_id':'bad'}],'next':'bad'}
+                raise CloudError(500,'page failed')
+            if body['after']=='bad':
+                return {'rows':[{'generation_id':'good','actions':['variant']}],'next':None}
+            raise AssertionError(body)
+    assert cli.run_repair(Client(),tmp_path/'unused.sqlite3',path,page_size=5)==0
+    report=json.loads(path.read_text())
+    assert report['complete'] and [r['generation_id'] for r in report['rows']]==['already-checked','bad','good']
+    assert report['rows'][1]['preview_failed'] and not report['rows'][1]['actions']
+    assert report['rows'][2]['actions']==['variant']
+
+
+def test_preview_retry_shrinks_without_losing_cursor(monkeypatch):
+    from _gbr_cloud import identity_repair_cli as cli
+    from _gbr_cloud.client import CloudError
+    monkeypatch.setattr(cli.time,'sleep',lambda seconds:None)
+    calls=[]
+    class Client:
+        def request(self,url,body):
+            calls.append(body)
+            if body['limit']>2:raise CloudError(503,'temporary limit')
+            return {'rows':[{'generation_id':'next'}],'next':None}
+    page,size=cli.preview_page(Client(),'/api/cloud/identity-repair','last',10)
+    assert size==2 and all(c['after']=='last' for c in calls)
+    assert page['rows']==[{'generation_id':'next'}]
+
+
+def test_preview_does_not_hide_failed_recording(cloud,monkeypatch):
+    from _gbr_cloud import identity_repair
+    core,_=cloud
+    original=identity_repair.plan
+    async def broken(s,gid,*args,**kwargs):
+        if gid=='generation':raise TypeError('unexpected legacy shape')
+        return await original(s,gid,*args,**kwargs)
+    monkeypatch.setattr(identity_repair,'plan',broken)
+    owner,host,other=make_clients(core)
+    with owner,host,other:
+        reply=host.post('/api/cloud/identity-repair/preview',json={'limit':1})
+        assert reply.status_code==200,reply.text
+        item=reply.json()['rows'][0]
+        assert item['generation_id']=='generation' and item['preview_failed'] and not item['actions']
+        listing=host.post('/api/cloud/identity-repair/preview',json={'limit':1,'ids_only':True})
+        assert listing.json()['rows']==[{'generation_id':'generation'}]
