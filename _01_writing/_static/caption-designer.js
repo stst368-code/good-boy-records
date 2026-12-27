@@ -23,7 +23,7 @@ export function mergePreview(previous,edited,next){
   return lines.join('\n');
 }
 
-export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability,onIdentity,compareSelector,matrixBrowser=false}){
+export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAvailability,onIdentity,compareSelector,matrixBrowser=false,onLibraryChange=()=>{},onLibraryRendered=()=>{}}){
   panel.innerHTML=`
     <div class="generation-panel cd-head">
       <div class="writing-heading"><h2>Caption designer</h2>
@@ -261,7 +261,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
         const toggle=document.createElement('button');toggle.type='button';toggle.className='availability-switch';toggle.textContent=item.dataset.disabled==='true'?'Disabled':'Enabled';toggle.setAttribute('aria-pressed',String(item.dataset.disabled!=='true'));toggle.setAttribute('aria-label',toggle.textContent+' '+row.style+' '+row.version);
         toggle.onclick=async()=>{toggle.disabled=true;try{const result=await onAvailability(row);row.enabled=result.enabled;showRows();if(recipe.root)preview(true);}catch(e){report(e.message);}finally{toggle.disabled=false;}};
         if(compareSelector&&!groupMode)item.append(compareSelector(row));item.append(openButton);if(!groupMode)item.append(toggle);return item;
-      }});return;
+      }});onLibraryRendered();return;
     }
     if(onAvailability){
       const list=$('captionLibraryTree'),grouped=new Map();
@@ -307,7 +307,7 @@ export function captionDesigner(panel,{api,toast,onPublished,refreshDrafts,onAva
     update();
   };
   function setLibrary(visible){
-    library.hidden=!visible;
+    library.hidden=!visible;onLibraryChange(visible);
     if(matrixBrowser){
       panel.classList.toggle('cd-browsing',visible);$('cdBrowse').textContent=visible?'Caption library ▾':'Caption library ▸';
       $('cdBrowse').setAttribute('aria-expanded',String(visible));$('cdBrowse').setAttribute('aria-controls','cdLibrary');

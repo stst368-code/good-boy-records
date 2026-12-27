@@ -49,32 +49,27 @@ export function initHostedGeneration({send,toast=()=>{}}){
  function groupRows(rows,key){
   const groups=new Map();for(const row of rows){const k=key(row);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(row);}return groups;
  }
+ // The same hierarchical browser is used by Writing, Review, Library and Releases.
+ // Group actions select exactly the currently filtered members.
  function grid(id,rows,selection,title,subtitle,changed){
-  const root=q(id),fragment=document.createDocumentFragment(),scroll=root.scrollTop,isCaption=id==='hostedCaptionTable';
-  const groups=groupRows(rows,r=>isCaption?r.cluster:r.song_key);
-  function branch(parent,name,members){
-   const line=document.createElement('div');line.className='generation-branch';
+  const root=q(id),isCaption=id==='hostedCaptionTable',groupState=new Map();
+  const control=(members,name)=>{
    const choose=document.createElement('button');choose.type='button';choose.className='generation-group-select';
-   choose.textContent=name;choose.setAttribute('aria-label','Select or clear '+name);
+   choose.textContent='Select';choose.setAttribute('aria-label','Select or clear '+name);
    const state=()=>{const n=members.filter(r=>selection.has(r.id)).length;choose.dataset.count=n+' / '+members.length;choose.setAttribute('aria-pressed',String(n===members.length));};
-   choose.onclick=()=>{const all=members.every(r=>selection.has(r.id));members.forEach(r=>all?selection.delete(r.id):selection.add(r.id));grid(id,rows,selection,title,subtitle,changed);changed();};state();
-   const cells=document.createElement('div');cells.className='generation-branch-items';
-   for(const [i,row] of members.entries()){
-    const button=document.createElement('button');button.type='button';button.className='generation-card';button.dataset.id=row.id;
-    button.setAttribute('aria-pressed',String(selection.has(row.id)));
-    const name=document.createElement('strong'),meta=document.createElement('small');
-    name.textContent=isCaption?captionTileTitle(captionTileTitle(row.version||row.style||'Caption '+(i+1),row.style),row.cluster):(row.version_name||'Variant '+row.variant_key);
-    meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);if(isCaption){if(row.generation_count!==undefined){const score=document.createElement('small');score.textContent=(row.average_score==null?'—':Number(row.average_score).toFixed(1))+'/'+row.generation_count;score.title='Average review score / generation count';button.append(score);}previewCaption(button,row);}
-    button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));state();changed();};cells.append(button);
-   }
-   line.append(choose,cells);parent.append(line);
-  }
-  for(const [key,members] of groups){
-   if(isCaption){const section=document.createElement('div');section.className='generation-root-group';const h=document.createElement('h3');h.textContent=key;section.append(h);for(const [style,variants] of groupRows(members,r=>r.subgroup||r.style))branch(section,style,variants);fragment.append(section);}
-   else branch(fragment,members[0].title.replaceAll('-',' '),members);
-  }
-  if(!rows.length){const empty=document.createElement('p');empty.textContent='No matching enabled items';fragment.append(empty);}
-  root.replaceChildren(fragment);root.scrollTop=scroll;
+   for(const row of members)groupState.set(row.id,state);
+   choose.onclick=()=>{const all=members.every(r=>selection.has(r.id));members.forEach(r=>all?selection.delete(r.id):selection.add(r.id));grid(id,rows,selection,title,subtitle,changed);changed();};state();return choose;
+  };
+  const levels=isCaption?[{key:r=>r.cluster,title:r=>r.cluster},{key:r=>r.subgroup||r.style,title:r=>r.subgroup||r.style,control}]:[{key:r=>r.song_key,title:r=>r.title.replaceAll('-',' '),control}];
+  renderMatrix(root,rows,{levels,leafClass:'generation-matrix-cells',empty:'No matching enabled items',leaf:row=>{
+   const button=document.createElement('button');button.type='button';button.className='generation-card';button.dataset.id=row.id;
+   button.setAttribute('aria-pressed',String(selection.has(row.id)));
+   const name=document.createElement('strong'),meta=document.createElement('small');
+   name.textContent=isCaption?captionTileTitle(captionTileTitle(row.version||row.style||'Caption',row.style),row.cluster):(row.version_name||'Variant '+row.variant_key);
+   meta.textContent=isCaption?row.source:'Revision '+row.revision;button.append(name,meta);
+   if(isCaption){if(row.generation_count!==undefined){const score=document.createElement('small');score.textContent=(row.average_score==null?'—':Number(row.average_score).toFixed(1))+'/'+row.generation_count;score.title='Average review score / generation count';button.append(score);}previewCaption(button,row);}
+   button.onclick=()=>{selection.has(row.id)?selection.delete(row.id):selection.add(row.id);button.setAttribute('aria-pressed',String(selection.has(row.id)));groupState.get(row.id)?.();changed();};return button;
+  }});
  }
  async function availability(row,kind,button){
   button.disabled=true;
@@ -154,10 +149,10 @@ export function initHostedGeneration({send,toast=()=>{}}){
   }});
  }
  function toggleSongLibrary(open){
-  lyricsCompare.close();
+  lyricsCompare.close();browseState?.write({songLibraryOpen:open});
   const pane=q('hostedWritingLibraryPane'),tab=q('hostedWritingLibraryToggle');pane.hidden=!open;
   pane.closest('.writing-lyrics-layout').dataset.libraryOpen=String(open);tab.setAttribute('aria-expanded',String(open));tab.textContent=open?'Song library ▾':'Song library ▸';
-  if(open)paintWritingLibrary();
+  if(open){paintWritingLibrary();browseState?.restoreScroll('hostedWritingLibrary',q('hostedWritingLibrary'));}
  }
  q('hostedWritingLibraryToggle').onclick=()=>toggleSongLibrary(q('hostedWritingLibraryPane').hidden);
  q('hostedShowDisabled').onchange=paintWritingLibrary;
@@ -165,13 +160,13 @@ export function initHostedGeneration({send,toast=()=>{}}){
  q('hostedWritingSort').onchange=q('hostedWritingAge').onchange=paintWritingLibrary;
  let captionBrowserStarted=false;
  function selectWritingPanel(panel){
-  q('writingDeck').dataset.panel=panel;
+  q('writingDeck').dataset.panel=panel;browseState?.write({writingPanel:panel});
   for(const [key,tab,content] of [['lyrics','writingLyricsTab','hostedWriting'],['captions','writingCaptionsTab','writingCaptions']]){
    const active=panel===key;const button=q(tab);button.hidden=active;button.setAttribute('aria-expanded',String(active));
    q(content).hidden=!active;
   }
   if(panel==='lyrics')paintWritingLibrary();
-  if(panel==='captions'){if(!authoringReady)void loadAuthoring();if(designer&&!captionBrowserStarted){captionBrowserStarted=true;void designer.browse(true);}}
+  if(panel==='captions'){if(!authoringReady)void loadAuthoring();if(designer&&!captionBrowserStarted){captionBrowserStarted=true;void designer.browse(browseState?.read().captionLibraryOpen!==false);}}
  }
  q('writingLyricsTab').onclick=()=>selectWritingPanel('lyrics');
  q('writingCaptionsTab').onclick=()=>selectWritingPanel('captions');
@@ -464,13 +459,17 @@ export function initHostedGeneration({send,toast=()=>{}}){
   queue.reset();selected.clear();selectedCaptions.clear();queue.elements.caption_mode.onchange();paintTracks();paintCaptions();void captionVersions();count();paintRemixes();
  };
  writingBaseline=snapshot();updateWritingState();
- const browseIds=['hostedTrackSearch','hostedTrackAge','hostedTrackSort','hostedCaptionSearch','hostedCaptionAge','hostedCaptionSort','hostedCaptionRoot','hostedCaptionSource','hostedWritingSearch','hostedWritingAge','hostedWritingSort'];
+ const browseIds=['hostedTrackSearch','hostedTrackAge','hostedTrackSort','hostedCaptionSearch','hostedCaptionAge','hostedCaptionSort','hostedCaptionRoot','hostedCaptionSource','hostedWritingSearch','hostedWritingAge','hostedWritingSort','hostedShowDisabled'];
  let browseState=null,browseAccount=null;
+ const scrollIds=['hostedTrackTable','hostedCaptionTable','hostedWritingLibrary','captionLibraryTree'];
+ const rememberScroll=()=>{for(const id of scrollIds)browseState?.saveScroll(id,q(id));};
+ const restoreScroll=()=>{for(const id of scrollIds)browseState?.restoreScroll(id,q(id));};
  function setAccount(profile){
   const key=profile.username||profile.login;
   if(key===browseAccount)return;
-  lyricsCompare.reset();captionsCompare.reset();browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q);
+  lyricsCompare.reset();captionsCompare.reset();selected.clear();selectedCaptions.clear();browseAccount=key;browseState=browserState('generation-writing',profile);browseState.restoreFields(browseIds,q,{dynamic:['hostedCaptionRoot']});
  }
+ for(const id of scrollIds.slice(0,3))q(id)?.addEventListener('scroll',()=>browseState?.saveScroll(id,q(id)));
  for(const id of browseIds){q(id)?.addEventListener('change',()=>browseState?.saveFields(browseIds,q));q(id)?.addEventListener('input',()=>browseState?.saveFields(browseIds,q));}
  return {
   setAccount,
@@ -478,7 +477,14 @@ export function initHostedGeneration({send,toast=()=>{}}){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
     censor=writingCensorship(writing.elements.lyrics,q('writingCensorPanel'),{api:send,toast,changed:updateWritingState});
-    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,matrixBrowser:true,compareSelector:row=>captionsCompare.selector(row),onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false||row.enabled===0}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
+    designer=captionDesigner(q('cloudCaptionDesigner'),{api:send,toast,matrixBrowser:true,onLibraryChange:open=>browseState?.write({captionLibraryOpen:open}),onLibraryRendered:()=>browseState?.restoreScroll('captionLibraryTree',q('captionLibraryTree')),compareSelector:row=>captionsCompare.selector(row),onAvailability:row=>send(url+'/availability',{kind:'caption',id:row.id,enabled:row.enabled===false||row.enabled===0}),onIdentity:(id,value)=>send('/writing/caption-library/'+encodeURIComponent(id)+'/identity',value)});
+    const fields=['captionLibrarySearch','captionShowDisabled','captionOrigin'];
+    const prefs=browserState('writing-captions',{username:browseAccount});
+    prefs.restoreFields(fields,q,{dynamic:false});prefs.bindFields(fields,q);
+    q('captionLibraryTree').addEventListener('scroll',()=>browseState?.saveScroll('captionLibraryTree',q('captionLibraryTree')));
+    const saved=browseState?.read()||{};
+    toggleSongLibrary(saved.songLibraryOpen??!q('hostedWritingLibraryPane').hidden);
+    selectWritingPanel(['lyrics','captions','overview'].includes(saved.writingPanel)?saved.writingPanel:'overview');
    }
    // Fetch separately: a failed caption or roster request must not prevent
    // opening a saved lyric set. Do not reconstruct either editor on tab switch.
@@ -488,6 +494,12 @@ export function initHostedGeneration({send,toast=()=>{}}){
    })]);
    if(result[0].status==='rejected')writingStatus.textContent='Lyric library unavailable: '+result[0].reason.message;
    if(result[2].status==='rejected')toast('Credits unavailable: '+result[2].reason.message);
+   restoreScroll();
+  },
+  async openSong({songId,variantId}){
+   const matches=inputs.filter(row=>String(row.song_key)===String(songId)&&String(row.variant_key)===String(variantId));
+   if(matches.length!==1)throw Error('The release does not identify exactly one current lyric variant. Check its song / variant links in Releases.');
+   selectWritingPanel('lyrics');await loadSong(matches[0].id);
   },
   async benchDraft(kind,meta,trial){
    if(kind==='captions'){selectWritingPanel('captions');if(!authoringReady)await loadAuthoring();if(authoringReady)designer.importText(meta.caption);return;}
@@ -517,9 +529,9 @@ export function initHostedGeneration({send,toast=()=>{}}){
    const staff=['owner','studio'].includes(account.role);
    q('generationManageJobs').hidden=!staff;q('hostedScopedQueue').hidden=staff;q('hostedWorkerLabel').hidden=!staff;q('hostedCaptionBrowser').hidden=!staff;if(!staff)selectedCaptions.clear();
    if(staff){try{captions=(await send('/writing/caption-library')).captions;for(const id of selectedCaptions)if(!captions.some(r=>r.id===id&&r.enabled!==0&&r.enabled!==false))selectedCaptions.delete(id);options(q('hostedCaptionRoot'),[['','All roots'],...[...new Set(captions.map(c=>c.cluster))].sort(titleCompare).map(v=>[v,v])]);paintCaptions();await captionVersions();}catch(error){message.textContent='Caption catalogue unavailable: '+error.message;}}else captions=[];
-   await Promise.all([recipes(),refresh()]);
+   await Promise.all([recipes(),refresh()]);restoreScroll();
    timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},15000);
   },
-  close(){version++;clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
+  close(){rememberScroll();version++;clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
  };
 }

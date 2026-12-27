@@ -39,7 +39,7 @@ function loadStyle() {
   document.head.append(stylesheet);
 }
 
-export function initHistoryEditor(root, api) {
+export function initHistoryEditor(root, api, preferences=null) {
   loadStyle();
   root.classList.add('history-editor');
   const status = node('p', undefined, 'history-editor-status');
@@ -53,7 +53,7 @@ export function initHistoryEditor(root, api) {
   const publicLink = node('a', 'Open live history');
   publicLink.target = '_blank';
   publicLink.rel = 'noreferrer';
-  let current, selected = '', group = '', dirty = false, preview = false, busy = false, restore = false;
+  let current, selected = preferences?.read().selected||'', group = preferences?.read().group||'', dirty = false, preview = false, busy = false, restore = false;
 
   function mark(message = 'Unsaved changes') {
     dirty = true;
@@ -80,6 +80,8 @@ export function initHistoryEditor(root, api) {
     status.textContent = 'Opening history…';
     const result = await api(ENDPOINT + (published ? '?published=true' : ''));
     current = result;
+    if(!current.board.items.some(item=>item.id===selected))selected='';
+    if(!current.board.groups.some(item=>item.id===group))group='';
     dirty = restore = published;
     preview = false;
     status.textContent = published ? 'Public board loaded into the editor. Save it to replace the draft.' :
@@ -169,6 +171,7 @@ export function initHistoryEditor(root, api) {
   function selectCard(cardId) {
     selected = cardId;
     group = current.board.items.find(item => item.id === selected)?.group || '';
+    if(!dirty)preferences?.write({selected,group});
     renderInspector();
   }
 
@@ -294,6 +297,6 @@ export function initHistoryEditor(root, api) {
 
   return {
     open: () => current ? Promise.resolve() : run(() => load()),
-    close: () => pauseHistory(tabletop)
+    close: () => {if(!root.hidden&&!dirty)preferences?.write({selected,group});pauseHistory(tabletop);}
   };
 }

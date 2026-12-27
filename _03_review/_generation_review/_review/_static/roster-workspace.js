@@ -20,7 +20,7 @@ function readImage(file) {
   });
 }
 
-export function initRosterWorkspace({root, api}) {
+export function initRosterWorkspace({root, api, preferences=null}) {
   root.innerHTML = `<div class="roster-workspace">
     <header class="roster-heading"><h1>Labels &amp; artists</h1>
       <button type="button" data-roster-publish>Publish profiles</button>
@@ -59,7 +59,7 @@ export function initRosterWorkspace({root, api}) {
   const publish = q('[data-roster-publish]'), save = q('[type=submit]');
   const archive = q('[data-archive-profile]'), removeImage = q('[data-remove-image]');
   const preview = q('img');
-  let labels = [], selection = {}, loaded = false, busy = false, dirty = false;
+  let labels = [], selection = preferences?.read().selection||{}, loaded = false, busy = false, dirty = false;
   let newImage = '', clearImage = false, previewFile;
 
   const parent = () => labels.find(row => row.id === selection.label);
@@ -129,9 +129,10 @@ export function initRosterWorkspace({root, api}) {
     controls();
   }
 
+  function rememberSelection(){if(!selection.create)preferences?.write({selection:{label:selection.label,artist:selection.artist}});}
   function select(next) {
     if (!discard()) return;
-    selection = next;
+    selection = next;rememberSelection();
     dirty = false;
     message.textContent = '';
     paintDirectory();
@@ -182,6 +183,9 @@ export function initRosterWorkspace({root, api}) {
 
   addLabel.onclick = () => select({create: true, type: 'label'});
   addArtist.onclick = () => select({label: parent().id, create: true, type: 'artist'});
+  const browseFields={search,archived};
+  preferences?.restoreFields(Object.keys(browseFields),key=>browseFields[key]);
+  preferences?.bindFields(Object.keys(browseFields),key=>browseFields[key]);
   archived.onchange = paintDirectory;
   search.oninput = paintDirectory;
   fields.name.oninput = fields.caption.oninput = mark;
@@ -225,7 +229,7 @@ export function initRosterWorkspace({root, api}) {
       const result = await api(ENDPOINT, {label, artist, name: selection.create ? undefined : name,
         caption: caption(fields.caption.value), image, remove_image: clearImage, create: Boolean(selection.create)});
       labels = result.labels;
-      selection = result.profile;
+      selection = result.profile;rememberSelection();
       dirty = false;
       message.textContent = 'Profile saved. Publish profiles to update the website.';
       paintDirectory();
@@ -260,10 +264,12 @@ export function initRosterWorkspace({root, api}) {
       await run(async () => {
         message.textContent = 'Opening labels and artists…';
         const data = await api(ENDPOINT);
-        if (!parent() || !data.labels.some(row => row.id === selection.label)) {
+        if (!data.labels.some(row => row.id === selection.label)) {
           selection = {label: data.labels.find(row => !row.archived)?.id};
         }
-        apply(data);
+        const label=data.labels.find(row=>row.id===selection.label);
+        if(selection.artist&&!label?.artists.some(row=>row.id===selection.artist))delete selection.artist;
+        rememberSelection();apply(data);
         showProfile();
         message.textContent = '';
         if (data.refresh_public) {

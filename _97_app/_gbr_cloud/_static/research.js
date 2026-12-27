@@ -150,9 +150,9 @@ export function initResearch({root,send,toast}){
   try{const result=await send('/research/publish',{allow_smaller:smaller});toast('Published '+result.recordings+' recordings');await load(true);}
   catch(error){state.textContent=error.message;toast(error.message);}finally{paintBackfill();}
  };
- function setAccount(session){account=session;const key=session.username||session.login;if(key===accountKey)return;accountKey=key;preferences=browserState('research',session);preferences.restoreFields(Object.keys(browseFields),k=>browseFields[k]);const saved=preferences.read().active;if(names.includes(saved))active=saved;}
+ function setAccount(session){account=session;const key=session.username||session.login;if(key===accountKey)return;accountKey=key;preferences=browserState('research',session);playground.setPreferences(browserState('playground',session),key);preferences.restoreFields(Object.keys(browseFields),k=>browseFields[k],{dynamic:['root']});const saved=preferences.read().active;if(names.includes(saved))active=saved;}
  return {open(session){setAccount(session);visible=true;publish.hidden=session.role!=='owner';void checkBackfill();paint();if(active!=='Playground'){if(!complete&&!loading)return load();if(complete)return refreshChanges();}},
- async openRecording(session,record){setAccount(session);visible=true;active='Playground';paint();await playground.openRecording(record);},
+ async openRecording(session,record){setAccount(session);visible=true;active='Playground';savePreferences();paint();await playground.openRecording(record);},
  close(){visible=false;playground.close();},
  reset(){visible=false;accountKey=null;preferences=null;explorer.reset(body);playground.reset();data=null;backfill=null;lastBackfillCheck=0;backfillState.textContent='';backfillButton.hidden=true;resumeCursor='';loadedPages=0;changeVersion=0;lastChangeCheck=0;complete=false;active='Playground';++request;loading=false;}};
 }

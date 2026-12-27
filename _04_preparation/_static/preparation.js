@@ -4,7 +4,7 @@ import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
 import {initWorkbench} from './workbench.js';
 import {initVideoStudio} from './video-studio.js';
-export function initPreparation({api,toast,access=null,unified=false,preferences=null,onSwitchMode=null}){
+export function initPreparation({api,toast,access=null,unified=false,preferences=null,onSwitchMode=null,onEditWriting=null}){
  const root=document.getElementById('preparationView');
  const scoped=access!==null,can=permission=>!scoped||access.includes(permission);
  root.innerHTML=`
@@ -102,7 +102,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
     <form id="prepListingName" class="prep-actions" hidden>
      <label>Recording display title<input id="prepListingNameInput" type="text" maxlength="200" placeholder="Use song title"></label>
      <button type="submit" id="prepListingNameSave" class="secondary" disabled>Save title</button>
-    </form><dl id="prepListingFields"></dl><p id="prepListingStatus" class="prep-note" role="status"></p>
+    </form><dl id="prepListingFields"></dl><div class="prep-actions"><button type="button" id="prepListingIdentity" class="secondary" hidden>Song / variant details</button><button type="button" id="prepListingCredits" class="secondary" hidden>Edit credits &amp; album in Writing</button></div><p id="prepListingStatus" class="prep-note" role="status"></p>
    </section>
    <button id="prepFlagForPublishing" class="secondary" type="button" hidden>Flag for publishing</button>
    <button id="prepPublishPoi" type="button" class="secondary" hidden>Save website POI only</button>
@@ -126,19 +126,25 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  q('prepControls').innerHTML=controls.map(([key,label,min,max,step,value])=>`<label>${label}<input type="range" data-mix="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-value="${key}">${value}</output></label>`).join('');
  let gallery=false,gallerySignature='';
  const modeMemory=new Map();
+ let restorePickerScroll=null;
  function rememberBrowse(){
-  if(!unified||!configured)return;
-  const mode=libraryMode?'published':'drafts',fields=Object.fromEntries(browseFields.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]));
-  const saved={selected,fields};if(JSON.stringify(modeMemory.get(mode))===JSON.stringify(saved))return;modeMemory.set(mode,saved);
+  if(!unified||!configured||root.hidden)return;
+  const mode=libraryMode?'published':'drafts',prior=modeMemory.get(mode)||preferences?.read().releaseModes?.[mode]||{};
+  const fields=preferences?.captureFields(browseFields,q)||Object.fromEntries(browseFields.map(id=>[id,q(id).type==='checkbox'?q(id).checked:q(id).value]));
+  const saved={selected,fields,pane:root.dataset.prepPane,picker:root.dataset.trackPicker==='true',
+   scroll:!q('prepTrackSidebar').hidden&&restorePickerScroll===null?q('prepProjectCards').scrollTop:prior.scroll||0};
+  if(JSON.stringify(modeMemory.get(mode))===JSON.stringify(saved))return;modeMemory.set(mode,saved);
   preferences?.write({releaseModes:{...preferences.read().releaseModes,[mode]:saved}});
  }
  function restoreBrowse(mode){
   const saved=modeMemory.get(mode)||preferences?.read().releaseModes?.[mode];
   selected=typeof saved?.selected==='string'?saved.selected:'';
-  preferences?.restoreFields(browseFields,q);
-  if(saved?.fields)for(const id of browseFields){const input=q(id),value=saved.fields[id];if(input.type==='checkbox'){if(typeof value==='boolean')input.checked=value;}else if(typeof value==='string'&&(input.tagName!=='SELECT'||[...input.options].some(o=>o.value===value)))input.value=value;}
+  if(preferences)preferences.restoreFields(browseFields,q,{fields:saved?.fields||{},dynamic:false});
+  else if(saved?.fields)for(const id of browseFields){const input=q(id),value=saved.fields[id];if(input.type==='checkbox'){if(typeof value==='boolean')input.checked=value;}else if(typeof value==='string'&&(input.tagName!=='SELECT'||[...input.options].some(o=>o.value===value)))input.value=value;}
+  restorePickerScroll=Math.max(0,Number(saved?.scroll)||0);
+  return saved;
  }
- let browseRows=[],browseCursor=null,browseKey='',browseBusy=false,browseTicket=0,browseTimer=null;
+ let browseRows=[],browseCursor=null,browseKey='',browseBusy=false,browseTicket=0,browseTimer=null,browseOnline=null;
  const browseFields=['prepProjectSearch','prepProjectSort','prepProjectAge','prepFlaggedOnly','prepBookmarkScope'];
  if(unified){q('prepAgeFilter').hidden=false;q('prepProjectCount').hidden=false;q('prepProjectRefresh').hidden=false;q('prepReadiness').hidden=false;const modes=document.createElement('div');modes.className='release-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Release catalogue');
  for(const [mode,label,permission] of [['drafts','Preparation','prepare'],['published','Published','edit_published']]){const b=document.createElement('button');b.type='button';b.id=mode==='drafts'?'prepModeDrafts':'prepModePublished';b.dataset.mode=mode;b.textContent=label;b.hidden=!can(permission);b.onclick=()=>void onSwitchMode?.(mode).catch(error=>toast(error.message));modes.append(b);}
@@ -156,7 +162,8 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  const completing = new Set();
  const flagging = new Set();
  const artifactUrl = id => '/api/preparation/artifacts/' + encodeURIComponent(id);
- q('prepFlaggedOnly').checked=!scoped&&localStorage.getItem('gbr-preparation-flagged')!=='false';
+ if(unified)q('prepFlaggedOnly').checked=q('prepFlaggedOnly').defaultChecked=!scoped;
+ else q('prepFlaggedOnly').checked=!scoped&&localStorage.getItem('gbr-preparation-flagged')!=='false';
  const flaggedOnly=()=>!libraryMode&&q('prepFlaggedOnly').checked;
  q('prepReleaseVisibility').onchange=()=>{releaseDestinationFor=selected;paintReadiness();};
  q('prepReleaseLyrics').onchange=()=>paintReadiness();
@@ -194,7 +201,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  historyButtons();
  q('prepHistoryHeading').before(q('prepComplete').closest('section'));
  const video=initVideoStudio({root,api,toast,getArtwork:()=>q('prepReleaseArtwork').value,getAudio:()=>timeline.artifact(),pauseSong:()=>timeline.pause()});
- const workbench=initWorkbench(root,timeline,{scoped,unified});
+ const workbench=initWorkbench(root,timeline,{scoped,unified,onPaneChange:rememberBrowse});
  if(scoped){
   root.querySelector('#prepHistoryHeading a').hidden=true;
   root.querySelector('.workbench-workers').hidden=true;
@@ -400,12 +407,15 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    [status.master,'Current master selected','Render and select a master of the saved timeline'],
    [libraryMode||timeline.poiSeconds()!=null,'Preview point set or retained','Set and save the Point of Interest'],
    [Boolean(q('prepReleaseVisibility').value),'Website destination selected','Choose the website destination'],
-   [releaseIdentity===true,'Master song and variant linked',releaseIdentity===null?'Checking song and variant links':'Link master song and variant in Details'],
+   [releaseIdentity===true,'Master song and variant IDs present',releaseIdentity===null?'Checking song and variant links':'Link master song and variant in Details'],
    [status.layers,'Artwork layers complete or unused','Attach all three artwork layers or clear them'],
   ];
   if(q('prepReleaseLyrics').checked)checks.push([status.approved,'Lyric timings approved','Approve lyric timings if available, or exclude them']);
+  const targets=[null,null,['lyrics','songSave'],['effects','songMaster'],['lyrics','songSetPoi'],['publish','prepReleaseVisibility'],['details','prepIdentitySong'],['release','prepArtworkDepth'],['lyrics','songApprove']];
   const list=q('prepReadiness'),signature=JSON.stringify(checks);if(list.dataset.signature===signature)return;list.dataset.signature=signature;
-  list.replaceChildren(...checks.map(([ready,yes,no])=>{const li=document.createElement('li');li.dataset.ready=String(ready);li.textContent=(ready?'✓ ':'○ ')+(ready?yes:no);return li;}));
+  list.replaceChildren(...checks.map(([ready,yes,no],index)=>{const li=document.createElement('li');li.dataset.ready=String(ready);li.textContent=(ready?'✓ ':'○ ')+(ready?yes:no);
+   if(!ready&&targets[index]&&!(index===6&&scoped)){const [pane,id]=targets[index],button=document.createElement('button');button.type='button';button.className='secondary prep-check-action';button.textContent='Open';button.setAttribute('aria-label','Open controls: '+no);button.onclick=()=>{workbench.setPane(pane);q(id)?.scrollIntoView({block:'nearest'});q(id)?.focus({preventScroll:true});};li.append(button);}
+   return li;}));
  }
  root.addEventListener('gbr-release-readiness',paintReadiness);
  function updatePublishButton(p) {
@@ -525,6 +535,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   if(document.querySelector('.cloud-nav'))renderMatrix(cards,matches,{levels:[{key:p=>p.song_key||p.catalogue_title||p.title,title:p=>p.title},{key:p=>p.variant_id||'1',title:p=>p.variant_name||'Variant '+(p.variant_id||'1')}],leafClass:'prep-matrix-cells',leaf:render});
   else cards.replaceChildren(...matches.map(render));
   cards.scrollTop=scroll;
+  if(unified&&restorePickerScroll!==null&&!q('prepTrackSidebar').hidden&&matches.length){cards.scrollTop=restorePickerScroll;if(cards.scrollTop>=restorePickerScroll||!browseCursor)restorePickerScroll=null;}
  }
  function catalogueParams(){return new URLSearchParams({published:String(libraryMode),flagged_only:String(flaggedOnly()&&q('prepBookmarkScope').value==='any'),bookmark_filter:q('prepBookmarkScope').value,paged:'true',search:q('prepProjectSearch').value,order:q('prepProjectSort').value,age:q('prepProjectAge').value});}
  function updateProjectChoices(){const merged=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of projects)if(p.generation_id===selected)merged.set(p.generation_id,p);projectChoices([...merged.values()].map(p=>[p.generation_id,p.title+' · '+(p.style||p.cluster||'')]));q('prepProject').value=selected;projectCards();}
@@ -532,17 +543,33 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const params=catalogueParams(),key=params.toString();
   if(reset||key!==browseKey){browseKey=key;browseRows=[];browseCursor=null;browseBusy=false;projectCards();}
   if(browseBusy||(!reset&&browseRows.length&&!browseCursor))return;
-  const token=++browseTicket;browseBusy=true;q('prepProjectMore').disabled=true;q('prepProjectCount').textContent='Loading recordings…';
+  const token=++browseTicket,online=navigator.onLine;browseBusy=true;q('prepProjectMore').disabled=true;q('prepProjectCount').textContent='Loading recordings…';
   if(browseCursor)params.set('page_cursor',browseCursor);
-  try{const result=await api('/preparation/projects?'+params);if(token!==browseTicket)return;const seen=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of result.projects)seen.set(p.generation_id,p);browseRows=[...seen.values()];browseCursor=result.next_cursor||null;q('prepProjectCount').textContent=browseRows.length+' loaded'+(browseCursor?' · more available':' matching recordings');updateProjectChoices();}
+  try{const result=await api('/preparation/projects?'+params);if(token!==browseTicket)return;browseOnline=online;const seen=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of result.projects)seen.set(p.generation_id,p);browseRows=[...seen.values()];browseCursor=result.next_cursor||null;q('prepProjectCount').textContent=browseRows.length+' loaded'+(browseCursor?' · more available':' matching recordings');updateProjectChoices();}
   catch(error){if(token===browseTicket){q('prepProjectCount').textContent=error.message;if(!browseRows.length)browseKey='';throw error;}}
   finally{if(token===browseTicket){browseBusy=false;q('prepProjectMore').disabled=false;q('prepProjectMore').hidden=!browseCursor;}}
  }
+ q('prepProjectCards').addEventListener('scroll',()=>{if(restorePickerScroll===null)rememberBrowse();});
+ async function restoreBrowseDepth(){
+  const sequence=openSequence;
+  for(let page=0;!q('prepTrackSidebar').hidden&&restorePickerScroll!==null&&browseCursor&&!browseBusy&&page<4;page++){
+   await cataloguePage();if(sequence!==openSequence)return;
+  }
+  if(!q('prepTrackSidebar').hidden){restorePickerScroll=null;rememberBrowse();}
+ }
  q('prepProjectMore').onclick=handle(()=>cataloguePage());
  q('prepProjectRefresh').onclick=handle(async()=>{await cataloguePage(true);await refresh();});
- function filterCatalogue(){rememberBrowse();if(!unified){projectCards();return;}clearTimeout(browseTimer);++browseTicket;browseBusy=false;browseTimer=setTimeout(()=>cataloguePage(true).catch(e=>toast(e.message)),200);}
- function pickerOpen(open){root.dataset.trackPicker=String(open);q('prepTrackSidebar').hidden=!open;q('prepTrackPicker').setAttribute('aria-expanded',String(open));}
- q('prepTrackPicker').onclick=()=>{const open=root.dataset.trackPicker!=='true';pickerOpen(open);if(open&&unified&&!browseRows.length&&!browseBusy)void cataloguePage(true).catch(e=>toast(e.message));};
+ function filterCatalogue(){restorePickerScroll=null;q('prepProjectCards').scrollTop=0;rememberBrowse();if(!unified){projectCards();return;}clearTimeout(browseTimer);++browseTicket;browseBusy=false;browseTimer=setTimeout(()=>cataloguePage(true).catch(e=>toast(e.message)),200);}
+ function pickerOpen(open){
+  if(!open)rememberBrowse();
+  root.dataset.trackPicker=String(open);q('prepTrackSidebar').hidden=!open;q('prepTrackPicker').setAttribute('aria-expanded',String(open));
+  if(open&&restorePickerScroll!==null&&browseRows.length){q('prepProjectCards').scrollTop=restorePickerScroll;if(q('prepProjectCards').scrollTop>=restorePickerScroll||!browseCursor)restorePickerScroll=null;}
+  rememberBrowse();
+ }
+ q('prepTrackPicker').onclick=handle(async()=>{const open=root.dataset.trackPicker!=='true';pickerOpen(open);if(!open||!unified)return;
+  if((!browseRows.length||browseOnline!==navigator.onLine)&&!browseBusy)await cataloguePage(true);
+  await restoreBrowseDepth();
+ });
  q('prepPickerClose').onclick=()=>pickerOpen(false);
  q('prepProjectSearch').oninput=filterCatalogue;
  q('prepProjectSort').onchange=q('prepProjectAge').onchange=filterCatalogue;
@@ -572,17 +599,20 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   }
   yamlFor=key;if(unified)void loadListing();
  }
- let listingRequest=0,listingName=null;
+ let listingRequest=0,listingName=null,listingMetadata=null;
  async function loadListing(){
   if(!unified||!selected)return;
   const ticket=++listingRequest,id=selected,status=q('prepListingStatus'),fields=q('prepListingFields');
-  q('prepListing').hidden=false;fields.replaceChildren();status.textContent='Loading release listing…';listingName=null;q('prepListingName').hidden=true;q('prepListingNameSave').disabled=true;
+  q('prepListing').hidden=false;fields.replaceChildren();status.textContent='Loading release listing…';listingName=null;listingMetadata=null;q('prepListingIdentity').hidden=q('prepListingCredits').hidden=true;q('prepListingName').hidden=true;q('prepListingNameSave').disabled=true;
   try{
    const data=await api('/preparation/projects/'+encodeURIComponent(id)+'/release-metadata');
    if(ticket!==listingRequest||id!==selected)return;
    const values=[['Display title',data.title],['Song group',data.group_title],['Song / variant',[data.song_id,data.variant_id].filter(Boolean).join(' / ')],['Variant name',data.variant_name],['Album',data.album?.name],['Album position',data.album?.position],['Label',data.credits?.label],['Artists',Array.isArray(data.credits?.artists)?data.credits.artists.join(', '):data.credits?.artists]];
    for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value??'Not set';if(value==='')dd.textContent='Not set';fields.append(dt,dd);}
-   status.textContent='Current catalogue and Writing metadata. Edit grouping in Details and credits or album information in Writing.';
+   listingMetadata=data;
+   q('prepListingIdentity').hidden=q('prepIdentity').hidden;
+   q('prepListingCredits').hidden=!onEditWriting||!data.song_id||!data.variant_id;
+   status.textContent='Credits and album are shared song / variant metadata; recording title is independent.';
    if(!scoped||can('prepare')||can('edit_published')){
     try{
      const name=await api('/releases/projects/'+encodeURIComponent(id)+'/display-name');
@@ -595,6 +625,8 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   }catch(error){if(ticket===listingRequest&&id===selected)status.textContent='Listing unavailable: '+error.message;}
  }
  q('prepListingRefresh').onclick=()=>void loadListing();
+ q('prepListingIdentity').onclick=()=>{workbench.setPane('details');q('prepIdentitySong').focus();};
+ q('prepListingCredits').onclick=handle(async()=>{if(listingMetadata&&onEditWriting)await onEditWriting({songId:listingMetadata.song_id,variantId:listingMetadata.variant_id});});
  q('prepListingNameInput').oninput=()=>{q('prepListingNameSave').disabled=!listingName||q('prepListingNameInput').value.trim()===(listingName.display_name||'');};
  q('prepListingName').onsubmit=async event=>{
   event.preventDefault();
@@ -632,7 +664,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const sequence=++refreshSequence;
   const query=new URLSearchParams({focused:selected,published:String(libraryMode),flagged_only:String(flaggedOnly()&&q('prepBookmarkScope').value==='any'),bookmark_filter:q('prepBookmarkScope').value});
   if(unified){
-   if(!browseKey){await cataloguePage(true);if(sequence!==refreshSequence)return;}
+   if(!browseKey||browseOnline!==navigator.onLine){await cataloguePage(true);if(sequence!==refreshSequence)return;}
    if(!selected)selected=browseRows[0]?.generation_id||'';
    if(selected){query.set('focused',selected);query.set('focused_only','true');}
   }
@@ -853,7 +885,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    input.checked=!input.checked;
    throw Error('Wait for the current song save to finish before changing the filter');
   }
-  if(!scoped)localStorage.setItem('gbr-preparation-flagged',String(input.checked));
+  if(!scoped&&!unified)localStorage.setItem('gbr-preparation-flagged',String(input.checked));
   if(unified){rememberBrowse();await cataloguePage(true);}
   await Promise.all([refresh(),processingQueue()]);
  });
@@ -869,17 +901,18 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   canLeave:()=>timeline.canSwitch(),
   async open(options={}){
    const sequence=++openSequence;
-   ++refreshSequence;++yamlSequence;
+   ++refreshSequence;++yamlSequence;yamlFor='';
    configured=false;
    q('prepWorkspace').inert=true;q('prepProject').disabled=true;
    startPolling();
    libraryMode=Boolean(options.published||options.library);
-   if(unified){const mode=libraryMode?'published':'drafts';restoreBrowse(mode);browseRows=[];browseCursor=null;browseKey='';browseBusy=false;++browseTicket;clearTimeout(browseTimer);for(const b of root.querySelectorAll('.release-modes button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));}
+   let savedBrowse;
+   if(unified){const mode=libraryMode?'published':'drafts';savedBrowse=restoreBrowse(mode);workbench.setPane(savedBrowse?.pane||'lyrics');browseRows=[];browseCursor=null;browseKey='';browseBusy=false;++browseTicket;clearTimeout(browseTimer);for(const b of root.querySelectorAll('.release-modes button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));}
    gallery=false;root.dataset.publishedGallery=String(gallery);q('prepPublishedLibrary').hidden=!gallery;gallerySignature='';
    back=options.onBack||null;
    const recording=options.recording||options.published;
    if(recording)selected=recording;
-   pickerOpen(!recording);
+   pickerOpen(!recording&&(savedBrowse?.picker??true));
    if(options.recording)q('prepFlaggedOnly').checked=false;
    if (options.artwork_id && !coverChoices.has(selected)) coverChoices.set(selected, options.artwork_id);
    q('prepBackLibrary').hidden=!libraryMode;
@@ -900,14 +933,17 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    configured=true;projectCards();
    await Promise.all([refresh(),processingQueue()]);
    if(sequence!==openSequence)return;
+   // Restore previously viewed depths using bounded pages, never a full catalogue scan.
+   if(unified)await restoreBrowseDepth();
+   if(sequence!==openSequence)return;
    if(options.recording&&selected!==recording)throw Error('This recording is no longer in Preparation.');
    if(options.master_id)await timeline.chooseSource(options.master_id);
    if(projects.length&&!gallery)await references();
    if(sequence!==openSequence)return;
   },
   close(){
-   if(unified){rememberBrowse();++browseTicket;clearTimeout(browseTimer);browseBusy=false;}
-   ++openSequence;++refreshSequence;++yamlSequence;
+   if(unified){rememberBrowse();++browseTicket;clearTimeout(browseTimer);browseBusy=false;configured=false;}
+   ++openSequence;++refreshSequence;++yamlSequence;++listingRequest;
    timeline.close();studio.close();video.close();clearInterval(timer);q('prepRaw').pause();q('prepProcessed').pause();
   },
  };

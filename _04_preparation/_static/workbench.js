@@ -5,7 +5,7 @@ const toolPanels=[
 
 // Keep one editor, transport and playhead. Existing tools are docked below it,
 // retaining their state and handlers instead of building competing editors.
-export function initWorkbench(root,timeline,{scoped=false,unified=false}={}){
+export function initWorkbench(root,timeline,{scoped=false,unified=false,onPaneChange=()=>{}}={}){
  const available=unified?toolPanels.map(([key,label])=>[key,key==='release'?'Artwork':label]).concat([['publish','Publish settings']]):toolPanels;
  const panels=scoped?available.filter(([name])=>name!=='video'):available;
  const find=selector=>root.querySelector(selector),editor=find('.song-editor');
@@ -114,9 +114,10 @@ export function initWorkbench(root,timeline,{scoped=false,unified=false}={}){
   if(url&&thumb.getAttribute('src')!==url)thumb.src=url;
  };
  new MutationObserver(updateArt).observe(find('#prepCoverImage'),{attributes:true,attributeFilter:['src']});updateArt();
+ const lastPane=new Map();
  const setPane=(name,focus=false)=>{
-  if(!panelNodes.has(name))name='sounds';
-  root.dataset.prepPane=name;const mode=groupOf(name);root.dataset.prepMode=mode;
+  if(!panelNodes.has(name))name='lyrics';
+  root.dataset.prepPane=name;const mode=groupOf(name);root.dataset.prepMode=mode;lastPane.set(mode,name);
   for(const button of primary.children)button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
   for(const button of tabs.children)button.hidden=groupOf(button.dataset.pane)!==mode;
   for(const tab of tabs.children){
@@ -124,10 +125,11 @@ export function initWorkbench(root,timeline,{scoped=false,unified=false}={}){
    panelNodes.get(tab.dataset.pane).hidden=!active;if(active&&focus)tab.focus();
   }
   if(matchMedia('(max-width:1079px)').matches){const tab=[...tabs.children].find(t=>t.dataset.pane===name);if(tab){const n=tabs.getBoundingClientRect(),b=tab.getBoundingClientRect();tabs.scrollLeft+=b.left-n.left-(tabs.clientWidth-b.width)/2;}}
-  try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
+  if(!unified)try{localStorage.setItem('gbr-preparation-pane',name);}catch{}
+  onPaneChange(name);
   root.dispatchEvent(new CustomEvent('preppanechange',{detail:name}));
  };
- primary.onclick=event=>{const mode=event.target.closest('button')?.dataset.mode;if(mode)setPane(defaultPane[mode]);};
+ primary.onclick=event=>{const mode=event.target.closest('button')?.dataset.mode;if(mode)setPane(lastPane.get(mode)||defaultPane[mode]);};
  tabs.onclick=event=>{const tab=event.target.closest('[role=tab]');if(tab)setPane(tab.dataset.pane);};
  tabs.onkeydown=event=>{
   const group=panels.filter(([name])=>groupOf(name)===root.dataset.prepMode);const index=group.findIndex(([name])=>name===root.dataset.prepPane);
@@ -136,7 +138,7 @@ export function initWorkbench(root,timeline,{scoped=false,unified=false}={}){
  };
  art.onclick=()=>setPane('release');queueButton.onclick=()=>setPane('queue');
  root.addEventListener('click',event=>{if(event.target.closest('[data-object="revealEffect"]'))setPane('effects');});
- let initial='lyrics';try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
+ let initial='lyrics';if(!unified)try{initial=localStorage.getItem('gbr-preparation-pane')||initial;}catch{}
  setPane(initial);root.classList.add('timeline-workbench');
  // Use the real remaining viewport (the local and cloud headers differ).
  const fit=()=>{

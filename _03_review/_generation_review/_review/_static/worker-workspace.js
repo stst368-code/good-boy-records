@@ -52,7 +52,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   const save=button('Save settings',async()=>{save.disabled=true;try{await agentConfig(worker,{comfy_url:endpoint.value,...Object.fromEntries(Object.entries(switches).map(([key,input])=>[key,input.checked]))});toast?.('Worker settings saved. The agent will apply them before its next job.');configuration.hidden=true;await refresh();}catch(error){toast?.(error.message);}finally{save.disabled=false;}});
   fields.append(save,button('Close',()=>configuration.hidden=true));configuration.append(fields,element('p','For Dorne, enter the address shown in its ComfyUI console, normally http://127.0.0.1:8188. Leave blank to discover ports 8188, 8000 and 8189. The paired standalone agent checks the endpoint on that computer, not in the browser.'));configuration.scrollIntoView({block:'nearest'});
  }
- offline.onchange=()=>{void refresh();};
+ offline.onchange=()=>{saveBrowse();void refresh();};
  const toolbar=element('div');toolbar.className='worker-workspace-toolbar';
  const filter=element('select');filter.setAttribute('aria-label','Jobs for worker');
  const refreshButton=button('Refresh jobs',()=>refresh());toolbar.append(filter,refreshButton);
@@ -66,7 +66,10 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  const freshness=element('p');freshness.className='worker-workspace-alert';freshness.setAttribute('role','status');
  jobsPanel.append(toolbar,freshness,targets,list,jobStatus);
  const selected=new Set();
- let workers=[],jobs=[],chosen='',dragged=null,inFlight=null,saving=false,staleSources=[],historyLimit=0;
+ let preferences=null;
+ const browseFields={offline,search,stateFilter};
+ const saveBrowse=()=>{preferences?.saveFields(Object.keys(browseFields),k=>browseFields[k]);preferences?.write({worker:chosen});};
+ let workers=[],jobs=[],chosen='',dragged=null,inFlight=null,saving=false,staleSources=[],historyLimit=0,haveLoaded=false;
  const snapshots=new Map();
  const dialog=jobsPanel.closest('dialog');
  let refreshTimer;
@@ -93,7 +96,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
  }
  function report(message){jobStatus.textContent=message;}
  function choose(worker=''){
-  chosen=worker;
+  chosen=worker;saveBrowse();
   if(showJobs)showJobs();
   paintJobs();
   void refresh(true);
@@ -242,7 +245,7 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   report(completed+' cancellation requests accepted.'+(failed.length?' '+failed.length+' failed: '+failed.join('; '):''));
  }
  function paintJobs(){
-  if(chosen&&!workers.some(w=>w.key===chosen))chosen='';
+  if(chosen&&haveLoaded&&!staleSources.length&&!workers.some(w=>w.key===chosen)){chosen='';preferences?.write({worker:''});}
   filter.replaceChildren(new Option('All workers',''),...workers.map(w=>new Option(w.name,w.key)));filter.value=chosen;
   const visible=jobs.filter(job=>(!chosen||job.workerKey===chosen||(!job.workerKey&&job.options.some(o=>workerKey(job.source,o.id)===chosen)))&&
    (!stateFilter.value||(stateFilter.value==='active'? !terminal(job.status):stateFilter.value==='history'?terminal(job.status):stateFilter.value==='running'?running(job.status):stateFilter.value==='waiting'?waiting(job.status):job.status===stateFilter.value))&&
@@ -346,14 +349,14 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   if(!visible.length){const cell=body.insertRow().insertCell();cell.colSpan=cancel?6:4;cell.textContent=staleSources.length?'Queue unavailable or no matching last confirmed jobs.':'No matching jobs.';}
   list.replaceChildren(table);
  }
- filter.onchange=()=>{chosen=filter.value;paintJobs();};search.oninput=stateFilter.onchange=paintJobs;
+ filter.onchange=()=>{chosen=filter.value;saveBrowse();paintJobs();};search.oninput=stateFilter.onchange=()=>{saveBrowse();paintJobs();};
  async function refresh(automatic=false){
   if(inFlight)return inFlight;
   refreshButton.disabled=true;
   inFlight=(async()=>{
    try{
     const {sources,notes=[],failed=[]}=await load(automatic);
-    staleSources=failed;
+    staleSources=failed;haveLoaded=true;
     const requested=new Set([...Object.keys(sources),...failed]);
     for(const source of snapshots.keys())if(!requested.has(source))snapshots.delete(source);
     for(const [source,queue] of Object.entries(sources))snapshots.set(source,queue);
@@ -382,7 +385,11 @@ export function initWorkerWorkspace({overview,jobsPanel,load,submit,showJobs,edi
   })();
   return inFlight;
  }
- return {refresh};
+ return {refresh,setPreferences(next){
+  preferences=next;haveLoaded=false;selected.clear();preferences.restoreFields(Object.keys(browseFields),k=>browseFields[k],{dynamic:false});
+  if(preferences.read().fields?.offline===undefined)offline.checked=!liveOnly;
+  chosen=typeof preferences.read().worker==='string'?preferences.read().worker:'';
+ }};
 }
 
 export async function cloudWorkerQueue(api){

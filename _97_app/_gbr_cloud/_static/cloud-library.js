@@ -25,6 +25,7 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
  let account,exceptionMode=false,exceptionData=null,exceptionVisible=[],exceptionSelected=new Set(),exceptionBusy=false;
  let rows=[],visible=[],selection=new Map(),stack=[],ticket=0,playing=null,busy=false,wave=null,storageKey=null;
  let remixLoading=false,loaded=false,indexed=false,loadCursor=null,scrollPosition=0,loadingPage=false,filterTimer=null,preferences=null,facetsReady=false,filterKey=null;
+ const exceptionFilterIds=['exceptionSearch','exceptionFilter'];
  const filterIds=['libSearch','libVariant','libRoot','libState','libAge','libSort','libMin','libMax','libUnrated','libBookmarks'];
  const remember=()=>{try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(stack));}catch{}};
  const audio=new Audio();audio.preload='metadata';
@@ -227,17 +228,19 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
    const groups=exceptionData.duplicate_parents||[];duplicates.hidden=!groups.length;
    if(groups.length){duplicates.append(el('h3','',groups.length+' possible duplicate parent groups'));for(const group of groups){const row=el('div','exception-toolbar');for(const parent of group){const b=el('button','',parent.title+' · '+parent.variants+' variants · '+parent.id);b.onclick=()=>{q('exceptionSearch').value=parent.id;paintExceptions();};row.append(b);}duplicates.append(row);}}
    const current=q('exceptionFilter').value;
-   q('exceptionFilter').replaceChildren(new Option('All issues',''),...[...new Set(exceptionData.issues.flatMap(r=>r.issues))].map(i=>new Option(i,i)));q('exceptionFilter').value=current;
+   q('exceptionFilter').replaceChildren(new Option('All issues',''),...[...new Set(exceptionData.issues.flatMap(r=>r.issues))].map(i=>new Option(i,i)));q('exceptionFilter').value=[...q('exceptionFilter').options].some(o=>o.value===current)?current:'';
    targetVariants();
    q('exceptionCaption').replaceChildren(new Option('Keep existing caption',''),...exceptionData.captions.map(r=>new Option(r.cluster+' / '+r.style+' · '+r.version,r.id)));
    exceptionSelected=new Set([...exceptionSelected].filter(id=>exceptionData.issues.some(r=>r.generation_id===id)));
    q('exceptionStatus').textContent='';paintExceptions();if(!exceptionMode)paint();
   }catch(e){q('exceptionStatus').textContent=e.message;toast(e.message);}
  }
- async function openExceptions(){exceptionMode=true;audio.pause();q('libRecordings').setAttribute('aria-pressed','false');q('libExceptions').setAttribute('aria-pressed','true');for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libPlayer'),q('libResults'),q('libMore')])node.hidden=true;q('libExceptionPage').hidden=false;await audit();}
- q('libRecordings').onclick=()=>{audio.pause();exceptionMode=false;q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])node.hidden=false;if(rows.length){paint();q('libMore').hidden=loaded;}else void load({resume:true});};
- q('libExceptions').onclick=openExceptions;
- q('exceptionSearch').oninput=q('exceptionFilter').onchange=paintExceptions;q('exceptionTargetSearch').oninput=targetVariants;q('exceptionParent').onchange=targetVariants;
+ function rememberPageScroll(){if(!root.hidden)preferences?.write({pageScroll:{...preferences.read().pageScroll,[exceptionMode?'exceptions':'recordings']:window.scrollY}});}
+ function showExceptionMode(){exceptionMode=true;preferences?.write({mode:'exceptions'});audio.pause();q('libRecordings').setAttribute('aria-pressed','false');q('libExceptions').setAttribute('aria-pressed','true');for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libPlayer'),q('libResults'),q('libMore')])node.hidden=true;q('libExceptionPage').hidden=false;}
+ async function openExceptions(){rememberPageScroll();showExceptionMode();await audit();if(!root.hidden)window.scrollTo(0,Number(preferences?.read().pageScroll?.exceptions)||0);}
+ q('libRecordings').onclick=()=>{rememberPageScroll();audio.pause();exceptionMode=false;preferences?.write({mode:'recordings'});q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const node of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])node.hidden=false;if(rows.length){paint();q('libMore').hidden=loaded;}else void load({resume:true});requestAnimationFrame(()=>{if(!root.hidden&&!exceptionMode)window.scrollTo(0,Number(preferences?.read().pageScroll?.recordings)||0);});};
+ q('libExceptions').onclick=openExceptions;window.addEventListener('pagehide',rememberPageScroll);
+ q('exceptionSearch').oninput=q('exceptionFilter').onchange=()=>{preferences?.write({exceptionFields:preferences.captureFields(exceptionFilterIds,q)});paintExceptions();};q('exceptionTargetSearch').oninput=targetVariants;q('exceptionParent').onchange=targetVariants;
  q('exceptionSelect').onclick=()=>{exceptionVisible.forEach(r=>exceptionSelected.add(r.generation_id));paintExceptions();};
  q('exceptionClear').onclick=()=>{exceptionSelected.clear();paintExceptions();};
  async function applyExceptions(exact=false){
@@ -290,10 +293,11 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
    account=profile;storageKey='gbr:library-undo:'+(profile.login||profile.username);preferences=browserState('library',profile);
    if(!same){
     exceptionMode=false;exceptionData=null;exceptionSelected.clear();exceptionExpanded.clear();q('libRecordings').setAttribute('aria-pressed','true');q('libExceptions').setAttribute('aria-pressed','false');q('libExceptionPage').hidden=true;for(const panel of [root.querySelector('.library-filters'),root.querySelector('.library-actions'),q('libResults')])panel.hidden=false;
-    rows=[];visible=[];selection.clear();expanded.clear();detailsCache.clear();indexed=false;loaded=false;loadCursor=null;filterKey=null;facetsReady=false;scrollPosition=Number(preferences.read().scroll)||0;preferences.restoreFields(filterIds,q);
+    rows=[];visible=[];selection.clear();expanded.clear();detailsCache.clear();indexed=false;loaded=false;loadCursor=null;filterKey=null;facetsReady=false;scrollPosition=Number(preferences.read().scroll)||0;preferences.restoreFields(filterIds,q,{dynamic:['libVariant','libRoot']});preferences.restoreFields(exceptionFilterIds,q,{fields:preferences.read().exceptionFields||{},dynamic:['exceptionFilter']});
+    if(preferences.read().mode==='exceptions')showExceptionMode();
     try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}
    }
-   const restore=()=>requestAnimationFrame(()=>{if(!root.hidden)window.scrollTo(0,scrollPosition);});
+   const restore=()=>requestAnimationFrame(()=>{if(!root.hidden)window.scrollTo(0,Number(preferences.read().pageScroll?.[exceptionMode?'exceptions':'recordings']??scrollPosition)||0);});
    if(same&&rows.length){paint();restore();}
    const request=++ticket;
    if(!indexed){
@@ -306,6 +310,6 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
    else if(same&&loaded)status.textContent='Library retained · Refresh to check for new recordings';
    restore();
   },
-  close(){if(!root.hidden){scrollPosition=window.scrollY;preferences?.write({scroll:scrollPosition});}clearTimeout(filterTimer);filterTimer=null;ticket++;loadingPage=false;audio.pause();}
+  close(){if(!root.hidden){rememberPageScroll();scrollPosition=window.scrollY;preferences?.write({scroll:scrollPosition});}clearTimeout(filterTimer);filterTimer=null;ticket++;loadingPage=false;audio.pause();}
  };
 }

@@ -12,7 +12,7 @@ import {initLibrary} from '/cloud-library.js';
 import {initBench} from '/cloud-bench.js';
 import {initHostedGeneration} from '/cloud-generation.js';
 const q=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let toastTimer,prep,session,historyEditor,rosterEditor,review,research;
+let toastTimer,prep,session,historyEditor,rosterEditor,review,research,navState;
 const staff=()=>session?.role==='owner'||session?.role==='studio';
 const can=permission=>staff()||session?.permissions.includes(permission);
 function toast(message){q('toast').textContent=message;q('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>q('toast').hidden=true,6000);}
@@ -107,7 +107,7 @@ function view(tab){
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
- q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');navToggle.textContent=q(tab).textContent.trim()+' ▾';navOpen(false);
+ q(tabViews[tab]).hidden=false;q(tab).setAttribute('aria-current','page');navState?.write({tab});navToggle.textContent=q(tab).textContent.trim()+' ▾';navOpen(false);window.scrollTo(0,0);
 }
 async function showPreparation(options={}){
  const preferences=browserState('releases',session);
@@ -116,7 +116,8 @@ async function showPreparation(options={}){
  if(!can(published?'edit_published':'prepare'))throw Error('This account cannot edit this recording.');
  view('preparationTab');preferences.write({mode:published?'published':'drafts'});
  prep||=initPreparation({api,toast,access:staff()?null:session.permissions,unified:true,preferences,
-   onSwitchMode:mode=>showPreparation({mode,library:mode==='published'})});
+   onSwitchMode:mode=>showPreparation({mode,library:mode==='published'}),
+   onEditWriting:staff()?async identity=>{view('cloudWritingTab');await generation.openWriting();await generation.openSong(identity);}:null});
  await prep.open({...options,library:published});
 }
 async function showReview(){
@@ -126,7 +127,7 @@ async function showReview(){
 }
 async function showGeneration(){
  if(!can('generate'))throw Error('This account cannot queue generation.');
- view('cloudGenerationTab');await generationPanel(staff()?'overview':'studio');
+ view('cloudGenerationTab');const saved=navState?.read().generationPanel;await generationPanel(staff()&&['overview','studio','bench'].includes(saved)?saved:staff()?'overview':'studio');
 }
 async function clearOffline(){
  localStorage.removeItem('gbr-cloud-offline-access');localStorage.removeItem('gbr-cloud-offline-recordings');
@@ -150,11 +151,18 @@ function paintAccess(){
  network();
 }
 async function show(account){
- session=account;generation.setAccount(account);
+ session=account;navState=browserState('navigation',account);generation.setAccount(account);cloudWorkers.setPreferences(browserState('workers',account));
  if(staff())localStorage.setItem('gbr-cloud-offline-access','1');
  else await clearOffline();
  paintAccess();
- await (location.hash==='#generation'&&can('generate')?showGeneration():staff()?showPreparation():showReview());await flush();
+ const saved=navState.read().tab;
+ // An offline launch may only use downloaded Releases. Do not restore
+ // inaccessible pages after a role change or override an explicit deep link.
+ if(location.hash==='#generation'&&can('generate'))await showGeneration();
+ else if(!account.offline&&Object.hasOwn(tabViews,saved)&&!q(saved).hidden&&typeof q(saved).onclick==='function')await q(saved).onclick();
+ else if(staff()||can('prepare')||can('edit_published'))await showPreparation();
+ else await showReview();
+ await flush();
 }
 const activity=initActivity({api,toast,navigate:()=>showPreparation({mode:'drafts'}).catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
@@ -172,7 +180,7 @@ const bench=initBench({send,toast,push:async(kind,meta,trial)=>{view('cloudWriti
 async function generationPanel(panel){
  if(panel==='bench'&&!staff())return;
  generation.close();bench.close();
- q('generationDeck').dataset.panel=panel;
+ q('generationDeck').dataset.panel=panel;navState?.write({generationPanel:panel});
  q('generationDeck').classList.toggle('scoped-generation',!staff());
  q('generationStudio').hidden=panel==='studio';q('generationBench').hidden=panel==='bench'||!staff();
  q('cloudGenerationStudio').hidden=panel!=='studio';q('generationBenchContent').hidden=panel!=='bench';
@@ -188,6 +196,8 @@ q('cloudLibraryTab').onclick=async()=>{try{view('cloudLibraryTab');await library
 
 const workerTabs=[...q('cloudWorkerTabs').querySelectorAll('button')];
 function workerTab(id){
+ if(!workerTabs.some(b=>b.getAttribute('aria-controls')===id&&!b.hidden))id='cloudWorkerOverview';
+ navState?.write({workerTab:id});
  for(const tab of workerTabs){const panel=tab.getAttribute('aria-controls'),active=panel===id;tab.setAttribute('aria-selected',String(active));q(panel).hidden=!active&&!(id==='cloudWorkerJobs'&&panel==='cloudWorkerOverview');}
  if(id==='cloudWorkerSetup')devices().catch(error=>toast(error.message));
 }
@@ -219,7 +229,7 @@ const cloudWorkers=initWorkerWorkspace({
 });
 const workerStatus=initWorkerStatus({button:q('workersButton'),getWorkers:async()=>{
   return (await send('/cloud/devices')).devices;
- },open:async()=>{view('workersButton');workerTab('cloudWorkerOverview');await cloudWorkers.refresh();}});
+ },open:async()=>{view('workersButton');workerTab(navState?.read().workerTab||'cloudWorkerOverview');await cloudWorkers.refresh();}});
 let schedulerMode='active',repeatLoading=false;
 async function refreshRepeatPlans(){
  if(repeatLoading||q('cloudScheduler').hidden||document.hidden)return;
@@ -239,14 +249,14 @@ async function refreshRepeatPlans(){
  }catch(e){repeat.textContent='Repeat tasks: '+e.message;}finally{repeatLoading=false;}
 }
 async function showScheduler(mode='active'){
- view('schedulerButton');schedulerMode=mode;
+ view('schedulerButton');schedulerMode=mode;navState?.write({schedulerMode:mode});
  const panel=q('cloudWorkerJobs');q('cloudScheduler').append(panel);panel.hidden=false;
  for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.setAttribute('aria-pressed',String(b.dataset.scheduler===mode));
- await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);
  const filter=panel.querySelector('select[aria-label="Job status"]');if(filter){filter.value=mode==='active'?'active':'history';filter.dispatchEvent(new Event('change'));}
+ await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);
 }
 setInterval(refreshRepeatPlans,15000);
-q('schedulerButton').onclick=()=>showScheduler().catch(e=>toast(e.message));
+q('schedulerButton').onclick=()=>showScheduler(navState?.read().schedulerMode==='history'?'history':'active').catch(e=>toast(e.message));
 for(const b of q('cloudScheduler').querySelectorAll('[data-scheduler]'))b.onclick=()=>showScheduler(b.dataset.scheduler).catch(e=>toast(e.message));
 q('loginForm').onsubmit=async event=>{
  event.preventDefault();
@@ -286,7 +296,7 @@ q('cloudRosterTab').onclick=async()=>{
  try {
   view('cloudRosterTab');
   const {initRosterWorkspace}=await import('/static/roster-workspace.js');
-  rosterEditor||=initRosterWorkspace({root:q('cloudRoster'),api});
+  rosterEditor||=initRosterWorkspace({root:q('cloudRoster'),api,preferences:browserState('roster',session)});
   if(!q('cloudRoster').hidden)await rosterEditor.open();
  } catch(error) { toast(error.message); }
 };
@@ -306,6 +316,8 @@ const settingsHeader=document.createElement('div');settingsHeader.className='wor
 site.append(settingsHeader,general,siteContent,settingsParams,performancePanel);
 let parameterState=null,parametersDirty=false;
 async function settingsTab(name){
+ if(!['general','storage','parameters','performance'].includes(name)||(!staff()&&name!=='general'))name='general';
+ navState?.write({settingsTab:name});
  for(const b of settingsHeader.querySelectorAll('button')){b.hidden=b.dataset.settings!=='general'&&!staff();b.setAttribute('aria-selected',String(b.dataset.settings===name));}
  general.hidden=name!=='general';siteContent.hidden=name!=='storage';settingsParams.hidden=name!=='parameters';performancePanel.hidden=name!=='performance';if(name==='performance')profiler.render(performancePanel);
  if(name==='storage')await siteRefresh();
@@ -374,13 +386,13 @@ q('siteScan').onclick=async()=>{
 };
 q('siteRefresh').onclick=()=>siteRefresh().catch(e=>toast(e.message));
 q('siteOptimise').onclick=async()=>{if(!confirm('Queue fully reviewed, unprotected FLAC references eligible for Opus conversion? The verified originals will be retired only after conversion.'))return;try{const r=await send('/site/archive-optimisation',{});q('siteStatus').textContent=r.queued+' archive jobs queued';await siteRefresh();}catch(e){toast(e.message);}};
-q('cloudSettings').onclick=async()=>{try{view('cloudSettings');await settingsTab('general');}catch(e){toast(e.message);}};
+q('cloudSettings').onclick=async()=>{try{view('cloudSettings');await settingsTab(navState?.read().settingsTab||'general');}catch(e){toast(e.message);}};
 
 q('cloudHistoryTab').onclick=async()=>{
  try {
   view('cloudHistoryTab');
   const {initHistoryEditor}=await import('/static/history-editor.js');
-  historyEditor||=initHistoryEditor(q('cloudHistory'),api);
+  historyEditor||=initHistoryEditor(q('cloudHistory'),api,browserState('history',session));
   if(!q('cloudHistory').hidden)await historyEditor.open();
  } catch(error) { toast(error.message); }
 };

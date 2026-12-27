@@ -1,6 +1,6 @@
 # Studio development plan
 
-Updated 26 December 2026 after the reliability follow-up, exports and bounded Releases catalogue implementation. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
+Updated 27 December 2026 after the shared-browser and Releases workspace follow-up. Implementation status is distinct from live deployment and real-worker verification. Do not start standalone alignment, vocal separation or mastering experiments yet.
 
 ## 1. Reliability and performance
 
@@ -34,7 +34,8 @@ Caption source classification: only affirmative official provenance is Official;
 - [x] Cloud Studio: one Releases workspace for Preparation and Published, with Edit, Master, Details and Publish views integrated with the existing editor, playback/timeline and permissions. Preserve deep links and existing local desktop navigation.
 - [x] Publish view: reactive readiness checklist for source, release flag, saved timeline, matching master, preview point, website destination, song/variant linkage, artwork layer completeness and lyric approval. Existing server-side release validation remains authoritative.
 - [x] Display resolved release title, grouping, album and credits before publishing using the same resolver as the actual release. Whole-chain bypass/enable controls keep effect settings and order. Edit the recording display title directly in the Publish view without renaming the composition.
-- [ ] Extend the unified workspace beyond its existing editing, mastering, metadata and publishing controls (advanced signal chain, credits/grouping and detailed readiness as needed).
+- [x] Actionable Publish readiness checks navigate to the existing editor controls without saving, rendering or publishing. Directly open the exact linked Writing variant for shared credits/album edits; refresh the resolved listing on returning to Releases. Recording titles remain separate.
+- [ ] Further advanced mastering and editable release-specific credits/grouping where required; retain existing server-side checks.
 - [ ] Direct timeline trim/fade/crossfade, region-specific speed, automatic lyric and lighting retiming, overlapping lead/backing lanes, contextual shortcuts.
 - [ ] Adjustable/bypassable automatic mastering, loudness-matched original/master comparison.
 - No scheduled release functionality.
@@ -42,11 +43,13 @@ Caption source classification: only affirmative official provenance is Official;
 ## 4. Studio-wide UI
 
 - [x] Compact one-row Library with contextual inspector; shared existing track/caption hierarchy in Writing and Generation.
-- [ ] Consolidate the remaining browsers into the same reusable components; server-side pagination where required.
+- [x] Hosted Generation now uses the same sticky grouped matrix as Writing, Review, Library, Releases and Playground, retaining filtered-group selection, hover previews and selection counts.
+- [ ] Extend server-side pagination to any remaining large browsers that still require whole-catalogue reads.
 - [x] Shared account-scoped browser preferences; Library/Writing/Generation filters and scroll, Releases mode and browser preferences; Library selections survive filtering/navigation during the session. Bulk selections are not restored across sessions to avoid accidental stale operations.
 - [x] Research remembers external filters and selected tab per account.
 - [x] Releases: separate account-scoped preferences and last selected recording for Preparation and Published, including search, sort, relative dates and bookmark filters.
-- [ ] Expand persistence and reusable browser state to remaining Studio pages and verify all navigation, selection, scroll and shortcuts on live desktop/mobile.
+- [x] Account-scoped navigation and subordinate views: Generation/Writing mode, song/caption library visibility, filters and browser scroll; Review pending track, queue display, autoplay/autosave and currently visible take; Library Exceptions mode/search/issue; Releases separate per-mode editor pane, picker visibility, search and bounded scroll restoration; Playground song/variant and comparison filters; Settings, roster, History selected card, worker and scheduler filters. Bulk selections, playback and unsaved editor contents are not restored by this preference layer.
+- [ ] Verify these settings live on desktop/mobile, very deep catalogue scroll, all keyboard shortcuts and cross-device persistence (currently browser-local).
 - [ ] Mobile fit and consistent typography, spacing, and selection controls. Research control strip compacted; player and Studio Research/Library calendar filters replaced with relative date ranges and chronological sorting, including Playground candidates. Player release-date range slider preserved.
 - [x] Read-only official caption name/provenance and genre-root audit in Writing; no blind root reassignment. Static reference audit: 1,000 official captions, 33 custom, 18 roots, no flagged official issues.
 - [ ] Run the audit against the live catalogue and review any flagged corrections.

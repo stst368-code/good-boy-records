@@ -233,14 +233,11 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #hostedQueueForm .generation-selectors{flex:1;min-height:0}
 #hostedQueueForm .generation-selector{min-width:0;display:flex;flex-direction:column}
 #hostedQueueForm .generation-card-grid{display:block;height:auto;flex:1;min-height:180px;max-height:none}
-.generation-branch{display:grid;grid-template-columns:minmax(110px,32%) minmax(0,1fr);align-items:stretch;gap:8px;padding:7px 0;border-bottom:1px solid #34424c}
-.generation-group-select{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;gap:6px;padding:8px;background:#202c36;font-weight:600;font-size:14px}
-.generation-group-select:after{content:attr(data-count);font-size:12px;font-weight:400;color:#b9c4cf}
+.generation-group-select{display:flex;align-items:center;white-space:nowrap;gap:5px;padding:2px 6px;min-height:22px;font-size:11px}
+.generation-group-select:after{content:attr(data-count);font-size:11px;font-weight:400;color:#b9c4cf}
 .generation-group-select[aria-pressed=true]{border-color:#e6bd70;color:#efca85}
-.generation-branch-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr));gap:6px;border-left:2px solid #3d4d58;padding-left:8px}
-.generation-branch-items .generation-card{min-height:48px}
-.generation-root-group h3{position:sticky;top:0;background:#253540;color:#e9c47e;padding:10px;margin:0;z-index:1;font-size:15px}
-.generation-root-group{margin:0 0 12px}
+#hostedQueueForm .generation-matrix-cells{grid-template-columns:repeat(auto-fill,minmax(min(100%,110px),1fr))}
+#hostedQueueForm .generation-matrix-cells .generation-card{min-height:48px}
 #hostedQueueForm .generation-bottom{display:flex;flex-direction:column;flex:none;gap:8px}
 #hostedQueueForm .generation-parameters{width:100%;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
 #hostedQueueForm .generation-submit{justify-content:flex-end}
@@ -584,6 +581,9 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
  #cloudLibrary .library-generation-details{grid-row:auto}
 }
 @media(max-width:1199px){
+ /* Stacked recording cards vary substantially in height. Avoid a guessed
+    intrinsic height moving touch targets as an offscreen card renders. */
+ #cloudLibrary #libResults .library-take{content-visibility:visible;contain-intrinsic-size:none}
  #cloudLibrary .library-take{display:block}
  #cloudLibrary .library-take-top{flex-wrap:wrap}
  #cloudLibrary .library-take-title{flex:1 1 150px}
@@ -625,3 +625,8 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 .gbr-export-dialog .export-fields[hidden]{display:none}
 .gbr-export-dialog .export-fields label{display:flex;align-items:center;gap:6px;margin:3px 0;font-size:13px;overflow-wrap:anywhere}
 .gbr-export-dialog .export-fields input[type=checkbox]{width:16px;height:16px;flex:none}
+
+.prep-check-action{margin-inline-start:8px;font-size:11px;padding:3px 8px;min-height:25px;white-space:nowrap}
+
+/* Status toasts are informational and must not cover actionable controls. */
+#toast{pointer-events:none}
