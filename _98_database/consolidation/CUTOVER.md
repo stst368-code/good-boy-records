@@ -97,3 +97,45 @@ tests also verify a recorded GPU stored as JSON is rendered by its name.
 Future physical table/row retirement requires separate dependency and full
 snapshot parity review. The 17 absent historical audio identities, unregistered
 FLAC, and unresolved GPUs do not block this phase.
+
+## Production cutover record — 28 December 2026
+
+The existing Studio Worker was deployed after the full Windows regression suite
+passed (135 pytest tests, plus consolidation and browser-side checks). The 13
+source invalidation triggers and staged row count were verified before enabling
+the release. Live service health passed both before and after activation.
+
+The dashboard console did not demonstrate that multiple statements commit atomically.
+For that interface, use this additive release-state trigger instead of separately
+updating the active flag and cache ledger. It is distinct from the 13 source
+invalidation triggers and was tested for activation, rollback, rejected row count,
+repeat invocation and transaction rollback using SQLite:
+
+```sql
+CREATE TRIGGER IF NOT EXISTS gbr_consolidation_release_activation_cache_version
+AFTER UPDATE OF active ON gbr_cloud_consolidation_releases
+WHEN OLD.active IS NOT NEW.active
+BEGIN
+  INSERT INTO gbr_research_changes(audio_id) VALUES('*')
+  ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq;
+END;
+```
+
+Once this exact trigger is verified installed, execute only the first guarded
+UPDATE from activation_statements() (or rollback_statements() for deactivation).
+Do not execute the second statement when using the trigger: the same transaction
+already advances the global cache sequence. Confirm exactly one release is active,
+the expected row count equals the actual count, and the global sequence advanced.
+In production, the guarded activation succeeded and the global sequence was
+verified. A small fresh D1 sample matched all eight original member signatures;
+the local runtime adapter correctly handled recorded, recovered, inferred and
+unresolved records, multi-identity recordings and synthetic conflicts.
+The signed-in private Research UI still requires an authenticated smoke test;
+the public health check is not a substitute for this, nor for cold-cache performance
+measurement. No full-cache refresh was forced. No existing business records,
+review/publication data or R2 objects were deleted, moved or rewritten by activation.
+The deployment and D1 release remain reversible; do not use full Time Travel
+restoration for routine rollback. Private release IDs and bookmarks are not stored here.
+
+This record is not an authorisation for additional writes, deployment, main-branch
+merges, destructive operations or expenditure.
