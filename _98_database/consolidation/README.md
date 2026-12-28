@@ -151,3 +151,14 @@ Do not apply this patch to a working build or production without separate
 authorisation. The tests cover exact identity gating, conflict holds, preserving
 alias IDs, separate inference provenance, typed seeds, missing-only field fills
 and retry idempotence.
+
+## Inactive release and private Research adapter
+
+`build_release.py` builds a private, inactive SQL stage from the reviewed
+identity, Research, parameter and optional hardware manifests. Never commit its
+output. The generated SQL is rehearsed against isolated SQLite, not D1.
+`proposed_research_overlay.patch` is an unapplied adapter for the existing
+private Research cache; it checks membership, YAML and original-file hash
+before filling missing fields. See [CUTOVER.md](CUTOVER.md) for the separate
+staging, deployment, activation and rollback gates. The full Studio and live
+source-registry checks remain outstanding.
