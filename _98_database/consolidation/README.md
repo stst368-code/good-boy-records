@@ -202,3 +202,19 @@ archive, applies both source patches there, runs existing dependencies, and
 keeps the result log. A restricted Python network guard and temporary profile
 are supplied; this is not a general OS network sandbox. Neither deploy nor
 automatically install anything. Report missing dependencies and skipped tests.
+
+### Focused API validation using an isolated patched checkout
+
+`python _98_database/consolidation/actual_api_contract.py --checkout PATH_TO_ISOLATED_CHECKOUT`
+
+Uses the real Studio application, local fixture SQLite and in-memory object
+storage and executes 27 explicitly selected existing tests unchanged plus an
+authenticated stage/activate/source-hash change/rollback contract. This is
+not the full pytest suite. On the supplied Windows archive at commit
+64f1513d7c38ca4e8cca5db4e693daf1f934f992, all 28 passed; alongside 30 unit,
+3 schema contracts and 8 JS tests, 69 completed checks passed. No production
+service was contacted. On Windows PowerShell 5.1 the first wrapper stopped
+on native stderr before pytest ran; actual dependency failure was not captured.
+The corrected wrapper captures both streams and records an unavailable full
+suite without installing packages. Windows execution of the corrected wrapper
+still needs verification.

@@ -22,6 +22,24 @@ New-Item -ItemType Directory -Path $profile | Out-Null
 function Check-Exit([string]$Step) {
     if ($LASTEXITCODE -ne 0) { throw "$Step failed (exit $LASTEXITCODE). See $work" }
 }
+# Windows PowerShell 5.1 may turn redirected native stderr into a terminating
+# NativeCommandError. Capture streams independently and use the process exit code.
+function Invoke-TestProcess([string]$Name, [string]$Program, [string]$Arguments) {
+    $stdout = Join-Path $work "$Name.stdout.log"
+    $stderr = Join-Path $work "$Name.stderr.log"
+    $proc = Start-Process -FilePath $Program -ArgumentList $Arguments -WorkingDirectory $tree `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+    "=== $Name (exit $($proc.ExitCode)) ===" | Add-Content -LiteralPath $log
+    foreach ($file in @($stdout, $stderr)) {
+        if (Test-Path -LiteralPath $file) {
+            Get-Content -LiteralPath $file | ForEach-Object {
+                $_ | Add-Content -LiteralPath $log
+                Write-Host $_
+            }
+        }
+    }
+    return $proc.ExitCode
+}
 # Fetch only; operational branch and working files are untouched.
 git fetch origin $Branch
 Check-Exit "Fetch"
@@ -35,9 +53,9 @@ $saved = @{}
 try {
     foreach ($name in @("proposed_ingestion.patch", "proposed_research_overlay.patch")) {
         $patch = Join-Path $tree "_98_database\consolidation\$name"
-        git apply --check $patch
+        git -c core.whitespace=cr-at-eol apply --check $patch
         Check-Exit "Check $name"
-        git apply $patch
+        git -c core.whitespace=cr-at-eol apply $patch
         Check-Exit "Apply $name in temporary archive"
     }
     # Avoid passing cloud credentials and operational home/config directories
@@ -86,18 +104,28 @@ socket.socket.connect_ex = connect_ex
 '@ | Set-Content -LiteralPath (Join-Path $guard "sitecustomize.py") -Encoding ASCII
     $env:PYTHONPATH = $guard
     "GBR validation commit: $commit" | Set-Content -LiteralPath $log
-    & $Python -c "import pytest; import sitecustomize; print('Existing pytest and network guard loaded')" 2>&1 | Tee-Object -FilePath $log -Append
-    Check-Exit "Existing test dependencies (no installation attempted)"
-    & $Python -m unittest discover -s _98_database/consolidation -p 'test_*.py' 2>&1 | Tee-Object -FilePath $log -Append
-    Check-Exit "Consolidation unit tests"
-    & $Python -m pytest _97_app/_tests -q 2>&1 | Tee-Object -FilePath $log -Append
-    Check-Exit "Studio Python regression tests"
+    $code = Invoke-TestProcess "unit" $Python "-m unittest discover -s _98_database/consolidation -p test_*.py"
+    if ($code -ne 0) { throw "Consolidation unit tests failed: $log" }
+    # Focused real API contract works without pytest and captures failures separately.
+    $code = Invoke-TestProcess "focused-api" $Python "_98_database/consolidation/actual_api_contract.py --checkout ."
+    if ($code -ne 0) { throw "Focused API tests failed: $log" }
+    $pytest = Invoke-TestProcess "pytest-check" $Python '-c "import pytest; import sitecustomize"'
+    $full = $false
+    if ($pytest -eq 0) {
+        $code = Invoke-TestProcess "studio-regression" $Python "-m pytest _97_app/_tests -q"
+        if ($code -ne 0) { throw "Studio Python regression tests failed: $log" }
+        $full = $true
+    } else {
+        "Full pytest suite NOT RUN: missing test dependencies or import error. No installation attempted." | Tee-Object -FilePath $log -Append
+    }
     if (Get-Command node -ErrorAction SilentlyContinue) {
-        node --test _97_app/_tests/writing_compare.test.mjs _97_app/_tests/browser_state.test.mjs 2>&1 | Tee-Object -FilePath $log -Append
-        Check-Exit "Studio JavaScript regression tests"
+        $node = (Get-Command node).Source
+        $code = Invoke-TestProcess "studio-js" $node "--test _97_app/_tests/writing_compare.test.mjs _97_app/_tests/browser_state.test.mjs"
+        if ($code -ne 0) { throw "Studio JavaScript regression tests failed: $log" }
     } else {
         "Node unavailable: JavaScript tests not run" | Tee-Object -FilePath $log -Append
     }
+    if (-not $full) { Write-Host "Focused tests finished; full pytest suite remains outstanding." }
     "Validation completed. Log: $log" | Write-Host
 } finally {
     foreach ($name in $saved.Keys) {

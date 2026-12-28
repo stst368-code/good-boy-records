@@ -27,11 +27,23 @@ or private CSV files into Git.
 3. Apply proposed_ingestion.patch and proposed_research_overlay.patch only to
    an isolated full checkout; run the full Studio suite and confirm private
    Research review/ratings/visibility, public export and Playground parity.
-   The 30 unit tests and two runtime contract tests pass locally against
+   The 30 unit tests and three runtime contract tests pass locally against
    synthetic fixtures and the exported D1 table schema. The contract executes
    the actual patched Research and ingest method bodies; it is not a full
    FastAPI/application integration suite. The source patches are unapplied
-   in the operational checkout. Full application tests remain a gate.
+   in the operational checkout. On 28 Dec, the uploaded isolated Windows
+   archive (commit 64f1513) was exercised locally: 30 unit tests, 3 schema
+   contracts, 8 JavaScript tests and 28 focused real Studio API contracts
+   passed. The API contracts use the unchanged existing test fixture and
+   selected regression bodies plus a new authenticated inactive/active/hash
+   conflict/rollback test, with local SQLite and in-memory object storage.
+   No pytest instrumentation is simulated. The full Studio pytest suite
+   did not run because the Windows wrapper stopped at the dependency import
+   and the local executor has no pytest. The wrapper now captures stdout and
+   stderr independently. Full application tests remain a gate for runtime
+   deployment/activation. Inactive D1 staging, if separately authorised,
+   does not depend on deploying the application or changing existing rows.
+   This gate ordering is a proposal, not write authorisation.
    A fresh trigger inventory identified missing source-registry invalidation
    for archives, Opus and generation_sources; the project update trigger only
    watches source_json. Worker-session hardware updates are also uncovered.
