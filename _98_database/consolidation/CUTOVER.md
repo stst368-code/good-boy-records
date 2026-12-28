@@ -8,7 +8,9 @@ or private CSV files into Git.
 ## Preparation and verification
 
 1. Refresh the D1 identity and dependency exports using a bounded, included
-   read budget. Check membership and original SHA-256/YAML signatures against
+   read budget. The 28 Dec 2026 live signature check matched all 5,319
+   release audio identities, 10,491 generation members, without exceptions.
+   Repeat close to any approved staging. Check membership and original SHA-256/YAML signatures against
    the prepared candidate release. Rebuild if material changes occurred.
    New generations are not affected by the old package. Never force a mismatch.
    Use preflight.py to validate the private stage digest and generate bounded
@@ -17,6 +19,10 @@ or private CSV files into Git.
 2. Validate current plan/storage/operation headroom before any authorised
    production staging, deployment or cache refresh. Establish an existing
    rollback route and consistent database backup within the available allowance.
+   A read-only Time Travel bookmark retrieval succeeded on 28 Dec; obtain a
+   fresh bookmark immediately before staging. Restoration is not an ordinary
+   rollback: it would rewind unrelated production reviews and generations, so
+   use the scoped inactive/active flag rollback first.
    If headroom or backup cannot be verified, stop.
 3. Apply proposed_ingestion.patch and proposed_research_overlay.patch only to
    an isolated full checkout; run the full Studio suite and confirm private
@@ -26,17 +32,28 @@ or private CSV files into Git.
    the actual patched Research and ingest method bodies; it is not a full
    FastAPI/application integration suite. The source patches are unapplied
    in the operational checkout. Full application tests remain a gate.
-   Check existing Research invalidation triggers for original-source registry
-   mutations (projects, archives, Opus, generation_sources, media_files) and
-   worker metadata updates. The trigger inventory export was truncated.
-   Prove affected warm cached rows refresh when identity/evidence changes;
-   add a scoped invalidation mechanism if needed, estimate its write cost,
-   and rehearse it before activation. Do not rely on the seven-day cache TTL.
+   A fresh trigger inventory identified missing source-registry invalidation
+   for archives, Opus and generation_sources; the project update trigger only
+   watches source_json. Worker-session hardware updates are also uncovered.
+   cache_invalidation.py emits 13 additive proposed triggers. They use the
+   existing research-change ledger only for affected active-overlay audio IDs,
+   skip no-op relevant-field updates and avoid extra invalidation writes while
+   inactive. The third runtime-contract test installs the actual existing
+   Research triggers and proposed additions in SQLite and verifies warm-cache
+   refresh on archive conflicts, project hash changes and recorded hardware.
+   Review deployment-side row-read/write and storage overhead before installing
+   the trigger proposal; do not rely on the seven-day cache TTL.
+   Dorne-Validate.ps1 creates a temporary archive of the branch and runs the
+   existing Studio regression suite, without switching the operational checkout
+   or installing missing dependencies. Run only where the existing test
+   environment is available; report the log and any skipped tests.
 4. Under separate authorisation, stage the private SQL inactive, in bounded
    batches using the existing D1 tooling. Verify the exact release ID, count,
    complete ordered payload digest and zero active releases. A partial import
    must never be activated; retries require an explicit plan. No R2 writes.
-5. Under separate deployment authorisation, release the ingestion correction
+5. Under separate D1 schema and deployment authorisation, install the proposed
+   scoped cache invalidation triggers once staged release tables exist. Verify
+   the trigger set. Then release the ingestion correction
    and Research adapter; verify behaviour with the package inactive.
 6. Only under separate activation authorisation, execute
    activation_statements() as one atomic D1 batch. Verify active release and

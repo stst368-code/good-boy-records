@@ -182,3 +182,23 @@ python _98_database/consolidation/runtime_contract.py --checkout PATH_TO_ISOLATE
 This executes the real patched methods against in-memory SQLite, no network,
 no production deployment and no actual object storage. It is not a substitute
 for the full Studio test suite; see cutover gates.
+
+### Live preflight and cache invalidation
+
+Read-only preflight on 28 Dec 2026: all 5,319 staged audio identities matched,
+10,491 generation memberships, no exceptions. 38,983 rows read for the
+complete scan; no production writes. Do not treat this as a permanent snapshot
+guarantee. Repeat near staging.
+
+`python cache_invalidation.py` prints proposed SQL, not executed by the tool.
+Use the current exported Research trigger schema with the runtime contract
+(`--triggers PATH_TO_TRIGGER_JSON`) to reproduce the third test. Never install
+the proposal without specific D1 schema-write approval. The unchanged private
+stage remains inactive and does not contain these trigger definitions.
+
+For full Studio Python and JavaScript tests on Dorne, see
+[Dorne-Validate.ps1](Dorne-Validate.ps1). It fetches a branch into a temporary
+archive, applies both source patches there, runs existing dependencies, and
+keeps the result log. A restricted Python network guard and temporary profile
+are supplied; this is not a general OS network sandbox. Neither deploy nor
+automatically install anything. Report missing dependencies and skipped tests.

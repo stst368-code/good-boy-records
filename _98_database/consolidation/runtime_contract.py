@@ -22,6 +22,7 @@ import unittest
 from build_release import stage_sql, activation_statements, rollback_statements
 from consolidation_overlay import apply_overlay, load_active_overlays, recorded_gpu
 from ingest_fields import enrich_record, missing_field_fill
+from cache_invalidation import statements as cache_statements
 
 A="a"*64
 B="b"*64
@@ -30,6 +31,7 @@ H="d"*64
 T="2026-12-28T00:00:00+00:00"
 CHECKOUT=None
 SCHEMA=None
+TRIGGERS=None
 
 def canonical(v):return json.dumps(v,sort_keys=True,separators=(",",":"))
 def sha(v):return hashlib.sha256(v).hexdigest()
@@ -146,6 +148,63 @@ class RuntimeContract(unittest.TestCase):
         self.assertEqual(studio.bucket.reads,0)
         self.assertEqual(db.conn.execute("SELECT count(*) FROM generations").fetchone()[0],3)
 
+    def test_warm_cache_invalidates_on_original_source_changes(self):
+        db=fixture();studio=types.SimpleNamespace(db=db,bucket=Bucket(),public=None)
+        cached=research_ns(CHECKOUT/"research.py")["cached_private_projection"]
+        if TRIGGERS is None:
+            self.skipTest("Supply the read-only live Research trigger export")
+        for tr in TRIGGERS:
+            if tr["name"].startswith("gbr_research_"):
+                db.conn.execute(tr["sql"])
+        staged=[(A,canonical(candidate(A,["g1","g2"]))),
+                (B,canonical(candidate(B,["g3"])))]
+        db.conn.executescript("".join(stage_sql("fixture",staged)))
+        for sql in cache_statements():db.conn.execute(sql)
+        db.conn.commit()
+        def rows():return run(cached(studio,audio_ids=[A,B]))["generations"]
+        def seq():return db.conn.execute("SELECT coalesce(max(seq),0) FROM gbr_research_changes").fetchone()[0]
+        def archive(gid,digest):
+            db.insert("gbr_recording_archives",generation_id=gid,original_sha256=digest,
+                      original_size=100,mime="audio/flac",object_sha256=H,
+                      encoding="original",manifest_key="fixture",archived_at=T)
+            db.conn.commit()
+        # Inactive package does not introduce an additional invalidation.
+        initial=seq()
+        archive("g1",H);self.assertEqual(seq(),initial)
+        run(db.batch(activation_statements("fixture",2)))
+        self.assertEqual(rows()[0]["gpu_name"],"a40")
+        seq_before=seq()
+        db.conn.execute("UPDATE gbr_recording_archives SET original_sha256=? WHERE generation_id='g1'",("e"*64,))
+        db.conn.commit()
+        self.assertGreater(seq(),seq_before)
+        self.assertIsNone(rows()[0]["gpu_name"])
+        self.assertEqual(rows()[1]["gpu_name"],"a40")
+        # No-op update must not invalidate a warm cache.
+        seq_before=seq()
+        db.conn.execute("UPDATE gbr_recording_archives SET original_sha256=original_sha256 WHERE generation_id='g1'")
+        db.conn.commit()
+        self.assertEqual(seq(),seq_before)
+        db.conn.execute("DELETE FROM gbr_recording_archives WHERE generation_id='g1'")
+        db.conn.commit()
+        self.assertEqual(rows()[0]["gpu_name"],"a40")
+        # Hash-only project update did not invalidate under the old trigger.
+        db.conn.execute("UPDATE gbr_cloud_projects SET source_sha256=? WHERE generation_id='g2'",("f"*64,))
+        db.conn.commit()
+        self.assertIsNone(rows()[0]["gpu_name"])
+        self.assertEqual(rows()[1]["gpu_name"],"a40")
+        db.conn.execute("UPDATE gbr_cloud_projects SET source_sha256=? WHERE generation_id='g2'",(H,))
+        db.conn.commit()
+        self.assertEqual(rows()[0]["gpu_name"],"a40")
+        # Actual existing generation-metadata trigger invalidates on recorded evidence.
+        db.conn.execute("UPDATE generation_metadata SET hardware='L4' WHERE generation_id='g2'")
+        db.conn.commit()
+        self.assertIsNone(rows()[0]["gpu_name"])
+        self.assertEqual(rows()[0]["gpu_provenance"],"conflict_hold")
+        run(db.batch(rollback_statements("fixture")))
+        self.assertIsNone(rows()[1]["gpu_name"])
+        seq_before=seq();archive("g1",H);self.assertEqual(seq(),seq_before)
+        self.assertEqual(studio.bucket.reads,0)
+
     def test_existing_ingest_preserves_metadata_and_rejects_source_change(self):
         db=fixture();bucket=Bucket()
         async def get_json(*args):return {"recording":{}}
@@ -183,5 +242,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--checkout",type=Path,required=True)
     p.add_argument("--schema",type=Path,required=True)
+    p.add_argument("--triggers",type=Path,help="Optional read-only trigger schema export")
     a=p.parse_args();CHECKOUT=a.checkout;SCHEMA=json.loads(a.schema.read_text())
+    TRIGGERS=json.loads(a.triggers.read_text()) if a.triggers else None
     unittest.main(argv=[sys.argv[0]],verbosity=2)
