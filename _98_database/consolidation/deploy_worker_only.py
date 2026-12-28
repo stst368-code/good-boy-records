@@ -16,7 +16,49 @@ sys.path.insert(0, str(ROOT / "_97_app"))
 import cloud_commands as commands
 
 
-def inactive_check(command, folder, environment, release, expected):
+# Bypass pywrangler's CLI forwarding for D1, while reusing the same
+# Windows-compatible Wrangler invocation used by _windows_cloud_deploy.py.
+_WRANGLER_QUERY = """from pathlib import Path
+import sys
+from pywrangler.utils import WRANGLER_COMMAND, run_command
+result = run_command(WRANGLER_COMMAND + sys.argv[1:], cwd=Path.cwd(), check=False)
+if result.stdout:
+    print(result.stdout.decode('utf-8') if isinstance(result.stdout, bytes) else result.stdout)
+raise SystemExit(result.returncode)
+"""
+
+
+def decode_d1_result(stdout):
+    """Accept exactly one D1 JSON result, even with CLI notices before it."""
+    clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", stdout).lstrip("\ufeff")
+    decoder = json.JSONDecoder()
+    candidates = []
+    # A JSON response begins a line; don't parse brackets in printed SQL
+    # or nested arrays of a previously decoded result.
+    end = 0
+    for m in re.finditer(r"(?m)^[ \t]*\[", clean):
+        start = m.end() - 1
+        if start < end:
+            continue
+        try:
+            data, length = decoder.raw_decode(clean[start:])
+        except ValueError:
+            continue
+        end = start + length
+        if isinstance(data, list) and data and all(
+            isinstance(entry, dict) and "success" in entry and "results" in entry
+            for entry in data
+        ):
+            candidates.append(data)
+    if len(candidates) != 1:
+        raise RuntimeError(
+            f"Wrangler did not emit one unambiguous D1 JSON result "
+            f"(stdout length {len(stdout)}, candidate results {len(candidates)}); deployment refused"
+        )
+    return candidates[0]
+
+
+def inactive_check(runner, folder, environment, release, expected):
     if not re.fullmatch(r"[0-9a-f]{64}", release) or expected <= 0:
         raise ValueError("Expected exact release digest and positive row count")
     sql = (
@@ -27,9 +69,11 @@ def inactive_check(command, folder, environment, release, expected):
         "'gbr_research_consolidation_%') trigger_count "
         "FROM gbr_cloud_consolidation_releases r WHERE r.release_id='" + release + "'"
     )
-    result = subprocess.run(command + ["d1", "execute", "gbr-studio", "--remote", "--command", sql, "--json"],
-                            cwd=folder, env=environment, check=True, text=True, capture_output=True)
-    data = json.loads(result.stdout)
+    result = subprocess.run(runner + ["python", "-c", _WRANGLER_QUERY, "d1", "execute",
+                                      "gbr-studio", "--remote", "--command", sql, "--json"],
+                            cwd=folder, env=environment, check=True, encoding="utf-8",
+                            errors="replace", capture_output=True)
+    data = decode_d1_result(result.stdout)
     expected_row = dict(active=0, row_count=expected, actual_rows=expected, active_releases=0, trigger_count=13)
     if len(data) != 1 or data[0].get("success") is not True or data[0].get("results") != [expected_row]:
         raise RuntimeError("D1 inactive release/trigger preflight mismatch; deployment refused")
@@ -55,12 +99,13 @@ def main(argv=None):
     command = runner + ["pywrangler"]
     worker = runner + ["python", str(folder / "_windows_cloud_deploy.py")] if commands.WINDOWS else command
     environment = commands.deployment_environment(folder)
+    if a.apply:
+        print("D1 preflight:", inactive_check(runner, folder, environment, a.release, a.rows), flush=True)
     subprocess.run(worker + ["deploy", "--dry-run", "--outdir", str(folder / "bundle")],
                    cwd=folder, env=environment, check=True)
     if not a.apply:
         print("Worker bundle dry-run completed; nothing deployed or written to D1/R2.")
         return 0
-    print("D1 preflight:", inactive_check(command, folder, environment, a.release, a.rows), flush=True)
     # No schema.sql execution, no secret changes, no release activation.
     subprocess.run(worker + ["deploy"], cwd=folder, env=environment, check=True)
     print("Existing Studio Worker updated; recovery release intentionally remains inactive.")
