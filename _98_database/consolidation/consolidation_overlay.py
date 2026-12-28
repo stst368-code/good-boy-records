@@ -12,13 +12,19 @@ def blank(value):
     return value is None or isinstance(value,str) and not value.strip()
 
 
-def normalized_gpu(value):
+def recorded_gpu(value):
     if not isinstance(value,str):return None
     try:
         obj=json.loads(value)
         if isinstance(obj,dict):value=obj.get("gpu_name")
     except ValueError:pass
     if not isinstance(value,str) or not value.strip():return None
+    return value.strip()
+
+
+def normalized_gpu(value):
+    value=recorded_gpu(value)
+    if value is None:return None
     name=re.sub(r"^cuda:\d+\s+","",value.strip(),flags=re.I)
     name=re.sub(r"\s*:\s*cudaMallocAsync$","",name,flags=re.I)
     return re.sub(r"^NVIDIA\s+","",name,flags=re.I).casefold()
@@ -83,13 +89,19 @@ def apply_overlay(row, candidate, current_members):
     result["canonical_generation_id"]=canonical[row["generation_id"]]
     result["canonical_identity_count"]=len(set(canonical.values()))
     provenance={}
+    # Newly recorded evidence on any alias may invalidate an older recovery.
+    live_gpus={g for member in current_members
+               if (g:=normalized_gpu(member.get("hardware")))}
     if blank(result.get("gpu_name")):
         gpu=candidate.get("gpu_name")
         source=candidate.get("gpu_provenance")
         if isinstance(gpu,str) and gpu.strip() and source in GPU_PROVENANCE:
-            result["gpu_name"]=gpu
-            result["gpu_provenance"]=source
-            result["gpu_scope"]="audio_recording"
+            if live_gpus-{normalized_gpu(gpu)}:
+                result["gpu_provenance"]="conflict_hold"
+            else:
+                result["gpu_name"]=gpu
+                result["gpu_provenance"]=source
+                result["gpu_scope"]="audio_recording"
     elif "gpu_provenance" not in result:
         result["gpu_provenance"]="current_recorded_value"
     # A missing YAML cannot support exact historical parameter recovery.
@@ -98,7 +110,7 @@ def apply_overlay(row, candidate, current_members):
     hardware=candidate.get("hardware")
     if isinstance(hardware,dict) and hardware.get("source_sha256")==selected_source:
         gpu=normalized_gpu(hardware.get("gpu_name"))
-        if gpu and gpu==normalized_gpu(result.get("gpu_name")):
+        if gpu and gpu==normalized_gpu(result.get("gpu_name")) and not live_gpus-{gpu}:
             vram=hardware.get("usable_vram_bytes")
             if blank(result.get("usable_vram_bytes")) and type(vram) is int and 0<vram<2**63:
                 result["usable_vram_bytes"]=vram
@@ -119,7 +131,7 @@ def apply_overlay(row, candidate, current_members):
 
 # Only called on the private cold-cache path, and only when the release tables
 # exist. No archive manifests, external payloads or R2 reads are introduced.
-MEMBERS_SQL="""SELECT g.id,g.audio_id,m.yaml_sha256,
+MEMBERS_SQL="""SELECT g.id,g.audio_id,m.yaml_sha256,m.hardware,
  json_array(p.source_sha256,o.original_sha256,a.original_sha256,
    CASE WHEN p.source_sha256 IS NULL AND o.original_sha256 IS NULL AND a.original_sha256 IS NULL
    THEN (SELECT CASE WHEN count(DISTINCT f.sha256)=1 THEN min(f.sha256) END

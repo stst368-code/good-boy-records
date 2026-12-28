@@ -11,6 +11,9 @@ or private CSV files into Git.
    read budget. Check membership and original SHA-256/YAML signatures against
    the prepared candidate release. Rebuild if material changes occurred.
    New generations are not affected by the old package. Never force a mismatch.
+   Use preflight.py to validate the private stage digest and generate bounded
+   SELECT-only batches; compare their fresh JSONL output offline. Do not run
+   queries until included operation headroom is verified.
 2. Validate current plan/storage/operation headroom before any authorised
    production staging, deployment or cache refresh. Establish an existing
    rollback route and consistent database backup within the available allowance.
@@ -18,7 +21,17 @@ or private CSV files into Git.
 3. Apply proposed_ingestion.patch and proposed_research_overlay.patch only to
    an isolated full checkout; run the full Studio suite and confirm private
    Research review/ratings/visibility, public export and Playground parity.
-   The current tests are isolated and the source patches are unapplied.
+   The 30 unit tests and two runtime contract tests pass locally against
+   synthetic fixtures and the exported D1 table schema. The contract executes
+   the actual patched Research and ingest method bodies; it is not a full
+   FastAPI/application integration suite. The source patches are unapplied
+   in the operational checkout. Full application tests remain a gate.
+   Check existing Research invalidation triggers for original-source registry
+   mutations (projects, archives, Opus, generation_sources, media_files) and
+   worker metadata updates. The trigger inventory export was truncated.
+   Prove affected warm cached rows refresh when identity/evidence changes;
+   add a scoped invalidation mechanism if needed, estimate its write cost,
+   and rehearse it before activation. Do not rely on the seven-day cache TTL.
 4. Under separate authorisation, stage the private SQL inactive, in bounded
    batches using the existing D1 tooling. Verify the exact release ID, count,
    complete ordered payload digest and zero active releases. A partial import
@@ -48,6 +61,9 @@ production activation. Existing selected generation and all IDs are preserved.
 Audio-scope GPU inference remains explicit; per-take parameters are only filled
 on the matching generation, and measured VRAM is only supplied when the
 original source hash and GPU agree. No inferred duration or VRAM.
+New conflicting recorded hardware in any live member's scalar metadata holds
+the candidate rather than replacing a blank with a stale inference. Runtime
+tests also verify a recorded GPU stored as JSON is rendered by its name.
 
 Future physical table/row retirement requires separate dependency and full
 snapshot parity review. The 17 absent historical audio identities, unregistered

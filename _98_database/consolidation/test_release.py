@@ -75,6 +75,17 @@ class ReleaseTests(unittest.TestCase):
         out=apply_overlay({**row(),"generation_id":"g1"},payload,members())
         self.assertIsNone(out["encoder_seed"])
 
+    def test_new_recorded_hardware_holds_stale_candidate(self):
+        _,rows=fixture();payload=json.loads(rows[0][1])
+        current=members()
+        current[0]["hardware"]=json.dumps({"gpu_name":"NVIDIA L4"})
+        result=apply_overlay(row(),payload,current)
+        self.assertIsNone(result["gpu_name"])
+        self.assertEqual(result["gpu_provenance"],"conflict_hold")
+        self.assertEqual(result["encoder_seed"],"18446744073709551615")
+        current[0]["hardware"]="NVIDIA A40"
+        self.assertEqual(apply_overlay(row(),payload,current)["gpu_name"],"a40")
+
     def test_hardware_details_use_exact_source_and_agreeing_gpu(self):
         _,rows=fixture();payload=json.loads(rows[0][1])
         payload["hardware"]={"source_sha256":H,"gpu_name":"NVIDIA A40","provider":"comfyui_url","usable_vram_bytes":47699722240}
@@ -91,7 +102,7 @@ class ReleaseTests(unittest.TestCase):
         conn.row_factory=sqlite3.Row
         conn.executescript("""CREATE TABLE audio(id TEXT PRIMARY KEY);
         CREATE TABLE generations(id TEXT PRIMARY KEY,audio_id TEXT);
-        CREATE TABLE generation_metadata(generation_id TEXT,yaml_sha256 TEXT);
+        CREATE TABLE generation_metadata(generation_id TEXT,yaml_sha256 TEXT,hardware TEXT);
         CREATE TABLE gbr_cloud_projects(generation_id TEXT,source_sha256 TEXT);
         CREATE TABLE gbr_recording_opus(generation_id TEXT,original_sha256 TEXT);
         CREATE TABLE gbr_recording_archives(generation_id TEXT,original_sha256 TEXT);
@@ -101,7 +112,7 @@ class ReleaseTests(unittest.TestCase):
         conn.execute("INSERT INTO audio VALUES(?)",(A,))
         for member in members():
             conn.execute("INSERT INTO generations VALUES(?,?)",(member["id"],A))
-            conn.execute("INSERT INTO generation_metadata VALUES(?,?)",(member["id"],Y))
+            conn.execute("INSERT INTO generation_metadata VALUES(?,?,?)",(member["id"],Y,None))
             conn.execute("INSERT INTO gbr_cloud_projects VALUES(?,?)",(member["id"],H))
         conn.executescript("".join(stage_sql(release,rows)))
         class DB:

@@ -162,3 +162,23 @@ private Research cache; it checks membership, YAML and original-file hash
 before filling missing fields. See [CUTOVER.md](CUTOVER.md) for the separate
 staging, deployment, activation and rollback gates. The full Studio and live
 source-registry checks remain outstanding.
+
+The private staging package is unchanged by the new runtime checks.
+`preflight.py --stage PRIVATE.sql --sha256 EXPECTED_DIGEST` emits SELECT-only
+JSONL query batches (50 audio identities per batch by default). After separately
+verifying the included usage allowance and exporting the fresh result rows,
+use the same arguments plus `--live-jsonl RESULTS.jsonl` for the offline
+comparison. It verifies the complete stage digest, identity membership,
+original source/YAML hashes and newly conflicting recorded hardware. Do not
+commit either query output or private results.
+
+For the isolated application contracts, use a disposable checkout with both
+proposed patches applied, and the private schema-only D1 table export:
+
+```
+python _98_database/consolidation/runtime_contract.py --checkout PATH_TO_ISOLATED_CHECKOUT/_97_app/_gbr_cloud --schema PATH_TO_SCHEMA_JSON
+```
+
+This executes the real patched methods against in-memory SQLite, no network,
+no production deployment and no actual object storage. It is not a substitute
+for the full Studio test suite; see cutover gates.
