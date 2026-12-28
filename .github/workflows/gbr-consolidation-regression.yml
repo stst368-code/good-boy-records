@@ -26,6 +26,7 @@ jobs:
           git apply _98_database/consolidation/proposed_research_overlay.patch
       - name: Install existing pinned test dependencies
         run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
           python -m pip install -r _03_review/_generation_review/requirements-dev.txt
           python -m playwright install --with-deps chromium
           command -v ffmpeg && command -v ffprobe
@@ -40,3 +41,25 @@ jobs:
           sudo --preserve-env=GBR_TEST_BROWSER unshare --net bash -c 'ip link set lo up; exec runuser -u "$SUDO_USER" -- "$@"' _ "$(command -v python)" -m pytest _97_app/_tests -q -ra
       - name: Studio JavaScript tests
         run: node --test _97_app/_tests/writing_compare.test.mjs _97_app/_tests/browser_state.test.mjs
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Apply proposals and test actual Worker bundle without deployment
+        shell: bash
+        run: |
+          git apply --check _98_database/consolidation/proposed_ingestion.patch
+          git apply _98_database/consolidation/proposed_ingestion.patch
+          git apply --check _98_database/consolidation/proposed_research_overlay.patch
+          git apply _98_database/consolidation/proposed_research_overlay.patch
+          python -m pip install uv
+          python _97_app/run_gbr.py cloud-deploy --dry-run
