@@ -12,7 +12,7 @@ production snapshots to this public repository.
 |---|---|---|
 | 1 | Recover original execution telemetry, including split encoder/DiT stages. Unambiguous evidence only. | Initial query and offline planner ready |
 | 2 | Recover verified original YAML and D1 parsed fields; preserve exact seeds. | Inline planner ready |
-| 3 | Recover exact embedded workflow evidence; map checkpoints and reject conflicting nodes. | Evidence extractor ready; mapping pending |
+| 3 | Recover exact embedded workflow evidence; map checkpoints and reject conflicting nodes. | Evidence extractor and observed MiniMax checkpoint mapping ready; additional mapping pending |
 | 4 | Resolve externalised payloads, checking stored and uncompressed hashes, within verified R2 allowance. | Pending |
 | 5 | Validate time/config inference on unique audio identities; mark provenance, never invent duration/VRAM. | Pending full dry run |
 | 6 | Candidate groups by PCM identity, original file SHA, YAML SHA. Preserve IDs and separate independently executed jobs. | Candidate grouping ready |
@@ -81,7 +81,7 @@ py -3 -m unittest discover -s _98_database/consolidation -p "test_*.py"
 
 The planner opens inputs in SQLite read-only/query-only mode. It refuses to
 overwrite its output. It emits proposals (not UPDATE statements), conflicts,
-exact duplicate candidates and allowlisted workflow checkpoint evidence.
+exact duplicate candidates and allowlisted workflow checkpoint evidence. Exact observed MiniMax checkpoint names and unique sampler-node settings can produce lower-ranked proposals; unknown checkpoints remain evidence only.
 The legacy SQL additionally requires an eight-parameter match, no conflicting
 or missing parameter evidence, successful download timing within two seconds
 of the catalogued timestamp (including the observed one-hour offset), and a

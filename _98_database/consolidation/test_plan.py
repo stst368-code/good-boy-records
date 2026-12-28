@@ -44,6 +44,17 @@ class RecoveryTests(unittest.TestCase):
             "class_type": "KSampler", "inputs": {"seed": 18446744073709551615, "steps": 40}}}}))
         self.assertEqual(plan.workflow_evidence(r)[0]["values"]["seed"], "18446744073709551615")
 
+    def test_verified_checkpoint_mapping(self):
+        r=dict(id="g",audio_id="a",embedded_json=json.dumps({"prompt":{
+            "1":{"class_type":"UNETLoader","inputs":{"unet_name":"minimax_music3_dit_fp32.safetensors"}},
+            "2":{"class_type":"CLIPLoader","inputs":{"clip_name":"minimax_music3_text_encoder_bf16.safetensors"}},
+            "3":{"class_type":"KSampler","inputs":{"seed":18446744073709551615,"steps":35}}
+        }}))
+        out,conflicts=plan.workflow_parameters(r,{"dit":"fp16"})
+        self.assertEqual(conflicts[0]["field"],"dit")
+        self.assertEqual({x["field"]:x["proposed_value"] for x in out}["sampler_seed"],"18446744073709551615")
+        self.assertNotIn("dit",{x["field"] for x in out})
+
     def test_sql_match_requires_time_and_unique_job(self):
         with sqlite3.connect(":memory:") as db:
             db.executescript("""

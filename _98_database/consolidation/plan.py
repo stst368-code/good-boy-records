@@ -139,6 +139,48 @@ def workflow_evidence(row):
     return result
 
 
+def workflow_parameters(row, existing):
+    """Map only verified MiniMax checkpoint file names, never guess from substring."""
+    evidence = workflow_evidence(row)
+    nodes = collections.defaultdict(list)
+    for node in evidence:
+        nodes[node["class_type"]].append(node)
+    if len(nodes["UNETLoader"]) != 1:
+        return [], []
+    dit_node = nodes["UNETLoader"][0]
+    dit = re.fullmatch(r"minimax_music3_dit_(fp32|fp16|int8_convrot)\.safetensors",
+                      dit_node["values"].get("unet_name", ""))
+    if not dit:
+        return [], []
+    fields = {"model": ("MiniMax-Music3", dit_node), "dit": (dit.group(1), dit_node)}
+    if len(nodes["CLIPLoader"]) == 1:
+        clip_node = nodes["CLIPLoader"][0]
+        encoder = re.fullmatch(r"minimax_music3_text_encoder_(pruned_int8_convrot|fp8_e4m3fn|bf16|pruned_bf16)\.safetensors",
+                               clip_node["values"].get("clip_name", ""))
+        if encoder:
+            fields["text_encoder"] = (encoder.group(1), clip_node)
+    if len(nodes["KSampler"]) == 1:
+        sampler_node = nodes["KSampler"][0]
+        for source, field in (("seed","sampler_seed"),("steps","sampler_steps"),
+                              ("cfg","sampler_cfg"),("sampler_name","sampler"),("scheduler","scheduler")):
+            v = typed(field, sampler_node["values"].get(source))
+            if v is not None:
+                fields[field] = (v, sampler_node)
+    out, conflicts = [], []
+    for field, (value, node) in fields.items():
+        if not missing(row.get(field)):
+            continue
+        if field in existing:
+            prior = existing[field]
+            # Model aliases belong to canonical normalization, not conflict claims.
+            if field != "model" and prior != value:
+                conflicts.append({"generation_id": row["id"], "field": field,
+                                  "higher_priority": prior, "workflow": value})
+        else:
+            out.append(proposal(row, field, value, "embedded_workflow", node))
+    return out, conflicts
+
+
 def gpu_plan(rows, timings):
     by_id = collections.defaultdict(list)
     for t in timings:
@@ -207,13 +249,16 @@ def read_plan(path):
         a,b = parameters(row)
         proposals.extend(a)
         conflicts.extend(b)
+        c,d = workflow_parameters(row, {v["field"]: v["proposed_value"] for v in a})
+        proposals.extend(c)
+        conflicts.extend(d)
     aliases = duplicate_groups(rows)
     return {"created_at": datetime.now(timezone.utc).isoformat(), "mode": "proposal_only",
             "generation_count": len(rows), "proposals": proposals, "conflicts": conflicts,
             "duplicate_candidates": aliases,
             "embedded_workflow_evidence": [ev for row in rows if any(missing(row.get(k)) for k in FIELDS)
                                          for ev in workflow_evidence(row)],
-            "pending": ["externalised_payloads", "checkpoint_alias_mapping", "modern_execution_telemetry",
+            "pending": ["externalised_payloads", "additional_checkpoint_alias_mapping", "modern_execution_telemetry",
                         "inference_validation", "reference_reconciliation", "R2_verification"]}
 
 
