@@ -104,3 +104,36 @@ with old values, proposed values, provenance, original evidence and conflicts,
 plus reviewed canonical aliases and reference preservation checks. Recheck
 production state immediately before any later approved operation. No deployment
 or deletion can be approved by this document or by a test.
+
+## Targeted Dorne evidence (after the hash reconciliation)
+
+The separate evidence extractor reads an audit-generated target CSV and selected
+historical SQLite databases. It exports only allowlisted metadata, identities,
+ratings and execution fields into one private ZIP (no audio, lyrics, raw
+workflows, credentials or complete databases). Exact target SHA-256 hashes are
+checked against the inventory. The one unregistered reviewed FLAC receives a
+decoded PCM hash using the same GBR algorithm.
+
+Download the private target CSV from the consolidation report. From the
+operational GBR repository root, use the existing review virtual environment
+(Python with PyYAML, mutagen and soundfile). Do not install new packages or
+switch the operational checkout:
+
+```powershell
+$root = (Get-Location).Path
+$script = Join-Path $env:TEMP "gbr-dorne-evidence.py"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/stst368-code/good-boy-records/codex/gbr-database-consolidation/_98_database/consolidation/dorne_evidence.py" -OutFile $script
+$targets = Join-Path $env:USERPROFILE "Downloads\GBR-Dorne-Evidence-Targets-2026-12-28.csv"
+$out = Join-Path $env:USERPROFILE ("Desktop\GBR-Dorne-Evidence-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".zip")
+$python = Join-Path $root "_03_review\_generation_review\.venv\Scripts\python.exe"
+if (Test-Path $python) {
+    & $python $script --repo $root --targets $targets --output $out
+} else {
+    py -3 $script --repo $root --targets $targets --output $out
+}
+```
+
+The script only reads source files/databases and creates the requested local
+ZIP. Missing optional Python libraries, missing files and changed hashes are
+reported in the ZIP. Review the private output before uploading it to the
+conversation, never to GitHub. No production cloud access is used.
