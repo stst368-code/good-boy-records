@@ -14,13 +14,13 @@ production snapshots to this public repository.
 | 2 | Recover verified original YAML and D1 parsed fields; preserve exact seeds. | Inline planner ready |
 | 3 | Recover exact embedded workflow evidence; map checkpoints and reject conflicting nodes. | Evidence extractor and observed MiniMax checkpoint mapping ready; additional mapping pending |
 | 4 | Resolve externalised payloads, checking stored and uncompressed hashes, within verified R2 allowance. | Pending |
-| 5 | Validate time/config inference on unique audio identities; mark provenance, never invent duration/VRAM. | Pending full dry run |
-| 6 | Candidate groups by PCM identity, original file SHA, YAML SHA. Preserve IDs and separate independently executed jobs. | Candidate grouping ready |
-| 7 | Inventory every foreign key, logical link, reviews, captions, variants and published references; conflict report and approval. | Pending |
-| 8 | Rehearse additive canonical schema on an isolated snapshot; preserve histories and aliases; validate referential and semantic integrity. | Pending |
-| 9 | One eligible-audio Research projection from canonical values; parity, freshness and performance checks. | Pending |
+| 5 | Validate time/config inference on unique audio identities; mark provenance, never invent duration/VRAM. | Offline validation complete; recorded evidence takes precedence |
+| 6 | Candidate groups by PCM identity, original file SHA, YAML SHA. Preserve IDs and separate independently executed jobs. | Exact candidate grouping and conflict-hold rehearsal ready |
+| 7 | Inventory every foreign key, logical link, reviews, captions, variants and published references; conflict report and approval. | Schema reference inventory and first conflict screen complete; full dependent-row checks pending |
+| 8 | Rehearse additive canonical schema on an isolated snapshot; preserve histories and aliases; validate referential and semantic integrity. | Narrow-export SQLite rehearsal passed; full snapshot pending |
+| 9 | One eligible-audio Research projection from canonical values; parity, freshness and performance checks. | Canonical core exercised; complete API parity pending |
 | 10 | Compare actual R2 inventory and Dorne inventory; verify object equivalence and all references before any deletion proposal. | Local audit ready; R2 operation quota verification pending |
-| 11 | Idempotent ingestion, mandatory execution provenance, stable identity and regression tests. | Pending |
+| 11 | Idempotent ingestion, mandatory execution provenance, stable identity and regression tests. | Unapplied ingestion patch and policy tests ready; app integration pending |
 | 12 | Authorised cutover, before/after checks, rollback rehearsal and delayed retirement only after acceptance. | Pending |
 
 ## Dorne audit (Windows)
@@ -137,3 +137,17 @@ The script only reads source files/databases and creates the requested local
 ZIP. Missing optional Python libraries, missing files and changed hashes are
 reported in the ZIP. Review the private output before uploading it to the
 conversation, never to GitHub. No production cloud access is used.
+
+## Canonical rehearsal and proposed ingestion correction
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the staged plan. Run
+`canonical_rehearsal.py --help` for the private manifest arguments. This tool
+creates a new disposable SQLite database; it checks identities, source counts,
+FK integrity and one-row-per-audio cardinality. It does not claim dependent-row
+migration parity because its inputs are narrow read-only exports.
+
+The proposed runtime ingestion changes are in `proposed_ingestion.patch`.
+Do not apply this patch to a working build or production without separate
+authorisation. The tests cover exact identity gating, conflict holds, preserving
+alias IDs, separate inference provenance, typed seeds, missing-only field fills
+and retry idempotence.
