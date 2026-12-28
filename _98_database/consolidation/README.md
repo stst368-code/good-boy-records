@@ -1,0 +1,106 @@
+# GBR database consolidation — preparation only
+
+**Do not deploy, merge, write to D1, delete or modify R2 objects, or initiate paid
+operations using this branch.** This directory is deliberately isolated from
+runtime modules and automated deployment paths. It contains audit/proposal tools,
+not an executable production migration. Do not commit private audit output or
+production snapshots to this public repository.
+
+## Programme gates
+
+| Point | Work and acceptance gate | Status |
+|---|---|---|
+| 1 | Recover original execution telemetry, including split encoder/DiT stages. Unambiguous evidence only. | Initial query and offline planner ready |
+| 2 | Recover verified original YAML and D1 parsed fields; preserve exact seeds. | Inline planner ready |
+| 3 | Recover exact embedded workflow evidence; map checkpoints and reject conflicting nodes. | Evidence extractor ready; mapping pending |
+| 4 | Resolve externalised payloads, checking stored and uncompressed hashes, within verified R2 allowance. | Pending |
+| 5 | Validate time/config inference on unique audio identities; mark provenance, never invent duration/VRAM. | Pending full dry run |
+| 6 | Candidate groups by PCM identity, original file SHA, YAML SHA. Preserve IDs and separate independently executed jobs. | Candidate grouping ready |
+| 7 | Inventory every foreign key, logical link, reviews, captions, variants and published references; conflict report and approval. | Pending |
+| 8 | Rehearse additive canonical schema on an isolated snapshot; preserve histories and aliases; validate referential and semantic integrity. | Pending |
+| 9 | One eligible-audio Research projection from canonical values; parity, freshness and performance checks. | Pending |
+| 10 | Compare actual R2 inventory and Dorne inventory; verify object equivalence and all references before any deletion proposal. | Local audit ready; R2 operation quota verification pending |
+| 11 | Idempotent ingestion, mandatory execution provenance, stable identity and regression tests. | Pending |
+| 12 | Authorised cutover, before/after checks, rollback rehearsal and delayed retirement only after acceptance. | Pending |
+
+## Dorne audit (Windows)
+
+Copy this directory, or fetch the branch without switching the existing
+operational checkout. From that checkout:
+
+```powershell
+git fetch origin codex/gbr-database-consolidation
+$AuditTools = Join-Path $env:TEMP ("gbr-audit-tools-" + (Get-Date -Format yyyyMMdd-HHmmss))
+New-Item -ItemType Directory -Path $AuditTools | Out-Null
+git archive --format=zip --output="$AuditTools\tools.zip" FETCH_HEAD _98_database/consolidation
+Expand-Archive -LiteralPath "$AuditTools\tools.zip" -DestinationPath $AuditTools
+```
+
+Run from the operational repository root, replacing any additional roots with
+real generated/archive locations on Dorne. The default shared database is
+`_98_database/gbr.sqlite3`; if it is missing or no longer used, omit it or use
+the correct database path. Include legacy review and generation SQLite
+databases if still present. Do not supply whole drives, credential directories,
+or unrelated files.
+
+```powershell
+$root = (Get-Location).Path
+$Out = Join-Path $env:USERPROFILE ("Desktop\GBR-Dorne-Audit-" + (Get-Date -Format yyyyMMdd-HHmmss))
+& "$AuditTools\_98_database\consolidation\Dorne-Audit.ps1" -Root @(
+    "$root\_02_generation",
+    "$root\_03_review",
+    "$root\_98_database"
+) -Database @("$root\_98_database\gbr.sqlite3") -Output $Out
+```
+
+Add output/archive folders outside the repository to the Root list. The tool
+hashes audio, sidecars, database files and log inventories, without copying
+audio, log contents, or configuration/credentials. It copies only explicitly
+selected databases via SQLite's backup API (includes committed WAL changes).
+Large audio collections may take time. Changing files or access errors are
+reported rather than hidden; repeat affected scope if necessary. Have adequate
+local disk space for database snapshots. No production process is stopped.
+
+Provide `files.csv` and `audit.json` privately first. Do not upload snapshots
+or logs to GitHub. Database snapshots can contain private records and should
+only be shared privately if required. The audit cannot certify completeness for
+roots that were not provided. The PowerShell wrapper requires the existing
+Windows Python launcher; no package installation is performed.
+
+## Offline recovery planner
+
+Run against a consistent local SQLite snapshot of the D1 schema, not the
+operational database and not a raw database file copied during active writes.
+The optional PyYAML package is already part of the normal GBR review workflow;
+if absent, raw YAML parsing is skipped. No package is installed automatically.
+
+```powershell
+py -3 _98_database/consolidation/plan.py path/to/snapshot.sqlite3 path/to/new-private-proposals.json
+py -3 -m unittest discover -s _98_database/consolidation -p "test_*.py"
+```
+
+The planner opens inputs in SQLite read-only/query-only mode. It refuses to
+overwrite its output. It emits proposals (not UPDATE statements), conflicts,
+exact duplicate candidates and allowlisted workflow checkpoint evidence.
+The legacy SQL additionally requires an eight-parameter match, no conflicting
+or missing parameter evidence, successful download timing within two seconds
+of the catalogued timestamp (including the observed one-hour offset), and a
+unique associated job. Duplicate propagation requires exact source and YAML
+hashes in addition to PCM identity. It preserves every compute stage as evidence.
+A legacy match does not imply legacy audio-hash verification.
+
+The planner is an initial implementation, not a final production backfill.
+No inference, external payload fetch, modern-run resolution, reference rewrite,
+or physical deletion is performed. Source conflicts remain unresolved. Existing
+recorded fields are not overwritten. Exact duplicate evidence is a candidate,
+not automatic permission to merge. A MiniMax-only VAE default and timing field
+semantics belong in the proposed canonical metadata schema, not a fabricated
+historical field.
+
+## Production gate
+
+Before requesting write approval, produce a private per-field decision manifest
+with old values, proposed values, provenance, original evidence and conflicts,
+plus reviewed canonical aliases and reference preservation checks. Recheck
+production state immediately before any later approved operation. No deployment
+or deletion can be approved by this document or by a test.
