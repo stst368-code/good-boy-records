@@ -8,6 +8,7 @@ from _gbr_genre_roots import normalize_genres
 from .client import digest
 from .codec import sha
 from .core import now
+from .ingest_fields import scalar_metadata
 
 
 def bundle(path,row):
@@ -43,7 +44,8 @@ def bundle(path,row):
             'source':as_text(metadata.get('generation_source')),'created_at':stamp}},
         {'table':'generation_metadata','values':{'generation_id':gid,'yaml_sha256':yaml_digest,'raw_yaml':yaml,
             'raw_yaml_bytes':{'bytes_base64':base64.b64encode(raw).decode('ascii')},
-            'parsed_json':dumps(metadata),'embedded_json':dumps(embedded),'metadata_status':status,'error':error}},
+            'parsed_json':dumps(metadata),'embedded_json':dumps(embedded),'metadata_status':status,'error':error,
+            **scalar_metadata(metadata)}},
     ]
     duration=info['duration']
     project={'version':1,'segments':[{'id':gid[:32],'kind':'audio','start':0,'end':duration,'mode':'normal',

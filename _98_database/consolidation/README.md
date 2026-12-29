@@ -1,10 +1,11 @@
 # GBR database consolidation — preparation only
 
-**Do not deploy, merge, write to D1, delete or modify R2 objects, or initiate paid
-operations using this branch.** This directory is deliberately isolated from
-runtime modules and automated deployment paths. It contains audit/proposal tools,
-not an executable production migration. Do not commit private audit output or
-production snapshots to this public repository.
+**Production recovery is active as of 28 December 2026.** The exact already
+deployed runtime is integrated into this branch; the original patch files
+are retained solely as historical evidence. Do not reapply them. Do not merge,
+deploy, write D1, modify R2 or initiate paid operations without specific
+authorisation. In particular, merging runtime changes to main can trigger
+the RunPod image build. Never commit private audit output or snapshots.
 
 ## Programme gates
 
@@ -20,8 +21,8 @@ production snapshots to this public repository.
 | 8 | Rehearse additive canonical schema on an isolated snapshot; preserve histories and aliases; validate referential and semantic integrity. | Narrow-export SQLite rehearsal passed; full snapshot pending |
 | 9 | One eligible-audio Research projection from canonical values; parity, freshness and performance checks. | Canonical core exercised; complete API parity pending |
 | 10 | Compare actual R2 inventory and Dorne inventory; verify object equivalence and all references before any deletion proposal. | Local audit ready; R2 operation quota verification pending |
-| 11 | Idempotent ingestion, mandatory execution provenance, stable identity and regression tests. | Unapplied ingestion patch and policy tests ready; app integration pending |
-| 12 | Authorised cutover, before/after checks, rollback rehearsal and delayed retirement only after acceptance. | Pending |
+| 11 | Idempotent ingestion, mandatory execution provenance, stable identity and regression tests. | Deployed missing-only ingestion correction integrated; remaining local indexer and execution provenance work pending |
+| 12 | Authorised cutover, before/after checks, rollback rehearsal and delayed retirement only after acceptance. | Active release verified; owner confirms Research loads; performance and retirement pending |
 
 ## Dorne audit (Windows)
 
@@ -146,9 +147,8 @@ creates a new disposable SQLite database; it checks identities, source counts,
 FK integrity and one-row-per-audio cardinality. It does not claim dependent-row
 migration parity because its inputs are narrow read-only exports.
 
-The proposed runtime ingestion changes are in `proposed_ingestion.patch`.
-Do not apply this patch to a working build or production without separate
-authorisation. The tests cover exact identity gating, conflict holds, preserving
+The historical runtime ingestion diff is in `proposed_ingestion.patch`.
+It is already integrated in source; do not apply it again. The tests cover exact identity gating, conflict holds, preserving
 alias IDs, separate inference provenance, typed seeds, missing-only field fills
 and retry idempotence.
 
@@ -157,11 +157,10 @@ and retry idempotence.
 `build_release.py` builds a private, inactive SQL stage from the reviewed
 identity, Research, parameter and optional hardware manifests. Never commit its
 output. The generated SQL is rehearsed against isolated SQLite, not D1.
-`proposed_research_overlay.patch` is an unapplied adapter for the existing
+`proposed_research_overlay.patch` records the now-integrated adapter for the existing
 private Research cache; it checks membership, YAML and original-file hash
 before filling missing fields. See [CUTOVER.md](CUTOVER.md) for the separate
-staging, deployment, activation and rollback gates. The full Studio and live
-source-registry checks remain outstanding.
+staging, deployment, activation and rollback gates. The full Studio regression and live source-registry preflight passed before the production cutover.
 
 The private staging package is unchanged by the new runtime checks.
 `preflight.py --stage PRIVATE.sql --sha256 EXPECTED_DIGEST` emits SELECT-only
@@ -172,8 +171,7 @@ comparison. It verifies the complete stage digest, identity membership,
 original source/YAML hashes and newly conflicting recorded hardware. Do not
 commit either query output or private results.
 
-For the isolated application contracts, use a disposable checkout with both
-proposed patches applied, and the private schema-only D1 table export:
+For the isolated application contracts, use a disposable checkout with the integrated runtime source, and the private schema-only D1 table export:
 
 ```
 python _98_database/consolidation/runtime_contract.py --checkout PATH_TO_ISOLATED_CHECKOUT/_97_app/_gbr_cloud --schema PATH_TO_SCHEMA_JSON
@@ -193,17 +191,16 @@ guarantee. Repeat near staging.
 `python cache_invalidation.py` prints proposed SQL, not executed by the tool.
 Use the current exported Research trigger schema with the runtime contract
 (`--triggers PATH_TO_TRIGGER_JSON`) to reproduce the third test. Never install
-the proposal without specific D1 schema-write approval. The unchanged private
-stage remains inactive and does not contain these trigger definitions.
+the proposal without specific D1 schema-write approval. The private stage SQL does not contain these trigger definitions. The 13 source triggers were installed before activation; the separate release transition trigger is documented in CUTOVER.md.
 
 For full Studio Python and JavaScript tests on Dorne, see
 [Dorne-Validate.ps1](Dorne-Validate.ps1). It fetches a branch into a temporary
-archive, applies both source patches there, runs existing dependencies, and
+archive containing the integrated runtime, runs existing dependencies, and
 keeps the result log. A restricted Python network guard and temporary profile
 are supplied; this is not a general OS network sandbox. Neither deploy nor
 automatically install anything. Report missing dependencies and skipped tests.
 
-### Focused API validation using an isolated patched checkout
+### Focused API validation using an isolated integrated checkout
 
 `python _98_database/consolidation/actual_api_contract.py --checkout PATH_TO_ISOLATED_CHECKOUT`
 
@@ -218,3 +215,10 @@ on native stderr before pytest ran; actual dependency failure was not captured.
 The corrected wrapper captures both streams and records an unavailable full
 suite without installing packages. Windows execution of the corrected wrapper
 still needs verification.
+
+## Current status (29 December 2026)
+
+The owner reports the live Research page loads completely. This is an owner
+smoke check, not a measured complete field-by-field parity test. No physical
+retirement or additional deployment is approved by this record. The branch
+contains the runtime already deployed, but main remains unchanged.

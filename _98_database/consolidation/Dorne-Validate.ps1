@@ -51,12 +51,12 @@ Expand-Archive -LiteralPath $zip -DestinationPath $tree
 Push-Location $tree
 $saved = @{}
 try {
-    foreach ($name in @("proposed_ingestion.patch", "proposed_research_overlay.patch")) {
-        $patch = Join-Path $tree "_98_database\consolidation\$name"
-        git -c core.whitespace=cr-at-eol apply --check $patch
-        Check-Exit "Check $name"
-        git -c core.whitespace=cr-at-eol apply $patch
-        Check-Exit "Apply $name in temporary archive"
+    # The branch now contains the exact tested runtime source. Do not reapply
+    # the historical proposal patches or modify the operational checkout.
+    foreach ($name in @("ingest_fields.py", "consolidation_overlay.py")) {
+        if (-not (Test-Path (Join-Path $tree "_97_app\_gbr_cloud\$name"))) {
+            throw "Integrated runtime module missing: $name"
+        }
     }
     # Avoid passing cloud credentials and operational home/config directories
     # into tests. Restore caller environment even on failure.

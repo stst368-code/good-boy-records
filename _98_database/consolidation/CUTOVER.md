@@ -139,3 +139,18 @@ restoration for routine rollback. Private release IDs and bookmarks are not stor
 
 This record is not an authorisation for additional writes, deployment, main-branch
 merges, destructive operations or expenditure.
+
+## Branch integration handoff — 29 December 2026
+
+The owner confirmed Research loads completely after the active release. The
+two historical runtime patches are now represented by their actual source
+files in this branch. Do not apply the patches again. The isolated validation
+wrapper and workflow now test the integrated source directly. Main is unchanged;
+merging runtime paths to main can start the existing RunPod image build and
+must not be done before included GitHub Actions/registry usage is verified.
+The production Worker already runs these changes, so no redeployment is needed.
+
+The separately tested offline release-control helper emits the exact atomic
+transition trigger and guarded single-statement activation/rollback commands.
+It cannot connect to D1. Use only under specific approval and after verifying
+that trigger and usage headroom.

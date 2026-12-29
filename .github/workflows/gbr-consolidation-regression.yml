@@ -4,6 +4,7 @@ on:
     branches: [codex/gbr-database-consolidation]
     paths:
       - '_98_database/consolidation/**'
+      - '_97_app/**'
       - '.github/workflows/gbr-consolidation-regression.yml'
 permissions:
   contents: read
@@ -18,12 +19,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Apply reviewed runtime proposals in disposable checkout
-        run: |
-          git apply --check _98_database/consolidation/proposed_ingestion.patch
-          git apply _98_database/consolidation/proposed_ingestion.patch
-          git apply --check _98_database/consolidation/proposed_research_overlay.patch
-          git apply _98_database/consolidation/proposed_research_overlay.patch
       - name: Install existing pinned test dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -54,12 +49,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Apply proposals and test actual Worker bundle without deployment
+      - name: Test integrated Worker bundle without deployment
         shell: bash
         run: |
-          git apply --check _98_database/consolidation/proposed_ingestion.patch
-          git apply _98_database/consolidation/proposed_ingestion.patch
-          git apply --check _98_database/consolidation/proposed_research_overlay.patch
-          git apply _98_database/consolidation/proposed_research_overlay.patch
           python -m pip install uv
           python _97_app/run_gbr.py cloud-deploy --dry-run

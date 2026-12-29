@@ -67,15 +67,13 @@ missing value originated there. The hosted cloud ingestion path writes scalar
 fields, but uses a different generation-ID derivation. Identity derivation must
 be versioned and consistent across upload/re-index paths.
 
-`proposed_ingestion.patch` is an unapplied runtime modification. It populates
+`proposed_ingestion.patch` records the already deployed runtime modification now integrated into this branch. It populates
 typed fields on initial desktop upload, enriches omitted scalar fields on target
 record ingestion from the supplied parsed metadata, and permits a guarded
 missing-only update for an existing generation with identical original source
 and YAML hashes. Existing nonempty values are not overwritten; the update does
 not run when nothing is missing. Text seeds are preserved even above the JS safe
-integer limit. The patch is isolated here to avoid runtime deployment triggers.
-It has been checked against the inspected source and unit tested in isolation,
-not end-to-end in the Cloud Studio app. The local indexer change and a
+integer limit. The integrated source matches the tested deployment. The full Studio regression passed before deployment; the branch is not merged into main to avoid automatic image builds. The local indexer change and a
 durable per-field conflict/telemetry ledger remain implementation gates.
 
 For new runs, record run ID, successful attempt ID, stage, actual model choices,
