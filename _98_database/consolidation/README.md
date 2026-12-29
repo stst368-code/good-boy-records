@@ -229,3 +229,7 @@ See [STORAGE_CONSOLIDATION.md](STORAGE_CONSOLIDATION.md) for the prior-registry
 Opus duplication findings, read-only representation audit, conservative local
 container equivalence verifier, and proposed versioned representation catalogue.
 No retirement, cloud write or R2 operation is performed by these tools.
+
+## Catalogue consolidation phase
+
+See [CATALOGUE_CONSOLIDATION.md](CATALOGUE_CONSOLIDATION.md) for explicit versus effective caption linkage, exact-source assignment rehearsal, and held cases.
