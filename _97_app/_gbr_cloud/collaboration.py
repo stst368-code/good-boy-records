@@ -124,15 +124,15 @@ def router(studio,body,media):
         scope='?=1 OR (t.shared=1 AND EXISTS(SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key))'
         filters_sql={
             'all':'1=1',
-            'unreviewed':"""r.revision IS NULL AND legacy.id IS NULL
+            'unreviewed':"""r.revision IS NULL AND (legacy.id IS NULL OR json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.lineage.kind') IN ('regen','remix'))
                 AND coalesce(q.skipped,0)=0 AND coalesce(disposition.rejected,q.rejected,0)=0
                 AND coalesce(p.status,'not_selected') NOT IN ('rejected','published','withdrawn')
                 AND coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.released_audio'),0)=0
-                AND NOT EXISTS(SELECT 1 FROM generations published
+                AND (json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.lineage.kind') IN ('regen','remix') OR NOT EXISTS(SELECT 1 FROM generations published
                     JOIN publishing_selection public ON public.generation_id=published.id
                     JOIN audio recording ON recording.id=published.audio_id
-                    WHERE public.status='published' AND recording.pcm_sha256=a.pcm_sha256)""",
-            'reviewed':'r.revision IS NOT NULL OR legacy.id IS NOT NULL',
+                    WHERE public.status='published' AND recording.pcm_sha256=a.pcm_sha256))""",
+            'reviewed':"r.revision IS NOT NULL OR (legacy.id IS NOT NULL AND coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{}' END,'$.recording.lineage.kind'),'') NOT IN ('regen','remix'))",
             'bookmarked':'coalesce(q.bookmarked,bm.generation_id IS NOT NULL)=1',
             'skipped':'q.skipped=1',
             'rejected':'coalesce(q.rejected,0)=1 OR coalesce(disposition.rejected,0)=1',
@@ -146,6 +146,11 @@ def router(studio,body,media):
             coalesce({identity['variant_key']},'1') variant_key,{identity['variant_name']} variant_name,{identity['caption_id']} caption_id,identity_caption.caption_id IS NOT NULL caption_linked,{identity['parent_exists']} parent_exists,{identity['variant_exists']} variant_exists,p.updated_at publication_revision,
             c.manifest_key<>'' AND NOT (c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)) AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS compressed_archive,
+            c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)
+                AND NOT EXISTS(SELECT 1 FROM gbr_recording_archives ar WHERE ar.generation_id=t.generation_id)
+                AND NOT EXISTS(SELECT 1 FROM {R2_SOURCE_COPY}) AS regen_master_available,
+            json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.lineage.kind') AS generation_origin,
+            json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.lineage.source_generation_id') AS origin_generation_id,
             EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS archived,
             CASE WHEN c.source_asset<>'' THEN 'cloud'
             WHEN EXISTS(SELECT 1 FROM gbr_recording_archives archive WHERE archive.generation_id=t.generation_id) OR EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) THEN 'archive'
@@ -165,7 +170,7 @@ def router(studio,body,media):
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
             {FULL_RATING_SQL} AS fully_rated,
             EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pending WHERE pending.generation_id=t.generation_id) publish_pending,
-            coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
+            coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL AND coalesce(json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.lineage.kind'),'') NOT IN ('regen','remix') THEN
                 json_object('audio_quality',legacy.audio_quality,'composition',legacy.composition,
                     'consistency',legacy.consistency,'realism',legacy.realism,'note',legacy.reason) END) review_json,
             EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE {OPEN_LABEL_FLAG} AND f.username=?) label_flagged,
@@ -195,7 +200,7 @@ def router(studio,body,media):
             # on later pages. Keep different song assignments visible.
             query=f'''WITH eligible AS ({take_sql}), ranked AS (
                 SELECT eligible.*,row_number() OVER (
-                    PARTITION BY CASE WHEN pcm_sha256 IS NULL OR pcm_sha256='' THEN generation_id ELSE pcm_sha256 END,song_key
+                    PARTITION BY CASE WHEN generation_origin IN ('regen','remix') OR pcm_sha256 IS NULL OR pcm_sha256='' THEN generation_id ELSE pcm_sha256 END,song_key
                     ORDER BY CASE source_availability WHEN 'cloud' THEN 0 WHEN 'archive' THEN 1
                         WHEN 'cloud_copy' THEN 2 WHEN 'local' THEN 3 ELSE 4 END,cursor DESC
                 ) AS audio_rank FROM eligible
@@ -211,7 +216,7 @@ def router(studio,body,media):
         else:rows=await s.db.all(query,args)
         # Use the same eligibility predicate as the queue, without its cursor
         # or selected track. Do not populate the picker from completed history.
-        filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title,count(DISTINCT coalesce(nullif(a.pcm_sha256,''),g.id)) pending_count
+        filters=[] if library or before is not None else await s.db.all(f"""SELECT t.song_key AS id,max(coalesce(cs.title,s.title)) AS title,count(DISTINCT CASE WHEN json_extract(CASE WHEN json_valid(c.source_json) THEN c.source_json ELSE '{{}}' END,'$.recording.lineage.kind') IN ('regen','remix') THEN g.id ELSE coalesce(nullif(a.pcm_sha256,''),g.id) END) pending_count
             FROM gbr_cloud_review_takes t JOIN gbr_cloud_projects c USING(generation_id)
             JOIN generations g ON g.id=t.generation_id JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN catalogue_songs cs ON cs.song_id=t.song_key
@@ -320,6 +325,13 @@ def router(studio,body,media):
         curator(request)
         from .recording_settings import recording_settings
         return await recording_settings(studio(request),gid)
+
+    @routes.post('/takes/{gid}/regen-master')
+    async def regen_master(gid:str,request:Request):
+        curator(request)
+        from .hosted_inputs import generation_user
+        from .regen_master import queue_regeneration
+        return await queue_regeneration(studio(request),generation_user(request,staff=True),gid,await body(request,8192))
 
     @routes.get('/takes/{gid}/caption')
     async def caption(gid:str,request:Request):

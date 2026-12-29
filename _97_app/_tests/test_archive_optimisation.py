@@ -27,7 +27,7 @@ def test_cloud_archive_preserves_metadata_and_checks_protection(tmp_path,media):
         with owner,host,second:
             assert owner.post('/api/cloud/login',json={'password':PASSWORD}).status_code==200
             run(core.db.batch([("INSERT INTO gbr_cloud_review_takes VALUES('generation','1',0,'2025-01-01')",()),
-                ("INSERT INTO gbr_cloud_take_reviews VALUES('generation','simon',?,1,'2025-01-01')",('{\"audio_quality\":5,\"composition\":5,\"consistency\":5,\"realism\":5}',)),
+                ("INSERT INTO gbr_cloud_take_reviews VALUES('generation','simon',?,1,'2025-01-01')",('{\"audio_quality\":3,\"composition\":3,\"consistency\":3,\"realism\":3}',)),
                 ("UPDATE publishing_selection SET status='not_selected',updated_at='2025-01-01' WHERE generation_id='generation'",())]))
             run(schedule(core,midnight=True))
             job=host.post('/api/archive-optimisation/claim',json={}).json()['task']
@@ -70,7 +70,7 @@ def test_local_opus_archive_never_uploads_original(cloud,media):
         register(host,take);gid=take['generation_id']
         url='/api/local-media/opus/'+gid
         assert not host.get(url).json()['eligible']
-        run(core.db.batch([("INSERT INTO gbr_cloud_take_reviews VALUES(?,'simon',?,1,'2025-01-01')",(gid,'{\"audio_quality\":5,\"composition\":5,\"consistency\":5,\"realism\":5}'))]))
+        run(core.db.batch([("INSERT INTO gbr_cloud_take_reviews VALUES(?,'simon',?,1,'2025-01-01')",(gid,'{\"audio_quality\":3,\"composition\":3,\"consistency\":3,\"realism\":3}'))]))
         assert host.get(url).json()['eligible']
         digest=sha(opus)
         assert host.put('/api/cloud/objects/'+digest,content=opus,headers={'Content-Type':'audio/ogg'}).status_code==200
@@ -129,6 +129,13 @@ def test_reference_policy_requires_complete_old_review_and_preserves_flags(cloud
         assert not host.get(url).json()['reference_unprotected']
         path='/api/collaboration/takes/'+gid
         assert owner.post(path+'/review',json=dict.fromkeys(('audio_quality','composition','consistency','realism'),5)).is_success
+        assert not host.get(url).json()['reference_unprotected']
+        rating=dict.fromkeys(('audio_quality','composition','consistency','realism'),4)
+        rating['revision']=1
+        assert owner.post(path+'/review',json=rating).is_success
+        assert not host.get(url).json()['reference_unprotected']
+        rating.update(dict.fromkeys(('audio_quality','composition','consistency','realism'),3));rating['revision']=2
+        assert owner.post(path+'/review',json=rating).is_success
         assert host.get(url).json()['reference_unprotected'] and not host.get(url).json()['eligible']
         run(core.db.batch([("UPDATE reviews SET created_at='2025-01-01' WHERE generation_id=?",(gid,)),
             ("UPDATE gbr_cloud_take_reviews SET updated_at='2025-01-01' WHERE generation_id=?",(gid,))]))

@@ -831,6 +831,8 @@ class CloudStudio:
         recording=dict(manifest['recording'])
         if bookmark:recording['bookmarked']=True
         previous_summary=json.loads(existing['source_json']).get('recording',{}) if existing else {}
+        if previous_summary.get('lineage'):
+            recording['lineage']=previous_summary['lineage']
         if previous_summary.get('released_audio'):
             recording['released_audio']=True
         if previous_summary.get('song_key') and await self.one("""SELECT 1 FROM review_history h
