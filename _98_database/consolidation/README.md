@@ -233,3 +233,7 @@ No retirement, cloud write or R2 operation is performed by these tools.
 ## Catalogue consolidation phase
 
 See [CATALOGUE_CONSOLIDATION.md](CATALOGUE_CONSOLIDATION.md) for explicit versus effective caption linkage, exact-source assignment rehearsal, and held cases.
+
+## Paired-registry and dependency rehearsal
+
+See [PAIRED_REGISTRY_REHEARSAL.md](PAIRED_REGISTRY_REHEARSAL.md) for exact catalogue export roundtrip, paired-role projection, schema dependency scanning and remaining writer-parity gates.
