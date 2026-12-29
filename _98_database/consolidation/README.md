@@ -222,3 +222,10 @@ The owner reports the live Research page loads completely. This is an owner
 smoke check, not a measured complete field-by-field parity test. No physical
 retirement or additional deployment is approved by this record. The branch
 contains the runtime already deployed, but main remains unchanged.
+
+## Next storage consolidation phase
+
+See [STORAGE_CONSOLIDATION.md](STORAGE_CONSOLIDATION.md) for the prior-registry
+Opus duplication findings, read-only representation audit, conservative local
+container equivalence verifier, and proposed versioned representation catalogue.
+No retirement, cloud write or R2 operation is performed by these tools.
