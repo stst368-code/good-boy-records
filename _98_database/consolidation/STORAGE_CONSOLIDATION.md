@@ -143,3 +143,39 @@ Do not commit private outputs, IDs, manifests, actual media or database copies.
    plans and authority exist. No deletes are implied by a candidate report.
 
 The active Research recovery overlay is separate from these storage changes.
+
+## Fresh production registry checks — 29 December 2026
+
+All queries were SELECT/EXPLAIN only, following billing dashboard confirmation
+of 228.36M included D1 reads of 25B, 79.52k included writes of 50M and $0.00
+reported usage cost; database size was 825.19 MB. No R2 operations.
+
+- 10,491 generations: 2,996 direct original-object registrations, 7,495 direct
+  Opus-object registrations, none with both and none without either. All 2,996
+  project source assets match the project hash and have a registry object;
+  all 7,495 Opus object references have registry entries. No conflicting
+  original SHA found across project/archive/Opus for the same generation.
+  This proves D1 registry consistency, **not R2 physical existence**, decoded
+  media integrity, or full original lossless preservation for Opus-only rows.
+- The Opus group counts and theoretical gross extra bytes in the preceding
+  report are unchanged on the live registry.
+- gbr_recording_archives is currently empty. It is still used by runtime
+  archive/download logic; deprecate or replace relevant paths before proposing
+  removal. An empty table alone is not deletion authority.
+- gbr_recording_sources and gbr_recording_files each have 8,677 records across
+  8,677 generation IDs and one registered device; bidirectional anti-join
+  on (generation_id, device_id) returns zero for both. This makes their
+  one-to-one key relationship a consolidation candidate, retaining the
+  files_json contents and source SHA/mtime/size/mime fields. Device
+  registrations do not prove current availability of actual local files.
+- 3,286 distinct media SHA values appear in archived AND consolidated states.
+  Preserve every path/history and reference until Dorne checks confirm actual
+  file locations. 2,860 distinct digests overlap assets and run artifacts.
+- There are 5,320 audio rows; the single row outside the active 5,319
+  recording release has no generation, media record or object projection.
+  Hold for dependency review, not deletion.
+- The supplied earlier Dorne inventory reported no local files matching
+  any of the 7,495 Opus object digests (including no .opus or .ogg files in
+  the audited roots). Do not imply the source device has these bytes.
+  Equivalence awaits local matching bytes or specifically approved,
+  allowance-verified R2 object-content reads. No extra R2 request was made.

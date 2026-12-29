@@ -154,3 +154,25 @@ The separately tested offline release-control helper emits the exact atomic
 transition trigger and guarded single-statement activation/rollback commands.
 It cannot connect to D1. Use only under specific approval and after verifying
 that trigger and usage headroom.
+
+## Live cache verification — 29 December 2026
+
+The read-only D1 cache freshness check independently confirms all 5,319
+active-release identities have current local/global sequence and unexpired
+projection objects. 5,042 have a GPU name: 3,070 current recorded values,
+16 recorded-D1 overlay values, 1,934 recovered, 22 inferred; 277 remain
+unlabelled/unknown. The stage's exact provenance totals are thus represented
+in the live cache, not merely staged. This is not full UI field-by-field parity.
+
+An indexed 40-row representative warm-page SQL probe read 121 D1 rows and
+returned 40/40 current projections, ~165k payload characters in aggregate,
+with 0.91 ms reported SQL execution time. EXPLAIN shows indexed audio cursor
+and indexed local/global sequence and cache lookups. It is not an end-to-end
+HTTP/browser timing or a cold-cache benchmark. No forced cache refresh.
+
+All read-only probes of the live database this morning consumed 300,662
+D1 rows read, zero rows written. The dashboard before the checks showed
+$0.00 reported billable usage, 228.36M included reads of 25B, and 79.52k
+included writes of 50M. No R2 or RunPod operations, deployments or main
+merge were performed. The integration commits explicitly suppress automatic
+GitHub Actions runs pending separate budget verification.
