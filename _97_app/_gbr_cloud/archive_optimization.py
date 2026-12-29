@@ -14,8 +14,12 @@ from .history import staff_only
 
 from .review_ledger import FULL_RATING_SQL, SCORES
 
-# A completed review and absence of any preservation intent define a reference.
-# Scores and historical rejection decisions do not determine retention.
+# A qualifying completed review is required, and any current complete
+# assessment at or above 4/5 protects every alias of the original.
+# Sum the four integer ratings instead of relying on rounded review buckets.
+LEGACY_HIGH = " AND ".join(f"typeof(r.{k})='integer' AND r.{k} BETWEEN 0 AND 5" for k in SCORES)+" AND ("+"+".join(f"r.{k}" for k in SCORES)+")>=16"
+CLOUD_HIGH = " AND ".join(f"json_type(CASE WHEN json_valid(r.review_json) THEN r.review_json ELSE '{{}}' END,'$.{k}')='integer' AND json_extract(CASE WHEN json_valid(r.review_json) THEN r.review_json ELSE '{{}}' END,'$.{k}') BETWEEN 0 AND 5" for k in SCORES)+" AND ("+"+".join(f"json_extract(CASE WHEN json_valid(r.review_json) THEN r.review_json ELSE '{{}}' END,'$.{k}')" for k in SCORES)+")>=16"
+
 ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published','withdrawn')
  AND """+FULL_RATING_SQL+""" AND NOT EXISTS(SELECT 1 FROM generations alias
    LEFT JOIN publishing_selection ap ON ap.generation_id=alias.id
@@ -25,7 +29,10 @@ ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published','
      OR json_extract(CASE WHEN json_valid(ac.source_json) THEN ac.source_json ELSE '{}' END,'$.recording.released_audio')=1
      OR EXISTS(SELECT 1 FROM bookmarks b WHERE b.generation_id=alias.id)
      OR EXISTS(SELECT 1 FROM gbr_cloud_review_queue q WHERE q.generation_id=alias.id AND q.bookmarked=1)
-     OR EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE f.generation_id=alias.id AND f.resolved_at IS NULL)))
+     OR EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE f.generation_id=alias.id AND f.resolved_at IS NULL)
+     OR EXISTS(SELECT 1 FROM latest_reviewer_reviews r WHERE r.audio_id=alias.audio_id AND """+LEGACY_HIGH+""")
+     OR EXISTS(SELECT 1 FROM gbr_cloud_take_reviews r WHERE r.generation_id=alias.id AND """+CLOUD_HIGH+""")
+     OR ap.status='withdrawn'))
  AND c.head_id IS NULL
  AND NOT EXISTS(SELECT 1 FROM processing_tasks t WHERE t.generation_id=g.id AND t.status IN ('waiting','queued','running'))
  AND NOT EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id)"""

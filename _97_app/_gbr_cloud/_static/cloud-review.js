@@ -136,7 +136,7 @@ export function initCloudReview({send,api}){
    const detail=document.createElement('div');
    const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.style||take.cluster||'Recording';
    const stamp=document.createElement('p');
-   stamp.textContent=[take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
+   stamp.textContent=[take.generation_origin==='regen'?'Regen':take.generation_origin==='remix'?'Remix':'',take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);return row;

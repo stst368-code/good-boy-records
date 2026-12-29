@@ -312,7 +312,10 @@ def test_catalogue_rename_only_invalidates_matching_audio(cloud,monkeypatch):
     core,_=cloud
     run(core.db.batch([
         ("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'other',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('e'*64,)),
-        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'other','other',song_id,'other','other.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
+        ("INSERT INTO songs VALUES('unrelated-song','Unrelated song','Rock',NULL)",()),
+        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'other','other','unrelated-song','other','other.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
+        ("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'sibling',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('f'*64,)),
+        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'sibling','sibling',song_id,'sibling','sibling.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
         ("INSERT INTO catalogue_songs VALUES('local-song','First title','{}')",()),
         ("INSERT INTO gbr_catalogue_caption_identity VALUES('caption1','Rock','Original','1')",()),
         ("INSERT INTO gbr_catalogue_recording_assignments VALUES('generation',NULL,'caption1')",()),
@@ -327,11 +330,13 @@ def test_catalogue_rename_only_invalidates_matching_audio(cloud,monkeypatch):
     monkeypatch.setattr(research,'project',counted)
     run(core.db.batch([("UPDATE catalogue_songs SET title='New title' WHERE song_id='local-song'",())]))
     data=run(research.cached_private_projection(core))
-    assert calls==[['audio']]
+    assert calls==[['audio','sibling']]
     assert next(r for r in data['generations'] if r['id']=='audio')['title']=='New title'
+    assert next(r for r in data['generations'] if r['id']=='sibling')['title']=='New title'
+    assert next(r for r in data['generations'] if r['id']=='other')['title']!='New title'
     run(core.db.batch([("UPDATE gbr_catalogue_caption_identity SET style='New style' WHERE caption_id='caption1'",())]))
     data=run(research.cached_private_projection(core))
-    assert calls==[['audio'],['audio']]
+    assert calls==[['audio','sibling'],['audio']]
     assert next(r for r in data['generations'] if r['id']=='audio')['version']=='New style'
     assert not run(core.one("SELECT seq FROM gbr_research_changes WHERE audio_id='*'"))
 

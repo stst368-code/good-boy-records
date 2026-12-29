@@ -746,6 +746,13 @@ class CloudStudio:
         # Source machines can refresh uploaded assets, but cannot overwrite remotely saved work.
         if existing and existing['head_id']!=body.get('expected_head_id'):
             raise Conflict('This project has newer cloud edits. Download them before uploading local changes')
+        # Verify the immutable source binding before processing any incoming records.
+        source=body['source']
+        if existing and existing['source_sha256']!=source['sha256']:raise Conflict('A recording cannot replace its original working audio')
+        obj=await self.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(source['sha256'],))
+        if not obj or obj['size_bytes']!=source['size']:raise ValueError('Source upload has not verified')
+        from .ingest_fields import enrich_record,missing_field_fill
+        pending_metadata_fills=[]
         statements=[]
         records=body.get('records',[])
         if not isinstance(records,list) or len(records)>1000:raise ValueError('Recording transfer has too many related records')
@@ -761,6 +768,8 @@ class CloudStudio:
             columns={r['name'] for r in await self.db.all('PRAGMA table_info("'+table+'")')}
             values=record['values']
             if not isinstance(values,dict) or set(values)-columns:raise ValueError('Unknown source column')
+            if table=='generation_metadata' and values.get('generation_id')==gid:
+                values=enrich_record(values)
             if table in ('catalogue_songs','catalogue_variants'):
                 from .lyric_migration import retired_projection
                 if await retired_projection(self,table,values):continue
@@ -772,7 +781,11 @@ class CloudStudio:
                                             [values[k] for k in primary])
                 replace_stub=bool(table=='generation_metadata' and existing_row and
                                   existing_row['metadata_status']=='catalogued' and values.get('metadata_status')!='catalogued')
-                if existing_row and not replace_stub:continue
+                if existing_row and not replace_stub:
+                    if table=='generation_metadata' and existing and values.get('generation_id')==gid:
+                        fill=missing_field_fill(values,gid,source['sha256'])
+                        if fill:pending_metadata_fills.append(fill)
+                    continue
             fields=list(values);parameters=[];references={}
             for field in fields:
                 value=values[field]
@@ -807,10 +820,6 @@ class CloudStudio:
             await self.db.batch([('INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS('+query+') THEN 1 ELSE 0 END',args),
                                  *batch,('DELETE FROM gbr_cloud_guards',())])
         for offset in range(0,len(statements),60):await checked_batch(statements[offset:offset+60])
-        source=body['source']
-        if existing and existing['source_sha256']!=source['sha256']:raise Conflict('A recording cannot replace its original working audio')
-        obj=await self.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(source['sha256'],))
-        if not obj or obj['size_bytes']!=source['size']:raise ValueError('Source upload has not verified')
         assets=body.get('assets',[])
         for asset in assets:
             uploaded=await self.one('SELECT * FROM gbr_cloud_objects WHERE sha256=?',(asset['sha256'],))
@@ -822,6 +831,8 @@ class CloudStudio:
         recording=dict(manifest['recording'])
         if bookmark:recording['bookmarked']=True
         previous_summary=json.loads(existing['source_json']).get('recording',{}) if existing else {}
+        if previous_summary.get('lineage'):
+            recording['lineage']=previous_summary['lineage']
         if previous_summary.get('released_audio'):
             recording['released_audio']=True
         if previous_summary.get('song_key') and await self.one("""SELECT 1 FROM review_history h
@@ -874,7 +885,7 @@ class CloudStudio:
         statements=[('INSERT INTO gbr_cloud_guards SELECT CASE WHEN (NOT EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?) OR EXISTS(SELECT 1 FROM gbr_cloud_projects WHERE generation_id=? AND head_id IS ? AND manifest_key=?)) AND NOT EXISTS(SELECT 1 FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=? AND d.publishing=1 AND d.lease_until>?) THEN 1 ELSE 0 END',(gid,gid,body.get('expected_head_id'),existing['manifest_key'] if existing else None,gid,time.time())),
                     ('INSERT INTO gbr_cloud_projects VALUES(?,?,?,?,?,?,?) ON CONFLICT(generation_id) DO UPDATE SET manifest_key=excluded.manifest_key,source_asset=excluded.source_asset,source_json=excluded.source_json,head_id=excluded.head_id,updated_at=excluded.updated_at',
                      (gid,source['sha256'],source_id,canonical({**source,'recording':recording}),head,canonical(ref),stamp)),
-                    *signal,*finish]
+                    *pending_metadata_fills,*signal,*finish]
         if not existing and not bookmark and select:statements.insert(1,("UPDATE publishing_selection SET status='selected',updated_at=? WHERE generation_id=? AND status!='published'",(stamp,gid)))
         if gate is None:statements.append(('DELETE FROM gbr_cloud_guards',()))
         try:await checked_batch(statements)

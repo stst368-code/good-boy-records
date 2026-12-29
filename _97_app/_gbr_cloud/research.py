@@ -9,6 +9,7 @@ from pathlib import PureWindowsPath
 from fastapi import APIRouter,HTTPException,Request
 from .codec import canonical,sha,MAX_JSON,unpack
 from .core import Conflict,now
+from .consolidation_overlay import apply_overlay,load_active_overlays,recorded_gpu
 from .publication import PUBLIC_BASE
 from _gbr_generation_lineage import rank_history,public_lineage
 from _gbr_preparation.release_catalogue import destination, historical_release_dates, release_day
@@ -185,6 +186,10 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             continue
         await hydrate_fields(studio,'generation_metadata',generations,('parsed_json','embedded_json'))
         by_audio=bucket(generations,'audio_id');gids=canonical([g['id'] for g in generations])
+        recovery, recovery_members = {}, {}
+        if private and {'gbr_cloud_consolidation_releases','gbr_cloud_consolidation_rows'} <= tables:
+            recovery,recovery_members=await load_active_overlays(db,[a['id'] for a in audios])
+
         identities={}
         if 'gbr_catalogue_recordings' in tables:
             from .identity_sql import joins
@@ -192,7 +197,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             fields=('song_key','variant_key','caption_id','caption_root','caption_style','catalogue_title','caption_version')
             projection=','.join(identity[k]+' AS '+k for k in fields)
             identities={r['generation_id']:r for r in await db.all(f'''SELECT g.id generation_id,{projection}
-                FROM generations g JOIN gbr_cloud_projects c ON c.generation_id=g.id
+                FROM generations g {'LEFT JOIN' if private else 'JOIN'} gbr_cloud_projects c ON c.generation_id=g.id
                 LEFT JOIN gbr_cloud_review_takes t ON t.generation_id=g.id
                 LEFT JOIN generation_metadata m ON m.generation_id=g.id {join}
                 WHERE g.id IN (SELECT value FROM json_each(?))''',(gids,))}
@@ -265,7 +270,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             run=by_run.get(next(iter(linked))) if len(linked)==1 else None
             effective=obj(run['effective_json']) if run else {};requested=obj(run['requested_json']) if run else {}
             execution=obj(requested.get('execution'))
-            values={k:effective.get(k,g[k] if g[k] is not None else meta.get(k)) for k in PARAMETERS}
+            values={k:next((v for v in (effective.get(k),g[k],meta.get(k)) if v is not None and v!=''),None) if private else effective.get(k,g[k] if g[k] is not None else meta.get(k)) for k in PARAMETERS}
             for k in ('encoder_seed','sampler_seed'):values[k]=str(values[k]) if values[k] is not None else None
             for k in ('model','dit','text_encoder'):values[k]=safe_checkpoint(values[k])
             metrics={k:mean(r[k] for r in current) for k in METRICS}
@@ -304,7 +309,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
                    'tags':[{k:t[k] for k in ('tag_id','polarity')} for t in tags[r['id']]]} for r in current],
                  'caption_source':source,'sample_affinity':affinities.get((run or {}).get('id')),'template_id':(run or {}).get('template_id'),'encoding_cache':execution.get('encoding_cache'),
                  'cache_status':cache_status,'memory_profile':execution.get('memory_profile'),
-                 'gpu_name':actual.get('gpu_name') or (g['hardware'] if private else None),'usable_vram_bytes':actual.get('usable_vram_bytes'),
+                 'gpu_name':actual.get('gpu_name') or (recorded_gpu(g['hardware']) if private else None),'usable_vram_bytes':actual.get('usable_vram_bytes'),
                  'execution_mode':actual.get('execution_mode'),'wall_seconds':actual.get('wall_seconds'),'compute_seconds':actual.get('compute_seconds'),
                  'peak_allocated_bytes':actual.get('peak_allocated_bytes'),'peak_observed_device_bytes':actual.get('peak_observed_device_bytes'),
                  'attempts':history,'audio_analysis':{k:by_analysis.get(aid,{}).get(k) for k in ANALYSIS_FIELDS},**values}
@@ -324,6 +329,8 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             if private:
                 row['components']=components(effective.get('caption') or meta.get('caption') or embedded.get('caption'))
                 row['hidden']=hidden
+                if aid in recovery:
+                    row=apply_overlay(row,recovery[aid],recovery_members.get(aid,[]))
             lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
                                  'recording_id':aid,'song_key':g['song_id'],'style':row['version'],'indexed_at':g['created_at']})
             output.append(row)

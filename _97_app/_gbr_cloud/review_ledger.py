@@ -10,8 +10,8 @@ REVIEWER="(SELECT id FROM reviewers WHERE name_key=?)"
 
 # A complete saved assessment from any reviewer qualifies the recording.
 # Imported cloud-only reviews are accepted only if every score is valid.
-FULL_RATING_SQL = """(EXISTS(SELECT 1 FROM latest_reviewer_reviews rated WHERE rated.audio_id=g.audio_id
-    AND """+" AND ".join(f"typeof(rated.{key})='integer' AND rated.{key} BETWEEN 0 AND 5" for key in SCORES)+""")
+FULL_RATING_SQL = """((NOT EXISTS(SELECT 1 FROM gbr_cloud_projects origin WHERE origin.generation_id=g.id AND json_extract(CASE WHEN json_valid(origin.source_json) THEN origin.source_json ELSE '{}' END,'$.recording.lineage.kind') IN ('regen','remix')) AND EXISTS(SELECT 1 FROM latest_reviewer_reviews rated WHERE rated.audio_id=g.audio_id
+    AND """+" AND ".join(f"typeof(rated.{key})='integer' AND rated.{key} BETWEEN 0 AND 5" for key in SCORES)+"""))
     OR EXISTS(SELECT 1 FROM gbr_cloud_take_reviews rated WHERE rated.generation_id=g.id
     AND """+" AND ".join(f"json_type(rated.review_json,'$.{key}')='integer' AND json_extract(rated.review_json,'$.{key}') BETWEEN 0 AND 5" for key in SCORES)+"))"
 

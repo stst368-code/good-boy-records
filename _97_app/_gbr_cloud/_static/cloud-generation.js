@@ -265,7 +265,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   }
   const perTrack=values.caption_mode==='random'?luckyChoices(values,captionChoices).length:captionChoices.length;
   if(chosen.length*combos.length*perTrack*repetitions>maxSubmission)throw Error('Choose no more than '+maxSubmission+' takes per submission');
-  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(values.priority!==''?{priority:Number(values.priority)}:{}),...(c?{caption_selection:c}:{}),
+  const make=(input,c,parameters)=>({input:input.id,revision:input.revision,repetitions,worker_id:values.worker_id||null,parameters,...(values.priority!==''?{priority:Number(values.priority)}:{}),...(c?{caption_selection:c}:{}),...(remixIndex>=0&&remixDrafts[remixIndex]?.data?.generation_id?{remix_source:remixDrafts[remixIndex].data.generation_id}:{}),
    ...(recorded&&q('hostedRecordedLyrics').checked&&String(input.song_key)===String(recorded.song_key)&&String(input.variant_key)===String(recorded.variant_key)?{lyrics_recording:recorded.generation_id}:{})});
   const signature=JSON.stringify([values,pairs,chosen.map(r=>[r.id,r.revision]),captionChoices,recorded?.generation_id,q('hostedRecordedLyrics').checked]);
   let payloads=pending?.signature===signature?pending.payloads:chosen.flatMap(input=>luckyChoices(values,captionChoices,true).flatMap(c=>combos.map(parameters=>make(input,c,parameters))));

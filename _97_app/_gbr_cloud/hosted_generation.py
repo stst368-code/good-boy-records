@@ -62,7 +62,7 @@ def refresh_batch(identifier):
         ELSE 'cancelled' END WHERE id=?""",(identifier,)*5)
 
 
-async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan=None,pair_worker=None):
+async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan=None,pair_worker=None,lineage=None):
     identifier=value.get('id')
     if not isinstance(identifier,str) or not KEY.fullmatch(identifier):
         raise ValueError('Generation batch needs a stable request ID')
@@ -83,6 +83,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
     if caption_selection:hash_parts.append(caption_selection)
     if value.get('lyrics_recording'):hash_parts.append({'lyrics_recording':value['lyrics_recording']})
     if bench is not None:hash_parts.append(bench)
+    if lineage:hash_parts.append(lineage)
     request_hash=sha(canonical(hash_parts).encode())
     existing=await studio.one('SELECT request_sha256 FROM gbr_cloud_generation_batches WHERE id=?',(identifier,))
     if existing:
@@ -205,7 +206,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             incoming['metadata']['caption_revision']=selection['revision']
             incoming['yaml']+='caption_revision: '+json.dumps(selection['revision'])+'\n'
     source=incoming['yaml'].encode();source_id=sha(source)
-    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':defaults['models']})
+    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':defaults['models'],**({'lineage':lineage} if lineage else {})})
     raw_params=canonical(effective)
     jobs=[]
     for index in range(repetitions):
@@ -232,7 +233,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             ('INSERT OR IGNORE INTO source_documents VALUES(?,CAST(? AS BLOB),NULL,?)',(source_id,native_source,stamp)),
             *refs,
             ("INSERT INTO generation_batches VALUES(?,?,'queued',?,?)",
-             (identifier,stamp,canonical({'input_id':current['id'],'revision':current['revision'],'repetitions':repetitions}),
+             (identifier,stamp,canonical({'input_id':current['id'],'revision':current['revision'],'repetitions':repetitions,**({'lineage':lineage} if lineage else {})}),
               canonical({'execution':'hosted_comfyui','workflow_sha256':workflow['sha256'],'parameters':effective}))),
             *([('INSERT OR IGNORE INTO gbr_cloud_writing_inputs VALUES(?,?,?,?,?,?,?,?)',(BENCH_INPUT,BENCH_SONG,'0','Test Bench',0,placeholder,'system',stamp))] if standalone else []),
             ('INSERT INTO gbr_cloud_generation_batches VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -508,6 +509,8 @@ async def complete(studio,gid,device,token,value):
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
+    lineage=frozen.get('lineage') or {}
+    if lineage:metadata['gbr_lineage']=lineage
     selection=frozen.get('caption_selection') or {}
     if not selection.get('id') and metadata.get('caption'):
         # Pre-upgrade queued jobs may have no caption ID. Preserve the finished
@@ -534,7 +537,7 @@ async def complete(studio,gid,device,token,value):
     source_info={'sha256':digest,'size':size,'duration':duration,'sample_rate':44100,'channels':2}
     recording={'generation_id':generation,'audio_id':aid,'title':row['title'],'song_key':row['song_id'],
                'song_id':row['song_id'],'variant_id':row['variant_id'],'style':metadata['style'],
-               'cluster':metadata['cluster'],'cloud_review':True,**({'caption_id':selection['id'],'caption_revision':selection.get('revision')} if selection.get('id') else {})}
+               'cluster':metadata['cluster'],'cloud_review':True,**({'lineage':lineage} if lineage else {}),**({'caption_id':selection['id'],'caption_revision':selection.get('revision')} if selection.get('id') else {})}
     payload=initial_bundle(recording,source_info,metadata,yaml,waveform)
     if value.get('audio_analysis') is not None:payload['audio_analysis']=value['audio_analysis']
     yaml_raw=yaml.encode();checksum=sha(yaml_raw);name=generation[:20]+'.flac'
@@ -875,7 +878,13 @@ def router(studio,body):
         profile=generation_user(request);value=await body(request,8192)
         if not request.state.staff and value.get('worker_id'):
             raise HTTPException(403,'This account uses automatic generation assignment')
-        return await submit_batch(studio(request),profile,value)
+        s=studio(request);lineage=None
+        if 'remix_source' in value:
+            source=value['remix_source']
+            if not request.state.staff or not isinstance(source,str) or not await s.one('SELECT 1 FROM generations WHERE id=?',(source,)):
+                raise HTTPException(403,'Recording remix source unavailable')
+            lineage={'kind':'remix','source_generation_id':source}
+        return await submit_batch(s,profile,value,lineage=lineage)
 
     @routes.post('/batches/{identifier}/cancel')
     async def cancel_batch(identifier:str,request:Request):
