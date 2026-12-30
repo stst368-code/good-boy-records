@@ -18,7 +18,7 @@ from .review_ledger import FULL_RATING_SQL, SCORES, bookmark_statements, require
 
 OPEN_LABEL_FLAG = "f.generation_id=t.generation_id AND f.resolved_at IS NULL"
 LABEL_QUEUE = "coalesce(p.status,'not_selected') NOT IN ('published','withdrawn') AND EXISTS(SELECT 1 FROM gbr_cloud_label_flags f WHERE " + OPEN_LABEL_FLAG + ")"
-REVIEW_VISIBLE = """(EXISTS(SELECT 1 FROM gbr_cloud_projects media_c WHERE media_c.generation_id=g.id AND (media_c.source_asset<>'' OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=media_c.source_sha256 AND cp.source_sha256<>''))) OR EXISTS(SELECT 1 FROM gbr_recording_sources source WHERE source.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_archives ar WHERE ar.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_opus op WHERE op.generation_id=g.id)) AND (t.shared=1 OR NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed WHERE dismissed.audio_id=g.audio_id))"""
+REVIEW_VISIBLE = """NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results research WHERE research.generation_id=g.id) AND (EXISTS(SELECT 1 FROM gbr_cloud_projects media_c WHERE media_c.generation_id=g.id AND (media_c.source_asset<>'' OR EXISTS(SELECT 1 FROM gbr_cloud_projects cp JOIN gbr_cloud_assets ca ON ca.id=cp.source_asset JOIN gbr_cloud_objects co ON co.sha256=ca.sha256 WHERE cp.source_sha256=media_c.source_sha256 AND cp.source_sha256<>''))) OR EXISTS(SELECT 1 FROM gbr_recording_sources source WHERE source.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_archives ar WHERE ar.generation_id=g.id) OR EXISTS(SELECT 1 FROM gbr_recording_opus op WHERE op.generation_id=g.id)) AND (t.shared=1 OR NOT EXISTS(SELECT 1 FROM gbr_cloud_review_conflict_dismissals dismissed WHERE dismissed.audio_id=g.audio_id))"""
 R2_SOURCE_COPY = """gbr_cloud_projects copy
     JOIN gbr_cloud_assets asset ON asset.id=copy.source_asset AND asset.sha256=copy.source_sha256
     JOIN gbr_cloud_objects object ON object.sha256=asset.sha256
@@ -590,3 +590,4 @@ def router(studio,body,media):
         return await queue_command(s,profile['username'],value.get('id'),'generate_review',payload)
 
     return routes
+

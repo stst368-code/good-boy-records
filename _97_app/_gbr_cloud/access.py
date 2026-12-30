@@ -48,6 +48,8 @@ def may_listen(profile):
 
 
 async def shared_take(studio,profile,gid,*,allow_unindexed=False):
+    if await studio.one('SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=?',(gid,)):
+        raise HTTPException(404,'Use Research Review for this recording')
     name=profile['username']
     scope='' if profile['role'] in ('owner','studio') else '''AND t.shared=1 AND EXISTS(
         SELECT 1 FROM gbr_cloud_member_tracks m WHERE m.username=? AND m.song_key=t.song_key)'''
@@ -117,3 +119,4 @@ async def scoped_access(studio,request):
             if allowed(profile,permission) and take['status'] in ('selected','published'):return
         elif may_prepare(profile,take):return
     raise HTTPException(403,'This account does not have access to that Studio action')
+

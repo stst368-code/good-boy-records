@@ -16,7 +16,7 @@ from .review_ledger import FULL_RATING_SQL, SCORES
 
 # A completed review and absence of any preservation intent define a reference.
 # Scores and historical rejection decisions do not determine retention.
-ELIGIBLE = """coalesce(p.status,'not_selected') NOT IN ('selected','published','withdrawn')
+ELIGIBLE = """NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results x WHERE x.generation_id=g.id) AND coalesce(p.status,'not_selected') NOT IN ('selected','published','withdrawn')
  AND """+FULL_RATING_SQL+""" AND NOT EXISTS(SELECT 1 FROM generations alias
    LEFT JOIN publishing_selection ap ON ap.generation_id=alias.id
    LEFT JOIN gbr_cloud_projects ac ON ac.generation_id=alias.id
@@ -300,3 +300,4 @@ def router(studio,body):
         if target is None:raise ValueError('Choose a configured bucket')
         return await target.inventory(cursor)
     return routes
+

@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="/static/worker-workspace.css">
 <link rel="stylesheet" href="/static/roster-workspace.css">
 <link rel="stylesheet" href="/tools/writing/writing.css"><link rel="stylesheet" href="/tools/generation/generation.css"><link rel="stylesheet" href="/research-explorer.css"></head><body>
-<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><button id="cloudNavToggle" type="button" hidden aria-controls="cloudPrimaryNav" aria-expanded="false">Studio menu ▾</button><nav id="cloudPrimaryNav" aria-label="Studio"><button id="cloudWritingTab" aria-controls="cloudWriting" hidden>Writing</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="cloudReviewTab" hidden>Review</button><button id="cloudLibraryTab" hidden>Library</button><button id="preparationTab" hidden>Releases</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="cloudResearchTab" hidden>Research</button><button id="cloudSettings" aria-controls="cloudSite" hidden>Settings</button><button id="schedulerButton" hidden>Job scheduler</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button></header>
+<header class="cloud-nav"><a class="cloud-brand" href="/">GBR <span>Studio</span></a><button id="cloudNavToggle" type="button" hidden aria-controls="cloudPrimaryNav" aria-expanded="false">Studio menu ▾</button><nav id="cloudPrimaryNav" aria-label="Studio"><button id="cloudWritingTab" aria-controls="cloudWriting" hidden>Writing</button><button id="cloudGenerationTab" aria-controls="cloudGeneration" hidden>Generation</button><button id="cloudResearchLabTab" aria-controls="cloudGeneration" hidden>Research Lab</button><button id="cloudReviewTab" hidden>Review</button><button id="cloudLibraryTab" hidden>Library</button><button id="preparationTab" hidden>Releases</button><button id="publishedTab" hidden>Published</button><button id="cloudRosterTab" aria-controls="cloudRoster" hidden>Labels &amp; artists</button><button id="cloudHistoryTab" hidden>History</button><button id="cloudResearchTab" hidden>Research</button><button id="cloudSettings" aria-controls="cloudSite" hidden>Settings</button><button id="schedulerButton" hidden>Job scheduler</button><button id="workersButton" aria-controls="cloudWorkersDialog" hidden>Workers <span data-worker-count>—/—</span></button><button id="offlineDownload" hidden>Download for offline</button></nav><span id="cloudNetwork" role="status"></span><button id="activityButton" hidden>Activity <span id="activityCount"></span></button></header>
 <main id="preparationView" hidden></main>
 <main id="cloudReview" hidden></main>
 <main id="cloudLibrary" hidden></main>
@@ -13,7 +13,8 @@
   <section class="writing-pane generation-pane-studio">
   <button id="generationStudio" class="writing-door" type="button" aria-expanded="false"><span class="writing-door-title">Studio</span><span class="writing-door-note">Queue full tracks</span></button>
   <div id="cloudGenerationStudio" class="writing-pane-content" hidden>
-  <header class="writing-workspace-header"><h1>Studio</h1><span id="hostedWorkers" class="subtle"></span><div class="writing-workspace-actions"><button id="generationManageJobs" type="button">Manage jobs</button><button data-generation-overview type="button">Overview</button></div></header>
+  <header class="writing-workspace-header"><h1 id="hostedGenerationHeading">Studio</h1><span id="hostedWorkers" class="subtle"></span><div class="writing-workspace-actions"><button id="generationManageJobs" type="button">Manage jobs</button><button data-generation-overview type="button">Overview</button></div></header>
+  <nav id="hostedResearchNavigation" hidden aria-label="Research lab tools"><button id="hostedResearchGenerateTab" type="button" aria-pressed="true">Design experiment</button><button id="hostedResearchReviewTab" type="button" aria-pressed="false">Review results</button></nav>
   <form id="hostedQueueForm" class="cloud-generation-panel">
     <div class="generation-source-area">
       <section id="hostedRemixList" class="generation-remix-list" hidden>
@@ -59,10 +60,23 @@
       <label>Sampler CFG<input name="sampler_cfg" placeholder="1.7"></label>
       <label>Encoder seed<input name="encoder_seed" placeholder="auto"></label><label>Sampler seed<input name="sampler_seed" placeholder="auto"></label>
       <div class="generation-pair-editor"><button type="button" id="hostedAddPair">Add sampler / scheduler pair</button><div id="hostedSamplerPairs" aria-label="Sampler and scheduler pairs"></div><button type="button" id="hostedClearPairs" hidden>Clear pairs</button></div><p class="subtle">Explicit sampler / scheduler pairs are tested together with each numeric parameter combination. Blank uses the saved defaults.</p>
+      </div><div id="hostedCampaignFields" class="generation-parameters">
+      <label id="hostedCampaignModeLabel">Execution<select name="campaign_mode"><option value="batch">One-off batch</option><option value="studio">Durable exhaustive task</option><option value="research">Research experiment</option></select></label>
+      <label data-campaign-field hidden>Task / experiment name<input name="campaign_name" maxlength="160"></label>
+      <label data-campaign-field hidden>Parameter pattern<select name="campaign_pattern"><option value="cartesian">Every combination</option><option value="zip">Parallel / matched ranges</option><option value="one_at_a_time">One factor at a time (first values = baseline)</option></select></label>
+      <label data-campaign-field hidden>Allowed workers (select multiple)<select id="hostedCampaignWorkers" name="campaign_workers" multiple size="5"></select></label>
+      <p data-campaign-field hidden class="subtle">Assigned registered workers may be offline. The task waits for them and resumes from its saved position. Every planned take is attempted once; failed takes remain visible. Manage or stop tasks in Job scheduler.</p>
       </div><div class="generation-submit"><p id="hostedQueueStatus" role="status"></p><button type="submit" class="primary">Queue in Studio</button></div>
     </section>
   </form>
-  <div id="hostedScopedQueue" hidden><button type="button" id="hostedCancelAllBatches">Cancel my active generations</button></div>
+  <section id="hostedResearchReview" hidden class="cloud-generation-panel">
+  <header><h2>Research review</h2><p class="subtle">Full-length research outputs, scored independently of ordinary review. Not eligible for releases.</p></header>
+  <label>Experiment<select id="hostedResearchExperiment"></select></label>
+  <label>Review status<select id="hostedResearchFilter"><option value="all">All</option><option value="pending">Unreviewed by me</option><option value="reviewed">Reviewed by me</option></select></label>
+  <button type="button" id="hostedResearchRefresh">Refresh results</button>
+  <p id="hostedResearchStatus" role="status"></p><div id="hostedResearchResults"></div>
+  <button type="button" id="hostedResearchMore" hidden>Load more</button>
+  </section><div id="hostedScopedQueue" hidden><button type="button" id="hostedCancelAllBatches">Cancel my active generations</button></div>
   </div></section>
   <section class="writing-pane generation-pane-bench"><button id="generationBench" class="writing-door" type="button" aria-expanded="false"><span class="writing-door-title">Test Bench</span><span class="writing-door-note">Compare short experiments</span></button>
   <div id="generationBenchContent" class="writing-pane-content" hidden><header class="writing-workspace-header"><h1>Test Bench</h1><button data-generation-overview type="button">Overview</button></header><div id="cloudBench"></div></div>
@@ -210,3 +224,4 @@
 <section id="cloudWorkerJobs" role="tabpanel" hidden></section>
 <section id="cloudWorkerSetup" role="tabpanel" hidden><div id="cloudDevices"></div><button id="cloudWorkerTimings" type="button">Download processing times</button><output id="cloudWorkerTimingsStatus" role="status"></output><button id="cloudPair">Pair a machine</button><p id="cloudPairCode" role="status"></p><p>On a desktop or laptop with GBR installed, run:</p><pre id="cloudPairCommand"></pre><h3>Dedicated RunPod workers</h3><p>Store the enrolment token as a RunPod secret. Each pod receives its own restricted music-worker credential.</p><button id="cloudRunpodToken" type="button">Generate / rotate RunPod token</button><button id="cloudRunpodRevoke" type="button">Disable new pod enrolment</button><pre id="cloudRunpodTokenValue" role="status"></pre></section></main>
 <main id="cloudScheduler" hidden><header class="cloud-worker-heading"><h1>Job scheduler</h1><div class="actions"><button data-scheduler="active">Active / queued</button><button data-scheduler="history">History</button></div></header><section id="cloudRepeatPlans" aria-label="Repeat tasks"></section></main><script type="module" src="/cloud-bootstrap.js"></script></body></html>
+

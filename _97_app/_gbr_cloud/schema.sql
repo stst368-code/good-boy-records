@@ -712,3 +712,54 @@ CREATE TABLE IF NOT EXISTS gbr_lyric_migration_history_map (
  plan_id TEXT NOT NULL,source_id TEXT NOT NULL,source_revision INTEGER NOT NULL,target_id TEXT NOT NULL,
  target_song TEXT NOT NULL,target_revision INTEGER NOT NULL,PRIMARY KEY(plan_id,source_id,source_revision)
 );
+
+
+-- Durable generation campaigns. Only the next ordinal is materialised,
+-- independent of how many workers are online or how large the experiment is.
+CREATE TABLE IF NOT EXISTS gbr_cloud_campaigns (
+ id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('studio','research')),
+ name TEXT NOT NULL, username TEXT NOT NULL, member_revision INTEGER NOT NULL,
+ created_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','cancelled','done')),
+ payload_key TEXT NOT NULL, request_sha256 TEXT NOT NULL, workflow_sha256 TEXT NOT NULL, total INTEGER NOT NULL CHECK(total>0),
+ next_ordinal INTEGER NOT NULL DEFAULT 0 CHECK(next_ordinal>=0 AND next_ordinal<=total),
+ priority INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_campaign_workers (
+ campaign_id TEXT NOT NULL REFERENCES gbr_cloud_campaigns(id), device_id TEXT NOT NULL REFERENCES gbr_cloud_devices(id),
+ PRIMARY KEY(campaign_id,device_id)
+);
+CREATE TABLE IF NOT EXISTS gbr_cloud_campaign_items (
+ campaign_id TEXT NOT NULL REFERENCES gbr_cloud_campaigns(id), ordinal INTEGER NOT NULL,
+ batch_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL CHECK(state IN ('reserved','submitted','failed','cancelled')),
+ worker_id TEXT, reservation TEXT, lease_until REAL, error TEXT,
+ PRIMARY KEY(campaign_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS idx_campaign_active ON gbr_cloud_campaigns(state,priority,created_at);
+CREATE INDEX IF NOT EXISTS idx_campaign_worker ON gbr_cloud_campaign_workers(device_id,campaign_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_reserved ON gbr_cloud_campaign_items(campaign_id,state,lease_until);
+CREATE TABLE IF NOT EXISTS gbr_cloud_research_results (
+ generation_id TEXT PRIMARY KEY REFERENCES generations(id), campaign_id TEXT NOT NULL REFERENCES gbr_cloud_campaigns(id),
+ ordinal INTEGER NOT NULL, UNIQUE(campaign_id,ordinal)
+);
+-- Research output cannot enter distribution even through an old client.
+CREATE TRIGGER IF NOT EXISTS gbr_research_no_publish_insert BEFORE INSERT ON publishing_selection
+ WHEN NEW.status IN ('selected','published') AND EXISTS(SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=NEW.generation_id)
+ BEGIN SELECT RAISE(ABORT,'Research recordings cannot be distributed'); END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_no_publish_update BEFORE UPDATE OF status ON publishing_selection
+ WHEN NEW.status IN ('selected','published') AND EXISTS(SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=NEW.generation_id)
+ BEGIN SELECT RAISE(ABORT,'Research recordings cannot be distributed'); END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_no_pending_publish BEFORE INSERT ON gbr_cloud_pending_publish
+ WHEN EXISTS(SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=NEW.generation_id)
+ BEGIN SELECT RAISE(ABORT,'Research recordings cannot be distributed'); END;
+
+CREATE TRIGGER IF NOT EXISTS gbr_campaign_batch_terminal AFTER UPDATE OF status ON generation_batches
+ WHEN NEW.status IN ('succeeded','failed','cancelled') AND EXISTS(SELECT 1 FROM gbr_cloud_campaign_items WHERE batch_id=NEW.id)
+ BEGIN
+ UPDATE gbr_cloud_campaigns SET state='done' WHERE state='active' AND next_ordinal=total
+ AND id=(SELECT campaign_id FROM gbr_cloud_campaign_items WHERE batch_id=NEW.id)
+ AND NOT EXISTS(SELECT 1 FROM gbr_cloud_campaign_items i LEFT JOIN generation_batches b ON b.id=i.batch_id
+ WHERE i.campaign_id=gbr_cloud_campaigns.id AND (i.state='reserved' OR (i.state='submitted' AND b.status IN ('queued','running'))));
+ END;
+CREATE TRIGGER IF NOT EXISTS gbr_research_campaign_projection AFTER INSERT ON gbr_cloud_research_results
+ BEGIN INSERT INTO gbr_research_changes(audio_id) SELECT audio_id FROM generations WHERE id=NEW.generation_id
+ ON CONFLICT(audio_id) DO UPDATE SET seq=excluded.seq; END;

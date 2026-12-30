@@ -104,6 +104,7 @@ if(globalThis.ResizeObserver)new ResizeObserver(()=>document.documentElement.sty
 function view(tab){
  if(prep&&!prep.canLeave())throw Error('Wait for the current song save to finish before opening another recording.');
  desktop.close();review?.close();generation.close();library.close();bench.close();research?.close();prep?.close();historyEditor?.close();
+ q('cloudResearchLabTab').removeAttribute('aria-current');
  for(const [id,element] of Object.entries(tabViews)){
   q(element).hidden=true;q(id).removeAttribute('aria-current');
  }
@@ -138,7 +139,7 @@ function lockSession(){
 }
 function paintAccess(){
  q('cloudLogin').hidden=true;navToggle.hidden=false;q('cloudReviewTab').hidden=false;
- q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
+ q('cloudLibraryTab').hidden=!staff();q('cloudGenerationTab').hidden=!can('generate');q('cloudResearchLabTab').hidden=!staff();q('generationBench').hidden=!staff();q('cloudWritingTab').hidden=!staff();
  q('preparationTab').hidden=!can('prepare')&&!can('edit_published');q('publishedTab').hidden=true;
  q('cloudSettings').hidden=false;q('cloudAccountName').textContent=session.username;
  for(const id of ['desktopTab','cloudHistoryTab','cloudResearchTab','cloudRosterTab','cloudOfflineDownload','cloudDictionary'])q(id).hidden=!staff();
@@ -167,12 +168,13 @@ async function show(account){
 const activity=initActivity({api,toast,navigate:()=>showPreparation({mode:'drafts'}).catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
-const generation=initHostedGeneration({send,toast});
-const library=initLibrary({send,toast,openPreparation:showPreparation,openResearch:async record=>{
+async function openResearchRecording(record){
  if(!staff())return;view('cloudResearchTab');
  if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}
  await research.openRecording(session,record);
-},remix:async data=>{
+}
+const generation=initHostedGeneration({send,toast,openResearch:openResearchRecording});
+const library=initLibrary({send,toast,openPreparation:showPreparation,openResearch:openResearchRecording,remix:async data=>{
  if(!generation.canLoadRecording())return;
  view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecordings(data);
 }});
@@ -186,8 +188,9 @@ async function generationPanel(panel){
  q('cloudGenerationStudio').hidden=panel!=='studio';q('generationBenchContent').hidden=panel!=='bench';
  for(const [id,key] of [['generationStudio','studio'],['generationBench','bench']])q(id).setAttribute('aria-expanded',String(panel===key));
  for(const button of document.querySelectorAll('[data-generation-overview]'))button.hidden=!staff();
- if(panel==='bench')await bench.open();else if(panel==='studio')await generation.open(session);
+ if(panel==='bench')await bench.open();else if(panel==='studio'){generation.setCampaignMode('batch');await generation.open(session);q('hostedCampaignFields').hidden=!staff();}
 }
+q('cloudResearchLabTab').onclick=async()=>{try{view('cloudGenerationTab');await generationPanel('studio');generation.setCampaignMode('research');q('cloudGenerationTab').removeAttribute('aria-current');q('cloudResearchLabTab').setAttribute('aria-current','page');navToggle.textContent='Research Lab ▾';}catch(e){toast(e.message);}};
 q('generationStudio').onclick=()=>generationPanel('studio').catch(e=>toast(e.message));
 q('generationBench').onclick=()=>generationPanel('bench').catch(e=>toast(e.message));
 for(const button of document.querySelectorAll('[data-generation-overview]'))button.onclick=()=>generationPanel('overview');
@@ -235,14 +238,19 @@ async function refreshRepeatPlans(){
  if(repeatLoading||q('cloudScheduler').hidden||document.hidden)return;
  repeatLoading=true;const repeat=q('cloudRepeatPlans');
  try{
-  const {plans}=await send('/cloud-generation/pair-plans');
+  const [{plans:legacy},{plans:campaigns},roster]=await Promise.all([send('/cloud-generation/pair-plans'),send('/cloud-generation/campaigns'),send('/cloud-generation/batches')]);const plans=[...campaigns,...legacy];
   const heading=document.createElement('h2');heading.textContent='Repeat tasks';
   const grid=document.createElement('div');grid.className='repeat-plan-grid';
   for(const plan of plans.filter(p=>schedulerMode==='active'?p.state==='active':p.state!=='active')){
    const row=document.createElement('article');row.className='cloud-device';
-   const title=document.createElement('strong');title.textContent='Untested pairs · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
+   const title=document.createElement('strong');title.textContent=(plan.purpose?(plan.purpose==='research'?'Research · ':'Durable · ')+plan.name:'Untested pairs')+' · '+new Date(plan.created_at).toLocaleString()+' · '+plan.state;
    const summary=document.createElement('p');summary.textContent=[['Candidates',plan.total],['Completed',plan.completed],['Already tested',plan.skipped],['Pending',plan.pending],['Active',plan.active],['Failed',plan.failed]].map(([k,v])=>k+': '+(v??0)).join(' · ');row.append(title,summary);if(plan.error){const error=document.createElement('p');error.className='subtle';error.textContent=plan.error;row.append(error);}
-   if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;try{await send('/cloud-generation/pair-plans/'+plan.id+'/cancel',{});await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);}catch(e){toast(e.message);}};row.append(stop);}grid.append(row);
+   if(plan.purpose&&plan.state==='active'){
+    const workers=document.createElement('select');workers.multiple=true;workers.size=4;workers.setAttribute('aria-label','Allowed workers');const assigned=new Set(JSON.parse(plan.worker_ids||'[]'));
+    for(const w of roster.workers.filter(w=>w.workflow_sha256===plan.workflow_sha256))workers.add(new Option(w.name+' · '+(w.online?'online':'offline'),w.id,false,assigned.has(w.id)));
+    const apply=document.createElement('button');apply.textContent='Update allowed workers';apply.onclick=async()=>{try{await send('/cloud-generation/campaigns/'+plan.id+'/workers',{workers:[...workers.selectedOptions].map(o=>o.value)});toast('Allowed workers updated');await refreshRepeatPlans();}catch(e){toast(e.message);}};row.append(workers,apply);
+   }
+   if(plan.state==='active'){const stop=document.createElement('button');stop.textContent='Stop plan';stop.onclick=async()=>{if(!confirm('Stop this plan and cancel its active or queued generations?'))return;try{await send('/cloud-generation/'+(plan.purpose?'campaigns':'pair-plans')+'/'+plan.id+'/cancel',{});await Promise.all([refreshRepeatPlans(),cloudWorkers.refresh()]);}catch(e){toast(e.message);}};row.append(stop);}grid.append(row);
   }
   if(!grid.children.length)grid.textContent=schedulerMode==='active'?'No active repeat tasks.':'No historical repeat tasks.';
   repeat.replaceChildren(heading,grid);
@@ -476,3 +484,4 @@ try{
 
 q('cloudRunpodToken').onclick=async()=>{if(!confirm('Generate a new RunPod enrolment token? The previous token will stop enrolling new pods. Running pods are unaffected.'))return;try{const value=await send('/cloud/admin/runpod-token',{});q('cloudRunpodTokenValue').textContent='GBR_STUDIO_URL='+location.origin+'\nGBR_RUNPOD_TOKEN='+value.token;}catch(error){toast(error.message);}};
 q('cloudRunpodRevoke').onclick=async()=>{if(!confirm('Disable enrolment for new pods? Running pods remain paired.'))return;try{await send('/cloud/admin/runpod-token',{revoke:true});q('cloudRunpodTokenValue').textContent='New pod enrolment disabled.';}catch(error){toast(error.message);}};
+

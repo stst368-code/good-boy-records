@@ -180,6 +180,10 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             p.status publishing_status FROM generations g JOIN songs s ON s.id=g.song_id
             LEFT JOIN generation_metadata m ON m.generation_id=g.id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             WHERE g.audio_id IN (SELECT value FROM json_each(?)) ORDER BY g.created_at,g.id""",(ids,))
+        research_results={}
+        if 'gbr_cloud_research_results' in tables:
+            research_results={r['generation_id']:r for r in await db.all("""SELECT x.generation_id,x.campaign_id,x.ordinal FROM gbr_cloud_research_results x
+                JOIN generations g ON g.id=x.generation_id WHERE g.audio_id IN (SELECT value FROM json_each(?))""",(ids,))}
         if not generations:
             if after is not None or audio_ids is not None:break
             continue
@@ -255,8 +259,12 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             if not choices:continue
             hidden=aid[:16] in hidden_prefixes or any(g['id'] in placements and placements[g['id']]!='public' for g in choices)
             hidden_count+=int(hidden)
-            if hidden and not private:continue
-            current=by_review[aid]
+            # Do not publish research-only audio/data to the current public explorer.
+            if not private:
+                if hidden:continue
+                choices=[g for g in choices if g['id'] not in research_results]
+                if not choices:continue
+            current=by_review[aid] if private else [r for r in by_review[aid] if r['generation_id'] not in research_results]
             preferred=current[-1]['generation_id'] if current else choices[-1]['id']
             g=next((item for item in choices if item['id']==preferred),choices[-1])
             meta=obj(g['parsed_json']);embedded=obj(g['embedded_json'])
@@ -322,6 +330,11 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
                 row['defect_review']={'passes':len(assessed),'clean_passes':sum(not marks for marks in assessed),
                     'counts':{c:sum(m['category']==c for marks in assessed for m in marks) for c in ('glitch','inconsistency','invented_lyrics','breakdown')}}
             if private:
+                research=research_results.get(g['id'])
+                row['generation_purpose']='research' if research else 'studio'
+                row['campaign_id']=research['campaign_id'] if research else meta.get('campaign_id')
+                row['campaign_ordinal']=research['ordinal'] if research else meta.get('campaign_ordinal')
+                row['research_generation_ids']=[item['id'] for item in choices if item['id'] in research_results]
                 row['components']=components(effective.get('caption') or meta.get('caption') or embedded.get('caption'))
                 row['hidden']=hidden
             lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
@@ -750,3 +763,4 @@ def router(studio,body):
         value=await body(request,1024)
         return await publish(studio(request),allow_smaller=value.get('allow_smaller') is True)
     return routes
+
