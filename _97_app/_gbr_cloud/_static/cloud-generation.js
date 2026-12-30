@@ -7,7 +7,7 @@ import {initWritingCompare} from './writing-compare.js';
 import {writingExport} from './writing-export.js';
 import {writingCensorship} from './writing-censorship.js';
 export {captionTileTitle};
-export function initHostedGeneration({send,toast=()=>{}}){
+export function initHostedGeneration({send,toast=()=>{},openResearch=()=>{}}){
  const q=id=>document.getElementById(id);
  const root=q('cloudGeneration'),queue=q('hostedQueueForm'),writing=q('hostedWritingForm');
  const lyricsCompare=initWritingCompare({send,kind:'lyrics',root:q('hostedWriting'),editor:writing.closest('.writing-lyrics-layout'),trigger:q('hostedCompareLyrics'),refreshSelection:()=>paintWritingLibrary()});
@@ -16,7 +16,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  q('hostedExportCaptions').onclick=()=>writingExport('captions',{send,toast});
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
  let account,inputs=[],editing=null,timer,version=0,pending=null;
- let refreshing=false,batchRows=[],campaignMode="batch",campaignPending=null,researchAfter=-1,researchTicket=0;
+ let refreshing=false,batchRows=[],campaignMode="batch",campaignPending=null,researchAfter=-1,researchTicket=0,researchPanel="design";
  const url='/cloud-generation';
  const selected=new Set(),selectedCaptions=new Set();
  let hoverTimer,hoverTicket=0,hoverPopup,hoverCache=new Map();
@@ -252,18 +252,28 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(rows.length>10000)throw Error('Maximum 10,000 parameter combinations');
   return rows;
  }
+ function switchResearchPanel(panel){
+  researchPanel=panel;
+  const reviewing=campaignMode==='research'&&panel==='review';
+  queue.hidden=reviewing;q('hostedResearchReview').hidden=!reviewing;
+  q('hostedResearchGenerateTab').setAttribute('aria-pressed',String(!reviewing));
+  q('hostedResearchReviewTab').setAttribute('aria-pressed',String(reviewing));
+  if(reviewing)void refreshResearch(true);else{++researchTicket;for(const a of q('hostedResearchResults').querySelectorAll('audio'))a.pause();}
+ }
+ q('hostedResearchGenerateTab').onclick=()=>switchResearchPanel('design');
+ q('hostedResearchReviewTab').onclick=()=>switchResearchPanel('review');
  function setCampaignMode(mode){
   campaignMode=mode;queue.elements.campaign_mode.value=mode;
   for(const el of queue.querySelectorAll('[data-campaign-field]'))el.hidden=mode==='batch';
-  q('hostedResearchReview').hidden=mode!=='research';
+  q('hostedResearchNavigation').hidden=mode!=='research';switchResearchPanel('design');
   q('hostedGenerationHeading').textContent=mode==='research'?'Research Lab':'Studio';
   queue.querySelector('[type=submit]').textContent=mode==='research'?'Start research experiment':mode==='studio'?'Start durable task':'Queue in Studio';
   updatePlan();
-  if(mode==='research')void refreshResearch(true);
+
  }
  queue.elements.campaign_mode.onchange=()=>setCampaignMode(queue.elements.campaign_mode.value);
  async function refreshResearch(reset){
-  if(campaignMode!=='research')return;
+  if(campaignMode!=='research'||researchPanel!=='review')return;
   const ticket=++researchTicket,status=q('hostedResearchStatus'),select=q('hostedResearchExperiment'),container=q('hostedResearchResults');
   try{
    if(reset){
@@ -286,7 +296,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
     for(const field of scores){const label=document.createElement('label'),input=document.createElement('select');label.textContent=field.replaceAll('_',' ');input.name=field;input.required=true;input.add(new Option('Choose rating',''));for(let i=0;i<=5;i++)input.add(new Option(String(i),String(i)));input.value=r.review?.[field]??'';label.append(input);form.append(label);}
     const note=document.createElement('textarea');note.name='note';note.placeholder='Review notes';note.value=r.review?.note||'';const save=document.createElement('button');save.type='submit';save.textContent='Save review';const outcome=document.createElement('span');outcome.setAttribute('role','status');form.append(note,save,outcome);
     form.onsubmit=action(form,outcome,async()=>{const payload=Object.fromEntries(new FormData(form));for(const field of scores)payload[field]=Number(payload[field]);payload.revision=revision;const result=await send(url+'/campaigns/research/'+encodeURIComponent(r.generation_id)+'/review',payload);revision=result.revision;outcome.textContent='Saved';});
-    const uid=document.createElement('small');uid.textContent=r.generation_id;uid.style.overflowWrap='anywhere';card.append(h,uid,details,audio,disclosure,form);container.append(card);
+    const uid=document.createElement('small');uid.textContent=r.generation_id;uid.style.overflowWrap='anywhere';const compare=document.createElement('button');compare.type='button';compare.textContent='Compare in audio playground';compare.onclick=()=>Promise.resolve(openResearch(r)).catch(e=>toast(e.message));card.append(h,uid,details,audio,compare,disclosure,form);container.append(card);
    }
    status.textContent=container.children.length+' results loaded';researchAfter=data.next_after??researchAfter;q('hostedResearchMore').hidden=data.next_after==null;
   }catch(e){if(ticket===researchTicket)status.textContent=e.message;}
@@ -334,7 +344,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    const signature=JSON.stringify(payload);if(campaignPending?.signature!==signature)campaignPending={signature,id:crypto.randomUUID().replaceAll('-','')};
    if(!confirm('Start '+total+' full-track takes with '+workers.length+' allowed workers?'))return;
    const result=await send(url+'/campaigns',{...payload,id:campaignPending.id});campaignPending=null;
-   message.textContent='Created · '+result.total+' planned takes. Manage in Job scheduler.';if(campaignMode==='research')void refreshResearch(true);return;
+   message.textContent='Created · '+result.total+' planned takes. Manage in Job scheduler.';return;
   }
   if(values.caption_mode==='untested'){
    if(remixIndex>=0)throw Error('Finish or clear the remix drafts before starting a continuous plan');

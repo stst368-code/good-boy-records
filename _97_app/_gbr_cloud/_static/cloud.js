@@ -168,12 +168,13 @@ async function show(account){
 const activity=initActivity({api,toast,navigate:()=>showPreparation({mode:'drafts'}).catch(e=>toast(e.message)),openMaster:options=>can('prepare')?showPreparation(options):showReview()});
 const desktop=initDesktop({send,toast});
 const team=initTeam({send,toast});
-const generation=initHostedGeneration({send,toast});
-const library=initLibrary({send,toast,openPreparation:showPreparation,openResearch:async record=>{
+async function openResearchRecording(record){
  if(!staff())return;view('cloudResearchTab');
  if(!research){const {initResearch}=await import('/research.js');research||=initResearch({root:q('cloudResearch'),send,toast});}
  await research.openRecording(session,record);
-},remix:async data=>{
+}
+const generation=initHostedGeneration({send,toast,openResearch:openResearchRecording});
+const library=initLibrary({send,toast,openPreparation:showPreparation,openResearch:openResearchRecording,remix:async data=>{
  if(!generation.canLoadRecording())return;
  view('cloudGenerationTab');await generationPanel('studio');await generation.loadRecordings(data);
 }});

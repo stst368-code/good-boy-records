@@ -7,6 +7,7 @@ No external services, GPUs or audio are used.
 import asyncio
 import importlib.util
 import json
+import re
 from pathlib import Path
 import sqlite3
 import sys
@@ -38,10 +39,13 @@ def module():
     class Conflict(ValueError):pass
     def noop(*a,**k):raise AssertionError('Not needed for cursor tests')
     stub('core',Conflict=Conflict,now=lambda:'2026-12-30T12:00:00Z')
-    stub('hosted_inputs',access_input=noop,generation_user=noop,parameters=lambda v:v,read_input=noop,recipe=noop)
+    stub('hosted_inputs',access_input=noop,generation_user=noop,parameters=lambda v:v,read_input=noop,recipe=noop,save_input=noop,BENCH_INPUT='bench',BENCH_SONG='bench',DEFAULTS={})
     stub('review_ledger',SCORES=('audio_quality','composition','consistency','realism'),save_rating=noop)
     policy=types.ModuleType('_gbr_render_policy');policy.job_priority=int
     monkeypatch.setitem(sys.modules,policy.__name__,policy)
+    stub('recording_sources',HEX256=re.compile('[a-f0-9]{64}'),MAX_SOURCE=1,paired=noop)
+    stub('source_manifest',initial_bundle=noop)
+    roots=types.ModuleType('_gbr_genre_roots');roots.normalize_genres=lambda v:v;monkeypatch.setitem(sys.modules,roots.__name__,roots)
     hosted=stub('hosted_generation')
     spec=importlib.util.spec_from_file_location(name+'.campaigns',CLOUD/'campaigns.py')
     m=importlib.util.module_from_spec(spec);monkeypatch.setitem(sys.modules,spec.name,m);spec.loader.exec_module(m)
@@ -58,12 +62,16 @@ class DB:
           CREATE TABLE gbr_cloud_worker_policy(device_id TEXT PRIMARY KEY,enabled INTEGER,capabilities_json TEXT);
           CREATE TABLE gbr_cloud_dispatch(worker_id TEXT,lease_until REAL);
           CREATE TABLE generation_batches(id TEXT PRIMARY KEY,status TEXT);
-          CREATE TABLE generation_runs(id TEXT PRIMARY KEY,batch_id TEXT,status TEXT,completed_at TEXT);
-          CREATE TABLE generation_attempts(run_id TEXT,status TEXT,completed_at TEXT,error TEXT);
-          CREATE TABLE gbr_cloud_generation_queue(run_id TEXT,batch_id TEXT,worker_id TEXT,lease TEXT,lease_until REAL,error TEXT);
+          CREATE TABLE generation_runs(id TEXT PRIMARY KEY,batch_id TEXT,status TEXT,completed_at TEXT,template_sha256 TEXT,effective_json TEXT DEFAULT '{}',source_sha256 TEXT,title TEXT,song_id TEXT,variant_id TEXT,started_at TEXT);
+          CREATE TABLE generation_attempts(id TEXT PRIMARY KEY,run_id TEXT,status TEXT,completed_at TEXT,error TEXT,stage TEXT,execution_mode TEXT,actual_models_json TEXT,started_at TEXT);
+          CREATE TABLE gbr_cloud_generation_queue(run_id TEXT PRIMARY KEY,batch_id TEXT,worker_id TEXT,lease TEXT,lease_until REAL,error TEXT,attempt_id TEXT,progress_json TEXT DEFAULT '{}',priority INTEGER DEFAULT 0,target_worker TEXT,target_override INTEGER DEFAULT 0,ordinal INTEGER DEFAULT 0,generation_id TEXT);
+          CREATE TABLE gbr_cloud_generation_batches(id TEXT PRIMARY KEY,username TEXT,member_revision INTEGER,song_key TEXT,target_worker TEXT,created REAL,payload_key TEXT);
+          CREATE TABLE gbr_cloud_bench(id TEXT PRIMARY KEY);
+          CREATE TABLE gbr_cloud_job_slots(queue TEXT,job TEXT,position INTEGER,subposition INTEGER);
+          CREATE TABLE gbr_cloud_member_tracks(username TEXT,song_key TEXT);
           CREATE TABLE gbr_cloud_guards(ok INTEGER CHECK(ok=1));
-          CREATE TABLE gbr_cloud_member_profiles(username TEXT,enabled INTEGER,role TEXT,revision INTEGER);
-          CREATE TABLE gbr_cloud_generation_workers(device_id TEXT,workflow_sha256 TEXT);
+          CREATE TABLE gbr_cloud_member_profiles(username TEXT,enabled INTEGER,role TEXT,revision INTEGER,permissions_json TEXT DEFAULT '[]');
+          CREATE TABLE gbr_cloud_generation_workers(device_id TEXT PRIMARY KEY,workflow_sha256 TEXT,last_seen REAL DEFAULT 0,gpu TEXT DEFAULT 'GPU');
           CREATE TABLE generations(id TEXT PRIMARY KEY,audio_id TEXT);
           CREATE TABLE publishing_selection(generation_id TEXT PRIMARY KEY,status TEXT);
           CREATE TABLE gbr_cloud_pending_publish(generation_id TEXT PRIMARY KEY);
@@ -72,7 +80,7 @@ class DB:
         migration=(CLOUD/'schema.sql').read_text().split('-- Durable generation campaigns.',1)[1]
         self.c.executescript('CREATE TABLE'+migration.split('CREATE TABLE',1)[1])
         self.c.executemany('INSERT INTO gbr_cloud_devices(id) VALUES(?)',[('a',),('b',),('other',)])
-        self.c.executemany('INSERT INTO gbr_cloud_generation_workers VALUES(?,?)',[('a','workflow'),('b','workflow'),('other','workflow')])
+        self.c.executemany('INSERT INTO gbr_cloud_generation_workers(device_id,workflow_sha256) VALUES(?,?)',[('a','workflow'),('b','workflow'),('other','workflow')])
         self.c.commit()
     async def all(self,sql,args=()):
         with self.c:return [dict(row) for row in self.c.execute(sql,args)]
@@ -183,9 +191,9 @@ def _test_stop_fences_queued_work_and_pending_reservations(module):
         await seed(m,s);adapter(hosted,s,seen)
         assert await m.feed(s,'a','workflow')
         batch=seen[0][3]
-        await s.db.batch([("INSERT INTO generation_runs VALUES('run',?,'running',NULL)",(batch,)),
-            ("INSERT INTO gbr_cloud_generation_queue VALUES('run',?,'a','token',?,NULL)",(batch,time.time()+60)),
-            ("INSERT INTO generation_attempts VALUES('run','running',NULL,NULL)",())])
+        await s.db.batch([("INSERT INTO generation_runs(id,batch_id,status,completed_at) VALUES('run',?,'running',NULL)",(batch,)),
+            ("INSERT INTO gbr_cloud_generation_queue(run_id,batch_id,worker_id,lease,lease_until,error) VALUES('run',?,'a','token',?,NULL)",(batch,time.time()+60)),
+            ("INSERT INTO generation_attempts(run_id,status,completed_at,error) VALUES('run','running',NULL,NULL)",())])
         async def fail(*args,**kwargs):raise Conflict('Queue temporarily full')
         hosted.submit_batch=fail
         assert not await m.feed(s,'b','workflow')
@@ -217,7 +225,40 @@ def _test_research_publication_guard_and_invalidation(module):
     run(scenario())
 
 
+def _test_actual_worker_claim_and_lease_fencing(module):
+    m,_,Conflict=module;s=Studio()
+    spec=importlib.util.spec_from_file_location(m.__package__+'.hosted_generation',CLOUD/'hosted_generation.py')
+    hosted=importlib.util.module_from_spec(spec);sys.modules[spec.name]=hosted;spec.loader.exec_module(hosted)
+    async def scenario():
+        await seed(m,s,total=1);workflow='a'*64
+        await s.db.batch([("UPDATE gbr_cloud_campaigns SET workflow_sha256=?,next_ordinal=1",(workflow,)),
+            ("INSERT INTO gbr_cloud_campaign_items(campaign_id,ordinal,batch_id,state) VALUES('plan',0,'batch','submitted')",()),
+            ("INSERT INTO generation_batches VALUES('batch','queued')",()),
+            ("INSERT INTO generation_runs(id,batch_id,status,template_sha256,effective_json,source_sha256,title,song_id,variant_id) VALUES('run','batch','queued',?,'{\"top_k\":500}','source','Test','song','1')",(workflow,)),
+            ("INSERT INTO gbr_cloud_generation_queue(run_id,batch_id) VALUES('run','batch')",())])
+        ref=await m.put_json(s.bucket,{'workflow':{'sha256':workflow},'parameters':{'top_k':500}})
+        await s.db.batch([("INSERT INTO gbr_cloud_generation_batches VALUES('batch','simon',0,'song',NULL,?,?)",(time.time(),json.dumps(ref)))])
+        request={'workflow_sha256':workflow,'gpu':'Test GPU','parameter_schema':2}
+        assert (await hosted.claim(s,'other',request,allow_feed=False))['job'] is None
+        first=(await hosted.claim(s,'a',request,allow_feed=False))['job']
+        assert first['run_id']=='run' and first['parameters']['top_k']==500
+        assert (await hosted.leased(s,'run','a',first['lease']))[0]['worker_id']=='a'
+        assert (await hosted.claim(s,'b',request,allow_feed=False))['job'] is None
+        await s.db.batch([("UPDATE gbr_cloud_generation_queue SET lease_until=0",())])
+        second=(await hosted.claim(s,'b',request,allow_feed=False))['job']
+        assert second['run_id']==first['run_id'] and second['lease']!=first['lease']
+        assert (await s.one("SELECT status FROM generation_attempts WHERE id=?",(first['attempt_id'],)))['status']=='interrupted'
+        with unittest.TestCase().assertRaises(Conflict):await hosted.leased(s,'run','a',first['lease'])
+        await m.stop(s,'plan')
+        with unittest.TestCase().assertRaises(Conflict):await hosted.leased(s,'run','b',second['lease'])
+    run(scenario())
+
+
 class CampaignTests(unittest.TestCase):
+    def test_actual_worker_claim_and_lease_fencing(self):
+        with patch.dict(sys.modules), module() as fixture:
+            _test_actual_worker_claim_and_lease_fencing(fixture)
+
     def test_matrix_zip_cartesian_and_one_at_a_time(self):
         with patch.dict(sys.modules), module() as fixture:
             _test_matrix_zip_cartesian_and_one_at_a_time(fixture)

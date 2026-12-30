@@ -116,7 +116,7 @@ async def finish_exhausted(s):
 async def feed(s,device,reported):
     from .hosted_generation import submit_batch
     stamp=time.time()
-    if not await s.one('SELECT 1 FROM gbr_cloud_campaigns WHERE state=\'active\' LIMIT 1'):return False
+    if not await s.one("SELECT 1 FROM gbr_cloud_campaigns p JOIN gbr_cloud_campaign_workers w ON w.campaign_id=p.id WHERE p.state='active' AND w.device_id=? AND p.workflow_sha256=? LIMIT 1",(device,reported)):return False
     if not await s.one('SELECT 1 WHERE '+WORKER_OK,(device,stamp-30,stamp,stamp)):return False
     # Retry an expired reservation in place; ordinal/batch identities never change.
     token=secrets.token_hex(24)
@@ -234,7 +234,7 @@ def install(routes,studio,body):
             raise KeyError('Research experiment unavailable')
         if reviewed not in ('all','pending','reviewed'):raise ValueError('Invalid research review filter')
         rows=await s.db.all("""SELECT x.generation_id,x.ordinal,g.generation_timestamp,
-            r.title,r.effective_json,m.dit,m.text_encoder,m.hardware,a.duration,
+            r.title,r.song_id song_key,r.variant_id variant_key,r.effective_json,m.dit,m.text_encoder,m.hardware,a.duration,
             q.review_json,q.revision,signal.metrics_json
             FROM gbr_cloud_research_results x JOIN generations g ON g.id=x.generation_id
             JOIN audio a ON a.id=g.audio_id JOIN generation_metadata m ON m.generation_id=g.id

@@ -7,7 +7,9 @@
   revisions, parameter combinations, repetitions and allowed paired generation
   workers are saved at creation. A worker can be offline at creation.
 - **Research Lab:** the same full-song production workflow, but a distinct
-  experiment, result list and review queue. Recordings and their analyses are
+  experiment, result list and review queue (separate Design experiment and
+  Review results panels). Each result opens directly in the existing private
+  Audio Playground for waveform and archive comparisons. Recordings and their analyses are
   in the usual generation/audio/review ledger and private media store.
   Research results cannot be selected for distribution; ordinary Studio review,
   library and preparation do not show them.
@@ -104,7 +106,7 @@ client-side access to the whole R2 bucket:
    verified and separately authorised.
 
 The staff-only `GET /api/cloud-generation/campaigns/{id}/results` provides
-cursor-paged result rows including research ordinal, recorded hardware,
+cursor-paged result rows including research ordinal, catalogue song/variant, recorded hardware,
 effective requested parameters, scores, analysis and media URL. It serves as
 the initial private contract. A dedicated public projection will need explicit
 approval rules, cache/versioning and a cost/traffic check; it must not simply
@@ -115,7 +117,7 @@ expose the authenticated endpoint.
 Run `python _97_app/_tests/test_generation_campaigns.py -v` for the
 deterministic matrix and real SQLite campaign SQL with a stubbed generation
 adapter. It covers worker exclusion, expiry recovery, exhaustion and
-publication guards. Also run the existing complete cloud, generation and
+publication guards, and exercises the real worker claim and lease fencing SQL. Also run the existing complete cloud, generation and
 deployment suites in a normal GBR checkout. Before any production
 activation, check the additive schema against a copy of current D1, verify
 worker claim/heartbeat/completion through a full two-worker test, simulate

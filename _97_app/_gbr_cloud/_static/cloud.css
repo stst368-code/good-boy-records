@@ -644,3 +644,7 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #hostedResearchResults form{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
 #hostedResearchResults form label{display:flex;flex-direction:column;gap:4px}
 #hostedResearchResults textarea{min-width:180px;flex:1 1 220px}
+
+#hostedResearchNavigation[hidden], #hostedQueueForm[hidden]{display:none!important}
+#hostedResearchNavigation{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #40515e}
+#hostedResearchNavigation button[aria-pressed=true]{background:#315361;border-color:#8dd7dd;color:#fff}
