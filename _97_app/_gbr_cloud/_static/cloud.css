@@ -630,3 +630,17 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 
 /* Status toasts are informational and must not cover actionable controls. */
 #toast{pointer-events:none}
+
+
+/* Durable experiment controls and full-track research review. */
+#hostedCampaignFields[hidden], #hostedCampaignFields [hidden], #hostedResearchReview[hidden], #hostedResearchMore[hidden]{display:none!important}
+#hostedCampaignFields{margin-top:12px;padding:12px 0;border-top:1px solid #40515e}
+#hostedCampaignWorkers{min-height:100px}
+#hostedResearchReview{display:block;min-width:0;padding:18px;flex-shrink:0}
+#hostedResearchReview>label{display:inline-flex;gap:8px;align-items:center;margin:8px 12px 8px 0}
+#hostedResearchResults{display:grid;gap:14px;margin:12px 0}
+#hostedResearchResults article{min-width:0}
+#hostedResearchResults audio{display:block;width:100%;max-width:720px;margin:10px 0}
+#hostedResearchResults form{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+#hostedResearchResults form label{display:flex;flex-direction:column;gap:4px}
+#hostedResearchResults textarea{min-width:180px;flex:1 1 220px}

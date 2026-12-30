@@ -246,7 +246,8 @@ class CloudStudio:
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id LEFT JOIN gbr_cloud_review_takes identity_take ON identity_take.generation_id=g.id LEFT JOIN generation_metadata identity_meta ON identity_meta.generation_id=g.id {identity_join}
-            WHERE (p.status IN ('selected','published') OR (?=0 AND
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results research WHERE research.generation_id=g.id)
+              AND (p.status IN ('selected','published') OR (?=0 AND
                 (json_extract(c.source_json,'$.recording.bookmarked')=1 OR EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) OR (g.id=? AND c.manifest_key<>''))
                 AND (c.head_id IS NOT NULL OR {FULL_RATING_SQL} OR NOT EXISTS(
                     SELECT 1 FROM gbr_cloud_review_takes take WHERE take.generation_id=g.id))))
@@ -309,6 +310,8 @@ class CloudStudio:
         return {'enabled':True,'projects':result,'ffmpeg':True,'cloud':True,'reference_root':'','worker_root':'',**({'next_cursor':next_cursor} if paged else {})}
 
     async def select_recording(self,gid,value):
+        if await self.one('SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=?',(gid,)):
+            raise ValueError('Research recordings cannot enter distribution')
         # Source selection remains a private publication flag until a release job succeeds.
         if not await self.one('SELECT 1 FROM gbr_cloud_projects WHERE generation_id=?',(gid,)):
             raise KeyError('Recording is unavailable')
@@ -336,6 +339,8 @@ class CloudStudio:
         return {'updated':True}
 
     async def enqueue(self,gid,kind,body,*,expected_revision=None):
+        if await self.one('SELECT 1 FROM gbr_cloud_research_results WHERE generation_id=?',(gid,)):
+            raise ValueError('Research recordings use the dedicated research workflow')
         if await self.one("SELECT 1 FROM gbr_recording_opus x JOIN gbr_cloud_projects c USING(generation_id) WHERE x.generation_id=? AND c.source_asset=''",(gid,)):
             raise Conflict('This recording is a compressed reference. Regenerate or restore the original FLAC before processing.')
         head,manifest=await self.manifest(gid);project=await self.project(gid)
@@ -992,3 +997,4 @@ class CloudStudio:
                              ("UPDATE gbr_cloud_worker_runs SET status='failed',finished_at=? WHERE attempt_id=?",(time.time(),sha(token.encode()))),
                              ('UPDATE gbr_cloud_dispatch SET lease_until=NULL,lease_sha256=NULL WHERE task_id=?',(identifier,)),('DELETE FROM gbr_cloud_guards',())])
         return {'accepted':True}
+

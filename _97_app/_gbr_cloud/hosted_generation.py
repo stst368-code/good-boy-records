@@ -11,6 +11,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 
 from .codec import canonical, get_json, put_json, sha
+from . import campaigns
 from .core import Conflict, now
 from .hosted_inputs import BENCH_INPUT, BENCH_SONG, DEFAULTS, access_input, generation_user, parameters, read_input, save_input
 from .recording_sources import HEX256, MAX_SOURCE, paired
@@ -24,7 +25,7 @@ MAX_ATTEMPTS=3
 KEY=re.compile('[a-f0-9]{32}')
 ACTIVE="""EXISTS(SELECT 1 FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
     WHERE q.run_id=? AND q.worker_id=? AND q.lease=? AND r.status='running'
-    AND q.lease_until>CAST(strftime('%s','now') AS REAL))"""
+    AND q.lease_until>CAST(strftime('%s','now') AS REAL) AND """+campaigns.ACTIVE_ALLOWED+")"
 MEMBER_VALID="""(b.username='simon' OR EXISTS(SELECT 1 FROM gbr_cloud_member_profiles p WHERE p.username=b.username
     AND p.enabled=1 AND p.revision=b.member_revision AND (p.role='studio' OR
     (EXISTS(SELECT 1 FROM json_each(p.permissions_json) AS permission WHERE permission.value='generate')
@@ -62,7 +63,7 @@ def refresh_batch(identifier):
         ELSE 'cancelled' END WHERE id=?""",(identifier,)*5)
 
 
-async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan=None,pair_worker=None):
+async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan=None,pair_worker=None,campaign=None):
     identifier=value.get('id')
     if not isinstance(identifier,str) or not KEY.fullmatch(identifier):
         raise ValueError('Generation batch needs a stable request ID')
@@ -83,13 +84,16 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
     if caption_selection:hash_parts.append(caption_selection)
     if value.get('lyrics_recording'):hash_parts.append({'lyrics_recording':value['lyrics_recording']})
     if bench is not None:hash_parts.append(bench)
+    if campaign:hash_parts.append({'campaign':campaign['campaign_id'],'ordinal':campaign['ordinal']})
     request_hash=sha(canonical(hash_parts).encode())
     existing=await studio.one('SELECT request_sha256 FROM gbr_cloud_generation_batches WHERE id=?',(identifier,))
     if existing:
         if existing['request_sha256']!=request_hash:raise Conflict('This generation request ID is already in use')
         return await batch_state(studio,identifier)
     standalone=bench is not None and not value.get('input')
-    if standalone:
+    if campaign:
+        current=campaign['source']['current'];incoming=campaign['source']['incoming']
+    elif standalone:
         current={'id':BENCH_INPUT,'song_key':BENCH_SONG,'variant_key':'0','revision':0}
         incoming={'metadata':{'title':bench['edited']['title'],'language':'en'},'parameters':{}}
     else:
@@ -97,7 +101,8 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         await access_input(studio,profile,current)
         disabled=await studio.one("SELECT 1 FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=? AND enabled=0",(current['id'],))
         if disabled:raise ValueError('This lyric variant is disabled for generation')
-    if snapshot is not None:incoming=normalize_genres(snapshot)
+    if campaign:pass
+    elif snapshot is not None:incoming=normalize_genres(snapshot)
     else:
         # Current catalogue title / variant label may have changed since the
         # immutable Writing revision. Freeze the current display identity on new runs.
@@ -121,7 +126,13 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         if not 30<=controls.get('duration',0)<=60:raise ValueError('Test Bench duration must be 30–60 seconds')
     affinity=None
     caption_identity=None
-    if caption_selection:
+    if campaign and campaign['caption']:
+        from .hosted_inputs import recipe
+        caption=campaign['caption'];caption_identity=caption['identity'];affinity=caption.get('affinity')
+        metadata={**incoming['metadata'],'caption':caption['caption'],'cluster':caption_identity['cluster'],'style':caption_identity.get('style','')}
+        incoming=recipe({'metadata':metadata,'parameters':incoming['parameters']},current['song_key'],current['variant_key'])
+        incoming['caption_selection']=caption['selection']
+    elif caption_selection:
         if profile['role'] not in ('owner','studio'):raise HTTPException(403,'Staff can select independent captions')
         from .hosted_inputs import recipe
         if not isinstance(caption_selection,dict):raise ValueError('Choose a caption version')
@@ -185,7 +196,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
         await studio.db.batch([('INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)',(key,meta['title'],projection)),
             ('INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)',(key,variant,key+'-'+variant+'.yaml',projection))])
     title=incoming['metadata']['title'];stamp=now()
-    workflow=music_workflow()
+    workflow=campaign['workflow'] if campaign else music_workflow()
     from .worker_parameters import load
     defaults=(await load(studio))['jobs']['music_generation']
     priority=job_priority(value['priority']) if 'priority' in value else defaults['lab_priority' if bench is not None else 'priority']
@@ -205,7 +216,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             incoming['metadata']['caption_revision']=selection['revision']
             incoming['yaml']+='caption_revision: '+json.dumps(selection['revision'])+'\n'
     source=incoming['yaml'].encode();source_id=sha(source)
-    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':defaults['models']})
+    ref=await put_json(studio.bucket,{**incoming,'parameters':effective,'workflow':workflow,'model_catalogue':campaign['model_catalogue'] if campaign else defaults['models']})
     raw_params=canonical(effective)
     jobs=[]
     for index in range(repetitions):
@@ -229,6 +240,11 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
             (SELECT count(*) FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
                 WHERE r.status IN ('queued','running'))+?<=? THEN 1 ELSE 0 END""",(identifier,repetitions,max_pending)),
             *([("INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_pair_plans p JOIN gbr_cloud_pair_items i ON i.plan_id=p.id WHERE p.id=? AND p.state='active' AND i.batch_id=? AND i.state='reserved' AND i.worker_id=? AND i.lease_until>? AND NOT "+PAIR_TESTED+") THEN 1 ELSE 0 END",(pair_plan,identifier,pair_worker,time.time()))] if pair_plan else []),
+            *([("""INSERT INTO gbr_cloud_guards SELECT CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_campaign_items i
+              JOIN gbr_cloud_campaigns p ON p.id=i.campaign_id JOIN gbr_cloud_campaign_workers w ON w.campaign_id=p.id
+              WHERE i.batch_id=? AND i.reservation=? AND i.state='reserved' AND i.lease_until>? AND p.state='active'
+                AND w.device_id=i.worker_id AND """+campaigns.VALID_OWNER+") THEN 1 ELSE 0 END",
+             (identifier,campaign['reservation'],time.time()))] if campaign else []),
             ('INSERT OR IGNORE INTO source_documents VALUES(?,CAST(? AS BLOB),NULL,?)',(source_id,native_source,stamp)),
             *refs,
             ("INSERT INTO generation_batches VALUES(?,?,'queued',?,?)",
@@ -254,6 +270,7 @@ async def submit_batch(studio,profile,value,*,snapshot=None,bench=None,pair_plan
                 SELECT json_extract(value,'$.id'),?,key,? FROM json_each(?)""",(identifier,priority,plan)),
             *([("INSERT INTO gbr_cloud_run_affinity SELECT id,?,? FROM generation_runs WHERE batch_id=?",(affinity['score'],canonical(affinity),identifier))] if affinity else []),
             *([("UPDATE gbr_cloud_pair_items SET state='submitted',lease_until=NULL WHERE batch_id=?",(identifier,))] if pair_plan else []),
+            *([("UPDATE gbr_cloud_campaign_items SET state='submitted',lease_until=NULL,error=NULL WHERE batch_id=? AND reservation=?",(identifier,campaign['reservation']))] if campaign else []),
             ('DELETE FROM gbr_cloud_guards',()),
         ])
     except Exception as error:
@@ -287,7 +304,8 @@ async def queue_rows(studio,devices):
         CASE WHEN r.status='running' AND q.lease_until>? THEN 'running' ELSE 'waiting' END status,
         CASE WHEN q.lease_until>? THEN q.worker_id END worker_id,q.priority,
         CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END target_worker_id,
-        r.template_sha256 workflow_sha256,EXISTS(SELECT 1 FROM gbr_cloud_bench lab WHERE lab.id=b.id) bench,q.progress_json,json_extract(q.progress_json,'$.phase') detail,
+        r.template_sha256 workflow_sha256,(SELECT ci.campaign_id FROM gbr_cloud_campaign_items ci WHERE ci.batch_id=q.batch_id) campaign_id,
+        EXISTS(SELECT 1 FROM gbr_cloud_campaign_items ci JOIN gbr_cloud_campaigns cp ON cp.id=ci.campaign_id WHERE ci.batch_id=q.batch_id AND cp.purpose='research') research,EXISTS(SELECT 1 FROM gbr_cloud_bench lab WHERE lab.id=b.id) bench,q.progress_json,json_extract(q.progress_json,'$.phase') detail,
         json_extract(r.effective_json,'$.duration') duration,json_extract(r.effective_json,'$.sampler_steps') steps,
         (SELECT a.started_at FROM generation_attempts a WHERE a.id=q.attempt_id) attempt_started_at
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
@@ -308,13 +326,17 @@ async def queue_rows(studio,devices):
         AND json_extract(r.effective_json,'$.sampler_steps')>0
         GROUP BY q.worker_id,r.template_sha256""")
     factors={(t['worker_id'],t['template_sha256']):t for t in timings}
+    assignments={}
+    for w in await studio.db.all("SELECT campaign_id,device_id FROM gbr_cloud_campaign_workers"):
+        assignments.setdefault(w['campaign_id'],set()).add(w['device_id'])
     for row in rows:
         workflow=row.pop('workflow_sha256')
+        if row['research']:row['title']='[Research] '+row['title']
         row['editable']=row['status']=='waiting'
         row['cancellable']=True
         row['progress']=json.loads(row.pop('progress_json') or '{}')
         row['options']=[{'id':node['id'],'warnings':[]} for node in devices
-                        if node.get('music_workflow')==workflow and node.get('generation_online') and ('test_bench' if row['bench'] else 'music_generation') in node.get('capabilities',[])]
+                        if (not row['campaign_id'] or node['id'] in assignments.get(row['campaign_id'],set())) and node.get('music_workflow')==workflow and node.get('generation_online') and ('test_bench' if row['bench'] else 'music_generation') in node.get('capabilities',[])]
         if row['status']=='running':
             row['started_at']=row['attempt_started_at'] or row['started_at']
             timing=factors.get((row['worker_id'],workflow))
@@ -363,6 +385,8 @@ async def schedule_run(studio,identifier,body):
         JOIN gbr_cloud_devices d ON w.device_id=d.id WHERE d.id=? AND d.revoked=0 AND w.workflow_sha256=?""",
         (worker,row['template_sha256'])):
         raise ValueError('Choose a compatible paired generation worker')
+    if worker and await studio.one("""SELECT 1 FROM gbr_cloud_generation_queue q JOIN gbr_cloud_campaign_items i ON i.batch_id=q.batch_id WHERE q.run_id=? AND NOT EXISTS(SELECT 1 FROM gbr_cloud_campaign_workers w WHERE w.campaign_id=i.campaign_id AND w.device_id=?)""",(identifier,worker)):
+        raise ValueError('Worker is not assigned to this campaign')
     result=await studio.one("""UPDATE gbr_cloud_generation_queue SET priority=?,target_worker=?,target_override=?
         WHERE run_id=? AND EXISTS(SELECT 1 FROM generation_runs WHERE id=? AND status IN ('queued','running'))
           AND (lease_until IS NULL OR lease_until<=?) RETURNING run_id""",
@@ -388,7 +412,7 @@ async def cancel_runs(studio,identifier,*,batch=False):
     return {'id':identifier,'status':'cancelled'}
 
 
-async def claim(studio,device,value):
+async def claim(studio,device,value,*,allow_feed=True):
     reported=value.get('workflow_sha256');gpu=value.get('gpu')
     if not isinstance(reported,str) or not HEX256.fullmatch(reported) or not isinstance(gpu,str) or not 1<=len(gpu)<=240:
         raise ValueError('A ComfyUI GPU and compatible workflow are required')
@@ -409,8 +433,8 @@ async def claim(studio,device,value):
            workflow_sha256=excluded.workflow_sha256,last_seen=excluded.last_seen,gpu=excluded.gpu
            WHERE gbr_cloud_generation_workers.last_seen<? OR gbr_cloud_generation_workers.workflow_sha256<>excluded.workflow_sha256
              OR gbr_cloud_generation_workers.gpu<>excluded.gpu""",(device,reported,stamp,gpu,stamp-20))])
-        if reported==music_workflow()['sha256'] and await feed_pair_plan(studio,device):
-            return await claim(studio,device,value)
+        if allow_feed and (await campaigns.feed(studio,device,reported) or (reported==music_workflow()['sha256'] and await feed_pair_plan(studio,device))):
+            return await claim(studio,device,value,allow_feed=False)
         return {'job':None,'poll_after':15}
     token=secrets.token_hex(24);attempt=uuid.uuid4().hex
     await studio.db.batch([
@@ -425,6 +449,7 @@ async def claim(studio,device,value):
               WHERE (r.status='queued' OR (r.status='running' AND coalesce(q.lease_until,0)<=?))
                 AND r.template_sha256=? AND coalesce(CASE WHEN q.target_override THEN q.target_worker ELSE b.target_worker END,?)=?
                 AND {MEMBER_VALID}
+                AND {campaigns.CLAIM_ALLOWED}
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_worker_policy p WHERE p.device_id=? AND
                      (p.enabled=0 OR (p.capabilities_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(p.capabilities_json) WHERE value=CASE WHEN EXISTS(SELECT 1 FROM gbr_cloud_bench lab WHERE lab.id=b.id) THEN 'test_bench' ELSE 'music_generation' END))))
                 AND NOT EXISTS(SELECT 1 FROM gbr_cloud_devices d WHERE d.id=? AND d.last_seen>? AND coalesce(json_extract(d.capabilities_json,'$.busy'),0))
@@ -434,7 +459,7 @@ async def claim(studio,device,value):
               ORDER BY q.priority DESC,
               coalesce((SELECT position FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),b.created),
               coalesce((SELECT subposition FROM gbr_cloud_job_slots WHERE queue='music' AND job=q.run_id),q.ordinal) LIMIT 1)""",
-         (device,attempt,device,device,token,stamp+LEASE_SECONDS,stamp,reported,device,device,device,device,stamp-30,device,stamp,device,stamp)),
+         (device,attempt,device,device,token,stamp+LEASE_SECONDS,stamp,reported,device,device,device,device,device,stamp-30,device,stamp,device,stamp)),
         ("""UPDATE generation_attempts SET status='interrupted',completed_at=?,error='Worker lease expired'
             WHERE status='running' AND run_id=(SELECT run_id FROM gbr_cloud_generation_queue WHERE lease=?)
               AND id<>(SELECT attempt_id FROM gbr_cloud_generation_queue WHERE lease=?)""",(now(),token,token)),
@@ -449,7 +474,7 @@ async def claim(studio,device,value):
         FROM gbr_cloud_generation_queue q JOIN generation_runs r ON r.id=q.run_id
         JOIN gbr_cloud_generation_batches b ON b.id=q.batch_id WHERE q.lease=?""",(token,))
     if not row:
-        if reported==music_workflow()['sha256'] and await feed_pair_plan(studio,device):return await claim(studio,device,value)
+        if allow_feed and (await campaigns.feed(studio,device,reported) or (reported==music_workflow()['sha256'] and await feed_pair_plan(studio,device))):return await claim(studio,device,value,allow_feed=False)
         return {'job':None,'poll_after':10}
     frozen=await get_json(studio.bucket,json.loads(row.pop('payload_key')))
     normalize_genres(frozen)
@@ -504,10 +529,14 @@ async def complete(studio,gid,device,token,value):
             ("UPDATE gbr_cloud_generation_queue SET lease_until=NULL,error=NULL WHERE run_id=?",(gid,)),
             refresh_batch(row['batch_id']),('DELETE FROM gbr_cloud_guards',())])
         return {'run_id':gid,'generation_id':None,'status':'succeeded'}
+    experiment=await studio.one("""SELECT p.id,p.purpose,i.ordinal FROM gbr_cloud_campaign_items i JOIN gbr_cloud_campaigns p ON p.id=i.campaign_id WHERE i.batch_id=?""",(row['batch_id'],))
+    research=bool(experiment and experiment['purpose']=='research')
     metadata={**frozen['metadata'],**expected,'song_id':row['song_id'],'variant_id':row['variant_id'],
               'gbr_run_id':gid,'gbr_attempt_id':row['attempt_id'],'gbr_source_sha256':row['source_sha256'],
               'generation_source':'gbr_hosted_comfyui','generation_timestamp':stamp,'hardware':hardware,
               'model_revision':models.get('revision')}
+    if experiment:
+        metadata.update(generation_purpose=experiment['purpose'],campaign_id=experiment['id'],campaign_ordinal=experiment['ordinal'])
     selection=frozen.get('caption_selection') or {}
     if not selection.get('id') and metadata.get('caption'):
         # Pre-upgrade queued jobs may have no caption ID. Preserve the finished
@@ -534,7 +563,7 @@ async def complete(studio,gid,device,token,value):
     source_info={'sha256':digest,'size':size,'duration':duration,'sample_rate':44100,'channels':2}
     recording={'generation_id':generation,'audio_id':aid,'title':row['title'],'song_key':row['song_id'],
                'song_id':row['song_id'],'variant_id':row['variant_id'],'style':metadata['style'],
-               'cluster':metadata['cluster'],'cloud_review':True,**({'caption_id':selection['id'],'caption_revision':selection.get('revision')} if selection.get('id') else {})}
+               'cluster':metadata['cluster'],'cloud_review':not research,'generation_purpose':'research' if research else 'studio',**({'caption_id':selection['id'],'caption_revision':selection.get('revision')} if selection.get('id') else {})}
     payload=initial_bundle(recording,source_info,metadata,yaml,waveform)
     if value.get('audio_analysis') is not None:payload['audio_analysis']=value['audio_analysis']
     yaml_raw=yaml.encode();checksum=sha(yaml_raw);name=generation[:20]+'.flac'
@@ -561,6 +590,7 @@ async def complete(studio,gid,device,token,value):
             FROM generation_attempts WHERE id=?""",(stamp,elapsed,row['attempt_id'])))
     artifact=sha((gid+'/audio.flac').encode())
     finish=[
+        *([('INSERT INTO gbr_cloud_research_results VALUES(?,?,?)',(generation,experiment['id'],experiment['ordinal']))] if research else []),
         ('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
          (generation,row['song_id'],stamp)),
         ("""INSERT OR IGNORE INTO generation_artifacts(id,run_id,kind,sha256,uri,size_bytes,metadata_json)
@@ -587,10 +617,11 @@ PAIR_TESTED = """(
  EXISTS(SELECT 1 FROM generation_runs r LEFT JOIN gbr_catalogue_run_captions rc ON rc.run_id=r.id
  WHERE r.song_id=i.song_key AND r.variant_id=i.variant_key
  AND coalesce(rc.caption_id,r.template_id)=i.caption_id
- AND (r.status IN ('queued','running','succeeded') OR r.started_at IS NOT NULL))
+ AND (r.status IN ('queued','running','succeeded') OR r.started_at IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM gbr_cloud_campaign_items ci JOIN gbr_cloud_campaigns cp ON cp.id=ci.campaign_id WHERE ci.batch_id=r.batch_id AND cp.purpose='research'))
  OR (i.song_key,i.variant_key,i.caption_id) IN
  (SELECT cr.song_key,cr.variant_key,cr.caption_id FROM gbr_catalogue_recordings cr
-  WHERE cr.song_key IS NOT NULL AND cr.variant_key IS NOT NULL AND cr.caption_id IS NOT NULL)
+  WHERE cr.song_key IS NOT NULL AND cr.variant_key IS NOT NULL AND cr.caption_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results x WHERE x.generation_id=cr.generation_id))
  OR EXISTS(SELECT 1 FROM generation_metadata m WHERE json_valid(m.parsed_json)
  AND CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.song_id') AS TEXT)=i.song_key
  AND CAST(json_extract(CASE WHEN json_valid(m.parsed_json) THEN m.parsed_json ELSE '{}' END,'$.variant_id') AS TEXT)=i.variant_key
@@ -687,6 +718,7 @@ async def feed_pair_plan(studio,device):
 
 def router(studio,body):
     routes=APIRouter(prefix='/api/cloud-generation')
+    campaigns.install(routes,studio,body)
 
     @routes.post('/pair-plans')
     async def create_plan(request:Request):
@@ -855,10 +887,10 @@ def router(studio,body):
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='succeeded') completed,
             (SELECT count(*) FROM generation_runs WHERE batch_id=b.id AND status='failed') failed
             FROM gbr_cloud_generation_batches b JOIN generation_batches g ON g.id=b.id
-            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_bench trial WHERE trial.id=b.id) AND (?=1 OR b.username=?) AND (g.status IN ('queued','running') OR b.id IN (SELECT id FROM gbr_cloud_generation_batches ORDER BY created DESC LIMIT 30)) ORDER BY g.status IN ('queued','running') DESC,b.created DESC""",(request.state.staff,profile['username']))
+            WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_bench trial WHERE trial.id=b.id) AND NOT EXISTS(SELECT 1 FROM gbr_cloud_campaign_items ci JOIN gbr_cloud_campaigns cp ON cp.id=ci.campaign_id WHERE ci.batch_id=b.id AND cp.purpose='research') AND (?=1 OR b.username=?) AND (g.status IN ('queued','running') OR b.id IN (SELECT id FROM gbr_cloud_generation_batches ORDER BY created DESC LIMIT 30)) ORDER BY g.status IN ('queued','running') DESC,b.created DESC""",(request.state.staff,profile['username']))
         online=await workers(s)
         from .worker_parameters import load
-        return {'batches':rows,'workers':online if request.state.staff else [],'online':sum(row['online'] for row in online),'max_submission':(await load(s))['jobs']['music_generation']['max_submission']}
+        return {'batches':rows,'workers':online if request.state.staff else [],'online':sum(row['online'] for row in online),'max_submission':(await load(s))['jobs']['music_generation']['max_submission'],'workflow_sha256':music_workflow()['sha256'] if request.state.staff else None}
 
     @routes.get('/batches/{identifier}')
     async def details(identifier:str,request:Request):
@@ -948,3 +980,4 @@ def router(studio,body):
         raise KeyError('Unknown generation worker action')
 
     return routes
+

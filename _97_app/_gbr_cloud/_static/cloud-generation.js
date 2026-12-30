@@ -16,7 +16,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  q('hostedExportCaptions').onclick=()=>writingExport('captions',{send,toast});
  const message=q('hostedQueueStatus'),writingStatus=q('hostedWritingStatus');
  let account,inputs=[],editing=null,timer,version=0,pending=null;
- let refreshing=false,batchRows=[];
+ let refreshing=false,batchRows=[],campaignMode="batch",campaignPending=null,researchAfter=-1,researchTicket=0;
  const url='/cloud-generation';
  const selected=new Set(),selectedCaptions=new Set();
  let hoverTimer,hoverTicket=0,hoverPopup,hoverCache=new Map();
@@ -177,7 +177,10 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(refreshing)return;const view=version;refreshing=true;
   try{
    const value=await send(url+'/batches');if(view!==version)return;
-   maxSubmission=value.max_submission??500;updatePlan();
+   maxSubmission=value.max_submission??500;
+   const workerSelect=q('hostedCampaignWorkers'),selectedWorkers=new Set([...workerSelect.selectedOptions].map(o=>o.value));
+   workerSelect.replaceChildren(...value.workers.filter(w=>w.workflow_sha256===value.workflow_sha256).map(w=>new Option(w.name+' · '+(w.gpu||'GPU unknown')+(w.online?' · online':' · offline'),w.id,false,selectedWorkers.has(w.id))));
+   updatePlan();
    q('hostedWorkers').textContent=value.online?value.online+' generation workers online':'No generation workers online · queued takes will wait';
    options(queue.elements.worker_id,[['','Any available worker'],...value.workers.filter(row=>row.online).map(row=>[row.id,row.name+' · '+row.gpu])]);
    for(const [field,inventoryKey] of [['sampler','samplers'],['scheduler','schedulers']]){
@@ -225,6 +228,70 @@ export function initHostedGeneration({send,toast=()=>{}}){
    combos=combos.flatMap(c=>vals.map(v=>({...c,[key]:v})));
   }return combos;
  }
+ function campaignCombos(values){
+  const axes=[];
+  if(pairs.length)axes.push(pairs.map(p=>Object.fromEntries(Object.entries(p).filter(([,v])=>v))));
+  for(const key of [...Object.keys(numeric),...(pairs.length?[]:['sampler','scheduler']),'dit','text_encoder','model','vae']){
+   if(!values[key]?.trim())continue;
+   const vals=numeric[key]?expression(values[key],...numeric[key]).values:values[key].split(',').map(v=>v.trim());
+   if(!vals.length||vals.some(v=>v===''||v===null||v===undefined))throw Error('Invalid '+key);
+   axes.push(vals.map(v=>({[key]:v})));
+  }
+  let rows=[{}];const pattern=values.campaign_pattern;
+  if(pattern==='zip'){
+   const n=Math.max(1,...axes.map(a=>a.length));
+   if(axes.some(a=>a.length!==1&&a.length!==n))throw Error('Matched ranges need equal lengths or single values');
+   rows=Array.from({length:n},(_,i)=>Object.assign({},...axes.map(a=>a[a.length===1?0:i])));
+  }else if(pattern==='one_at_a_time'){
+   const baseline=Object.assign({},...axes.map(a=>a[0]));
+   rows=[baseline,...axes.flatMap(a=>a.map(v=>({...baseline,...v})))];
+  }else{
+   for(const axis of axes){if(rows.length*axis.length>10000)throw Error('Maximum 10,000 parameter combinations');rows=rows.flatMap(r=>axis.map(v=>({...r,...v})));}
+  }
+  rows=[...new Map(rows.map(r=>[JSON.stringify(r),r])).values()];
+  if(rows.length>10000)throw Error('Maximum 10,000 parameter combinations');
+  return rows;
+ }
+ function setCampaignMode(mode){
+  campaignMode=mode;queue.elements.campaign_mode.value=mode;
+  for(const el of queue.querySelectorAll('[data-campaign-field]'))el.hidden=mode==='batch';
+  q('hostedResearchReview').hidden=mode!=='research';
+  q('hostedGenerationHeading').textContent=mode==='research'?'Research Lab':'Studio';
+  queue.querySelector('[type=submit]').textContent=mode==='research'?'Start research experiment':mode==='studio'?'Start durable task':'Queue in Studio';
+  updatePlan();
+  if(mode==='research')void refreshResearch(true);
+ }
+ queue.elements.campaign_mode.onchange=()=>setCampaignMode(queue.elements.campaign_mode.value);
+ async function refreshResearch(reset){
+  if(campaignMode!=='research')return;
+  const ticket=++researchTicket,status=q('hostedResearchStatus'),select=q('hostedResearchExperiment'),container=q('hostedResearchResults');
+  try{
+   if(reset){
+    const previous=select.value,{plans}=await send(url+'/campaigns');if(ticket!==researchTicket)return;
+    select.replaceChildren(...plans.filter(p=>p.purpose==='research').map(p=>new Option(p.name+' · '+p.state+' · '+p.completed+'/'+p.total,p.id)));
+    if([...select.options].some(o=>o.value===previous))select.value=previous;
+    researchAfter=-1;container.replaceChildren();
+   }
+   if(!select.value){status.textContent='No experiments yet.';q('hostedResearchMore').hidden=true;return;}
+   const data=await send(url+'/campaigns/'+encodeURIComponent(select.value)+'/results?after='+researchAfter+'&reviewed='+q('hostedResearchFilter').value);
+   if(ticket!==researchTicket)return;
+   for(const r of data.results){
+    const card=document.createElement('article');card.className='cloud-device';const h=document.createElement('h3');h.textContent=(r.ordinal+1)+' · '+r.title;
+    const details=document.createElement('p');details.textContent=[r.dit,r.text_encoder,r.hardware,r.duration&&Math.round(r.duration)+' sec'].filter(Boolean).join(' · ');
+    const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src=r.audio_url;
+    audio.onplay=()=>{for(const a of container.querySelectorAll('audio'))if(a!==audio)a.pause();};
+    const disclosure=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+    summary.textContent='Generation parameters and automated audio analysis';pre.style.whiteSpace='pre-wrap';pre.textContent=JSON.stringify({parameters:r.parameters,analysis:r.analysis},null,2);disclosure.append(summary,pre);
+    const form=document.createElement('form'),scores=['audio_quality','composition','consistency','realism'];let revision=r.revision;
+    for(const field of scores){const label=document.createElement('label'),input=document.createElement('select');label.textContent=field.replaceAll('_',' ');input.name=field;input.required=true;input.add(new Option('Choose rating',''));for(let i=0;i<=5;i++)input.add(new Option(String(i),String(i)));input.value=r.review?.[field]??'';label.append(input);form.append(label);}
+    const note=document.createElement('textarea');note.name='note';note.placeholder='Review notes';note.value=r.review?.note||'';const save=document.createElement('button');save.type='submit';save.textContent='Save review';const outcome=document.createElement('span');outcome.setAttribute('role','status');form.append(note,save,outcome);
+    form.onsubmit=action(form,outcome,async()=>{const payload=Object.fromEntries(new FormData(form));for(const field of scores)payload[field]=Number(payload[field]);payload.revision=revision;const result=await send(url+'/campaigns/research/'+encodeURIComponent(r.generation_id)+'/review',payload);revision=result.revision;outcome.textContent='Saved';});
+    const uid=document.createElement('small');uid.textContent=r.generation_id;uid.style.overflowWrap='anywhere';card.append(h,uid,details,audio,disclosure,form);container.append(card);
+   }
+   status.textContent=container.children.length+' results loaded';researchAfter=data.next_after??researchAfter;q('hostedResearchMore').hidden=data.next_after==null;
+  }catch(e){if(ticket===researchTicket)status.textContent=e.message;}
+ }
+ q('hostedResearchRefresh').onclick=()=>refreshResearch(true);q('hostedResearchExperiment').onchange=()=>refreshResearch(true);q('hostedResearchFilter').onchange=()=>refreshResearch(true);q('hostedResearchMore').onclick=()=>refreshResearch(false);
  function luckyChoices(values,choices,randomize=false){
   if(values.caption_mode!=='random')return choices;
   if(recordedCaption()||!selectedCaptions.size)throw Error('Select catalogue captions for the lucky dip');
@@ -236,7 +303,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   return sample(groups,roots).flatMap(group=>sample(group,per));
  }
  function updatePlan(){
-  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*(values.caption_mode==='random'?luckyChoices(values,[...selectedCaptions].map(id=>({id}))).length:Math.max(1,selectedCaptions.size+Number(!!recordedCaption())))*Number(values.repetitions)*parameterCombos(values).length;q('hostedPlanCount').textContent=values.caption_mode==='untested'?n+' candidate combinations · tested pairs skipped':n+' takes'+(n>maxSubmission?' · maximum '+maxSubmission:'');}
+  try{const values=Object.fromEntries(new FormData(queue)),n=selected.size*(values.caption_mode==='random'?luckyChoices(values,[...selectedCaptions].map(id=>({id}))).length:Math.max(1,selectedCaptions.size+Number(!!recordedCaption())))*Number(values.repetitions)*(campaignMode==='batch'?parameterCombos(values):campaignCombos(values)).length;q('hostedPlanCount').textContent=values.caption_mode==='untested'?n+' candidate combinations · tested pairs skipped':n+' takes'+(n>(campaignMode==='batch'?maxSubmission:100000)?' · maximum '+(campaignMode==='batch'?maxSubmission:100000):'');}
   catch{q('hostedPlanCount').textContent='Check parameters';}
  }
  queue.addEventListener('input',updatePlan);
@@ -245,7 +312,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   const values=Object.fromEntries(new FormData(queue));
   const chosen=[...selected].map(id=>inputs.find(row=>row.id===id)).filter(Boolean);
   if(!chosen.length)throw Error('Choose at least one lyrics set');
-  const repetitions=Number(values.repetitions),combos=parameterCombos(values);
+  const repetitions=Number(values.repetitions),combos=campaignMode==='batch'?parameterCombos(values):campaignCombos(values);
   const order=values.order;
   const titleOrder=(a,b)=>titleCompare(a.title,b.title)||titleCompare(a.variant_key,b.variant_key);
   if(['alphabetical','caption'].includes(order))chosen.sort(titleOrder);
@@ -255,6 +322,20 @@ export function initHostedGeneration({send,toast=()=>{}}){
   if(order==='album')chosen.sort((a,b)=>titleCompare(a.album_name||'',b.album_name||'')||(Number(a.album_position)||Infinity)-(Number(b.album_position)||Infinity)||titleOrder(a,b));
   const captionChoices=recordedCaption()?[{recording:recorded.generation_id}]:selectedCaptions.size?[...selectedCaptions].map(id=>captions.find(r=>r.id===id)).filter(Boolean).map(r=>({id:r.id,revision:selectedCaptions.size===1?q('hostedCaptionRevision').value||r.revision:r.revision})):[null];
   if(order==='caption')captionChoices.sort((a,b)=>titleCompare(a?.id||'',b?.id||''));
+  if(campaignMode!=='batch'){
+   if(remixIndex>=0||recordedCaption()||recorded&&q('hostedRecordedLyrics').checked)throw Error('Select saved lyrics and captions, not frozen remix sources');
+   if(['random','untested'].includes(values.caption_mode))throw Error('Durable campaigns require explicit selections, not lucky dip or untested pairs');
+   if(campaignMode==='research'&&!selectedCaptions.size)throw Error('Select explicit caption revisions for research');
+   const workers=[...q('hostedCampaignWorkers').selectedOptions].map(o=>o.value),name=values.campaign_name.trim();
+   if(!workers.length||!name)throw Error('Enter a name and select allowed workers');
+   const total=chosen.length*captionChoices.length*combos.length*repetitions;
+   if(total<1||total>100000)throw Error('Choose 1–100,000 total takes');
+   const payload={name,purpose:campaignMode,workers,inputs:chosen.map(r=>({id:r.id,revision:r.revision})),captions:captionChoices,recipes:combos,repetitions,order:order==='caption'?'caption':order==='shuffle'?'shuffle':'song',...(values.priority!==''?{priority:Number(values.priority)}:{})};
+   const signature=JSON.stringify(payload);if(campaignPending?.signature!==signature)campaignPending={signature,id:crypto.randomUUID().replaceAll('-','')};
+   if(!confirm('Start '+total+' full-track takes with '+workers.length+' allowed workers?'))return;
+   const result=await send(url+'/campaigns',{...payload,id:campaignPending.id});campaignPending=null;
+   message.textContent='Created · '+result.total+' planned takes. Manage in Job scheduler.';if(campaignMode==='research')void refreshResearch(true);return;
+  }
   if(values.caption_mode==='untested'){
    if(remixIndex>=0)throw Error('Finish or clear the remix drafts before starting a continuous plan');
    if(!selectedCaptions.size||recordedCaption()||recorded&&q('hostedRecordedLyrics').checked)throw Error('Select saved lyric and caption variants, not frozen remix sources');
@@ -472,7 +553,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
  for(const id of scrollIds.slice(0,3))q(id)?.addEventListener('scroll',()=>browseState?.saveScroll(id,q(id)));
  for(const id of browseIds){q(id)?.addEventListener('change',()=>browseState?.saveFields(browseIds,q));q(id)?.addEventListener('input',()=>browseState?.saveFields(browseIds,q));}
  return {
-  setAccount,
+  setAccount,setCampaignMode,
   async openWriting(){
    if(!designer){
     lyricEditor(writing.elements.lyrics,{language:writing.elements.language});
@@ -518,7 +599,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
   },
   canLoadRecording(){
    if(queue.querySelector('[type=submit]').disabled)return false;
-   return !(remixDrafts.some(item=>!item.done)||selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input,.generation-parameters select')].some(i=>!['repetitions','random_roots','random_captions','caption_mode','order','worker_id'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
+   return !(remixDrafts.some(item=>!item.done)||selected.size||selectedCaptions.size||recorded||[...queue.querySelectorAll('.generation-parameters input,.generation-parameters select')].some(i=>!['repetitions','random_roots','random_captions','caption_mode','order','worker_id','campaign_mode','campaign_name','campaign_pattern','campaign_workers'].includes(i.name)&&i.value.trim()))||confirm('Replace the current generation selections and parameters with this recording?');
   },
   async loadRecordings(data){
    remixDrafts=data.map(row=>({data:row,done:false,draft:null}));remixIndex=-1;
@@ -532,6 +613,7 @@ export function initHostedGeneration({send,toast=()=>{}}){
    await Promise.all([recipes(),refresh()]);restoreScroll();
    timer=setInterval(()=>{if(!root.hidden&&!document.hidden)refresh().catch(error=>{message.textContent=error.message;});},15000);
   },
-  close(){rememberScroll();version++;clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
+  close(){rememberScroll();version++;++researchTicket;for(const a of q('hostedResearchResults').querySelectorAll('audio'))a.pause();clearInterval(timer);clearTimeout(hoverTimer);++hoverTicket;hoverPopup?.remove();hoverPopup=null;},
  };
 }
+
