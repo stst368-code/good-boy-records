@@ -21,12 +21,12 @@ export async function offlineReleases(cache,ids,params,now=Date.now()){
   }
   if(!response)continue;
   const snapshot=await response.json(),row=snapshot.projects?.find(p=>p.generation_id===id);
-  if(!row||(row.status==='published')!==published||(!published&&flagged&&row.status!=='selected'))continue;
+  if(!row||(row.status==='published')!==published||(!published&&flagged&&row.status!=='selected'&&!row.publish_pending))continue;
   if(bookmarks==='mine'&&!row.mine_bookmark||bookmarks==='all'&&!row.bookmarked)continue;
   if(paged){
    const title=[row.title,row.cluster,row.style,row.variant_id,id].join(' ').toLowerCase().replaceAll('-',' ');
    if(search&&!title.includes(search)&&!id.toLowerCase().includes((params.get('search')||'').trim().toLowerCase()))continue;
-   const date=recordedAt(row);
+   const date=recordedAt(row,params.get('order')==='modified');
    if(age&&(!Number.isFinite(date)||date>now||date<now-age*86400000))continue;
    // No task, master or artwork manifests in summaries.
    rows.push({...row,tasks:[],masters:[],artworks:[]});
@@ -34,10 +34,10 @@ export async function offlineReleases(cache,ids,params,now=Date.now()){
  }
  const order=params.get('order')||'az',title=row=>String(row.title||'').toLowerCase();
  rows.sort((a,b)=>{
-  if(order==='new'||order==='old'){
-   const x=recordedAt(a),y=recordedAt(b);
+  if(['new','old','modified'].includes(order)){
+   const x=recordedAt(a,order==='modified'),y=recordedAt(b,order==='modified');
    if(Number.isFinite(x)!==Number.isFinite(y))return Number.isFinite(x)?-1:1;
-   if(Number.isFinite(x)&&x!==y)return order==='new'?y-x:x-y;
+   if(Number.isFinite(x)&&x!==y)return order==='old'?x-y:y-x;
   }else if(title(a)!==title(b))return (title(a)<title(b)?-1:1)*(order==='za'?-1:1);
   return a.generation_id.localeCompare(b.generation_id);
  });
@@ -45,8 +45,8 @@ export async function offlineReleases(cache,ids,params,now=Date.now()){
  // cursor can be reused against this different, offline-only dataset.
  return {enabled:true,cloud:true,ffmpeg:true,projects:rows,next_cursor:null};
 }
-function recordedAt(row){
- let value=String(row.generation_timestamp||row.created_at||'');
+function recordedAt(row,modified=false){
+ let value=String((modified&&(row.modified_at||row.updated_at))||row.generation_timestamp||row.created_at||'');
  if(/^\d{10}$/.test(value))value='20'+value.slice(0,2)+'-'+value.slice(2,4)+'-'+value.slice(4,6)+'T'+value.slice(6,8)+':'+value.slice(8,10)+':00Z';
  return Date.parse(value);
 }

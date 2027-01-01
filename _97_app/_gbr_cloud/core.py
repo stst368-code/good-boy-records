@@ -233,21 +233,26 @@ class CloudStudio:
     async def projects(self,focused=None,published=False,flagged_only=True,*,member=None,reviewer=None,bookmark_filter='any',focused_only=False,paged=False,search='',order='az',age=0,page_cursor='',limit=60):
         from .review_ledger import FULL_RATING_SQL
         from .identity_sql import joins
+        from .library_page import recording_day, modified_date
+        generation_day=recording_day("g","identity_meta")
+        modified=modified_date(generation_day,"c.updated_at","p.updated_at",
+            "(SELECT max(updated_at) FROM gbr_cloud_take_reviews rr WHERE rr.generation_id=g.id)",
+            "(SELECT max(created_at) FROM reviews rr WHERE rr.audio_id=g.audio_id)")
         identity_join,identity=joins(take='identity_take',m='identity_meta')
         query=f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
-            EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,g.generation_timestamp,g.created_at,coalesce(p.status,'not_selected') status,c.updated_at,c.source_json,c.manifest_key
+            EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,strftime('%Y-%m-%dT%H:%M:%fZ',{generation_day}) generation_timestamp,g.created_at,{modified} modified_at,coalesce(p.status,'not_selected') status,EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pp WHERE pp.generation_id=g.id) publish_pending,c.updated_at,c.source_json,c.manifest_key
             ,(SELECT a.id FROM gbr_cloud_assets a WHERE a.generation_id=g.id AND a.kind IN ('cover_artwork','album_artwork') ORDER BY a.rowid DESC LIMIT 1) cover_asset_id
             ,(SELECT json_extract(t.recipe_json,'$.track.artwork_url') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) published_artwork_url
             ,(SELECT json_extract(t.recipe_json,'$.display_name') FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='recording_metadata' AND t.status='done' ORDER BY t.rowid DESC LIMIT 1) display_name
-            ,(SELECT t.id FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
-            ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility')) FROM processing_tasks t JOIN gbr_cloud_dispatch d ON d.task_id=t.id WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
+            ,(SELECT t.id FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_task_id
+            ,(SELECT coalesce(json_extract(t.recipe_json,'$.release_options.visibility'),json_extract(t.recipe_json,'$.published_visibility'),json_extract(t.recipe_json,'$.track.visibility'),json_extract(t.recipe_json,'$.options.visibility')) FROM processing_tasks t WHERE t.generation_id=g.id AND t.kind='release_prepare' AND t.status='done' ORDER BY t.completed_at DESC,t.rowid DESC LIMIT 1) published_visibility
             FROM generations g JOIN songs s ON s.id=g.song_id
             JOIN audio a ON a.id=g.audio_id LEFT JOIN publishing_selection p ON p.generation_id=g.id
             LEFT JOIN gbr_cloud_projects c ON c.generation_id=g.id LEFT JOIN gbr_cloud_review_takes identity_take ON identity_take.generation_id=g.id LEFT JOIN generation_metadata identity_meta ON identity_meta.generation_id=g.id {identity_join}
             WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results research WHERE research.generation_id=g.id)
-              AND (p.status IN ('selected','published') OR (?=0 AND
+              AND (p.status IN ('selected','published') OR (coalesce(p.status,'not_selected')='not_selected' AND EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pp WHERE pp.generation_id=g.id)) OR (?=0 AND
                 (json_extract(c.source_json,'$.recording.bookmarked')=1 OR EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) OR (g.id=? AND c.manifest_key<>''))
                 AND (c.head_id IS NOT NULL OR {FULL_RATING_SQL} OR NOT EXISTS(
                     SELECT 1 FROM gbr_cloud_review_takes take WHERE take.generation_id=g.id))))
@@ -268,7 +273,7 @@ class CloudStudio:
                 from .release_catalogue import cursor_for
                 rows=rows[:limit];next_cursor=cursor_for(order,rows[-1])
             for r in rows:
-                for key in ('sort_value','effective_title','event_day'):r.pop(key,None)
+                for key in ('sort_value','effective_title','event_day','modified_day'):r.pop(key,None)
         else:rows=await self.db.all(query+' ORDER BY c.updated_at DESC,g.id',args)
         result=[]
         detailed=focused if any(r['generation_id']==focused for r in rows) else next((r['generation_id'] for r in rows if (r['status']=='published')==published),None)
@@ -277,7 +282,7 @@ class CloudStudio:
             if not published and row['status']=='published':continue
             raw=row.pop('source_json');info=json.loads(raw) if raw else {};summary=info.get('recording') or {}
             ready=bool(row.pop('manifest_key')) and not row['compressed_archive']
-            value={**row,**summary,'status':row['status'],'ready':ready,'completed':row['status']=='published','tasks':[], 'masters':[],'artworks':[]}
+            value={**row,**summary,'status':row['status'],'publish_pending':bool(row['publish_pending']),'generation_timestamp':row['generation_timestamp'],'modified_at':row['modified_at'],'ready':ready,'completed':row['status']=='published','tasks':[], 'masters':[],'artworks':[]}
             if not ready:
                 value['yaml_error']='Compressed reference: use Remix to regenerate the FLAC' if row['compressed_archive'] else 'Waiting for the source computer to upload this recording and its preparation files'
                 value['promotion']={'status':'waiting for source upload'}

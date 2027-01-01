@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 from _gbr_review_defects import Assessment, validated_markers
 
+from .library_page import recording_day, modified_date
 from .access import allowed, may_listen, shared_take, song_key
 from .codec import canonical, sha
 from .controller_api import command_response, queue_command
@@ -142,7 +143,16 @@ def router(studio,body,media):
         cursor='(SELECT max(f.rowid) FROM gbr_cloud_label_flags f WHERE '+OPEN_LABEL_FLAG+')' if queue=='label' else 't.rowid'
         from .identity_sql import joins
         identity_join,identity=joins()
-        take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,coalesce(g.generation_timestamp,g.created_at,t.created_at) created_at,a.duration,a.pcm_sha256,
+        generation_day=recording_day('g','m','t.created_at')
+        modified=modified_date(generation_day,'c.updated_at','p.updated_at',
+            '(SELECT max(updated_at) FROM gbr_cloud_take_reviews rr WHERE rr.generation_id=g.id)',
+            '(SELECT max(created_at) FROM reviews rr WHERE rr.audio_id=g.audio_id)',
+            '(SELECT max(created_at) FROM gbr_cloud_pending_publish pp WHERE pp.generation_id=g.id)',
+            '(SELECT max(applied_at) FROM gbr_catalogue_identity_repair_log il WHERE il.generation_id=g.id)')
+        # The historical Library must not hide a release merely because its
+        # original audio is offline. Keep the stricter predicate for review.
+        visibility=("NOT EXISTS(SELECT 1 FROM gbr_cloud_research_results research WHERE research.generation_id=g.id)" if library else REVIEW_VISIBLE)
+        take_sql=f'''SELECT {cursor} AS cursor,t.generation_id,t.song_key,t.shared,strftime('%Y-%m-%dT%H:%M:%fZ',{generation_day}) created_at,{modified} modified_at,a.duration,a.pcm_sha256,
             coalesce({identity['variant_key']},'1') variant_key,{identity['variant_name']} variant_name,{identity['caption_id']} caption_id,identity_caption.caption_id IS NOT NULL caption_linked,{identity['parent_exists']} parent_exists,{identity['variant_exists']} variant_exists,p.updated_at publication_revision,
             c.manifest_key<>'' AND NOT (c.source_asset='' AND EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id)) AS source_ready,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=t.generation_id) AS compressed_archive,
@@ -188,7 +198,7 @@ def router(studio,body,media):
             LEFT JOIN reviewers v ON v.name_key=?
             LEFT JOIN latest_reviewer_reviews legacy ON legacy.audio_id=a.id AND legacy.reviewer_id=v.id
             LEFT JOIN bookmarks bm ON bm.generation_id=t.generation_id AND bm.reviewer_id=v.id
-            WHERE (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]}) AND {REVIEW_VISIBLE}'''
+            WHERE (? IS NULL OR t.song_key=?) AND ({scope}) AND ({filters_sql[queue]}) AND {visibility}'''
         args=(time.time()-SOURCE_ONLINE,name,full,name,name,reviewer_key(profile),track,track,full,name,before,before)
         if queue=='unreviewed':
             # Rank before applying the cursor so older aliases cannot reappear

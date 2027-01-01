@@ -348,3 +348,37 @@
  #preparationView.timeline-workbench .song-workspace,#preparationView.timeline-workbench .song-timeline-stage,#preparationView.timeline-workbench .workbench-body{flex:none;height:auto;min-height:0;max-height:none}
  #preparationView.timeline-workbench .workbench-content,#preparationView.timeline-workbench .workbench-inspector{flex:none;height:auto;min-height:0;max-height:none;overflow:visible}
 }
+
+/* Releases uses the same in-flow catalogue surface as the Library rather than
+   a narrow overlay that obscures the page header and timeline controls. */
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar:not([hidden]){
+ position:relative;inset:auto;z-index:auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;
+ max-height:none;flex:none;gap:8px 12px;padding:12px;box-shadow:none;background:#17212a;
+ border:1px solid #344650;border-radius:8px;margin:0 0 8px;overflow:visible;
+}
+#preparationView.unified-releases #prepTrackSidebar .prep-picker-heading{grid-column:1/-1}
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar>label{display:grid;min-width:0;max-width:none;gap:4px;font-size:12px}
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar>label[hidden]{display:none}
+#preparationView.unified-releases #prepTrackSidebar>.prep-search-recording{grid-column:span 2}
+#preparationView.unified-releases #prepTrackSidebar input,#preparationView.unified-releases #prepTrackSidebar select{width:100%;min-width:0;box-sizing:border-box}
+#preparationView.unified-releases #prepTrackSidebar #prepFlagFilter{display:flex;align-items:center;gap:6px;max-width:none}
+#preparationView.unified-releases #prepTrackSidebar #prepFlagFilter[hidden]{display:none}
+#preparationView.unified-releases #prepTrackSidebar #prepFlaggedOnly{width:auto}
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar .prep-project-cards{
+ grid-column:1/-1;order:1;max-height:min(44dvh,520px);min-height:90px;overflow:auto;scrollbar-gutter:stable;display:grid;
+ grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-content:start;gap:6px;padding:3px;
+}
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar .prep-project-cards button{
+ min-height:72px;border-radius:6px;background:#19242e;border:1px solid #344650;color:#e1e8ed;padding:8px 10px;
+}
+#preparationView.timeline-workbench.unified-releases #prepTrackSidebar .prep-project-cards button[aria-pressed=true]{background:#45391f;border-color:#e0b86e;color:#ffe0a2}
+#preparationView.unified-releases .prep-recording-status[data-status=published]{color:#91d4ab}
+#preparationView.unified-releases .prep-recording-status[data-status=selected]{color:#efc477}
+#preparationView.unified-releases #prepProjectCount{grid-column:1/-1;order:2;overflow-wrap:anywhere}
+#preparationView.unified-releases #prepProjectRefresh,#preparationView.unified-releases #prepProjectMore{order:2}
+#preparationView.unified-releases .prep-project-cards button:disabled{opacity:.8;cursor:default}
+@media(max-width:650px){
+ #preparationView.timeline-workbench.unified-releases #prepTrackSidebar:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:7px}
+ #preparationView.timeline-workbench.unified-releases #prepTrackSidebar .prep-project-cards{grid-template-columns:1fr;max-height:45dvh}
+ #preparationView.unified-releases .prep-header-actions{flex-wrap:wrap}
+}

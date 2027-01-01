@@ -359,3 +359,55 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
     finally:
         server.should_exit=True
         thread.join(timeout=10)
+
+
+@pytest.mark.parametrize('width',[1440,390])
+def test_release_browser_website_and_pending_filters(cloud,tmp_path,width,monkeypatch):
+    executable=os.environ.get('GBR_TEST_BROWSER')
+    if not executable:pytest.skip('Set GBR_TEST_BROWSER to run the real-browser regression')
+    from fastapi.responses import FileResponse, Response
+    from playwright.sync_api import sync_playwright, expect
+    import uvicorn
+    from test_cloud import run
+    from _gbr_cloud import release_catalogue
+    from _gbr_cloud.codec import canonical
+    from _gbr_preparation.release_catalogue import destination
+    core,_=cloud
+    monkeypatch.setattr(release_catalogue,'website_seed',lambda:{'public':[{'id':'legacy-unlinked','title':'Legacy website song'}]})
+    bucket=Bucket()
+    path,fmt=destination('public')
+    run(bucket.put(path,canonical({'format':fmt,'tracks':[{'id':'gbr-unlinked','displayTitle':'New website song'}]}).encode(),'application/json'))
+    public=build(tmp_path/'build')/'public'
+    async def assets(path):
+        f=(public/path).resolve()
+        return FileResponse(f) if f.is_relative_to(public.resolve()) and f.is_file() else Response(status_code=404)
+    app=create_app(core.db,core.bucket,secret='ui-test',password=password_hash('ui-test-password-only'),assets=assets,public=bucket)
+    sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    server=uvicorn.Server(uvicorn.Config(app,log_level='error'))
+    thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()
+    try:
+        deadline=time.monotonic()+15
+        while not server.started and time.monotonic()<deadline:time.sleep(.05)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+            page=browser.new_page(viewport={'width':width,'height':900},is_mobile=width<600,has_touch=width<600)
+            errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            page.goto(f'http://127.0.0.1:{port}/')
+            page.locator('#loginPassword').fill('ui-test-password-only')
+            page.get_by_role('button',name='Sign in',exact=True).click()
+            expect(page.locator('#cloudLogin')).to_be_hidden(timeout=10000)
+            if width<600:page.locator('#cloudNavToggle').click()
+            page.locator('#preparationTab').click()
+            expect(page.locator('#prepModeDrafts')).to_have_attribute('aria-pressed','true')
+            expect(page.locator('#prepProjectCards [data-id=generation]')).to_contain_text('Pending release')
+            assert page.locator('#prepTrackSidebar').evaluate("e=>getComputedStyle(e).position")=='relative'
+            page.locator('#prepModePublished').click()
+            expect(page.locator('#prepProjectCount')).to_contain_text('2 website releases')
+            expect(page.locator('#prepProjectCards [data-id=legacy-unlinked]')).to_contain_text('No linked Studio recording')
+            page.locator('#prepProjectSearch').fill('new website')
+            expect(page.locator('#prepProjectCount')).to_contain_text('1 website releases')
+            expect(page.locator('#prepProjectCards [data-id=gbr-unlinked]')).to_be_visible()
+            assert not errors,errors
+            browser.close()
+    finally:
+        server.should_exit=True;thread.join(timeout=10)
