@@ -326,6 +326,8 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             # Trigger the toolbar from a scrolled position without autoscroll.
             page.evaluate('window.scrollTo(0,500)')
             before=page.evaluate('window.scrollY')
+            assert before>0
+            page.evaluate("window.savedLibraryCard=document.querySelector('.library-take[data-id=fixture-00000020]')")
             page.locator('#libRemixSelected').evaluate('(button)=>button.click()')
             expect(page.locator('#hostedRemixCards button')).to_have_count(2)
             form=page.locator('#hostedQueueForm')
@@ -353,6 +355,7 @@ def test_remix_drafts_preserve_settings_and_library_position(cloud,tmp_path):
             expect(page.locator('#libSearch')).to_have_value('Song')
             expect(first).to_be_checked();expect(second).to_be_checked()
             assert len(reads)==2
+            assert page.evaluate("window.savedLibraryCard===document.querySelector('.library-take[data-id=fixture-00000020]')")
             page.wait_for_function('(before)=>Math.abs(window.scrollY-before)<4',arg=before)
             assert not errors,errors
             browser.close()
