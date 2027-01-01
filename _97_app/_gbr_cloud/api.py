@@ -453,6 +453,12 @@ def create_app(db=None,bucket=None,*,secret=None,password=None,assets=None,publi
         settings=json.loads(current['value_json']) if current else {'revision':0,'sensitivity':1,'default_room':'public','include_flac':True,'timed_lyrics':True,
             'rooms':[{'id':'public','name':'Main player','enabled':True},{'id':'easter','name':'Easter eggs','enabled':True},{'id':'hidden','name':'Secret room','enabled':True}]}
         return {'settings':settings,'covers':[],'genres':[]}
+    @app.get('/api/releases/website-catalogue')
+    async def website_releases(request:Request):
+        if not request.state.staff:raise HTTPException(403,'Studio curator required')
+        from .release_catalogue import website_catalogue
+        settings=(await library_settings(request))['settings']
+        return await website_catalogue(studio(request),[r['id'] for r in settings.get('rooms',[]) if r.get('enabled')])
     @app.get('/api/censorship')
     async def dictionary(request:Request):
         from .dictionary import load

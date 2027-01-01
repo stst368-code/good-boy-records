@@ -13,13 +13,33 @@ SCORE = ("CASE WHEN " + " AND ".join(
     f"json_type(review_json,'$.{k}') IN ('integer','real')" for k in SCORE_KEYS)
     + " THEN (" + "+".join(f"json_extract(review_json,'$.{k}')" for k in SCORE_KEYS)
     + ")/4.0 END")
-DATE = """julianday(CASE WHEN length(created_at)=10 AND created_at NOT GLOB '*[^0-9]*'
-    THEN '20'||substr(created_at,1,2)||'-'||substr(created_at,3,2)||'-'||substr(created_at,5,2)||'T'||substr(created_at,7,2)||':'||substr(created_at,9,2)||':00Z'
-    ELSE created_at END)"""
+def date_sql(value):
+    """Normalize compact legacy generation dates and ISO timestamps before sorting."""
+    return f"""julianday(CASE WHEN length({value}) IN (10,12) AND {value} NOT GLOB '*[^0-9]*'
+        THEN '20'||substr({value},1,2)||'-'||substr({value},3,2)||'-'||substr({value},5,2)||'T'||substr({value},7,2)||':'||substr({value},9,2)||':'||CASE WHEN length({value})=12 THEN substr({value},11,2) ELSE '00' END||'Z'
+        ELSE {value} END)"""
+
+DATE = date_sql('created_at')
+
+def generated_day(*values):
+    return 'coalesce('+','.join(date_sql(v) for v in values)+')'
+
+def recording_day(g='g', metadata='m', *fallback):
+    # Older desktop indexes fell back to file mtime even when YAML recorded
+    # the real generation_datetime. Prefer explicit original generation data.
+    parsed=f"CASE WHEN json_valid({metadata}.parsed_json) THEN {metadata}.parsed_json ELSE '{{}}' END"
+    explicit=f"CAST(coalesce(nullif(json_extract({parsed},'$.generation_timestamp'),''),json_extract({parsed},'$.generation_datetime')) AS TEXT)"
+    return generated_day(explicit,f'{g}.generation_timestamp',f'{g}.created_at',*fallback)
+
+def modified_date(generated, *values):
+    # Compare actual timestamps rather than heterogeneous text formats.
+    return "strftime('%Y-%m-%dT%H:%M:%fZ',nullif(max("+','.join('coalesce('+v+',0)' for v in (generated,*map(date_sql,values)))+"),0))"
+
 SORTS = {
     'title': ("lower(coalesce(title,''))", 'ASC'),
     'title-desc': ("lower(coalesce(title,''))", 'DESC'),
     'new': ("-coalesce(event_day,0)", 'ASC'),
+    'modified': ("-coalesce(modified_day,0)", 'ASC'),
     'old': ("coalesce(event_day,1000000000)", 'ASC'),
     'score': ("-coalesce(score,-1)", 'ASC'),
 }
@@ -29,7 +49,7 @@ def filters(params):
     order=params.get('order','title')
     status=params.get('status','')
     bookmarks=params.get('bookmarks','any')
-    if order not in SORTS or status not in ('','reviewed','unreviewed','approved','published','label') or bookmarks not in ('any','mine','all'):
+    if order not in SORTS or status not in ('','reviewed','unreviewed','approved','pending','published','withdrawn','label') or bookmarks not in ('any','mine','all'):
         raise ValueError('Unknown Library filter')
     try:
         minimum,maximum=float(params.get('min','0')),float(params.get('max','5'))
@@ -51,14 +71,15 @@ def filters(params):
     for column,value in [('cluster',root),('variant_key',variant)]:
         if value:conditions.append(column+'=?');args.append(value)
     if status=='label':conditions.append("publication_status NOT IN ('published','withdrawn') AND json_array_length(label_reviewers)>0")
+    elif status=='pending':conditions.append("(publication_status='selected' OR (publication_status='not_selected' AND publish_pending))")
     elif status:
-        conditions.append("""CASE WHEN publication_status='published' THEN 'published' WHEN publication_status='selected' THEN 'approved'
+        conditions.append("""CASE WHEN publication_status='published' THEN 'published' WHEN publication_status='selected' THEN 'approved' WHEN publication_status='withdrawn' THEN 'withdrawn'
                  WHEN review_json IS NOT NULL OR fully_rated THEN 'reviewed' ELSE 'unreviewed' END=?""")
         args.append(status)
     if bookmarks!='any':
         conditions.append('bookmarked=1' if bookmarks=='mine' else "(bookmarked=1 OR json_array_length(bookmark_reviewers)>0)")
     if age:
-        conditions.append("event_day BETWEEN julianday('now')-? AND julianday('now')")
+        conditions.append(("modified_day" if order=="modified" else "event_day")+" BETWEEN julianday('now')-? AND julianday('now')")
         args.append(age)
     conditions.append('(score BETWEEN ? AND ?'+(' OR score IS NULL' if params.get('unrated','true')=='true' else '')+')')
     args.extend((minimum,maximum))
@@ -86,8 +107,8 @@ async def page(db,take_sql,base_args,params):
     order,conditions,args,limit=filters(params)
     expression,direction=SORTS[order]
     candidate=f"""WITH items AS ({take_sql}), scored AS (
-        SELECT cursor,generation_id,title,style,cluster,variant_key,publication_status,fully_rated,review_json,bookmarked,bookmark_reviewers,label_reviewers,
-        {SCORE} AS score,{DATE} AS event_day FROM items
+        SELECT cursor,generation_id,title,style,cluster,variant_key,publication_status,publish_pending,fully_rated,review_json,bookmarked,bookmark_reviewers,label_reviewers,
+        {SCORE} AS score,{DATE} AS event_day,coalesce({date_sql("modified_at")},{DATE}) AS modified_day FROM items
     ), sorted AS (SELECT *,{expression} AS sort_value FROM scored)"""
     token=params.get('page_cursor')
     if token:

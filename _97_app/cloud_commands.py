@@ -77,7 +77,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','hosted_inputs.py','hosted_writing.py','writing_export.py','lyric_migration.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','campaigns.py','campaign_spec.py','hosted_inputs.py','hosted_writing.py','writing_export.py','lyric_migration.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -126,6 +126,12 @@ def build(destination=None):
     (package/'_roster_seed.py').write_text('ROSTER='+repr(roster)+'\n',encoding='utf-8')
     from _gbr_history import initial
     (package/'_history_seed.py').write_text('BOARD='+repr(initial(ROOT/'_96_website/_data/history.json'))+'\n',encoding='utf-8')
+    # The website serves a historic static catalogue as well as live R2 releases.
+    # Bundle only the narrow browse fields, not its audio or lyric content.
+    import sys as _sys
+    _sys.path.insert(0,str(ROOT/'_97_app'))
+    from _gbr_cloud.release_catalogue import website_seed
+    (package/'_website_releases.py').write_text('TRACKS='+repr(website_seed())+'\n',encoding='utf-8')
     validate_cloud_modules(package)
     prep=code/'_gbr_preparation';prep.mkdir(exist_ok=True)
     for name in ['__init__.py','project_model.py','project_tempo.py','project_annotations.py','mastering.py','editorial.py','censorship.py','track_censorship.py','artwork.py','release_catalogue.py','video_model.py']:

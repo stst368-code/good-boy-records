@@ -960,3 +960,53 @@ def test_worker_policy_applies_to_processing_claims(cloud):
     assert run(core.claim(identifier))['task'] is None
     run(core.worker_policy(identifier,{'enabled':True,'capabilities':['audio_render']}))
     assert run(core.claim(identifier))['task']['id']==request['id']
+
+
+def test_website_inventory_includes_legacy_live_and_unlinked_releases(cloud,monkeypatch):
+    from _gbr_cloud import release_catalogue
+    from _gbr_preparation.release_catalogue import destination
+    core,_=cloud
+    core.public=Bucket()
+    monkeypatch.setattr(release_catalogue,'website_seed',lambda:{
+        'public':[{'id':'legacy','title':'Old website song'}, {'id':'withdrawn','title':'Retired'}, {'id':'moved','title':'Moved'}],
+        'easter':[{'id':'egg','title':'Easter song'}]})
+    run(core.db.batch([
+        ("UPDATE publishing_selection SET status='published' WHERE generation_id='generation'",()),
+        ("""INSERT INTO processing_tasks(id,generation_id,kind,status,fingerprint,recipe_json,input_sha256,created_at,completed_at)
+            VALUES('receipt','generation','release_prepare','done','receipt',?,'hash','2026-12-01','2026-12-01')""",
+         (canonical({'track':{'id':'legacy','visibility':'public'}}),))]))
+    path,fmt=destination('public')
+    run(core.public.put(path,canonical({'format':fmt,'tracks':[
+        {'id':'legacy','displayTitle':'Updated website song','release_id':'receipt'},
+        {'id':'gbr-unlinked','displayTitle':'No Studio record'},
+        {'id':'moved','displayTitle':'Moved','visibility':'hidden'}],
+        'withdrawn':['withdrawn']}).encode(),'application/json'))
+    hidden,hidden_fmt=destination('hidden')
+    run(core.public.put(hidden,canonical({'format':hidden_fmt,'tracks':[{'id':'moved','displayTitle':'Moved','visibility':'hidden'}]}).encode(),'application/json'))
+    result=run(release_catalogue.website_catalogue(core,[]))
+    assert not result['warnings']
+    tracks={r['website_id']:r for r in result['tracks']}
+    assert set(tracks)=={'legacy','gbr-unlinked','egg','moved'}
+    assert tracks['legacy']['generation_id']=='generation'
+    assert tracks['legacy']['title']=='Updated website song'
+    assert tracks['gbr-unlinked']['generation_id'] is None
+    assert tracks['moved']['visibility']=='hidden'
+    assert tracks['egg']['generation_id'] is None
+    # Live publication inventory is read-only; it does not invent generations.
+    assert run(core.one("SELECT count(*) n FROM generations"))['n']==1
+
+
+def test_releases_modified_order_uses_review_and_generation_dates(cloud):
+    core,_=cloud
+    run(core.db.batch([
+        ("UPDATE generations SET generation_timestamp='2601011000' WHERE id='generation'",()),
+        ("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,generation_timestamp,created_at)
+            SELECT 'newer',audio_id,song_id,'newer-meta',original_filename,original_directory,'2026-12-30T10:00:00Z','2026-12-30T10:00:00Z' FROM generations WHERE id='generation'""",()),
+        ("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('newer','selected','2026-12-30T10:00:00Z')",()),
+        ("INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES('generation','song','2026-01-01')",()),
+        ("INSERT INTO gbr_cloud_take_reviews(generation_id,username,review_json,revision,updated_at) VALUES('generation','simon','{}',1,'2027-01-01T10:00:00Z')",())]))
+    assert run(core.projects(paged=True,order='new'))['projects'][0]['generation_id']=='newer'
+    modified=run(core.projects(paged=True,order='modified',limit=1))
+    assert modified['projects'][0]['generation_id']=='generation'
+    assert modified['projects'][0]['modified_at'].startswith('2027-01-01')
+    assert run(core.projects(paged=True,order='modified',page_cursor=modified['next_cursor']))['projects'][0]['generation_id']=='newer'

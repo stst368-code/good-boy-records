@@ -1,4 +1,3 @@
-import {renderMatrix} from '/static/catalogue-table.js';
 import {showDownloads} from '/static/track-downloads.js';
 import {initSongEditor} from './song-editor.js';
 import {initMasteringStudio} from './mastering-studio.js';
@@ -12,7 +11,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   <h1>Preparation</h1>
   <div class="prep-header-actions"><button id="prepTrackPicker" type="button" aria-controls="prepTrackSidebar" aria-expanded="true">Choose recording</button><button id="prepBackLibrary" hidden>Back to Library</button><button id="prepDownload" type="button" class="secondary">Download</button><button id="prepRefresh" class="secondary">Refresh tracks</button></div>
  </header>
- <div class="prep-project-bar" id="prepTrackSidebar"><div class="prep-picker-heading"><strong>Recordings</strong><button id="prepPickerClose" type="button" aria-label="Close recording list">Close</button></div><label class="prep-search-recording">Find recording<input id="prepProjectSearch" type="search" placeholder="Track / style / UID"></label><label>Sort<select id="prepProjectSort"><option value="az">A–Z</option><option value="za">Z–A</option><option value="new">Newest first</option><option value="old">Oldest first</option></select></label><label id="prepAgeFilter" hidden>Date range<select id="prepProjectAge"><option value="0">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><select id="prepProject" hidden aria-label="Recording"></select><div id="prepProjectCards" class="prep-project-cards" role="group" aria-label="Recordings"></div><button id="prepProjectRefresh" type="button" hidden>Refresh recordings</button><button id="prepProjectMore" type="button" hidden>Load more recordings</button><output id="prepProjectCount" role="status" hidden></output><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Flagged for publish only</label><label id="prepBookmarkFilter" hidden>Bookmarks<select id="prepBookmarkScope"><option value="any">All recordings</option><option value="all">All bookmarked</option><option value="mine">My bookmarks</option></select></label></div>
+ <div class="prep-project-bar" id="prepTrackSidebar"><div class="prep-picker-heading"><strong>Recordings</strong><button id="prepPickerClose" type="button" aria-label="Close recording list">Close</button></div><label class="prep-search-recording">Find recording<input id="prepProjectSearch" type="search" placeholder="Track / style / UID"></label><label>Sort<select id="prepProjectSort"><option value="az">A–Z</option><option value="za">Z–A</option><option value="new">Newest first</option><option value="old">Oldest first</option><option value="modified">Last modified</option></select></label><label id="prepAgeFilter" hidden>Date range<select id="prepProjectAge"><option value="0">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label><label id="prepWebsiteFilter" hidden>Catalogue<select id="prepWebsiteScope"><option value="website">On website</option><option value="studio">Studio publication records</option></select></label><label id="prepRoomFilter" hidden>Room<select id="prepRoomScope"><option value="">All rooms</option></select></label><select id="prepProject" hidden aria-label="Recording"></select><div id="prepProjectCards" class="prep-project-cards" role="group" aria-label="Recordings"></div><button id="prepProjectRefresh" type="button" hidden>Refresh recordings</button><button id="prepProjectMore" type="button" hidden>Load more recordings</button><output id="prepProjectCount" role="status" hidden></output><label id="prepFlagFilter"><input id="prepFlaggedOnly" type="checkbox" checked> Pending release only</label><label id="prepBookmarkFilter" hidden>Bookmarks<select id="prepBookmarkScope"><option value="any">All recordings</option><option value="all">All bookmarked</option><option value="mine">My bookmarks</option></select></label></div>
  <p id="prepNotice" role="status"></p>
  <section id="prepPublishedLibrary" hidden><div class="published-library-tools"><h1>Published</h1><label>Search<input id="prepPublishedSearch" type="search" placeholder="Track, genre, style or UID"></label><label>Genre<select id="prepPublishedGenre"><option value="">All genres</option></select></label><button id="prepPublishedRefresh" type="button">Refresh</button></div><p id="prepPublishedCount"></p><div id="prepPublishedGrid" class="published-grid"></div></section>
  <details id="prepQueue" class="prep-processing prep-disclosure">
@@ -145,9 +144,11 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   return saved;
  }
  let browseRows=[],browseCursor=null,browseKey='',browseBusy=false,browseTicket=0,browseTimer=null,browseOnline=null;
- const browseFields=['prepProjectSearch','prepProjectSort','prepProjectAge','prepFlaggedOnly','prepBookmarkScope'];
- if(unified){q('prepAgeFilter').hidden=false;q('prepProjectCount').hidden=false;q('prepProjectRefresh').hidden=false;q('prepReadiness').hidden=false;const modes=document.createElement('div');modes.className='release-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Release catalogue');
- for(const [mode,label,permission] of [['drafts','Preparation','prepare'],['published','Published','edit_published']]){const b=document.createElement('button');b.type='button';b.id=mode==='drafts'?'prepModeDrafts':'prepModePublished';b.dataset.mode=mode;b.textContent=label;b.hidden=!can(permission);b.onclick=()=>void onSwitchMode?.(mode).catch(error=>toast(error.message));modes.append(b);}
+ const browseFields=['prepProjectSearch','prepProjectSort','prepProjectAge','prepFlaggedOnly','prepBookmarkScope','prepWebsiteScope','prepRoomScope'];
+ const websiteMode=()=>unified&&!scoped&&libraryMode&&q('prepWebsiteScope').value==='website';
+ let websiteRows=null,websiteWarnings=[];
+ if(unified){root.classList.add('unified-releases');q('prepAgeFilter').hidden=false;q('prepProjectCount').hidden=false;q('prepProjectRefresh').hidden=false;q('prepReadiness').hidden=false;const modes=document.createElement('div');modes.className='release-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Release catalogue');
+ for(const [mode,label,permission] of [['drafts','Pending release','prepare'],['published','Published','edit_published']]){const b=document.createElement('button');b.type='button';b.id=mode==='drafts'?'prepModeDrafts':'prepModePublished';b.dataset.mode=mode;b.textContent=label;b.hidden=!can(permission);b.onclick=()=>void onSwitchMode?.(mode).catch(error=>toast(error.message));modes.append(b);}
  root.querySelector('.prep-header-actions').prepend(modes);
  }
  let projects=[],selected='',timer,lastPreview=null,lastBrief=null,previewStart=0,libraryMode=false,back=null,yamlFor='',yamlSequence=0,identity=null;
@@ -421,10 +422,10 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  function updatePublishButton(p) {
   const canFlag=can('flag')&&cloudProjects&&p?.ready&&privateBookmark(p);
   q('prepPublishPoi').hidden=!libraryMode||!cloudProjects||!can('edit_published');
-  q('prepComplete').disabled=completing.has(selected) || privateBookmark(p);
+  q('prepComplete').disabled=completing.has(selected) || privateBookmark(p) || Boolean(p?.publish_pending&&p.status!=='selected'&&p.status!=='published');
   q('prepRetire').hidden=!libraryMode||!cloudProjects||scoped;
   q('prepComplete').hidden=Boolean(canFlag)||!can(libraryMode?'edit_published':'publish');
-  q('prepComplete').title=privateBookmark(p)?'Flag this recording for publishing first':'';
+  q('prepComplete').title=p?.publish_pending&&p.status==='not_selected'?'Complete all four review ratings first':privateBookmark(p)?'Flag this recording for publishing first':'';
   q('prepFlagForPublishing').hidden=!canFlag;
   q('prepFlagForPublishing').disabled=flagging.has(selected);paintReadiness();
  }
@@ -527,25 +528,59 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const query=q('prepProjectSearch').value.trim().toLowerCase().replaceAll('-',' ');
   const cards=q('prepProjectCards'),scroll=cards.scrollTop,order=q('prepProjectSort').value;
   const matches=unified?browseRows:projects.filter(p=>[p.title,p.cluster,p.style,p.variant_id,p.generation_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query)||String(p.generation_id).toLowerCase().includes(query));
-  const stamp=p=>String(p.generation_timestamp||p.created_at||p.updated_at||'');
-  if(!unified)matches.sort((a,b)=>order==='new'||order==='old'?(order==='new'?stamp(b).localeCompare(stamp(a)):stamp(a).localeCompare(stamp(b)))||String(a.title).localeCompare(String(b.title)):String(a.title).localeCompare(String(b.title),undefined,{numeric:true})*(order==='za'?-1:1)||String(a.variant_id||'').localeCompare(String(b.variant_id||''),undefined,{numeric:true}));
-  const signature=JSON.stringify([selected,configured,libraryMode,matches.map(p=>[p.generation_id,p.title,p.style,p.variant_id,p.variant_name,p.bookmark_reviewers,p.ready,p.cover_asset_id,p.published_artwork_url])]);
+  const stamp=p=>String(order==='modified'?p.modified_at||p.updated_at||p.created_at||'':p.generation_timestamp||p.created_at||p.updated_at||'');
+  if(!unified)matches.sort((a,b)=>['new','old','modified'].includes(order)?(order!=='old'?stamp(b).localeCompare(stamp(a)):stamp(a).localeCompare(stamp(b)))||String(a.title).localeCompare(String(b.title)):String(a.title).localeCompare(String(b.title),undefined,{numeric:true})*(order==='za'?-1:1)||String(a.variant_id||'').localeCompare(String(b.variant_id||''),undefined,{numeric:true}));
+  const signature=JSON.stringify([selected,configured,libraryMode,matches.map(p=>[p.generation_id,p.website_id,p.title,p.style,p.variant_id,p.variant_name,p.status,p.publish_pending,p.generation_timestamp,order,p.modified_at,p.visibility,p.bookmark_reviewers,p.ready,p.cover_asset_id,p.published_artwork_url,p.artwork_url])]);
   if(cards.dataset.signature===signature)return;cards.dataset.signature=signature;
-  const render=p=>{const button=document.createElement('button');button.type='button';button.dataset.id=p.generation_id;button.setAttribute('aria-pressed',String(p.generation_id===selected));button.disabled=!configured;const title=document.createElement('strong');title.textContent=document.querySelector('.cloud-nav')?(p.style||p.cluster||p.title):p.title;const detail=document.createElement('small');detail.textContent=[...(document.querySelector('.cloud-nav')?[(p.generation_timestamp||p.created_at)?new Date(p.generation_timestamp||p.created_at).toLocaleString():'']:[p.variant_name||(p.variant_id?'Variant '+p.variant_id:''),p.style||p.cluster]),p.bookmark_reviewers?.length?'★ '+p.bookmark_reviewers.join(', '):'',p.ready?'':'Awaiting source'].filter(Boolean).join(' · ');const copy=document.createElement('span');copy.className='prep-picker-copy';copy.append(title,detail);if(libraryMode){const art=document.createElement('span');art.className='prep-picker-art';const url=p.published_artwork_url||(p.cover_asset_id?'/api/preparation/artifacts/'+encodeURIComponent(p.cover_asset_id):'');if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url;art.append(img);}button.append(art);}button.append(copy);button.onclick=()=>{q('prepProject').value=p.generation_id;q('prepProject').dispatchEvent(new Event('change'));};return button;};
-  if(document.querySelector('.cloud-nav'))renderMatrix(cards,matches,{levels:[{key:p=>p.song_key||p.catalogue_title||p.title,title:p=>p.title},{key:p=>p.variant_id||'1',title:p=>p.variant_name||'Variant '+(p.variant_id||'1')}],leafClass:'prep-matrix-cells',leaf:render});
-  else cards.replaceChildren(...matches.map(render));
+  const formatDate=value=>{const stamp=parseRecordingDate(value);return Number.isFinite(stamp)?new Date(stamp).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'';};
+  const render=p=>{
+   const button=document.createElement('button');button.type='button';button.dataset.id=p.generation_id||p.website_id;
+   button.setAttribute('aria-pressed',String(!!p.generation_id&&p.generation_id===selected));button.disabled=!configured||!p.generation_id;
+   const title=document.createElement('strong');title.textContent=p.title||p.website_id;
+   const detail=document.createElement('small');detail.textContent=[p.variant_name||(p.variant_id?'Variant '+p.variant_id:''),p.style||p.cluster,formatDate(order==='modified'?p.modified_at:p.generation_timestamp||p.created_at)].filter(Boolean).join(' · ');
+   const status=document.createElement('small');status.className='prep-recording-status';status.dataset.status=p.status;
+   status.textContent=[p.website_id?'On website':p.status==='published'?'Studio: published':p.status==='selected'?'Pending release':p.publish_pending?'Flagged · awaiting ratings':'Not flagged',p.visibility||p.published_visibility,p.bookmark_reviewers?.length?'★ '+p.bookmark_reviewers.join(', '):'',!p.generation_id?'No linked Studio recording':!p.ready?'Source unavailable':''].filter(Boolean).join(' · ');
+   const copy=document.createElement('span');copy.className='prep-picker-copy';copy.append(title,detail,status);
+   if(libraryMode){const art=document.createElement('span');art.className='prep-picker-art';const url=p.artwork_url||p.published_artwork_url||(p.cover_asset_id?'/api/preparation/artifacts/'+encodeURIComponent(p.cover_asset_id):'');if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url.startsWith('showcase/')?'https://stst368-code.github.io/good-boy-records/'+url:url;art.append(img);}button.append(art);}
+   button.append(copy);button.onclick=()=>{q('prepProject').value=p.generation_id;q('prepProject').dispatchEvent(new Event('change'));};return button;
+  };
+  cards.classList.remove('gbr-matrix');cards.replaceChildren(...matches.map(render));
+  if(!matches.length){const empty=document.createElement('p');empty.className='prep-note';empty.textContent='No matching recordings.';cards.append(empty);}
   cards.scrollTop=scroll;
   if(unified&&restorePickerScroll!==null&&!q('prepTrackSidebar').hidden&&matches.length){cards.scrollTop=restorePickerScroll;if(cards.scrollTop>=restorePickerScroll||!browseCursor)restorePickerScroll=null;}
  }
+ function parseRecordingDate(value){
+  let stamp=String(value||'');if(/^\d{10}(\d{2})?$/.test(stamp))stamp='20'+stamp.slice(0,2)+'-'+stamp.slice(2,4)+'-'+stamp.slice(4,6)+'T'+stamp.slice(6,8)+':'+stamp.slice(8,10)+':'+(stamp.slice(10)||'00')+'Z';
+  return Date.parse(stamp);
+ }
+ function websiteFilter(){
+  const query=q('prepProjectSearch').value.trim().toLowerCase().replaceAll('-',' '),order=q('prepProjectSort').value,room=q('prepRoomScope').value,age=Number(q('prepProjectAge').value);
+  const stamp=p=>parseRecordingDate(order==='modified'?p.modified_at:p.generation_timestamp);
+  const name=p=>String(p.title||'').toLowerCase();
+  return (websiteRows||[]).filter(p=>(!room||p.visibility===room)&&(!query||[p.title,p.style,p.cluster,p.variant_id,p.website_id,p.generation_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query))&&(!age||(Number.isFinite(stamp(p))&&stamp(p)>=Date.now()-age*86400000&&stamp(p)<=Date.now())))
+   .sort((a,b)=>{if(['new','old','modified'].includes(order)){const x=stamp(a),y=stamp(b);if(Number.isFinite(x)!==Number.isFinite(y))return Number.isFinite(x)?-1:1;if(Number.isFinite(x)&&x!==y)return order==='old'?x-y:y-x;}else if(name(a)!==name(b))return (name(a)<name(b)?-1:1)*(order==='za'?-1:1);return a.website_id.localeCompare(b.website_id);});
+ }
  function catalogueParams(){return new URLSearchParams({published:String(libraryMode),flagged_only:String(flaggedOnly()&&q('prepBookmarkScope').value==='any'),bookmark_filter:q('prepBookmarkScope').value,paged:'true',search:q('prepProjectSearch').value,order:q('prepProjectSort').value,age:q('prepProjectAge').value});}
- function updateProjectChoices(){const merged=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of projects)if(p.generation_id===selected)merged.set(p.generation_id,p);projectChoices([...merged.values()].map(p=>[p.generation_id,p.title+' · '+(p.style||p.cluster||'')]));q('prepProject').value=selected;projectCards();}
+ function updateProjectChoices(){const merged=new Map(browseRows.filter(p=>p.generation_id).map(p=>[p.generation_id,p]));for(const p of projects)if(p.generation_id===selected)merged.set(p.generation_id,p);projectChoices([...merged.values()].map(p=>[p.generation_id,p.title+' · '+(p.style||p.cluster||'')]));q('prepProject').value=selected;projectCards();}
  async function cataloguePage(reset=false){
-  const params=catalogueParams(),key=params.toString();
+  const params=catalogueParams(),key=params.toString()+'|'+q('prepWebsiteScope').value+'|'+q('prepRoomScope').value;
+  if(websiteMode()&&navigator.onLine){
+   const token=++browseTicket;browseKey=key;browseBusy=true;q('prepProjectCount').textContent='Checking website catalogue…';
+   try{
+    if(!websiteRows||reset&&browseOnline!==navigator.onLine){const result=await api('/releases/website-catalogue');if(token!==browseTicket)return;websiteRows=result.tracks;websiteWarnings=result.warnings||[];}
+    if(token!==browseTicket)return;browseOnline=navigator.onLine;
+    const roomSelect=q('prepRoomScope'),room=roomSelect.value;roomSelect.replaceChildren(new Option('All rooms',''),...[...new Set(websiteRows.map(p=>p.visibility))].sort().map(v=>new Option(v,v)));roomSelect.value=[...roomSelect.options].some(o=>o.value===room)?room:'';
+    browseRows=websiteFilter();browseCursor=null;q('prepProjectCount').textContent=browseRows.length+' website releases · '+browseRows.filter(p=>!p.generation_id).length+' not linked to Studio'+(websiteWarnings.length?' · '+websiteWarnings.join(' · '):'');updateProjectChoices();
+   }catch(error){if(token===browseTicket){browseKey='';q('prepProjectCount').textContent=error.message;throw error;}}
+   finally{if(token===browseTicket){browseBusy=false;q('prepProjectMore').hidden=true;}}
+   return;
+  }
+
   if(reset||key!==browseKey){browseKey=key;browseRows=[];browseCursor=null;browseBusy=false;projectCards();}
   if(browseBusy||(!reset&&browseRows.length&&!browseCursor))return;
   const token=++browseTicket,online=navigator.onLine;browseBusy=true;q('prepProjectMore').disabled=true;q('prepProjectCount').textContent='Loading recordings…';
   if(browseCursor)params.set('page_cursor',browseCursor);
-  try{const result=await api('/preparation/projects?'+params);if(token!==browseTicket)return;browseOnline=online;const seen=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of result.projects)seen.set(p.generation_id,p);browseRows=[...seen.values()];browseCursor=result.next_cursor||null;q('prepProjectCount').textContent=browseRows.length+' loaded'+(browseCursor?' · more available':' matching recordings');updateProjectChoices();}
+  try{const result=await api('/preparation/projects?'+params);if(token!==browseTicket)return;browseOnline=online;const seen=new Map(browseRows.map(p=>[p.generation_id,p]));for(const p of result.projects)seen.set(p.generation_id,p);browseRows=[...seen.values()];browseCursor=result.next_cursor||null;q('prepProjectCount').textContent=browseRows.length+' loaded'+(browseCursor?' · more available':' matching recordings')+(websiteMode()&&!online?' · Offline Studio recordings only':'');updateProjectChoices();}
   catch(error){if(token===browseTicket){q('prepProjectCount').textContent=error.message;if(!browseRows.length)browseKey='';throw error;}}
   finally{if(token===browseTicket){browseBusy=false;q('prepProjectMore').disabled=false;q('prepProjectMore').hidden=!browseCursor;}}
  }
@@ -558,7 +593,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   if(!q('prepTrackSidebar').hidden){restorePickerScroll=null;rememberBrowse();}
  }
  q('prepProjectMore').onclick=handle(()=>cataloguePage());
- q('prepProjectRefresh').onclick=handle(async()=>{await cataloguePage(true);await refresh();});
+ q('prepProjectRefresh').onclick=handle(async()=>{websiteRows=null;await cataloguePage(true);await refresh();});
  function filterCatalogue(){restorePickerScroll=null;q('prepProjectCards').scrollTop=0;rememberBrowse();if(!unified){projectCards();return;}clearTimeout(browseTimer);++browseTicket;browseBusy=false;browseTimer=setTimeout(()=>cataloguePage(true).catch(e=>toast(e.message)),200);}
  function pickerOpen(open){
   if(!open)rememberBrowse();
@@ -572,7 +607,8 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  });
  q('prepPickerClose').onclick=()=>pickerOpen(false);
  q('prepProjectSearch').oninput=filterCatalogue;
- q('prepProjectSort').onchange=q('prepProjectAge').onchange=filterCatalogue;
+ q('prepProjectSort').onchange=q('prepProjectAge').onchange=q('prepRoomScope').onchange=filterCatalogue;
+ q('prepWebsiteScope').onchange=handle(async()=>{q('prepRoomFilter').hidden=!websiteMode();rememberBrowse();await cataloguePage(true);});
  q('prepBookmarkScope').onchange=handle(async()=>{if(unified){rememberBrowse();await cataloguePage(true);}await refresh();});
  async function yamlDetails(p){
   const id=p.generation_id,key=id+':'+(p.yaml_sha256||'')+':'+libraryMode;
@@ -665,20 +701,20 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const query=new URLSearchParams({focused:selected,published:String(libraryMode),flagged_only:String(flaggedOnly()&&q('prepBookmarkScope').value==='any'),bookmark_filter:q('prepBookmarkScope').value});
   if(unified){
    if(!browseKey||browseOnline!==navigator.onLine){await cataloguePage(true);if(sequence!==refreshSequence)return;}
-   if(!selected)selected=browseRows[0]?.generation_id||'';
+   if(!selected)selected=browseRows.find(p=>p.generation_id)?.generation_id||'';
    if(selected){query.set('focused',selected);query.set('focused_only','true');}
   }
   let result=unified&&!selected?{enabled:true,cloud:true,ffmpeg:true,projects:[]}:await api('/preparation/projects?'+query);
   if(sequence!==refreshSequence)return;
   if(unified&&selected&&!result.projects.length&&browseRows.length){
-   const next=browseRows.find(p=>p.generation_id!==selected);
+   const next=browseRows.find(p=>p.generation_id&&p.generation_id!==selected);
    if(next){selected=next.generation_id;query.set('focused',selected);result=await api('/preparation/projects?'+query);}
   }
   if(sequence!==refreshSequence)return;
   projects=result.projects;
   cloudProjects=Boolean(result.cloud);q('prepBookmarkFilter').hidden=!cloudProjects||libraryMode;
   if(gallery){paintGallery();q('prepNotice').textContent='';return;}
-  q('prepNotice').textContent=result.enabled?(projects.length?'':result.cloud&&!libraryMode&&flaggedOnly()?'Clear “Flagged for publish only” to see synced bookmarks.':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
+  q('prepNotice').textContent=result.enabled?(projects.length?'':result.cloud&&!libraryMode&&flaggedOnly()?'Clear “Flagged for publish only” to see synced bookmarks.':libraryMode?'No editable release selected. Choose a linked recording from the catalogue.':'Flag a reviewed recording for distribution to begin.'):'The shared platform database is required for Preparation.';
   const options=projects.map(p=>[p.generation_id,`${p.title} · ${p.style||p.cluster||''} · ${libraryMode?'':p.audio_id.slice(0,8)}${p.ready?'':' · promoting'}${privateBookmark(p)?' · bookmarked':!libraryMode&&p.status!=='selected'?' · flag cleared':''}`]);
   const signature=JSON.stringify(options);
   if(signature!==projectSignature){if(!unified)projectChoices(options);projectSignature=signature;}
@@ -794,7 +830,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   try{
    if(scoped)await api('/collaboration/takes/'+encodeURIComponent(id)+'/flag',{});
    else await api('/cloud/selection/'+encodeURIComponent(id),{status:'selected',expected_status:'not_selected'});
-   if(selected===id){if(unified)await cataloguePage(true);await refresh();}
+   if(selected===id){websiteRows=null;if(unified)await cataloguePage(true);await refresh();}
    toast('Flagged for publishing.');
   }finally{flagging.delete(id);updatePublishButton(project());}
  });
@@ -830,7 +866,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  function identityVariants(){if(!identity)return;const sid=q('prepIdentitySong').value,variants=identity.variants.filter(r=>r.song_id===sid);q('prepIdentityVariant').replaceChildren(new Option('Base variant · 1','1'),...variants.filter(r=>r.id!=='1').map(r=>new Option(r.title+' · '+r.id,r.id)));if(sid===identity.song_id&&identity.variant_id){if(![...q('prepIdentityVariant').options].some(o=>o.value===identity.variant_id))q('prepIdentityVariant').append(new Option('Existing variant · '+identity.variant_id,identity.variant_id));q('prepIdentityVariant').value=identity.variant_id;}else if(sid===(identity.song_id||identity.suggested_song_id)&&identity.suggested_variant_id)q('prepIdentityVariant').value=identity.suggested_variant_id;}
  q('prepIdentitySong').onchange=identityVariants;
  q('prepSaveIdentity').onclick=handle(async()=>{if(!identity||!q('prepIdentitySong').value)throw Error('Choose a master song');await api(`/preparation/projects/${encodeURIComponent(selected)}/identity`,{song_id:Number(q('prepIdentitySong').value),variant_id:Number(q('prepIdentityVariant').value),expected_sha256:identity.sha256});yamlFor='';if(unified)await cataloguePage(true);await refresh();toast('Preparation identity saved. Original generation metadata and reviews were retained.');});
- q('prepRefresh').onclick=handle(async()=>{if(unified)await cataloguePage(true);else await api('/preparation/sync',{});await refresh()});
+ q('prepRefresh').onclick=handle(async()=>{websiteRows=null;if(unified)await cataloguePage(true);else await api('/preparation/sync',{});await refresh()});
  q('prepProject').onchange=handle(async()=>{if(!timeline.canSwitch()){q('prepProject').value=selected;throw Error('Wait for the current song save to finish before changing recordings');}timeline.pause();selected=q('prepProject').value;await refresh();if(project()?.ready&&!q('prepWorkspace').hidden)pickerOpen(false)});
  q('prepPreview').onclick=handle(()=>start('mix_preview'));q('prepMaster').onclick=handle(()=>start('mix_master'));q('prepVisuals').onclick=handle(()=>start('visuals'));
  q('prepClean').onclick = handle(async () => {
@@ -875,7 +911,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const p=project();if(!p||!libraryMode||!cloudProjects||scoped)return;
   if(!confirm('Retire “'+p.title+'” from the website? The recording, media, reviews and preparation history will be kept.'))return;
   q('prepRetire').disabled=true;
-  try{await api('/releases/library/recordings/'+encodeURIComponent(p.generation_id)+'/withdraw',{});toast('Recording retired. Media and history retained.');showGallery();if(unified)await cataloguePage(true);await refresh();}
+  try{await api('/releases/library/recordings/'+encodeURIComponent(p.generation_id)+'/withdraw',{});toast('Recording retired. Media and history retained.');websiteRows=null;showGallery();if(unified)await cataloguePage(true);await refresh();}
   finally{q('prepRetire').disabled=false;}
  });
  q('prepBackLibrary').onclick=handle(async()=>{if(!timeline.canSwitch())throw Error('Wait for the current song save to finish before leaving');if(back)await back();else{showGallery();await refresh();}});
@@ -907,7 +943,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    startPolling();
    libraryMode=Boolean(options.published||options.library);
    let savedBrowse;
-   if(unified){const mode=libraryMode?'published':'drafts';savedBrowse=restoreBrowse(mode);workbench.setPane(savedBrowse?.pane||'lyrics');browseRows=[];browseCursor=null;browseKey='';browseBusy=false;++browseTicket;clearTimeout(browseTimer);for(const b of root.querySelectorAll('.release-modes button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));}
+   if(unified){websiteRows=null;const mode=libraryMode?'published':'drafts';savedBrowse=restoreBrowse(mode);if(libraryMode)q('prepBookmarkScope').value='any';workbench.setPane(savedBrowse?.pane||'lyrics');browseRows=[];browseCursor=null;browseKey='';browseBusy=false;++browseTicket;clearTimeout(browseTimer);for(const b of root.querySelectorAll('.release-modes button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));}
    gallery=false;root.dataset.publishedGallery=String(gallery);q('prepPublishedLibrary').hidden=!gallery;gallerySignature='';
    back=options.onBack||null;
    const recording=options.recording||options.published;
@@ -917,6 +953,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    if (options.artwork_id && !coverChoices.has(selected)) coverChoices.set(selected, options.artwork_id);
    q('prepBackLibrary').hidden=!libraryMode;
    q('prepFlagFilter').hidden=libraryMode;
+   q('prepWebsiteFilter').hidden=!unified||scoped||!libraryMode; q('prepRoomFilter').hidden=!websiteMode();
    root.querySelector('h1').textContent=unified?'Releases':libraryMode?'Edit published recording':'Preparation';
    q('prepComplete').textContent=libraryMode?'Update published recording':'Finish & publish';
    const [library, catalogue] = await Promise.all([
