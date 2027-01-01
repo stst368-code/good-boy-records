@@ -298,8 +298,16 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
     if(preferences.read().mode==='exceptions')showExceptionMode();
     try{stack=JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{stack=[];}
    }
-   const restore=()=>requestAnimationFrame(()=>{if(!root.hidden)window.scrollTo(0,Number(preferences.read().pageScroll?.[exceptionMode?'exceptions':'recordings']??scrollPosition)||0);});
-   if(same&&rows.length){paint();restore();}
+   // Keep the existing cards on return: rebuilding them loses their measured
+   // heights, expanded details and the browser's scroll position.
+   const restore=()=>{
+    const position=Number(preferences.read().pageScroll?.[exceptionMode?'exceptions':'recordings']??scrollPosition)||0;
+    const restoreTicket=ticket,mode=exceptionMode;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+     if(!root.hidden&&ticket===restoreTicket&&exceptionMode===mode)window.scrollTo({top:position,behavior:'instant'});
+    }));
+   };
+   if(same&&rows.length)buttons();
    const request=++ticket;
    if(!indexed){
     let result;do{result=await send('/collaboration/library/index',{});if(request!==ticket)return;}while(result.more);
@@ -308,7 +316,7 @@ export function initLibrary({send,toast,openPreparation,remix,openResearch}){
    if(!rows.length&&!loaded&&!exceptionMode)await load({resume:true});else q('libMore').hidden=loaded||exceptionMode;
    if(root.hidden)return;
    if(exceptionMode)await audit();
-   else if(same&&['new','modified'].includes(q('libSort').value))await load();
+   else if(same&&(filterKey!==filters().toString()||['new','modified'].includes(q('libSort').value)))await load();
    restore();
   },
   close(){if(!root.hidden){rememberPageScroll();scrollPosition=window.scrollY;preferences?.write({scroll:scrollPosition});}clearTimeout(filterTimer);filterTimer=null;ticket++;loadingPage=false;audio.pause();}

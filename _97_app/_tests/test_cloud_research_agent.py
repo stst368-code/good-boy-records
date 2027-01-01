@@ -312,7 +312,8 @@ def test_catalogue_rename_only_invalidates_matching_audio(cloud,monkeypatch):
     core,_=cloud
     run(core.db.batch([
         ("INSERT INTO audio(id,pcm_sha256,duration,sample_rate,channels,created_at) SELECT 'other',?,duration,sample_rate,channels,created_at FROM audio WHERE id='audio'",('e'*64,)),
-        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'other','other',song_id,'other','other.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
+        ("INSERT INTO songs VALUES('other-song','Unrelated title','Rock',NULL)",()),
+        ("INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,created_at) SELECT 'other','other','other-song','other','other.flac',original_directory,created_at FROM generations WHERE id='generation'",()),
         ("INSERT INTO catalogue_songs VALUES('local-song','First title','{}')",()),
         ("INSERT INTO gbr_catalogue_caption_identity VALUES('caption1','Rock','Original','1')",()),
         ("INSERT INTO gbr_catalogue_recording_assignments VALUES('generation',NULL,'caption1')",()),
