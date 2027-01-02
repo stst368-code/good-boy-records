@@ -1,4 +1,5 @@
 import {browserState} from './browser-state.js';
+import {styleKey,priorityMatches,queryMatches,filteredQueue} from './review-filters.js';
 import {renderMatrix} from '/static/catalogue-table.js';
 import {showDownloads} from '/static/track-downloads.js';
 import {mountReviewRatings,REVIEW_SCORES as SCORES} from '/static/review-ratings.js';
@@ -20,7 +21,16 @@ export function initCloudReview({send,api}){
 
  const filters=document.createElement('div');
  filters.id='cloudQueueFilters';filters.className='selection-filters';filters.hidden=false;
- filters.innerHTML=`<label>Track<select id="reviewTrack"><option value="">All pending tracks</option></select></label>`;
+ filters.innerHTML=`
+ <div class="review-filter-bar">
+  <label class="review-query">Search<input type="search" id="reviewQuery" placeholder="Track, variant, style or UID"></label>
+  <details id="reviewSongFilter" class="review-facet"><summary>Songs <span id="reviewSongSummary">All</span></summary><div class="review-facet-body"><input type="search" id="reviewSongSearch" placeholder="Find songs" aria-label="Find songs"><div class="review-facet-actions"><button type="button" data-all="song">All</button><button type="button" data-none="song">None</button></div><div id="reviewSongs" class="review-facet-options"></div></div></details>
+  <details id="reviewStyleFilter" class="review-facet"><summary>Styles <span id="reviewStyleSummary">All</span></summary><div class="review-facet-body"><input type="search" id="reviewStyleSearch" placeholder="Find styles" aria-label="Find styles"><div class="review-facet-actions"><button type="button" data-all="style">All</button><button type="button" data-none="style">None</button></div><div id="reviewStyles" class="review-facet-options"></div></div></details>
+  <label>Order<select id="reviewOrder"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="shuffle">Shuffle</option></select></label>
+  <label>Diffusion priority<select id="reviewPriority"><option value="">Any priority</option><option value="2">Urgent</option><option value="1">High</option><option value="0">Normal</option><option value="-1">Low</option><option value="unknown">Unknown</option></select></label>
+  <label class="review-priority-first"><input type="checkbox" id="reviewPriorityFirst"> Priority first</label>
+  <button type="button" id="reviewReshuffle" hidden>Reshuffle</button><button type="button" id="reviewResetFilters">Reset</button>
+ </div><p id="reviewFilterCount" class="subtle" role="status"></p>`;
  q('queueView').querySelector('.listen-queue-heading').after(filters);
  q('queueButton').onclick=()=>{filters.hidden=!filters.hidden;q('queueButton').setAttribute('aria-expanded',String(!filters.hidden));};
  q('queueButton').setAttribute('aria-controls',filters.id);
@@ -58,7 +68,7 @@ export function initCloudReview({send,api}){
  const time=document.createElement('output');time.id='reviewTime';time.className='subtle';
  q('modeDescription').replaceWith(time);
  root.querySelector('.mode-tabs').remove();q('snippets').remove();
- const track=q('reviewTrack'),reason=q('reason'),status=q('reviewMessage');
+ const reason=q('reason'),status=q('reviewMessage');
  const playback=initReviewPlayback(root,audio);
  // Native audio can keep playing when the tab is backgrounded. Expose review
  // controls to the phone/lock screen without making a review decision.
@@ -81,7 +91,7 @@ export function initCloudReview({send,api}){
   q('jumpQueue').setAttribute('aria-expanded',String(expanded));
  }
  q('jumpQueue').onclick=()=>expandQueue(q('jumpQueue').getAttribute('aria-expanded')!=='true');
- let profile,preferences,restoreSelected='',takes=[],selected=null,next=null,queueLoading=null,trackCounts=new Map(),sequence=0,waveRequest=0,pending=false,scores={},lastSaved=null,ratingIndex=0;
+ let profile,preferences,restoreSelected='',takes=[],allTakes=[],songSelection=null,styleSelection=null,shuffleKeys=new Map(),selected=null,next=null,sequence=0,waveRequest=0,pending=false,scores={},lastSaved=null,ratingIndex=0;
  const ratings=mountReviewRatings(q('ratings'),(key,score)=>{
   if(!selected||pending||!can('review'))return;
   scores[key]=score;const missing=SCORES.findIndex(([id])=>scores[id]===undefined);
@@ -120,9 +130,7 @@ export function initCloudReview({send,api}){
  }
  for(const event of ['play','pause','ended'])audio.addEventListener(event,paintQueuePlayback);
  function list(){
-  renderMatrix(q('queueList'),takes,{levels:[
-   {key:r=>r.song_key,title:r=>r.title},{key:r=>r.variant_key,title:r=>r.variant_name||'Variant '+(r.variant_key||'1')}
-  ],leafClass:'review-take-grid',leaf:take=>{
+  renderMatrix(q('queueList'),takes,{levels:[],leafClass:'review-take-grid',leaf:take=>{
    const row=document.createElement('article');row.className='listen-row';row.dataset.reviewId=take.generation_id;
    const play=document.createElement('button');play.type='button';play.className='listen-play';
    const icon=document.createElement('span');icon.className='play-symbol';icon.setAttribute('aria-hidden','true');play.append(icon);
@@ -134,16 +142,17 @@ export function initCloudReview({send,api}){
     void playback.startFull();
    };
    const detail=document.createElement('div');
-   const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.style||take.cluster||'Recording';
+   const title=document.createElement('h3');title.className='listen-track-title';title.textContent=take.title+' · '+(take.variant_name||'Variant '+(take.variant_key||'1'))+' · '+(take.style||take.cluster||'Recording');
    const stamp=document.createElement('p');
-   stamp.textContent=[take.cluster,take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
+   stamp.textContent=[take.cluster,({2:'Urgent',1:'High',0:'Normal','-1':'Low'})[take.diffusion_priority],take.do_not_release?'Do Not Release':'',take.created_at?new Date(take.created_at).toLocaleString():'',audioTime(take.duration),location(take),take.label_reviewers?.length?'For label · '+take.label_reviewers.join(', '):take.label_flagged?'Flagged for label':'',
      take.archived?'Archived in R2':'',take.bookmarked?'Bookmarked':'',take.skipped?'Skipped':take.review?'Reviewed':visible(take)].filter(Boolean).join(' · ');
    stamp.title=stamp.textContent;detail.append(title,stamp);
    row.append(play,detail);return row;
   }});
   paintQueuePlayback();
-  q('moreQueue').hidden=next===null;
-  q('queueCount').textContent=takes.length?String(takes.length)+(next===null?'':'+'):'';
+  q('moreQueue').hidden=true;
+  q('queueCount').textContent=String(takes.length);
+  q('reviewFilterCount').textContent=takes.length+' of '+allTakes.length+' takes · '+new Set(takes.map(t=>t.song_key)).size+' songs · '+new Set(takes.map(t=>JSON.stringify([t.song_key,t.variant_key]))).size+' variants';
  }
  function actions(){
   if(!selected)return;
@@ -156,11 +165,11 @@ export function initCloudReview({send,api}){
   const flag=q('distributionFlag'),recommend=recommends();
   flag.hidden=recommend?['published','withdrawn'].includes(take.publication_status):
     take.publication_status!=='not_selected'||!can('flag')||!can('publish');
-  flag.textContent=recommend?'Flag for label':'Flag for publish';
+  flag.textContent=recommend?'Flag for label':take.do_not_release?'Flag for preparation':'Flag for publish';
   flag.setAttribute('aria-pressed',String(recommend?take.label_flagged:take.publish_pending||take.publication_status==='selected'));
-  q('flagSummary').textContent=[staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&take.publish_pending?'Flagged · awaiting all four ratings':''].filter(Boolean).join(' · ');
+  q('flagSummary').textContent=[take.do_not_release?'Do Not Release':null,staff()&&take.label_reviewers?.length?'Flagged for label by '+take.label_reviewers.join(', '):'',!recommend&&!flag.hidden&&take.publish_pending?'Flagged · awaiting all four ratings':''].filter(Boolean).join(' · ');
   q('reviewHandle').hidden=true;
-  q('reviewFinish').hidden=!can('publish')||!take.master_id||canEdit(take);
+  q('reviewFinish').hidden=Boolean(take.do_not_release)||!can('publish')||!take.master_id||canEdit(take);
   q('back').disabled=!lastSaved||lastSaved.generation_id===take.generation_id;
   q('skip').hidden=q('bookmarkFlag').hidden=!can('review');q('rejectFlag').hidden=true;
   q('skip').textContent=take.skipped?'Return to queue':'Skip';
@@ -192,33 +201,59 @@ export function initCloudReview({send,api}){
   defectReview.select(can('review')?{id:take.generation_id,duration:take.duration}:null);
   actions();paintScores();
  }
- const browseFields=['reviewTrack','autoSubmit','autoplayNext'];
+ const browseFields=['reviewQuery','reviewOrder','reviewPriority','reviewPriorityFirst','autoSubmit','autoplayNext'];
  // A pending rating/comment is never written into preferences.
- function saveBrowse(){preferences?.saveFields(browseFields,q);}
+ function saveBrowse(){preferences?.saveFields(browseFields,q);preferences?.write({songSelection:songSelection===null?null:[...songSelection],styleSelection:styleSelection===null?null:[...styleSelection]});}
  for(const id of browseFields)q(id).addEventListener('change',saveBrowse);
+ const shuffleKey=t=>{if(!shuffleKeys.has(t.generation_id))shuffleKeys.set(t.generation_id,Math.random());return shuffleKeys.get(t.generation_id);};
+ function facet(kind){
+  const song=kind==='song',selection=song?songSelection:styleSelection,key=song?t=>t.song_key:styleKey;
+  // Counts reflect the other facet and priority, so combinations remain discoverable.
+  const groups=new Map();
+  for(const t of allTakes){
+   const k=key(t),other=song?styleSelection:songSelection,otherKey=song?styleKey(t):t.song_key;
+   if(!groups.has(k))groups.set(k,{key:k,title:song?t.title:styleKey(t),count:0});
+   if((other===null||other.has(otherKey))&&priorityMatch(t)&&queryMatch(t))groups.get(k).count++;
+  }
+  const list=q(song?'reviewSongs':'reviewStyles'),query=q(song?'reviewSongSearch':'reviewStyleSearch').value.toLowerCase();
+  const entries=[...groups.values()].sort((a,b)=>a.title.localeCompare(b.title));
+  const picked=selection===null?entries.length:entries.filter(g=>selection.has(g.key)).length;
+  q(song?'reviewSongSummary':'reviewStyleSummary').textContent=selection===null?'All':picked+' selected';
+  const scroll=list.scrollTop;
+  list.replaceChildren(...entries.filter(g=>g.title.toLowerCase().includes(query)).map(g=>{
+   const label=document.createElement('label'),check=document.createElement('input'),text=document.createElement('span'),count=document.createElement('small');
+   check.type='checkbox';check.checked=selection===null||selection.has(g.key);text.textContent=g.title||'Unassigned';count.textContent=g.count;
+   check.onchange=()=>{if(pending){check.checked=!check.checked;return;}let set=selection===null?new Set(entries.map(e=>e.key)):new Set(selection);check.checked?set.add(g.key):set.delete(g.key);if(song)songSelection=set;else styleSelection=set;applyFilters();};
+   label.append(check,text,count);return label;
+  }));list.scrollTop=scroll;
+ }
+ const queryMatch=t=>queryMatches(t,q('reviewQuery').value);
+ const priorityMatch=t=>priorityMatches(t,q('reviewPriority').value);
+ function applyFilters({keepResolved=false,restore=''}={}){
+  const gid=selected?.generation_id||restore,order=q('reviewOrder').value,first=q('reviewPriorityFirst').checked;
+  takes=filteredQueue(allTakes,{songs:songSelection,styles:styleSelection,query:q('reviewQuery').value,
+   priorityFilter:q('reviewPriority').value,order,priorityFirst:first,shuffleKey});
+  const current=takes.find(t=>t.generation_id===gid);
+  if(current&&selected){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
+  else if(current)select(current);
+  else if(keepResolved&&selected===lastSaved&&!takes.length){actions();paintScores();}
+  else select(takes[0]||null);
+  facet('song');facet('style');q('reviewReshuffle').hidden=order!=='shuffle';saveBrowse();list();
+ }
  async function load(before=null,keepResolved=false){
-  const ticket=++sequence;
-  const query=new URLSearchParams({queue:'unreviewed'});
-  if(track.value)query.set('track',track.value);
-  if(before!==null)query.set('before',before);
-  const data=await send('/collaboration/takes?'+query);
-  if(ticket!==sequence)return;
-  if(before===null){
-   const filter=track.value,gid=selected?.generation_id||restoreSelected;restoreSelected='';
-   trackCounts=new Map(data.tracks.map(t=>[t.id,t.pending_count]));
-   track.replaceChildren(new Option('All pending tracks',''),...data.tracks.map(t=>new Option(t.title,t.id)));
-   track.value=data.tracks.some(t=>t.id===filter)?filter:'';
-   if(filter&&!track.value){saveBrowse();return load();}
-   takes=data.takes;next=data.next_before;
-   const current=takes.find(t=>t.generation_id===gid);
-   if(current&&selected){Object.assign(selected,current);takes[takes.indexOf(current)]=selected;actions();paintScores();}
-   else if(current)select(current);
-   else if(keepResolved&&selected===lastSaved&&!takes.length){actions();paintScores();}
-   else select(takes[0]||null);
-   list();
-  }else{const seen=new Set(takes.map(t=>t.generation_id));takes.push(...data.takes.filter(t=>!seen.has(t.generation_id)));next=data.next_before;list();}
-  if(!takes.length)status.textContent='No takes in this queue.';
-
+  const ticket=++sequence,rows=[],seen=new Set();let cursor=null;
+  q('reviewFilterCount').textContent='Loading outstanding recordings…';
+  do{
+   const query=new URLSearchParams({queue:'unreviewed',batch_size:'150'});
+   if(cursor!==null)query.set('before',cursor);
+   const data=await send('/collaboration/takes?'+query);
+   if(ticket!==sequence)return;
+   for(const t of data.takes)if(!seen.has(t.generation_id)){seen.add(t.generation_id);rows.push(t);}
+   cursor=data.next_before;
+   q('reviewFilterCount').textContent='Loaded '+rows.length+' outstanding recordings…';
+  }while(cursor!==null);
+  allTakes=rows;next=null;const restore=restoreSelected;restoreSelected='';applyFilters({keepResolved,restore});
+  if(!takes.length)status.textContent='No takes match these filters.';
  }
  function action(fn){
   return async event=>{
@@ -229,26 +264,21 @@ export function initCloudReview({send,api}){
    finally{pending=false;if(button instanceof HTMLButtonElement)button.disabled=false;paintScores();}
   };
  }
- track.onchange=action(async()=>{select(null);await load();});
- async function loadMore(){
-  if(queueLoading)return queueLoading;
-  if(next===null||root.hidden)return;
-  queueLoading=load(next);try{await queueLoading;}finally{queueLoading=null;}
- }
- q('moreQueue').onclick=action(loadMore);
- q('queueList').addEventListener('scroll',()=>{const pane=q('queueList');if(!root.hidden)preferences?.saveScroll('queue',pane);if(!pending&&pane.scrollHeight-pane.scrollTop-pane.clientHeight<150)void loadMore().catch(error=>{status.textContent=error.message;});});
+ for(const id of ['reviewOrder','reviewPriority','reviewPriorityFirst'])q(id).onchange=()=>{if(!pending)applyFilters();};
+ q('reviewQuery').oninput=()=>{if(!pending)applyFilters();};
+ for(const [id,kind] of [['reviewSongSearch','song'],['reviewStyleSearch','style']])q(id).oninput=()=>facet(kind);
+ for(const button of filters.querySelectorAll('[data-all],[data-none]'))button.onclick=()=>{
+  if(pending)return;const kind=button.dataset.all||button.dataset.none,selection=button.dataset.all?null:new Set();
+  if(kind==='song')songSelection=selection;else styleSelection=selection;applyFilters();
+ };
+ q('reviewReshuffle').onclick=()=>{if(pending)return;shuffleKeys.clear();applyFilters();};
+ q('reviewResetFilters').onclick=()=>{if(pending)return;q('reviewQuery').value='';songSelection=styleSelection=null;q('reviewOrder').value='newest';q('reviewPriority').value='';q('reviewPriorityFirst').checked=false;q('reviewSongSearch').value=q('reviewStyleSearch').value='';applyFilters();};
+ q('moreQueue').hidden=true;
+ q('queueList').addEventListener('scroll',()=>{if(!root.hidden)preferences?.saveScroll('queue',q('queueList'));});
  function removeResolved(take){
-  takes=takes.filter(t=>t!==take);
-  // The server's picker covers all pending tracks, including pages not yet read.
-  // Only remove an exhausted track when a filtered queue has been fully consumed.
-  const remaining=trackCounts.get(take.song_key);
-  if(Number.isFinite(remaining))trackCounts.set(take.song_key,Math.max(0,remaining-1));
-  if(remaining===1||(track.value===take.song_key&&next===null&&!takes.length)){
-   const wasFiltered=track.value===take.song_key;
-   track.querySelectorAll('option').forEach(o=>{if(o.value===take.song_key)o.remove();});
-   if(wasFiltered){track.value='';saveBrowse();}
-  }
-  list();
+  allTakes=allTakes.filter(t=>t.generation_id!==take.generation_id);
+  takes=takes.filter(t=>t.generation_id!==take.generation_id);
+  facet('song');facet('style');list();
  }
  q('back').onclick=()=>{if(!pending&&lastSaved)select(lastSaved);};
  async function advance(afterPlayback=false){
@@ -256,12 +286,6 @@ export function initCloudReview({send,api}){
   const eligible=take=>!take.review&&!take.skipped&&!take.rejected&&(!afterPlayback||take.source_availability!=='offline');
   const index=takes.indexOf(current)+1;
   let nextTake=takes.slice(index).find(eligible);
-  while(!nextTake&&next!==null&&!root.hidden){
-   const start=takes.length;
-   await loadMore();
-   if(selected!==current||(afterPlayback&&!q('autoplayNext').checked))return;
-   nextTake=takes.slice(start).find(eligible);
-  }
   if(!afterPlayback)nextTake||=takes.find(take=>take!==current&&eligible(take));
   if(!nextTake){audio.pause();return;}
   select(nextTake);
@@ -359,10 +383,11 @@ export function initCloudReview({send,api}){
   async open(account){
    awake.open();
    const changed=profile?.username!==account.username;
-   if(changed){lastSaved=null;preferences=null;select(null);}
+   if(changed){lastSaved=null;preferences=null;allTakes=[];takes=[];select(null);list();q('reviewSongs').replaceChildren();q('reviewStyles').replaceChildren();}
    profile=account;preferences=browserState('review',account);
    if(changed){
-    preferences.restoreFields(browseFields,q,{dynamic:['reviewTrack']});
+    preferences.restoreFields(browseFields,q);
+    const saved=preferences.read();songSelection=Array.isArray(saved.songSelection)?new Set(saved.songSelection):null;styleSelection=Array.isArray(saved.styleSelection)?new Set(saved.styleSelection):null;shuffleKeys.clear();
     // Preserve the established review defaults for new accounts.
     const fields=preferences.read().fields||{};
     if(fields.autoSubmit===undefined)q('autoSubmit').checked=true;

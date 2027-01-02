@@ -239,7 +239,7 @@ class CloudStudio:
             "(SELECT max(updated_at) FROM gbr_cloud_take_reviews rr WHERE rr.generation_id=g.id)",
             "(SELECT max(created_at) FROM reviews rr WHERE rr.audio_id=g.audio_id)")
         identity_join,identity=joins(take='identity_take',m='identity_meta')
-        query=f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
+        query=f'''SELECT g.id generation_id,g.audio_id,s.title,{identity['catalogue_title']} catalogue_title,{identity['variant_key']} variant_key,{identity['variant_name']} variant_name,coalesce(json_extract(CASE WHEN json_valid(identity_variant.metadata_json) THEN identity_variant.metadata_json ELSE '{{}}' END,'$.do_not_release'),0) do_not_release,{identity['caption_root']} caption_root,{identity['caption_style']} caption_style,
             EXISTS(SELECT 1 FROM gbr_recording_opus x WHERE x.generation_id=g.id AND c.source_asset='') compressed_archive,
             (SELECT json_group_array(display_name) FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND (? IS NULL OR b.reviewer=?)) bookmark_reviewers,
             EXISTS(SELECT 1 FROM gbr_catalogue_bookmarks b WHERE b.generation_id=g.id AND b.reviewer=?) mine_bookmark,a.duration,strftime('%Y-%m-%dT%H:%M:%fZ',{generation_day}) generation_timestamp,g.created_at,{modified} modified_at,coalesce(p.status,'not_selected') status,EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pp WHERE pp.generation_id=g.id) publish_pending,c.updated_at,c.source_json,c.manifest_key
@@ -353,6 +353,9 @@ class CloudStudio:
         if revision!=project['revision_id'] or (expected_revision is not None and revision!=expected_revision):
             raise Conflict('Save and render the latest project version')
         if kind not in KINDS:raise ValueError('Unknown processing operation')
+        if kind=='release_prepare' and body.get('release_options'):
+            from .release_restriction import require_release_allowed
+            await require_release_allowed(self,gid,body['release_options'].get('metadata'))
         mode=pickup(body.get('pickup','automatic'))
         # A fixed saved revision is required; later edits never alter this request.
         if revision is None:raise ValueError('Save a project version before requesting processing')

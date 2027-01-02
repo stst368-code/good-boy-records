@@ -78,6 +78,8 @@ async def release_listing(studio,gid,metadata,recording):
 
 
 async def options(studio,gid,value):
+    from .release_restriction import require_release_allowed
+    await require_release_allowed(studio,gid)
     current=await studio.project(gid);head,manifest=await studio.manifest(gid)
     if manifest['recording'].get('bookmarked') and not await studio.one(
         "SELECT 1 FROM publishing_selection WHERE generation_id=? AND status IN ('selected','published')",(gid,)
@@ -105,6 +107,7 @@ async def options(studio,gid,value):
         if len(dimensions)!=1:raise ValueError('Use the same image dimensions for all three artwork layers')
     if value.get('timed_lyrics') and not current['project']['approved']:raise ValueError('Approve saved lyric timings before publishing')
     meta=manifest['yaml']['metadata']
+    await require_release_allowed(studio,gid,meta)
     if not all(str(meta.get(k,'')).isdigit() and int(meta[k])>0 for k in ('song_id','variant_id')):raise ValueError('Set the master song and variant IDs in Track details before publishing')
     study=None
     if value.get('timed_lyrics') and current['project'].get('alignment_task_id'):
@@ -123,6 +126,8 @@ async def options(studio,gid,value):
 
 async def publish(studio,public,task,assets,device,token):
     recipe=task['recipe'];settings=recipe['release_options'];gid=task['generation_id'];project=recipe['song_project']
+    from .release_restriction import require_release_allowed
+    await require_release_allowed(studio,gid,settings.get('metadata'))
     track_rules=settings.get('track_censor_phrases',[])
     if settings['timed_lyrics'] and track_rules!=await studio.track_censor_rules(gid):
         raise Conflict('Track censorship changed. Prepare the release again.')
@@ -203,6 +208,7 @@ async def publish(studio,public,task,assets,device,token):
     # Assets are present before the catalogue changes. Conditional writes preserve unrelated concurrent releases.
     async def change(room,include):
         nonlocal first_release
+        if include:await require_release_allowed(studio,gid,meta)
         await studio.lease(task['id'],device,token)
         path,fmt=destination(room)
         for attempt in range(5):
@@ -308,11 +314,13 @@ async def withdraw_recording(studio,gid):
     return {'withdrawn':True,'media_retained':True,'release':{'room':room,'track':removed} if removed else None}
 
 
-async def restore_withdrawn(studio,release):
+async def restore_withdrawn(studio,release,gid):
     """Restore exactly the previously withdrawn release, never a replacement."""
     if not studio.public or not release or not release.get('track'):
         raise Conflict('Original website release snapshot is unavailable; republish through Preparation')
     track=release['track'];identifier=track['id'];path,fmt=destination(release['room'])
+    from .release_restriction import require_release_allowed
+    await require_release_allowed(studio,gid,track)
     for _ in range(5):
         raw,etag=await studio.public.read_version(path,MAX_JSON)
         if not raw:raise Conflict('Website catalogue is unavailable')

@@ -998,3 +998,17 @@ def test_paged_library_api_filters_and_legacy_compatibility(cloud):
         assert 'facets' in result.json()
         assert owner.get('/api/collaboration/takes?queue=all&library=true&paged=true&search=nonexistent-unique').json()['takes']==[]
         assert owner.get('/api/collaboration/takes?queue=all&library=true&paged=true&order=garbage').status_code==400
+
+
+def test_review_queue_can_fetch_every_pending_take_without_thirty_row_limit(cloud):
+    core,_=cloud
+    owner,host,second=make_clients(core)
+    with owner,host,second:
+        assert owner.post('/api/cloud/login',json={'password':PASSWORD}).is_success
+        recordings=[{**laptop_take(f'queue-{i:03}'),'song_key':str(11+i%3)} for i in range(36)]
+        for take in recordings:register(host,take)
+        page=owner.get('/api/collaboration/takes',params={'queue':'unreviewed','batch_size':150}).json()
+        assert {r['generation_id'] for r in page['takes']}=={t['generation_id'] for t in recordings}
+        assert page['next_before'] is None
+        assert sum(r['pending_count'] for r in page['tracks'])==36
+        assert all('diffusion_priority' in t for t in page['takes'])

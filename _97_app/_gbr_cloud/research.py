@@ -166,6 +166,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             identifier=track.get('id','')
             if identifier.startswith('gbr-') and len(identifier.rsplit('-',1)[-1])==16:hidden_prefixes.add(identifier.rsplit('-',1)[-1])
             if track.get('release_id'):hidden_releases.add(track['release_id'])
+    from .release_restriction import restricted_audio,mask_research_row
     tables={r['name'] for r in await db.all("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
     while True:
         if audio_ids is not None:
@@ -174,6 +175,7 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
             audios=await db.all('SELECT id,pcm_sha256,duration FROM audio WHERE id>? ORDER BY id LIMIT ?',(cursor,page_size))
         if not audios:break
         cursor=audios[-1]['id'];ids=canonical([a['id'] for a in audios])
+        restricted=await restricted_audio(studio,[a['id'] for a in audios])
         generations=await db.all("""SELECT g.id,g.audio_id,g.song_id,g.generation_timestamp,g.original_filename,g.created_at,
             s.title,s.genre,s.cluster,m.rowid rid,m.parsed_json,m.embedded_json,m.yaml_sha256,m.hardware,
             m.model,m.dit,m.text_encoder,m.encoder_cfg,m.encoder_seed,m.top_k,m.sampler,m.scheduler,m.sampler_cfg,m.sampler_seed,m.sampler_steps,
@@ -337,6 +339,10 @@ async def project(studio,*,private=False,after=None,page_size=PAGE,audio_ids=Non
                 row['research_generation_ids']=[item['id'] for item in choices if item['id'] in research_results]
                 row['components']=components(effective.get('caption') or meta.get('caption') or embedded.get('caption'))
                 row['hidden']=hidden
+                row['do_not_release']=aid in restricted
+            elif aid in restricted:
+                output.append(mask_research_row(row,len(output)+1))
+                continue
             lineage_rows.append({**{k:row[k] for k in ('generation_id','song_id','variant_id','title','cluster','run_id','generation_timestamp','generation_datetime','audio_file','encoder_seed','sampler_seed')},
                                  'recording_id':aid,'song_key':g['song_id'],'style':row['version'],'indexed_at':g['created_at']})
             output.append(row)
@@ -451,11 +457,11 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
         # The indexed sequence check avoids repeated table count/PRAGMA scans on
         # idle ticks. Keep the existing hourly full verification for data sources
         # outside the relational change index (including R2 release manifests).
-        if previous.get('ledger_change_version')==ledger_version and time.time()-previous.get('ledger_checked_at',0)<3600:return previous
+        if previous.get('privacy_policy')==1 and previous.get('ledger_change_version')==ledger_version and time.time()-previous.get('ledger_checked_at',0)<3600:return previous
         tables={r['name'] for r in await studio.db.all("SELECT name FROM sqlite_master WHERE type='table'")}
         tracked=('generations','audio','generation_metadata','reviews','reviewers','bookmarks','publishing_selection','generation_runs','generation_attempts','generation_timing_spans','generation_resource_measurements','generation_artifacts','generation_output_links','analyses','gbr_cloud_audio_analysis','processing_tasks','gbr_cloud_run_affinity','review_history','catalogue_songs','catalogue_variants')
         # rowid catches inserts; selected timestamps catch in-place changes.
-        parts=['caption-source-custom-v3',ledger_version]
+        parts=['caption-source-custom-v3-privacy-v1',ledger_version]
         for table in tracked:
             if table not in tables:continue
             columns={r['name'] for r in await studio.db.all('PRAGMA table_info('+table+')')}
@@ -470,7 +476,7 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
         raise Conflict('D1 research has fewer recordings than the published snapshot. Finish historical reconciliation or explicitly confirm the smaller snapshot.')
     data_hash=sha(canonical({k:v for k,v in payload.items() if k!='generated_at'}).encode())
     if only_changed and previous.get('data_sha256')==data_hash:
-        checked={**previous,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time()}
+        checked={**previous,'privacy_policy':1,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time()}
         if not await studio.public.compare_put(POINTER,(canonical(checked)+'\n').encode(),etag):
             raise Conflict('Another research snapshot was published. Refresh and retry.')
         return checked
@@ -480,17 +486,76 @@ async def publish(studio,*,allow_smaller=False,only_changed=False):
     tracks=obj(catalogue.decode() if catalogue else None).get('tracks',[])
     by_gen={gid:r['id'] for r in payload['generations'] for gid in r['generation_ids']}
     resolved=[{'recording_id':by_gen[r['generation_id']],'release_id':r['release_id']} for r in receipts if r['generation_id'] in by_gen]
+    masked_count=sum(bool(r.get('do_not_release')) for r in payload['generations'])
     manifest={'format':'gbr-public-research-v1','url':PUBLIC_BASE+'/'+key,'sha256':digest,'recordings':payload['count'],
-              'generated_at':payload['generated_at'],'data_sha256':data_hash,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time(),'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
+              'generated_at':payload['generated_at'],'privacy_policy':1,'masked_count':masked_count,'data_sha256':data_hash,'ledger_signature':signature,'ledger_change_version':ledger_version,'ledger_checked_at':time.time(),'generation_lineage':public_lineage(tracks,rows,ranks,legacy_rows=LEGACY_LINKS,receipts=resolved)}
     await studio.public.put(key,raw,'application/json')
     if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):
         raise Conflict('Another research snapshot was published. Refresh and retry.')
     await studio.db.batch([("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))])
+    if masked_count and masked_count!=previous.get('masked_count'):
+        await retire_research_snapshots(studio,manifest,previous)
     return manifest
 
 
 PLAYGROUND_PARAMETERS=(*PARAMETERS,'vae','duration')
 PLAYGROUND_PAGE=100
+
+
+async def retire_research_snapshots(studio,manifest,previous):
+    """Retire only superseded public research exports whose canonical URL is known."""
+    old_keys={previous.get('url')}
+    old_keys.update(r['url'] for r in await studio.db.all(
+        "SELECT DISTINCT json_extract(details_json,'$.url') url FROM review_history WHERE action='public_research_published' AND json_valid(details_json) AND json_extract(details_json,'$.generated_at')<=?",(previous.get('generated_at',''),)))
+    current,_=await studio.public.read_version(POINTER,MAX_JSON)
+    current_url=obj(current.decode() if current else None).get('url')
+    for url in old_keys:
+        if isinstance(url,str) and url!=manifest['url'] and re.fullmatch(re.escape(PUBLIC_BASE)+r'/gbr/v2/research/[0-9a-f]{64}\.json',url):
+            if current_url!=url:
+                await studio.public.delete(url.removeprefix(PUBLIC_BASE+'/'))
+
+
+async def redact_research_snapshot(studio,song,variant):
+    """Immediately mask the currently published export when a variant is locked.
+
+    The scheduled projection still rebuilds the complete dataset. This avoids
+    leaving an existing public name exposed until the next scheduled run, and
+    avoids a full ledger scan on every Writing save.
+    """
+    if not studio.public:return
+    from .release_restriction import MATCH,mask_research_row
+    affected={r['audio_id'] for r in await studio.db.all(f"""SELECT DISTINCT alias.id audio_id
+        FROM catalogue_variants v JOIN generations g ON {MATCH}
+        JOIN audio a ON a.id=g.audio_id JOIN audio alias ON alias.id=a.id OR (a.pcm_sha256<>'' AND alias.pcm_sha256=a.pcm_sha256)
+        WHERE v.song_id=? AND v.variant_id=?""",(song,variant))}
+    for _ in range(5):
+        raw,etag=await studio.public.read_version(POINTER,MAX_JSON)
+        if not raw:return
+        previous=obj(raw.decode())
+        url=previous.get('url','')
+        if not re.fullmatch(re.escape(PUBLIC_BASE)+r'/gbr/v2/research/[0-9a-f]{64}\.json',url):
+            raise Conflict('Public research snapshot has an unrecognized location.')
+        payload_raw=await studio.public.read(url.removeprefix(PUBLIC_BASE+'/'),MAX_JSON)
+        if sha(payload_raw)!=previous.get('sha256'):raise Conflict('Public research snapshot checksum mismatch.')
+        payload=obj(payload_raw.decode())
+        if not isinstance(payload.get('generations'),list):raise Conflict('Invalid public research snapshot.')
+        changed=False
+        for i,row in enumerate(payload['generations']):
+            if row.get('id') in affected:
+                payload['generations'][i]=mask_research_row(row,i+1);changed=True
+        if not changed:
+            await retire_research_snapshots(studio,previous,previous)
+            return
+        payload['generated_at']=now()
+        encoded=(canonical(payload)+'\n').encode();digest=sha(encoded);key='gbr/v2/research/'+digest+'.json'
+        manifest={**previous,'url':PUBLIC_BASE+'/'+key,'sha256':digest,'generated_at':payload['generated_at'],
+                  'privacy_policy':1,'masked_count':sum(bool(r.get('do_not_release')) for r in payload['generations']),'ledger_checked_at':0,'data_sha256':sha(canonical({k:v for k,v in payload.items() if k!='generated_at'}).encode())}
+        await studio.public.put(key,encoded,'application/json')
+        if not await studio.public.compare_put(POINTER,(canonical(manifest)+'\n').encode(),etag):continue
+        await studio.db.batch([("INSERT INTO review_history(action,details_json,created_at) VALUES('public_research_published',?,?)",(canonical(manifest),now()))])
+        await retire_research_snapshots(studio,manifest,previous)
+        return
+    raise Conflict('Public research changed repeatedly; retry the privacy update.')
 
 
 def playground_controls(row,run,attempt):

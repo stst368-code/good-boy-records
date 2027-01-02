@@ -72,6 +72,11 @@ def test_cold_signin_and_review_transport(cloud,tmp_path,width):
                 expect(page.locator('.cloud-review-transport #reviewDownload')).to_have_count(1)
                 expect(page.locator('#selectRange,#nextPoint,#ratingReminder')).to_have_count(0)
                 expect(page.locator('#back')).to_have_text('Previous')
+                expect(page.locator('#reviewOrder option')).to_have_count(3)
+                expect(page.locator('#reviewPriority option')).to_have_count(6)
+                expect(page.locator('#reviewSongFilter')).to_have_count(1)
+                expect(page.locator('#reviewStyleFilter')).to_have_count(1)
+                expect(page.locator('#moreQueue')).to_be_hidden()
                 expect(page.locator('#reason')).to_have_attribute('placeholder','Optional Comment')
                 assert not errors,errors
                 page.reload()

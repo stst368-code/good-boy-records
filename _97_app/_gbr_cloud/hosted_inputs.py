@@ -55,6 +55,10 @@ def recipe(value,key,variant,*,allow_draft=False):
     metadata=value.get('metadata') or {}
     if not isinstance(metadata,dict):raise ValueError('Invalid Writing metadata')
     clean={'song_id':key,'variant_id':variant}
+    if 'do_not_release' in value or 'do_not_release' in metadata:
+        flag=value.get('do_not_release',metadata.get('do_not_release'))
+        if type(flag) is not bool:raise ValueError('Do Not Release must be true or false')
+        clean['do_not_release']=flag
     for name,limit in [('title',500),('caption',20000),('lyrics',40000),('cluster',240),('style',240),('language',40),('version_name',120),('version_note',2000)]:
         field=value.get(name,metadata.get(name)) or ''
         if not isinstance(field,str) or len(field)>limit:
@@ -128,6 +132,8 @@ async def read_input(studio,identifier,revision=None):
     current=await catalogue_metadata(studio,row['song_key'],row['variant_key'])
     value['metadata']={**current,**value['metadata'],'title':row['title']}
     if 'version_name' in current:value['metadata']['version_name']=current['version_name']
+    # Viewing/restoring an old revision must never clear the current privacy flag.
+    value['metadata']['do_not_release']=current.get('do_not_release',False)
     return row,value
 
 
@@ -139,6 +145,7 @@ async def catalogue_metadata(studio,song,variant):
         row=await studio.one(sql,args)
         if not row:continue
         meta=json.loads(row['metadata_json'] or '{}')
+        if 'catalogue_variants' in sql:result['do_not_release']=meta.get('do_not_release') is True
         for field in fields:
             if field in meta:result[field]=meta[field]
         if 'artists' not in meta and meta.get('artist'):
@@ -240,6 +247,12 @@ async def save_input(studio,value,editor,*,seed=False):
     if 'artists' in catalogue_meta:catalogue_meta['artist']=', '.join(catalogue_meta['artists'])
     catalogue_meta['cloud_studio']=True
     patch=canonical(catalogue_meta)
+    # Store the variant flag separately from the parent metadata patch.
+    variant_patch=canonical({**catalogue_meta,**({'do_not_release':clean['metadata']['do_not_release']} if 'do_not_release' in clean['metadata'] and not seed else {})})
+    from .release_restriction import ACTIVE
+    setting=clean['metadata'].get('do_not_release') is True and not seed
+    if setting and await studio.one('SELECT 1 WHERE '+ACTIVE,(key,variant)):
+        raise Conflict('Withdraw existing website releases and cancel active publication jobs before setting Do Not Release.')
     ref=canonical(await put_json(studio.bucket,clean))
     try:
         await studio.db.batch([
@@ -248,8 +261,9 @@ async def save_input(studio,value,editor,*,seed=False):
             *([("INSERT INTO gbr_cloud_guards SELECT CASE WHEN (SELECT title FROM catalogue_songs WHERE song_id=?)=? THEN 1 ELSE 0 END",(key,parent['title']))] if rename else []),
             ("INSERT OR IGNORE INTO catalogue_songs VALUES(?,?,?)",(key,title,patch)),
             ("UPDATE catalogue_songs SET title=?,metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND ?='1'",(title,patch,key,variant)),
-            ("INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)",(key,variant,key+'-'+variant+'.yaml',patch)),
-            ("UPDATE catalogue_variants SET metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND variant_id=?",(patch,key,variant)),
+            ("INSERT OR IGNORE INTO catalogue_variants VALUES(?,?,?,?)",(key,variant,key+'-'+variant+'.yaml',variant_patch)),
+            ("UPDATE catalogue_variants SET metadata_json=json_patch(metadata_json,?) WHERE song_id=? AND variant_id=?",(variant_patch,key,variant)),
+            *([("INSERT INTO gbr_cloud_guards SELECT CASE WHEN NOT "+ACTIVE+" THEN 1 ELSE 0 END",(key,variant))] if setting else []),
             ("""INSERT INTO gbr_cloud_writing_inputs VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                title=excluded.title,revision=excluded.revision,payload_key=excluded.payload_key,
                editor=excluded.editor,updated_at=excluded.updated_at""",(identifier,key,variant,title,version,ref,editor,stamp)),
@@ -273,5 +287,12 @@ async def save_input(studio,value,editor,*,seed=False):
     if not seed:
         from .catalogue_management import refresh_public
         public=await refresh_public(studio,song=key) if rename or 'version_name' in clean['metadata'] else {}
+        if setting:
+            from .research import redact_research_snapshot
+            try:await redact_research_snapshot(studio,key,variant)
+            except Exception:
+                # The D1 publication lock is already committed. Surface a
+                # clear warning if immediate research redaction could not finish.
+                public['publication_warning']='Do Not Release saved; public research redaction could not finish. Retry saving this variant or refresh the public research snapshot.'
     return {**public,'id':identifier,'song_key':key,'variant_key':variant,'title':title,'revision':version,
             'updated_at':stamp}
