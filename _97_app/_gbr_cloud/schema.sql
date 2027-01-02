@@ -1070,13 +1070,14 @@ CREATE TRIGGER IF NOT EXISTS gbr_pending_dirty_member_profiles_insert AFTER INSE
 BEGIN INSERT INTO gbr_pending_review_dirty SELECT generation_id FROM gbr_cloud_review_takes WHERE NEW.role='studio'
  UNION SELECT t.generation_id FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks mt ON mt.song_key=t.song_key WHERE t.shared=1 AND mt.username=NEW.username
  UNION SELECT generation_id FROM gbr_pending_review WHERE username=NEW.username ON CONFLICT(generation_id) DO NOTHING; END;
+-- D1 permits at most five SELECT terms in a compound statement. Replace
+-- the earlier six-term trigger even on an existing or partially migrated DB.
+DROP TRIGGER IF EXISTS gbr_pending_dirty_member_profiles_update;
 CREATE TRIGGER IF NOT EXISTS gbr_pending_dirty_member_profiles_update AFTER UPDATE OF role,enabled,permissions_json ON gbr_cloud_member_profiles
 WHEN OLD.role IS NOT NEW.role OR OLD.enabled IS NOT NEW.enabled OR OLD.permissions_json IS NOT NEW.permissions_json
-BEGIN INSERT INTO gbr_pending_review_dirty SELECT generation_id FROM gbr_cloud_review_takes WHERE NEW.role='studio'
- UNION SELECT t.generation_id FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks mt ON mt.song_key=t.song_key WHERE t.shared=1 AND mt.username=NEW.username
- UNION SELECT generation_id FROM gbr_pending_review WHERE username=NEW.username UNION SELECT generation_id FROM gbr_cloud_review_takes WHERE OLD.role='studio'
- UNION SELECT t.generation_id FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks mt ON mt.song_key=t.song_key WHERE t.shared=1 AND mt.username=OLD.username
- UNION SELECT generation_id FROM gbr_pending_review WHERE username=OLD.username ON CONFLICT(generation_id) DO NOTHING; END;
+BEGIN INSERT INTO gbr_pending_review_dirty SELECT generation_id FROM gbr_cloud_review_takes WHERE NEW.role='studio' OR OLD.role='studio'
+ UNION SELECT t.generation_id FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks mt ON mt.song_key=t.song_key WHERE t.shared=1 AND mt.username IN (NEW.username,OLD.username)
+ UNION SELECT generation_id FROM gbr_pending_review WHERE username IN (NEW.username,OLD.username) ON CONFLICT(generation_id) DO NOTHING; END;
 CREATE TRIGGER IF NOT EXISTS gbr_pending_dirty_member_profiles_delete AFTER DELETE ON gbr_cloud_member_profiles
 BEGIN INSERT INTO gbr_pending_review_dirty SELECT generation_id FROM gbr_cloud_review_takes WHERE OLD.role='studio'
  UNION SELECT t.generation_id FROM gbr_cloud_review_takes t JOIN gbr_cloud_member_tracks mt ON mt.song_key=t.song_key WHERE t.shared=1 AND mt.username=OLD.username

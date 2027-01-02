@@ -1,7 +1,8 @@
 """Materialized queue agreement, lifecycle, permissions and warm-query cost."""
 import json
+import sqlite3
 import time
-from test_cloud import cloud,run
+from test_cloud import ROOT,cloud,run
 from test_cloud_migration import make_clients,register,laptop_take,PASSWORD
 from _gbr_cloud.pending_review import READ,STATUS,tick
 
@@ -99,6 +100,13 @@ def test_scoped_access_and_publication_changes(cloud):
         assert not run(read(core,guest,False))['takes']
         assert owner.post('/api/collaboration/takes/private-review/share',json={'shared':True}).is_success
         assert ids(run(read(core,guest,False)))=={'private-review'}
+        db.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT,5)
+        db.execute("UPDATE gbr_cloud_member_profiles SET enabled=0 WHERE username='guest'")
+        db.commit()
+        assert not run(read(core,guest,False))['takes']
+        db.execute("UPDATE gbr_cloud_member_profiles SET enabled=1 WHERE username='guest'")
+        db.commit()
+        assert ids(run(read(core,guest,False)))=={'private-review'}
         assert owner.post('/api/collaboration/takes/private-review/share',json={'shared':False}).is_success
         assert not run(read(core,guest,False))['takes']
         db.execute("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('private-review','published','2027-01-02')")
@@ -123,3 +131,39 @@ def test_large_warm_index_reads_only_pending_rows(cloud):
     elapsed=time.perf_counter()-start
     assert len(data['takes'])==10000 and not data['indexing']
     print(f'Warm SQLite queue: 10,000 items in {elapsed*1000:.1f} ms (not Cloudflare latency)')
+
+
+def apply_d1_review_schema(db, script):
+    # D1 applies the file as individual statements, not as one oversized query.
+    statement=''
+    for line in script.splitlines(True):
+        statement+=line
+        if sqlite3.complete_statement(statement):
+            db.executescript(statement)
+            statement=''
+    assert not statement.strip()
+
+
+def test_review_schema_installs_and_reinstalls_with_d1_limits(tmp_path):
+    from _gbr_database.initialize import initialize
+    path=tmp_path/'d1.sqlite3'
+    initialize(path)
+    with sqlite3.connect(path) as db:
+        db.executescript((ROOT/'_98_database/_gbr_database/processing.sql').read_text())
+        db.executescript('CREATE TABLE _gbr_payload_refs(table_name TEXT,row_id INTEGER,column_name TEXT,reference_json TEXT,PRIMARY KEY(table_name,row_id,column_name));')
+        # Match documented D1 per-statement limits, especially compound SELECT.
+        for limit,value in [('COMPOUND_SELECT',5),('FUNCTION_ARG',127),('VARIABLE_NUMBER',100),
+                            ('COLUMN',100),('SQL_LENGTH',100000),('LIKE_PATTERN_LENGTH',50)]:
+            db.setlimit(getattr(sqlite3,'SQLITE_LIMIT_'+limit),value)
+        schema=(ROOT/'_97_app/_gbr_cloud/schema.sql').read_text()
+        apply_d1_review_schema(db,schema)
+        db.execute("UPDATE gbr_pending_review_state SET tick=tick+1 WHERE id=1")
+        assert db.execute("SELECT complete FROM gbr_pending_review_state WHERE id=1").fetchone()==(1,)
+        # A partially deployed/stale trigger must be replaced, not silently
+        # retained by CREATE TRIGGER IF NOT EXISTS.
+        db.execute("DROP TRIGGER gbr_pending_dirty_member_profiles_update")
+        db.execute("CREATE TRIGGER gbr_pending_dirty_member_profiles_update AFTER UPDATE ON gbr_cloud_member_profiles BEGIN SELECT 1; END")
+        apply_d1_review_schema(db,schema)
+        trigger=db.execute("SELECT sql FROM sqlite_master WHERE name='gbr_pending_dirty_member_profiles_update'").fetchone()[0]
+        assert "OLD.role='studio'" in trigger and "NEW.role='studio'" in trigger
+        assert db.execute("SELECT complete FROM gbr_pending_review_state WHERE id=1").fetchone()==(1,)
