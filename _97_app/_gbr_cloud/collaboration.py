@@ -117,8 +117,9 @@ def router(studio,body,media):
         return {'indexed':True,'count':len(rows),'more':len(rows)==100}
 
     @routes.get('/takes')
-    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False,paged:bool=False):
+    async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False,paged:bool=False,batch_size:int=30):
         s=studio(request);profile=member(request);name=profile['username'];full=request.state.staff
+        batch_size=max(1,min(150,batch_size))
         if queue=='label' or library:curator(request)
         if paged and (not library or queue!='all' or before is not None):raise ValueError('Paged filtering is only available in Library')
         if not may_listen(profile):return {'takes':[],'tracks':[],'next_before':None,'label_queue_count':0}
@@ -173,6 +174,8 @@ def router(studio,body,media):
             CASE WHEN p.status='published' AND {1 if library else 0} THEN NOT EXISTS(SELECT 1 FROM processing_tasks task WHERE task.generation_id=g.id AND task.kind='release_prepare' AND task.status='done' AND nullif(json_extract(CASE WHEN json_valid(task.recipe_json) THEN task.recipe_json ELSE '{{}}' END,'$.track.artwork_url'),'') IS NOT NULL) ELSE 0 END artwork_unverified,
             coalesce(q.bookmarked,bm.generation_id IS NOT NULL) bookmarked,coalesce(q.skipped,0) skipped,CASE WHEN {1 if library else 0} THEN coalesce(disposition.rejected,q.rejected,0) ELSE coalesce(q.rejected,0) END rejected,
             coalesce(p.status,'not_selected') publication_status,r.revision review_revision,
+            (SELECT max(queue.priority) FROM gbr_cloud_generation_queue queue WHERE queue.generation_id=g.id OR queue.run_id IN (SELECT run_id FROM generation_output_links WHERE review_generation_id=g.id)) diffusion_priority,
+            coalesce(json_extract(CASE WHEN json_valid(identity_variant.metadata_json) THEN identity_variant.metadata_json ELSE '{{}}' END,'$.do_not_release'),0) do_not_release,
             {FULL_RATING_SQL} AS fully_rated,
             EXISTS(SELECT 1 FROM gbr_cloud_pending_publish pending WHERE pending.generation_id=t.generation_id) publish_pending,
             coalesce(r.review_json,CASE WHEN legacy.id IS NOT NULL THEN
@@ -211,9 +214,9 @@ def router(studio,body,media):
                 ) AS audio_rank FROM eligible
             )
             SELECT * FROM ranked WHERE audio_rank=1 AND (? IS NULL OR cursor<?)
-            ORDER BY cursor DESC LIMIT 31'''
+            ORDER BY cursor DESC LIMIT {batch_size+1}'''
         else:
-            query=f'''{take_sql} AND (? IS NULL OR {cursor}<?) ORDER BY {cursor} DESC LIMIT {151 if library else 31}'''
+            query=f'''{take_sql} AND (? IS NULL OR {cursor}<?) ORDER BY {cursor} DESC LIMIT {151 if library else batch_size+1}'''
         next_cursor=None;facets=None
         if paged:
             from .library_page import page
@@ -249,7 +252,7 @@ def router(studio,body,media):
         count=await s.one('''SELECT count(*) AS total FROM gbr_cloud_review_takes t
             JOIN generations g ON g.id=t.generation_id LEFT JOIN publishing_selection p USING(generation_id)
             WHERE '''+LABEL_QUEUE+' AND '+REVIEW_VISIBLE) if full and not library else None
-        limit=150 if library else 30
+        limit=150 if library else batch_size
         return {'takes':rows[:limit],'tracks':filters,'next_before':rows[limit-1]['cursor'] if len(rows)>limit else None,
                 'label_queue_count':count['total'] if count else 0}
 
@@ -426,7 +429,7 @@ def router(studio,body,media):
             current=await library_state(s,gid,name)
         if target=='published' and current['publication_status']!='published':
             from .publication import restore_withdrawn
-            await restore_withdrawn(s,undo['release'])
+            await restore_withdrawn(s,undo['release'],gid)
         stamp=now()
         result={'publication_status':target,'publication_revision':stamp,'rejected':int(rejected)}
         statements=[

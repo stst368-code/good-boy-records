@@ -648,3 +648,25 @@ body{margin:0;padding:0 0 env(safe-area-inset-bottom);background:#10171d;color:#
 #hostedResearchNavigation[hidden], #hostedQueueForm[hidden]{display:none!important}
 #hostedResearchNavigation{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #40515e}
 #hostedResearchNavigation button[aria-pressed=true]{background:#315361;border-color:#8dd7dd;color:#fff}
+
+/* Review queue facets use Studio's existing controls and theme. */
+#cloudQueueFilters{display:block}
+.review-filter-bar{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.review-filter-bar>label{flex:1 1 110px;min-width:100px}
+.review-filter-bar .review-priority-first{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
+.review-facet{flex:1 1 105px;min-width:0;position:relative}
+.review-facet summary{cursor:pointer;padding:8px 7px;border:1px solid var(--line);border-radius:4px;white-space:nowrap}
+.review-facet summary span{font-size:.85em;opacity:.8}
+.review-facet-body{padding:8px;border:1px solid var(--line);border-radius:4px;margin-top:4px}
+.review-facet-body>input{width:100%}
+.review-facet-actions{display:flex;gap:5px;margin:5px 0}
+.review-facet-options{max-height:230px;overflow:auto}
+#cloudQueueFilters .review-facet-options label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;max-width:none;padding:4px 0}
+.review-facet-options label span{overflow-wrap:anywhere}
+#reviewFilterCount{margin:6px 0}
+.writing-release-lock{display:flex!important;align-items:center;gap:8px}
+.writing-release-lock input{width:auto!important}
+
+.review-filter-bar .review-query{flex:1 1 100%;max-width:none}
+#reviewQuery{width:100%;display:block;margin-top:4px}
+#queueList .review-take-grid .listen-row{content-visibility:auto;contain-intrinsic-size:auto 62px}

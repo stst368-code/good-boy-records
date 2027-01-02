@@ -755,7 +755,7 @@ def router(studio,body):
         rows=await s.db.all("""SELECT i.id,i.song_key,i.variant_key,coalesce(m.title,i.title) title,i.revision,i.updated_at,
             coalesce(json_extract(v.metadata_json,'$.album_name'),json_extract(m.metadata_json,'$.album_name')) album_name,
             coalesce(json_extract(v.metadata_json,'$.album_position'),json_extract(m.metadata_json,'$.album_position')) album_position,
-            json_extract(v.metadata_json,'$.version_name') version_name,v.filename file,
+            json_extract(v.metadata_json,'$.version_name') version_name,coalesce(json_extract(v.metadata_json,'$.do_not_release'),0) do_not_release,v.filename file,
             coalesce((SELECT enabled FROM gbr_cloud_input_availability WHERE kind='lyrics' AND identifier=i.id),1) enabled
             FROM gbr_cloud_writing_inputs i LEFT JOIN catalogue_songs m ON m.song_id=i.song_key
             LEFT JOIN catalogue_variants v ON v.song_id=i.song_key AND v.variant_id=i.variant_key
@@ -797,7 +797,11 @@ def router(studio,body):
         await access_input(s,profile,row)
         version=await s.one('SELECT * FROM gbr_cloud_writing_revisions WHERE input_id=? AND revision=?',(identifier,revision))
         if not version:raise KeyError('Writing revision not found')
-        return {**row,**await get_json(s.bucket,json.loads(version['payload_key'])),'viewed_revision':revision}
+        data=await get_json(s.bucket,json.loads(version['payload_key']))
+        from .hosted_inputs import catalogue_metadata
+        metadata=await catalogue_metadata(s,row['song_key'],row['variant_key'])
+        data['metadata']['do_not_release']=metadata.get('do_not_release',False)
+        return {**row,**data,'viewed_revision':revision}
 
     @routes.post('/inputs')
     async def write_input(request:Request):

@@ -85,12 +85,14 @@ async function researchData() {
       if(!window.GBR_RELEASE_RESEARCH)return null;
       const pointer=await getResearchJSON(window.GBR_RELEASE_RESEARCH,4000,'no-store');
       if(pointer?.format!=='gbr-public-research-v1'||new URL(pointer.url).protocol!=='https:')return null;
-      return getResearchJSON(pointer.url,8000,'default');
+      return getResearchJSON(pointer.url,8000,'no-store');
     })(),
     getResearchJSON('../data/analytics/compute-history.json',4000,'default'),
     getResearchJSON('../data/analytics/audio-history.json',4000,'default'),
   ]);
-  const platform=[saved.value,live.value].filter(validPlatform).sort((a,b)=>Date.parse(b.generated_at)-Date.parse(a.generated_at))[0];
+  // A saved export may predate a variant privacy restriction. When the live
+  // ledger is configured, never fall back to an older named snapshot.
+  const platform=window.GBR_RELEASE_RESEARCH?(validPlatform(live.value)?live.value:null):(validPlatform(saved.value)?saved.value:null);
   const porto=archive.value?.format==='gbr-generation-analytics-v1'&&Array.isArray(archive.value.generations)?archive.value.generations:[];
   const compute=history.value?.format==='gbr-compute-history-v1'?history.value.recordings:{};
   const historicalAudio=audioHistory.value?.format==='gbr-audio-history-v1'?audioHistory.value.recordings:{};

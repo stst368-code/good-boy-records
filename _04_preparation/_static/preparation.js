@@ -422,10 +422,10 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
  function updatePublishButton(p) {
   const canFlag=can('flag')&&cloudProjects&&p?.ready&&privateBookmark(p);
   q('prepPublishPoi').hidden=!libraryMode||!cloudProjects||!can('edit_published');
-  q('prepComplete').disabled=completing.has(selected) || privateBookmark(p) || Boolean(p?.publish_pending&&p.status!=='selected'&&p.status!=='published');
+  q('prepComplete').disabled=Boolean(p?.do_not_release)||completing.has(selected) || privateBookmark(p) || Boolean(p?.publish_pending&&p.status!=='selected'&&p.status!=='published');
   q('prepRetire').hidden=!libraryMode||!cloudProjects||scoped;
   q('prepComplete').hidden=Boolean(canFlag)||!can(libraryMode?'edit_published':'publish');
-  q('prepComplete').title=p?.publish_pending&&p.status==='not_selected'?'Complete all four review ratings first':privateBookmark(p)?'Flag this recording for publishing first':'';
+  q('prepComplete').title=p?.do_not_release?'Do Not Release is set in Writing':p?.publish_pending&&p.status==='not_selected'?'Complete all four review ratings first':privateBookmark(p)?'Flag this recording for publishing first':'';
   q('prepFlagForPublishing').hidden=!canFlag;
   q('prepFlagForPublishing').disabled=flagging.has(selected);paintReadiness();
  }
@@ -530,7 +530,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   const matches=unified?browseRows:projects.filter(p=>[p.title,p.cluster,p.style,p.variant_id,p.generation_id].join(' ').toLowerCase().replaceAll('-',' ').includes(query)||String(p.generation_id).toLowerCase().includes(query));
   const stamp=p=>String(order==='modified'?p.modified_at||p.updated_at||p.created_at||'':p.generation_timestamp||p.created_at||p.updated_at||'');
   if(!unified)matches.sort((a,b)=>['new','old','modified'].includes(order)?(order!=='old'?stamp(b).localeCompare(stamp(a)):stamp(a).localeCompare(stamp(b)))||String(a.title).localeCompare(String(b.title)):String(a.title).localeCompare(String(b.title),undefined,{numeric:true})*(order==='za'?-1:1)||String(a.variant_id||'').localeCompare(String(b.variant_id||''),undefined,{numeric:true}));
-  const signature=JSON.stringify([selected,configured,libraryMode,matches.map(p=>[p.generation_id,p.website_id,p.title,p.style,p.variant_id,p.variant_name,p.status,p.publish_pending,p.generation_timestamp,order,p.modified_at,p.visibility,p.bookmark_reviewers,p.ready,p.cover_asset_id,p.published_artwork_url,p.artwork_url])]);
+  const signature=JSON.stringify([selected,configured,libraryMode,matches.map(p=>[p.generation_id,p.website_id,p.title,p.style,p.variant_id,p.variant_name,p.status,p.publish_pending,p.do_not_release,p.generation_timestamp,order,p.modified_at,p.visibility,p.bookmark_reviewers,p.ready,p.cover_asset_id,p.published_artwork_url,p.artwork_url])]);
   if(cards.dataset.signature===signature)return;cards.dataset.signature=signature;
   const formatDate=value=>{const stamp=parseRecordingDate(value);return Number.isFinite(stamp)?new Date(stamp).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'';};
   const render=p=>{
@@ -539,7 +539,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
    const title=document.createElement('strong');title.textContent=p.title||p.website_id;
    const detail=document.createElement('small');detail.textContent=[p.variant_name||(p.variant_id?'Variant '+p.variant_id:''),p.style||p.cluster,formatDate(order==='modified'?p.modified_at:p.generation_timestamp||p.created_at)].filter(Boolean).join(' · ');
    const status=document.createElement('small');status.className='prep-recording-status';status.dataset.status=p.status;
-   status.textContent=[p.website_id?'On website':p.status==='published'?'Studio: published':p.status==='selected'?'Pending release':p.publish_pending?'Flagged · awaiting ratings':'Not flagged',p.visibility||p.published_visibility,p.bookmark_reviewers?.length?'★ '+p.bookmark_reviewers.join(', '):'',!p.generation_id?'No linked Studio recording':!p.ready?'Source unavailable':''].filter(Boolean).join(' · ');
+   status.textContent=[p.website_id?'On website':p.status==='published'?'Studio: published':p.status==='selected'?'Pending release':p.publish_pending?'Flagged · awaiting ratings':'Not flagged',p.visibility||p.published_visibility,p.do_not_release?'Do Not Release':'',p.bookmark_reviewers?.length?'★ '+p.bookmark_reviewers.join(', '):'',!p.generation_id?'No linked Studio recording':!p.ready?'Source unavailable':''].filter(Boolean).join(' · ');
    const copy=document.createElement('span');copy.className='prep-picker-copy';copy.append(title,detail,status);
    if(libraryMode){const art=document.createElement('span');art.className='prep-picker-art';const url=p.artwork_url||p.published_artwork_url||(p.cover_asset_id?'/api/preparation/artifacts/'+encodeURIComponent(p.cover_asset_id):'');if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url.startsWith('showcase/')?'https://stst368-code.github.io/good-boy-records/'+url:url;art.append(img);}button.append(art);}
    button.append(copy);button.onclick=()=>{q('prepProject').value=p.generation_id;q('prepProject').dispatchEvent(new Event('change'));};return button;
@@ -842,6 +842,7 @@ export function initPreparation({api,toast,access=null,unified=false,preferences
   toast('Website preview point updated.');
  });
  q('prepComplete').onclick=handle(async()=>{
+  if(project()?.do_not_release)throw Error('Do Not Release is set in Writing');
   if(!timeline.canSwitch())throw Error('Wait for the current song save to finish');
   timeline.releaseReady();
   const id=selected,sequence=openSequence,published=libraryMode,onBack=back;

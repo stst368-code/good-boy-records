@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS gbr_cloud_generation_queue (
  priority INTEGER NOT NULL DEFAULT 0,target_worker TEXT,target_override INTEGER NOT NULL DEFAULT 0,
  UNIQUE(batch_id,ordinal)
 );
+CREATE INDEX IF NOT EXISTS idx_cloud_generation_queue_result ON gbr_cloud_generation_queue(generation_id);
 CREATE INDEX IF NOT EXISTS gbr_cloud_generation_queue_claim ON gbr_cloud_generation_queue(batch_id,ordinal,lease_until);
 CREATE INDEX IF NOT EXISTS gbr_cloud_generation_worker_claim ON gbr_cloud_generation_queue(worker_id,lease_until);
 CREATE TABLE IF NOT EXISTS gbr_cloud_generation_workers (

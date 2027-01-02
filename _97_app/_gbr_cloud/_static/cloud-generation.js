@@ -104,7 +104,7 @@ export function initHostedGeneration({send,toast=()=>{},openResearch=()=>{}}){
   }catch(error){message.textContent=error.message;}
  }
  let censor,designer,roster=[],writingRequest=0,writingLoading=false,writingSaving=false,libraryReady=false,writingBaseline='',authoringReady=false;
- const fields=()=>({...Object.fromEntries(new FormData(writing)),censor_ignores:censor?.ignores()||[],artists:[...writing.elements.artists.selectedOptions].map(option=>option.value)});
+ const fields=()=>({...Object.fromEntries(new FormData(writing)),do_not_release:writing.elements.do_not_release.checked,censor_ignores:censor?.ignores()||[],artists:[...writing.elements.artists.selectedOptions].map(option=>option.value)});
  function paintCredits(label='',artists=[]){
   const labels=roster.filter(row=>!row.archived||row.id===label);
   options(writing.elements.label,[['','Unassigned'],...labels.map(row=>[row.id,row.name])]);
@@ -141,7 +141,7 @@ export function initHostedGeneration({send,toast=()=>{},openResearch=()=>{}}){
   q('hostedWritingCount').textContent=rows.length+' / '+inputs.length;
   renderMatrix(list,rows,{levels:[{key:r=>r.song_key,title:displayTitle,control:(rows,name)=>lyricsCompare.groupSelector(rows,name)}],leafClass:'writing-matrix-cells',empty:libraryReady?'No matching lyric sets.':'Loading lyric library…',leaf:row=>{
    const button=document.createElement('button');button.type='button';button.dataset.id=row.id;button.setAttribute('aria-current',String(editing?.id===row.id));
-   const title=document.createElement('strong');title.textContent=row.version_name||'Variant '+row.variant_key;
+   const title=document.createElement('strong');title.textContent=(row.version_name||'Variant '+row.variant_key)+(row.do_not_release?' · Do Not Release':'');
    const detail=document.createElement('small');detail.textContent='Variant '+row.variant_key+' · v'+row.revision;
    button.append(title,detail);button.onclick=()=>void loadSong(row.id);
    const wrapper=document.createElement('div');wrapper.className='writing-library-item';wrapper.dataset.disabled=String(row.enabled===0||row.enabled===false);
@@ -421,6 +421,7 @@ export function initHostedGeneration({send,toast=()=>{},openResearch=()=>{}}){
   for(const name of ['title','song_id','variant_id','cluster','style','language','lyrics','caption','version_name','version_note','album_name','album_position','inspiration_author','inspiration_track']){
    writing.elements[name].value=meta[name]??({title:value.title,song_id:value.song_key,variant_id:value.variant_key,language:'en'}[name]??'');
   }
+  writing.elements.do_not_release.checked=meta.do_not_release===true;
   censor?.setIgnores(meta.censor_ignores||[]);paintCredits(meta.label||'',meta.artists||[]);writing.elements.lyrics.dispatchEvent(new Event('input',{bubbles:true}));
   writing.elements.lyrics.scrollTop=0;
   writing.elements.song_id.readOnly=writing.elements.variant_id.readOnly=true;
