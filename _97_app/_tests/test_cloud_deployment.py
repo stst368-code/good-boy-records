@@ -207,3 +207,44 @@ def test_d1_usage_measurement_handles_metadata_and_missing_values():
         assert 'd1-rows-read' not in db.server_timing()
         assert 'd1-metadata-results;desc=3' in db.server_timing()
     asyncio.run(measure())
+
+
+def test_review_backfill_accepts_pywrangler_info_and_resumes(monkeypatch,tmp_path):
+    # workers-py 1.17.9 logs the command to stdout before Wrangler's JSON.
+    calls=[]
+    def run(args,**options):
+        calls.append((args,options))
+        state={'complete':int(len(calls)==2),'dirty':0,'cursor':'abc'}
+        response=[{'success':True,'results':[]} for _ in range(8)]
+        response.append({'success':True,'results':[state]})
+        noise='INFO     Passing command to npx wrangler: npx --yes wrangler d1 execute\n'
+        return subprocess.CompletedProcess(args,0,stdout=noise+json.dumps(response,indent=2),stderr='')
+    monkeypatch.setattr(commands.subprocess,'run',run)
+    env={'PYWRANGLER_LOG':'debug'}
+    commands.warm_review_index(['uv','run','pywrangler'],tmp_path,env)
+    assert len(calls)==2
+    assert env=={'PYWRANGLER_LOG':'debug'}
+    for args,options in calls:
+        assert options['env']['PYWRANGLER_LOG']=='error'
+        assert options['encoding']=='utf-8' and args[-1]=='--json'
+        assert args[-2].count('SET tick=tick+1')==8
+
+
+@pytest.mark.parametrize('stdout',[
+    '', 'INFO     no JSON', '[WARNING] something went wrong',
+    '[{"success":false,"results":[]}]',
+    '[{"success":true,"results":[]}]',
+    '[{"success":true,"results":[{"complete":1,"dirty":0}]}]',
+    '[{"results":[{"complete":1,"dirty":0,"cursor":"abc"}]}]',
+])
+def test_review_backfill_invalid_response_stops_deployment(stdout):
+    with pytest.raises(RuntimeError,match='Review index backfill'):
+        commands.review_backfill_state(stdout)
+
+
+def test_review_backfill_command_failure_exposes_d1_error(monkeypatch,tmp_path):
+    def fail(args,**options):
+        raise subprocess.CalledProcessError(1,args,stderr='D1_ERROR: query overloaded')
+    monkeypatch.setattr(commands.subprocess,'run',fail)
+    with pytest.raises(RuntimeError,match='D1_ERROR: query overloaded'):
+        commands.warm_review_index(['uv','run','pywrangler'],tmp_path,{})

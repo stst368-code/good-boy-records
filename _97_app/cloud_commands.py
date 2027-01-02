@@ -204,6 +204,27 @@ def uv_command():
     return [sys.executable,'-m','uv']
 
 
+def review_backfill_state(stdout):
+    """Read Wrangler JSON even if the Python wrapper emitted an INFO preamble."""
+    # Rich's pywrangler logging uses stdout. The actual Wrangler response
+    # begins on its own line; only accept a complete JSON array ending there.
+    for match in re.finditer(r'^\s*\[',stdout or '',re.MULTILINE):
+        try:
+            results=json.loads(stdout[match.start():])
+        except ValueError:
+            continue
+        if (not isinstance(results,list) or not results or
+                any(not isinstance(r,dict) or r.get('success') is not True for r in results)):
+            raise RuntimeError('Review index backfill returned unsuccessful D1 results')
+        rows=results[-1].get('results')
+        if (not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict)
+                or rows[0].get('complete') not in (0,1) or rows[0].get('dirty') not in (0,1)
+                or not isinstance(rows[0].get('cursor'),str)):
+            raise RuntimeError('Review index backfill did not return its final D1 status row')
+        return rows[0]
+    raise RuntimeError('Review index backfill returned no valid Wrangler JSON response')
+
+
 def warm_review_index(command,folder,environment):
     # The existing D1 is authoritative. Populate only the derived worklist
     # before swapping the Worker; each SQL tick is bounded and resumable.
@@ -213,14 +234,24 @@ def warm_review_index(command,folder,environment):
     status=("SELECT complete, EXISTS(SELECT 1 FROM gbr_pending_review_dirty) dirty, "
             "cursor FROM gbr_pending_review_state WHERE id=1")
     print('Preparing pending Review index (one-time bounded backfill)...',flush=True)
+    # pywrangler (workers-py 1.17.9) writes its proxy INFO line to stdout.
+    # Disable that logging for machine-readable calls, and preserve UTF-8
+    # regardless of the Windows console encoding.
+    json_environment={**environment,'PYWRANGLER_LOG':'error','PYTHONIOENCODING':'utf-8'}
     for batch in range(1000):
         sql='; '.join([tick]*8+[status])
-        result=subprocess.run(command+['d1','execute','gbr-studio','--remote','--command',sql,'--json'],
-                              env=environment,cwd=folder,check=True,capture_output=True,text=True)
-        results=json.loads(result.stdout)
-        if not isinstance(results,list) or not results or any(not r.get('success',True) for r in results):
-            raise RuntimeError('Review index backfill did not return successful D1 results')
-        state=results[-1]['results'][0]
+        try:
+            result=subprocess.run(command+['d1','execute','gbr-studio','--remote','--command',sql,'--json'],
+                                  env=json_environment,cwd=folder,check=True,capture_output=True,
+                                  text=True,encoding='utf-8',errors='replace')
+        except subprocess.CalledProcessError as error:
+            detail=(error.stderr or error.stdout or '').strip()[-2000:]
+            raise RuntimeError(f'Review index backfill command failed (exit {error.returncode}): {detail}') from error
+        try:
+            state=review_backfill_state(result.stdout)
+        except RuntimeError as error:
+            detail=((result.stderr or '')+'\n'+(result.stdout or '')).strip()[-2000:]
+            raise RuntimeError(f'{error}. Wrangler output: {detail or "(empty)"}') from error
         if state['complete'] and not state['dirty']:
             print('Pending Review index ready.',flush=True)
             return
