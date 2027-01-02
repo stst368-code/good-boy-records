@@ -330,3 +330,20 @@ audit in D1 and an applied JSON report locally. Conflicts and absent original
 evidence remain visible for review. Ratings, audio bytes, releases and public
 publication state are not altered. No full audio uploads or separate D1/R2
 credentials are required; the paired Studio device is used.
+
+### Pending Review index
+
+The Review workspace reads the private `gbr_pending_review` worklist rather
+than reconstructing outstanding reviews from the historical catalogue for
+every page of results. A row is maintained per eligible reviewer and take;
+the complete queue metadata is sent in one request and filtered locally.
+Audio, caption and waveform retrieval remain on selection.
+
+Deploying an update seeds the derived index in bounded, resumable 128-record
+transactions before the UI is switched. The existing D1 database and all
+ratings/recordings remain intact. If deployment is interrupted during the
+index build, rerun the same update command: its saved cursor resumes the
+backfill. The scheduled Worker reconciles dirty keys that result from
+catalogue edits, reviews, publication status, and imports; Review can also
+process one bounded batch and reports if the index is still catching up.
+A clean request does not run the historical projection.

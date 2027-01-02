@@ -64,7 +64,8 @@ def test_cold_signin_and_review_transport(cloud,tmp_path,width):
                 expect(page.locator('#cloudLogin')).to_be_hidden()
                 if width<600:page.locator('#cloudNavToggle').click()
                 expect(page.locator('#cloudReviewTab')).to_be_visible()
-                page.locator('#cloudReviewTab').click()
+                with page.expect_response(lambda r:r.url.endswith('/api/collaboration/review-queue') and r.status==200,timeout=10000):
+                    page.locator('#cloudReviewTab').click()
                 if width<600:expect(page.locator('#cloudPrimaryNav')).to_be_hidden()
                 expect(page.locator('#cloudReview')).to_be_visible()
                 expect(page.locator('.cloud-review-transport #reviewPlay')).to_have_count(1)
@@ -77,6 +78,21 @@ def test_cold_signin_and_review_transport(cloud,tmp_path,width):
                 expect(page.locator('#reviewSongFilter')).to_have_count(1)
                 expect(page.locator('#reviewStyleFilter')).to_have_count(1)
                 expect(page.locator('#moreQueue')).to_be_hidden()
+                # An overloaded snapshot must not restart the old pagination loop
+                # or the shared API retry loop.
+                attempts=[]
+                def limited(route):
+                    attempts.append(route.request.url)
+                    route.fulfill(status=429,content_type='application/json',body='{"detail":"Rate limited"}')
+                page.route('**/api/collaboration/review-queue',limited)
+                # The queue can be collapsed on mobile; click via DOM so this
+                # test verifies the request policy rather than layout.
+                expect(page.locator('#reviewRefresh')).to_be_enabled()
+                page.locator('#reviewRefresh').evaluate('(button)=>button.click()')
+                expect(page.locator('#reviewFilterCount')).to_contain_text('Queue unavailable')
+                page.wait_for_timeout(1200)
+                assert len(attempts)==1
+                page.unroute('**/api/collaboration/review-queue',limited)
                 expect(page.locator('#reason')).to_have_attribute('placeholder','Optional Comment')
                 assert not errors,errors
                 page.reload()

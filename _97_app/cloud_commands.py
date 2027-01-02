@@ -77,7 +77,7 @@ def build(destination=None):
     destination.mkdir(parents=True,exist_ok=True)
     code=destination/'_src';code.mkdir(exist_ok=True)
     package=code/'_gbr_cloud';package.mkdir(exist_ok=True)
-    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','release_restriction.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','campaigns.py','campaign_spec.py','hosted_inputs.py','hosted_writing.py','writing_export.py','lyric_migration.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
+    for name in ['__init__.py','access.py','api.py','auth.py','codec.py','collaboration.py','library_page.py','release_catalogue.py','controller_api.py','core.py','dictionary.py','worker_parameters.py','members.py','runtime.py','publication.py','release_restriction.py','images.py','video.py','history.py','roster.py','recording_sources.py','recording_settings.py','recording_archive.py','archive_optimization.py','signal_analysis.py','source_manifest.py','hosted_generation.py','campaigns.py','campaign_spec.py','hosted_inputs.py','hosted_writing.py','writing_export.py','lyric_migration.py','catalogue_management.py','exception_recovery.py','identity_repair.py','identity_sql.py','agent_settings.py','research.py','research_backfill.py','review_ledger.py','pending_review.py','ledger_reconcile.py','track_downloads.py','sync_repair.py']:
         shutil.copyfile(SOURCE/name,package/name)
     import base64,zlib
     writer=code/'_gbr_writing';writer.mkdir(exist_ok=True)
@@ -204,6 +204,31 @@ def uv_command():
     return [sys.executable,'-m','uv']
 
 
+def warm_review_index(command,folder,environment):
+    # The existing D1 is authoritative. Populate only the derived worklist
+    # before swapping the Worker; each SQL tick is bounded and resumable.
+    # Wrangler's JSON mode returns one result per SQL statement.
+    tick=("UPDATE gbr_pending_review_state SET tick=tick+1 WHERE id=1 "
+          "AND (complete=0 OR EXISTS(SELECT 1 FROM gbr_pending_review_dirty))")
+    status=("SELECT complete, EXISTS(SELECT 1 FROM gbr_pending_review_dirty) dirty, "
+            "cursor FROM gbr_pending_review_state WHERE id=1")
+    print('Preparing pending Review index (one-time bounded backfill)...',flush=True)
+    for batch in range(1000):
+        sql='; '.join([tick]*8+[status])
+        result=subprocess.run(command+['d1','execute','gbr-studio','--remote','--command',sql,'--json'],
+                              env=environment,cwd=folder,check=True,capture_output=True,text=True)
+        results=json.loads(result.stdout)
+        if not isinstance(results,list) or not results or any(not r.get('success',True) for r in results):
+            raise RuntimeError('Review index backfill did not return successful D1 results')
+        state=results[-1]['results'][0]
+        if state['complete'] and not state['dirty']:
+            print('Pending Review index ready.',flush=True)
+            return
+        print(f'Review index: processed batch {batch+1}; continuing...',flush=True)
+    raise RuntimeError('Review index backfill still pending. Rerun deployment to resume.')
+
+
+
 def deploy(*,dry_run=False,update=False):
     folder=build();runner=uv_command()+['run','--project',str(folder),'--directory',str(folder),'--python','3.13']
     command=runner+['pywrangler']
@@ -221,6 +246,7 @@ def deploy(*,dry_run=False,update=False):
         if password!=getpass.getpass('Repeat password: '):raise ValueError('Passwords do not match')
         encoded=password_hash(password);password=None
     subprocess.run(command+['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')],env=environment,cwd=folder,check=True)
+    warm_review_index(command,folder,environment)
     # Deploy fails closed until both secrets are installed; never embeds credentials in assets.
     subprocess.run(deploy_command+['deploy'],env=environment,cwd=folder,check=True)
     if update:

@@ -135,6 +135,7 @@ async def register_source(studio,device,entry):
             WHERE generation_id=? AND device_id=?
             ON CONFLICT(generation_id,device_id) DO UPDATE SET files_json=excluded.files_json""",
          (canonical(row['files']),gid,device)),
+        ('DELETE FROM gbr_pending_review_dirty WHERE generation_id=?',(gid,)),
     ])
     known=await studio.one('SELECT sha256 FROM gbr_recording_sources WHERE generation_id=? AND device_id=?',(gid,device))
     if not known:

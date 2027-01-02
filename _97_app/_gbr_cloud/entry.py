@@ -8,6 +8,12 @@ app=create_app()
 class Default(asgi.entrypoint(app)):
     async def scheduled(self,controller):
         studio=CloudStudio(Database(self.env.DB),Objects(self.env.PRIVATE),Objects(self.env.PUBLIC))
+        try:
+            from _gbr_cloud.pending_review import tick as review_tick
+            await review_tick(studio,batches=8)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Review worklist maintenance failed; retry next tick')
         from datetime import datetime,timezone
         from _gbr_cloud.archive_optimization import schedule,cleanup,cleanup_alignment_stems
         try:
