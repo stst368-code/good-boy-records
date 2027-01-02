@@ -766,7 +766,7 @@ class CloudStudio:
             raise ValueError('Bookmark sync accepts private drafts only')
         allowed={r['name'] for r in await self.db.all("""SELECT name FROM sqlite_schema WHERE type='table'
             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'gbr_cloud_%' AND name NOT LIKE 'gbr_desktop_%'
-            AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name NOT LIKE 'gbr_archive_%' AND name NOT LIKE 'gbr_catalogue_%' AND name NOT LIKE 'gbr_lyric_migration_%' AND name<>'_gbr_payload_refs'""")}
+            AND name NOT LIKE 'gbr_pending_review%' AND name NOT LIKE 'gbr_source_%' AND name NOT LIKE 'gbr_recording_%' AND name NOT LIKE 'gbr_archive_%' AND name NOT LIKE 'gbr_catalogue_%' AND name NOT LIKE 'gbr_lyric_migration_%' AND name<>'_gbr_payload_refs'""")}
         pending_refs=[]
         for record in records:
             table=record['table']

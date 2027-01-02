@@ -606,6 +606,7 @@ async def complete(studio,gid,device,token,value):
         ("UPDATE generation_runs SET status='succeeded',completed_at=? WHERE id=?",(stamp,gid)),
         ("UPDATE gbr_cloud_generation_queue SET generation_id=?,lease_until=NULL,error=NULL WHERE run_id=?",(generation,gid)),
         refresh_batch(row['batch_id']),
+        ('DELETE FROM gbr_pending_review_dirty WHERE generation_id=?',(generation,)),
     ]
     await studio.ingest(payload,select=False,gate=('SELECT 1 WHERE '+ACTIVE,args),finish=finish)
     return {'run_id':gid,'generation_id':generation,'status':'succeeded'}

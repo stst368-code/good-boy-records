@@ -26,8 +26,9 @@ function send(path,body){
   for(let attempt=0;;attempt++){
    try{return await requestAPI(path,body);}
    catch(error){
-    // Research uses its own adaptive page size and retry policy.
-    if(path.startsWith('/research')||attempt>=3||!(error.network||[429,502,503,504,520,522,524].includes(error.status)))throw error;
+    // Research handles retries itself; Review queue never automatically
+    // retries a failed snapshot (especially rate limits).
+    if(path==='/collaboration/review-queue'||path.startsWith('/research')||attempt>=3||!(error.network||[429,502,503,504,520,522,524].includes(error.status)))throw error;
     const delay=(error.retryAfter||[0.4,1,2.5][attempt])*1000;
     await new Promise(resolve=>setTimeout(resolve,Math.min(delay,10000)+Math.random()*150));
    }

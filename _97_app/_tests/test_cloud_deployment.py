@@ -69,7 +69,11 @@ def deployment(tmp_path,monkeypatch):
     monkeypatch.setattr(commands,'build',lambda:folder)
     monkeypatch.setattr(commands,'uv_command',lambda:['uv'])
     calls=[]
-    monkeypatch.setattr(commands.subprocess,'run',lambda args,**kwargs:calls.append((args,kwargs)))
+    def record(args,**kwargs):
+        calls.append((args,kwargs))
+        if '--json' in args:
+            return subprocess.CompletedProcess(args,0,stdout='[{"success":true,"results":[{"complete":1,"dirty":0,"cursor":"x"}]}]')
+    monkeypatch.setattr(commands.subprocess,'run',record)
     def unexpected_password(*args):raise AssertionError('A package check requested a password')
     monkeypatch.setattr(commands.getpass,'getpass',unexpected_password)
     return folder,calls
@@ -113,20 +117,20 @@ def test_successful_deployment_applies_schema_only_after_package_check(deploymen
     folder,calls=deployment
     monkeypatch.setattr(commands.getpass,'getpass',lambda *args:'deployment-test-password')
     assert commands.deploy()==0
-    assert len(calls)==4
+    assert len(calls)==5
     assert '--dry-run' in calls[0][0]
     assert calls[1][0][-6:]==['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')]
-    assert calls[2][0][-1]=='deploy' and calls[3][0][-2:]==['secret','bulk']
-    assert 'OWNER_PASSWORD_HASH' in calls[3][1]['input']
+    assert '--json' in calls[2][0] and calls[3][0][-1]=='deploy' and calls[4][0][-2:]==['secret','bulk']
+    assert 'OWNER_PASSWORD_HASH' in calls[4][1]['input']
     assert all('deployment-test-password' not in str(call) for call in calls)
 
 
 def test_update_never_prompts_or_replaces_sign_in_secrets(deployment):
     folder,calls=deployment
     assert commands.main('cloud-deploy',['--update'])==0
-    assert len(calls)==3 and '--dry-run' in calls[0][0]
+    assert len(calls)==4 and '--dry-run' in calls[0][0]
     assert calls[1][0][-6:]==['d1','execute','gbr-studio','--remote','--file',str(folder/'schema.sql')]
-    assert calls[2][0][-1]=='deploy'
+    assert '--json' in calls[2][0] and calls[3][0][-1]=='deploy'
     assert all('input' not in options and 'secret' not in args for args,options in calls)
 
 

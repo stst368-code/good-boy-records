@@ -1000,6 +1000,10 @@ def test_releases_modified_order_uses_review_and_generation_dates(cloud):
     core,_=cloud
     run(core.db.batch([
         ("UPDATE generations SET generation_timestamp='2601011000' WHERE id='generation'",()),
+        # Freeze the fixture's upload date too, otherwise the current clock
+        # eventually overtakes this deliberately historical review date.
+        ("UPDATE gbr_cloud_projects SET updated_at='2026-12-06T19:00:00Z' WHERE generation_id='generation'",()),
+        ("UPDATE publishing_selection SET updated_at='2026-12-06T19:00:00Z' WHERE generation_id='generation'",()),
         ("""INSERT INTO generations(id,audio_id,song_id,metadata_key,original_filename,original_directory,generation_timestamp,created_at)
             SELECT 'newer',audio_id,song_id,'newer-meta',original_filename,original_directory,'2026-12-30T10:00:00Z','2026-12-30T10:00:00Z' FROM generations WHERE id='generation'""",()),
         ("INSERT INTO publishing_selection(generation_id,status,updated_at) VALUES('newer','selected','2026-12-30T10:00:00Z')",()),

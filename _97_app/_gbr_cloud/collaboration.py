@@ -79,7 +79,7 @@ def router(studio,body,media):
         parent=await s.one('SELECT song_key FROM gbr_catalogue_recording_parents WHERE generation_id=?',(gid,))
         if parent:key=parent['song_key']
         await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
-            (gid,key,now()))])
+            (gid,key,now())),('DELETE FROM gbr_pending_review_dirty WHERE generation_id=?',(gid,))])
         receipt=await s.one('''SELECT c.generation_id,c.source_sha256,o.key FROM gbr_cloud_projects c
             JOIN gbr_cloud_objects o ON o.sha256=c.source_sha256 JOIN gbr_cloud_review_takes t USING(generation_id)
             WHERE c.generation_id=? AND t.song_key=?''',(gid,key))
@@ -94,7 +94,7 @@ def router(studio,body,media):
         parent=await s.one('SELECT song_key FROM gbr_catalogue_recording_parents WHERE generation_id=?',(gid,))
         if parent:key=parent['song_key']
         await s.db.batch([('INSERT OR IGNORE INTO gbr_cloud_review_takes(generation_id,song_key,created_at) VALUES(?,?,?)',
-            (gid,key,now()))])
+            (gid,key,now())),('DELETE FROM gbr_pending_review_dirty WHERE generation_id=?',(gid,))])
         return {'generation_id':gid,'source_sha256':head['source_sha256']}
 
     @routes.post('/library/index')
@@ -115,6 +115,13 @@ def router(studio,body,media):
             WHERE NOT EXISTS(SELECT 1 FROM gbr_cloud_review_takes t WHERE t.generation_id=c.generation_id)
             ORDER BY c.generation_id LIMIT 100 RETURNING generation_id""")
         return {'indexed':True,'count':len(rows),'more':len(rows)==100}
+
+    @routes.get('/review-queue')
+    async def pending_review_queue(request:Request):
+        profile=member(request)
+        if not may_listen(profile):return {'takes':[],'indexing':False}
+        from .pending_review import snapshot
+        return await snapshot(studio(request),profile,request.state.staff)
 
     @routes.get('/takes')
     async def takes(request:Request,before:int|None=None,track:str|None=None,queue:str='all',library:bool=False,paged:bool=False,batch_size:int=30):
